@@ -1,0 +1,19 @@
+// The work hands: how a thread settles its step. They do nothing to the
+// machine; the loop reads the call and ends the turn with its verdict, and
+// the planner reads the summary or the reason at the step boundary.
+
+locus Work {
+    fn done(req: DoneReq) -> WorkOut fallible(HandError) {
+        if len(std::str::trim(req.summary)) == 0 {
+            fail HandError { kind: "refused", reason: "done needs a summary of what was done" };
+        }
+        return WorkOut { };
+    }
+
+    fn fail(req: FailReq) -> WorkOut fallible(HandError) {
+        if len(std::str::trim(req.reason)) == 0 {
+            fail HandError { kind: "refused", reason: "fail needs the reason" };
+        }
+        return WorkOut { };
+    }
+}

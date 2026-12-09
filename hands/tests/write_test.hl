@@ -1,0 +1,117 @@
+// The writing hands in a scratch tree: a write, an edit that must be unique,
+// an edit that is not, and the ops shell with its rails. Nothing dials a model.
+
+import ".." as hands;
+
+fn main() {
+    let dir = std::io::fs::mktemp("/tmp/wand-hands-", "") or {
+        std::test::assert(false, "cannot make a scratch file");
+        return;
+    };
+    std::io::fs::unlink(dir) or discard;
+    std::io::fs::mkdir(dir) or {
+        std::test::assert(false, "cannot make a scratch tree");
+        return;
+    };
+    let h = hands::Hands { root: dir };
+
+    let w = h.dispatch(
+        "Files::write",
+        "{\"path\": \"a.txt\", \"content\": \"one\\ntwo\\nthree\\n\"}",
+    );
+    std::test::assert(w.ok, "write a new file: " + w.content);
+    std::test::assert(
+        std::str::contains(w.content, "\"created\":true"),
+        "and it says created: " + w.content,
+    );
+
+    let e = h.dispatch("Files::edit", "{\"path\": \"a.txt\", \"old\": \"two\", \"new\": \"deux\"}");
+    std::test::assert(e.ok, "edit a unique span: " + e.content);
+    std::test::assert(std::str::contains(e.content, "\"line\":2"), "on line 2: " + e.content);
+    let text = std::io::fs::read_file(dir + "/a.txt") or "";
+    std::test::assert(text == "one\ndeux\nthree\n", "the file holds the edit: " + text);
+
+    let dup = h.dispatch("Files::edit", "{\"path\": \"a.txt\", \"old\": \"e\", \"new\": \"E\"}");
+    std::test::assert(
+        !dup.ok && std::str::contains(dup.content, "more than once"),
+        "a span that repeats is refused: " + dup.content,
+    );
+
+    let gone = h.dispatch(
+        "Files::edit",
+        "{\"path\": \"a.txt\", \"old\": \"four\", \"new\": \"4\"}",
+    );
+    std::test::assert(
+        !gone.ok && std::str::contains(gone.content, "not in"),
+        "a span that is absent is refused: " + gone.content,
+    );
+
+    let out = h.dispatch("Files::write", "{\"path\": \"../escape.txt\", \"content\": \"x\"}");
+    std::test::assert(
+        !out.ok && std::str::contains(out.content, "refused"),
+        "a write outside the tree is refused: " + out.content,
+    );
+
+    let nodir = h.dispatch("Files::write", "{\"path\": \"sub/b.txt\", \"content\": \"x\"}");
+    std::test::assert(
+        !nodir.ok && std::str::contains(nodir.content, "no directory"),
+        "a missing directory is refused, not made: " + nodir.content,
+    );
+
+    let sh = h.dispatch("Ops::exec", "{\"intent\": \"list\", \"command\": \"printf hi; pwd\"}");
+    std::test::assert(sh.ok, "a command runs: " + sh.content);
+    std::test::assert(
+        std::str::contains(sh.content, "hi"),
+        "and its output comes back: " + sh.content,
+    );
+    std::test::assert(
+        std::str::contains(sh.content, "\"code\":0"),
+        "with its exit code: " + sh.content,
+    );
+
+    let slow = h.dispatch(
+        "Ops::exec",
+        "{\"intent\": \"hang\", \"command\": \"sleep 5\", \"timeout\": 1}",
+    );
+    std::test::assert(
+        std::str::contains(slow.content, "\"timed_out\":true"),
+        "a timeout ends it: " + slow.content,
+    );
+
+    let empty = h.dispatch("Ops::exec", "{\"intent\": \"nothing\", \"command\": \"  \"}");
+    std::test::assert(!empty.ok, "an empty command is refused: " + empty.content);
+
+    // another tree, granted for reading only
+    let other = std::io::fs::mktemp("/tmp/wand-other-", "") or {
+        std::test::assert(false, "cannot make a second scratch file");
+        return;
+    };
+    std::io::fs::unlink(other) or discard;
+    std::io::fs::mkdir(other) or discard;
+    std::io::fs::write_file(other + "/notes.md", "# notes\nalpha\n") or discard;
+    let g = hands::Hands { root: dir, read_roots: other };
+    let far = g.dispatch("Files::read", "{\"path\": \"" + other + "/notes.md\"}");
+    std::test::assert(far.ok, "a file under a read root reads: " + far.content);
+    std::test::assert(
+        std::str::contains(far.content, other),
+        "and its path comes back whole: " + far.content,
+    );
+    let hit = g.dispatch("Files::search", "{\"pattern\": \"alpha\", \"path\": \"" + other + "\"}");
+    std::test::assert(
+        hit.ok && std::str::contains(hit.content, other + "/notes.md"),
+        "a search under a read root names whole paths: " + hit.content,
+    );
+    let ungranted = g.dispatch("Files::read", "{\"path\": \"/etc/hosts\"}");
+    std::test::assert(
+        !ungranted.ok && std::str::contains(ungranted.content, "read roots"),
+        "a path under no root is refused and the refusal names /roots: " + ungranted.content,
+    );
+    let no_write = g.dispatch(
+        "Files::write",
+        "{\"path\": \"" + other + "/x.txt\", \"content\": \"x\"}",
+    );
+    std::test::assert(!no_write.ok, "a write under a read root is refused: " + no_write.content);
+    std::io::fs::unlink(other + "/notes.md") or discard;
+
+    std::io::fs::unlink(dir + "/a.txt") or discard;
+}

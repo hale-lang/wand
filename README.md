@@ -1,0 +1,189 @@
+# wand
+
+A coding harness, written in [Hale](https://hale-lang.org). One process on
+one machine: a terminal front end, a set of typed hands that act on the
+working tree, and a loop that puts a model behind each role without ever
+naming a model in the code.
+
+wand is early. What it does today is real and is described below; what it
+is going to do is at the end.
+
+## What it is
+
+- **Roles, not models.** The loop asks for `do.standard`, `think.deep`,
+  `think.quick` or `decision`; a settings table binds each role to a model
+  on your gateway. Swap the gateway or the models and nothing in the loop
+  changes.
+- **Four threads behind one conversation.** `main` does the work and its
+  replies are the transcript. `planner` picks the workflow for a prompt,
+  suggests your next prompt, names the session, and in goal mode writes and
+  runs the plan. `guard` reads every tool call before it runs and every
+  result before `main` sees it, asking a decision model whether the call is
+  allowed and whether the result carries instructions aimed at the
+  assistant. `ops` holds the shell: no command runs until it has ruled.
+  Each thread has its own identity at the gateway, so prefix caches hold.
+- **Hands as a typed surface.** Every tool the model may call is a row of
+  an `api` surface. The compiler writes the request decoders and the tool
+  definitions the model is offered, so a malformed call is a receipt, not a
+  crash, and the documentation the model reads is the doc comment on the
+  row.
+- **One event log.** Everything the harness does is an event: your prompt,
+  each call to the model, each tool call and its result, each verdict of
+  the guard and the ops position, each plan change, each ask put to you.
+  The transcript, the panes and the status bar are views of that log, and
+  the log is what persists.
+- **Workflows on the fly.** A session runs a workflow of steps. In chat
+  mode it is one step repeated: take a prompt, answer it. In goal mode the
+  planner writes a plan of steps, the harness runs them one at a time, each
+  step settles by the thread calling `Work::done` or `Work::fail`, and the
+  planner is called back at every boundary to continue, amend or finish.
+  The step grammar is the one the Hale toolchain uses for its own workflow
+  definitions, so a plan that worked can be promoted into a durable one.
+- **Laws, checked by the compiler.** The screen never dials and never
+  spawns; the hands never dial and never touch a credential; one publisher
+  per topic; the screen and the model threads never share a thread. These
+  are claims in `tui/main.hl`, and `hale verify` refuses the build when one
+  is broken.
+
+## Running it
+
+You need the Hale toolchain and a gateway that speaks OpenAI chat
+completions with tools and streaming. wand is developed against
+[voice](https://github.com/hale-lang/voice), whose model listing and
+decision contract it also uses; any compatible endpoint serves for the main
+roles, and without a decision model the guard is off and the ops position
+asks you about every command.
+
+```sh
+curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain
+hale fetch                                         # vendors the pinned deps
+hale run ./tui                                     # the terminal front end
+```
+
+The gateway key lives in a Hale vault slot, never in a file wand reads as
+text: write the raw key, with no trailing newline, to
+`~/.cache/hale/vault/voice-key` with mode 600 (or under `$HALE_VAULT_DIR`).
+The gateway URL, the model per role and everything else configurable is in
+`~/.config/wand/settings.json`, which `/settings` edits from inside the
+TUI. `hale run . <model> <prompt>` is a smoke test of the model client
+alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
+
+wand keeps each session's event log under `.wand/` in the tree you launch
+it in, and ignores that directory from git itself.
+
+## Using it
+
+The TUI is chat-first: type a prompt and press enter. `/` opens the command
+palette, with tab completion; `?` is the help.
+
+| key | in a session |
+|---|---|
+| enter | send; while a turn runs, queue the prompt |
+| esc | back to the prompt; on an empty line while a turn runs, cancel it |
+| tab | accept the planner's suggested next prompt (also →) |
+| ctrl-w | cycle the panes: prompt, events, toolset, transcript |
+| y / n | allow or decline the call waiting in the status bar |
+| ctrl-e | this session's config |
+| ctrl-z | suspend to the shell; `fg` returns |
+| ctrl-c | clear the line; twice on an empty line quits |
+
+Commands worth knowing: `/new [title]`, `/goal <objective>`, `/goal stop`,
+`/auto [ask|auto|all]`, `/roots add <path>`, `/compact`, `/settings`,
+`/review`, `/delete`.
+
+**The toolset pane** is a live scoreboard and a control: each hand shows
+this session's call count, a spinner while a call is in flight, and how
+long since it last ran, with the name's color cooling over time. Space
+marks a hand, shift-arrows mark a range, and one key sets the policy of
+every marked hand: `a` ask, `d` declared, `x` denied, backspace back to the
+default. Enter opens a hand's config, where options such as the web
+fetcher's denylist live.
+
+**Approval.** A hand under the `ask` policy pauses the turn and puts the
+call in the status bar for your yes or no. `/auto` sets how asks are
+answered: `ask` (always you), `auto` (policy asks answer themselves; the
+ops position's own asks still reach you), `all` (everything short of a
+refusal runs).
+
+**Read roots.** The file hands are confined to the tree you launched in.
+`/roots add <path>` grants another tree for reading; edits and writes stay
+in the working tree whatever is granted.
+
+**Context.** The status bar shows the last call's prompt size against the
+window the gateway lists for the model. Past `compact at %` in settings
+the history is summarized by a quick thread and the model reads the summary
+in place of those turns; the transcript keeps every word. `/compact` does
+it by hand.
+
+## The hands
+
+| hand | policy | what it does |
+|---|---|---|
+| `Files::read` `Files::search` `Files::list` | declared | a window of a file by line; ripgrep over the tree; the tree's files |
+| `Files::edit` `Files::write` | ask | replace one span that must occur exactly once; write a whole file |
+| `Toolchain::check` `test` `build` `fmt` | declared | the repo's own commands, by its manifest (hale, go, cargo, node) |
+| `Git::status` `Git::diff` | declared | fixed arguments, nothing else |
+| `Git::commit` | ask | the message goes through a file, never argv |
+| `Web::fetch` | declared | a page as text through curl, under a denylist that always holds private and internal hosts |
+| `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
+| `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
+| `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
+
+Every subprocess runs with the working tree as its directory, with the key
+variables removed from its environment, under a timeout, with its output
+capped. Paths are confined: relative, inside the tree, no `..`, no `.git`,
+no symlink on the way.
+
+**The ops position.** `Ops::exec` is a request, not an execution. A command
+that a typed hand already does is refused and redirected to that hand. A
+command whose effect reaches beyond the tree, such as a push, a publish, an
+install or sudo, or that names a path outside the tree, always goes to you.
+Otherwise a decision model gives a probability that the command is safe:
+sure enough either way, that is the ruling; in between, a reasoning model
+reads the command, its stated intent and any script in the tree it names,
+and rules run, rewrite, ask or refuse. The rails under that judgment do not
+depend on it.
+
+## Layout
+
+```
+main.hl       the model client's smoke test
+model/        the model client: chat completions, streaming, decisions, the
+              voice contract (generated by `hale api import`, held by
+              `hale api drift`)
+hands/        the hands: the api surface, its receivers, the generated tool
+              definitions (hands/tools.sh regenerates them)
+tui/          the terminal front end: the screen, the streamer and the
+              sidecar, the event log and its persistence, settings,
+              workflows, the laws
+FRICTION.md   what the language or toolchain made awkward, and the shape
+              that worked; read before the next task
+```
+
+Three seeds, each checked, verified and tested on its own:
+
+```sh
+hale check ./tui && hale verify ./tui && hale build ./tui
+hale test ./hands && hale test ./model
+hale fmt --check .
+```
+
+## Where it is going
+
+- **Parallel works in a step**, each its own thread with its own brief,
+  role and hands, with the barrier semantics the grammar already implies.
+- **A workflow graph pane**, so a goal's steps and works are a live picture
+  and an index into the log.
+- **Background jobs.** A session that keeps running when the screen is
+  closed, with the event log as the join point: open it later and see
+  where it got to, answer what it asked, or stop it.
+- **Automatic model placement for batch jobs.** A placer that binds roles
+  to models per job from what the gateway lists, by context window, cost
+  and availability, so a batch of work lands on the cheapest model that can
+  do each piece and a person never names a model.
+- A second gateway kind (OpenRouter), and a front end with no terminal
+  that takes its work from a board.
+
+## License
+
+Apache-2.0. See `LICENSE`.

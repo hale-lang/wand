@@ -1,0 +1,4932 @@
+// wand/tui — the person's front end, k9s-shaped: a header with context and
+// key hints, one resource view at a time with a title and count, `:` to
+// name a resource or a command, `/` to filter, enter to open, esc to come
+// back, breadcrumbs at the bottom. The first resource is conversations.
+//
+//   hale run ./tui
+//
+// Nothing is wired to a model yet: what you say in a conversation lands in
+// its log, so the layout can be judged before the loop that answers.
+
+import "vendor/pond/tui" as tui;
+import "../model" as model;
+import "../hands" as hands;
+
+const HEADER_ROWS: Int = 3; // two lines of context and hints, one blank
+const DIM: Int = 2;
+const BOLD: Int = 1;
+const REVERSE: Int = 16;
+const SELECTED_BG: Int = 24;
+/// Behind what you said in the transcript, so your turns stand apart from wand's.
+const ENTRY_BG: Int = 236;
+const PROMPT_FG: Int = 214;
+const CONFIG_FIELDS: Int = 3;
+const DONE_FG: Int = 34;
+
+/// Every command, `name<TAB>what it does`, for the palette and the help.
+const COMMANDS: String = """
+    help	keys and commands
+    new	start a session; `new <title>` names it, else the planner names it after the first turn
+    list	the sessions
+    open	open a session: `open c3`
+    config	this session's title, workflow and steps
+    settings	backend, models per role, default workflow, max tokens, approve mode
+    auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
+    goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
+    compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
+    roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
+    workflow	this session's workflow, with briefs
+    amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
+    review	amendments awaiting you
+    step	settle the active step: `step done` or `step fail`
+    events	the event log, every session
+    delete	delete a session: `delete c3`
+    quit	leave wand
+    """;
+
+const SESSION_KEYS: String = """
+    type and enter        send a prompt; up and down recall earlier prompts
+    tab                   accept the planner's suggestion (also →); after / it completes the command
+    ctrl-w                cycle the panes: prompt, events, toolset, transcript; esc returns to the prompt
+    esc                   while a turn runs and the line is empty: cancel it
+    enter while running   queue the prompt; it goes when the turn settles
+    pgup pgdn wheel       scroll the transcript
+    esc                   back to the prompt, then back to the list
+    ctrl-e                this session's config
+    ctrl-c                clear the line; twice on an empty line quits
+    y  n                  allow or decline the call waiting in the status bar
+    toolset pane          space marks, shift-arrows mark a range; a ask  d declared  x denied  backspace default
+    ctrl-z                suspend to the shell; fg comes back
+    """;
+
+const LIST_KEYS: String = """
+    enter                 open     n  new     e  config     d  delete (twice)
+    f                     filter as you type;  esc clears it
+    j k arrows            move
+    """;
+const FAIL_FG: Int = 160;
+const SPINNER: [String; 4] = ["◐", "◓", "◑", "◒"];
+
+locus Wand {
+    params {
+        /// Which resource is on screen: conversations | conversation
+        view: String = "conversations";
+        current: String = ""; // the open conversation's id
+        selected: Int = 0;
+        /// When not -1, the top visible row of the open conversation's log.
+        offset: Int = -1;
+        /// The one-line prompt: ":" command or "/" filter; "" when closed.
+        prompt: String = "";
+        prompt_input: tui::TextInput = tui::TextInput { focus: false };
+        filter: String = "";
+        ask: tui::TextInput = tui::TextInput {
+            focus: true,
+            placeholder: "new prompt",
+        };
+        flash: String = "";
+        flash_until: Time = `1970-01-01T00:00:00Z`;
+        /// The config view: which field is selected, whether it is being edited.
+        config_field: Int = 0;
+        editing: Bool = false;
+        edit: tui::TextInput = tui::TextInput { focus: false };
+        /// The view to return to from config.
+        back: String = "conversations";
+        started: Time = `1970-01-01T00:00:00Z`;
+        settings: Settings = Settings { };
+        conversations: Conversations = Conversations { };
+        turns: Turns = Turns { };
+        /// The one event log; the transcript and a turn's view are filters over it.
+        events: Events = Events { };
+        workflows: Workflows = Workflows { };
+        runs: Runs = Runs { };
+        amendments: Amendments = Amendments { };
+        amend_sel: Int = 0;
+        /// The amendment open in the review view, by id; 0 when none.
+        open_amendment: Int = 0;
+        tools: Tools = Tools { };
+        event_row: Int = 0;
+        /// Which pane of the conversation view has the keys: ask | log | turns | tools
+        focus: String = "ask";
+        /// A call waiting for your yes or no; its mailbox path is "" when none is.
+        pending: ToolCalled = ToolCalled { };
+        /// Prompts sent while a turn was running, newline-separated, oldest first.
+        queue: String = "";
+        /// The event log pane's selected row; -1 follows the tail.
+        ev_sel: Int = -1;
+        /// The event open in the event view: its position among the session's events.
+        open_event: Int = 0;
+        /// The hand open in the tool view.
+        open_tool: String = "";
+        tool_sel: Int = 0;
+        /// Hands marked in the toolset pane, by name, comma-separated; a policy
+        /// key applies to all of them at once.
+        tool_marks: String = "";
+        /// Where a shift-extended range started; -1 when none is open.
+        tool_anchor: Int = -1;
+        /// The side column as last drawn, so a click can find its row.
+        events_y: Int = 0;
+        events_rows: Int = 0;
+        events_first: Int = 0;
+        tools_y: Int = 0;
+        tools_rows: Int = 0;
+        tools_first: Int = 0;
+        ask_row: Int = 0;
+        event_sel: Int = 0;
+        /// The turn open in the turn view (its number), 0 when none.
+        open_turn: Int = 0;
+        /// The right column's width in the conversation view; 0 is automatic.
+        side_w: Int = 0;
+        /// The input's ghost text for the open conversation: the planner's
+        /// strong suggestion with its hint, else "new prompt".
+        offer: String = "new prompt";
+        /// A conversation id awaiting a second `d` to delete it; "" when none.
+        confirm_delete: String = "";
+        /// When ctrl-c was last pressed on an empty line; a second within 2s quits.
+        quit_armed: Time = `1970-01-01T00:00:00Z`;
+        /// Prompt history recall: which earlier prompt is shown (-1 none), and the draft it replaced.
+        hist_pos: Int = -1;
+        hist_draft: String = "";
+        ticks: Int = 0;
+        dragging: Bool = false;
+        made: Int = 0;
+    }
+
+    bus {
+        publish StreamAsked;
+        publish SideAsked;
+        subscribe model::DeltaArrived as on_delta;
+        subscribe ToolHappened as on_tool;
+        subscribe ContextKnown as on_context;
+    }
+
+    fn init(s: tui::Screen) {
+        self.started = clock();
+        self.settings = load_settings();
+        default_tools(self.tools);
+        let why = ensure_wand_dir();
+        if len(why) > 0 {
+            self.say_flash(why);
+        }
+        self.load();
+        // chat-first: land in the most recent session, or make the first one
+        if self.conversations.len() > 0 {
+            self.open_conversation(self.most_recent());
+        } else {
+            self.new_conversation("");
+        }
+    }
+
+    /// The conversation born last.
+    fn most_recent() -> String {
+        let n = self.conversations.len();
+        let mut best = Conversation { };
+        let mut i = 0;
+        while i < n {
+            let c = self.conversations.get(i) or Conversation { };
+            if !is_set(best.born) || c.born > best.born {
+                best = c;
+            }
+            i = i + 1;
+        }
+        return best.id;
+    }
+
+    // ---- persistence -----------------------------------------------------------
+
+    /// Fold every stored conversation back: a later row for the same thing
+    /// replaces the earlier one.
+    fn load() {
+        let ids = stored_conversation_ids();
+        for id in ids {
+            let n = id_number(id);
+            if n > self.made {
+                self.made = n;
+            }
+            for line in std::str::lines(read_conversation(id)) {
+                let r = Row::api_decode(line) or Row { kind: "bad" };
+                if r.kind == "conversation" && r.has_conversation {
+                    let mut c = r.conversation;
+                    if c.state == "thinking" {
+                        c.state = "interrupted"; // the process that was streaming it is gone
+                    }
+                    self.put_conversation(c);
+                }
+                if r.kind == "turn" && r.has_turn {
+                    let mut t = r.turn;
+                    if t.state == "running" {
+                        t.state = "interrupted"; // no process is streaming it any more
+                    }
+                    self.put_turn(t);
+                }
+                if r.kind == "event" && r.has_event {
+                    let mut e = r.event;
+                    if (e.kind == "exit" || e.kind == "model")
+                        && (
+                            e.status == "streaming" || std::str::starts_with(e.status, "thinking")
+                        ) {
+                            e.status = "interrupted";
+                        }
+                    self.put_event(e);
+                }
+                if r.kind == "workflow" && r.has_workflow {
+                    self.put_workflow(r.workflow);
+                }
+                if r.kind == "run" && r.has_run {
+                    self.put_run(r.run);
+                }
+                if r.kind == "amendment" && r.has_amendment {
+                    self.put_amendment(r.amendment);
+                }
+            }
+        }
+    }
+
+    // @unbounded: the log grows with the session, one row per thing that happened
+    @unbounded
+    fn put_conversation(c: Conversation) {
+        let i = self.index_of(c.id);
+        if i < 0 {
+            self.conversations.push(c);
+        } else {
+            self.conversations.set(i, c) or discard;
+        }
+    }
+
+    // @unbounded: the log grows with the session, one row per thing that happened
+    @unbounded
+    fn put_turn(t: Turn) {
+        let i = self.turn_index(t.conv, t.n);
+        if i < 0 {
+            self.turns.push(t);
+        } else {
+            self.turns.set(i, t) or discard;
+        }
+    }
+
+    // @unbounded: the log grows with the session, one row per thing that happened
+    @unbounded
+    fn put_event(e: TurnEvent) {
+        let i = self.event_index(e.conv, e.turn, e.seq);
+        if i < 0 {
+            self.events.push(e);
+        } else {
+            self.events.set(i, e) or discard;
+        }
+    }
+
+    fn save_conversation(c: Conversation) {
+        let why = append_row(c.id, Row { kind: "conversation", at: clock(), conversation: c });
+        if len(why) > 0 {
+            self.say_flash(why);
+        }
+    }
+
+    fn save_turn(t: Turn) {
+        let why = append_row(t.conv, Row { kind: "turn", at: clock(), turn: t });
+        if len(why) > 0 {
+            self.say_flash(why);
+        }
+    }
+
+    fn save_event(e: TurnEvent) {
+        let why = append_row(e.conv, Row { kind: "event", at: clock(), event: e });
+        if len(why) > 0 {
+            self.say_flash(why);
+        }
+    }
+
+    fn turn_index(id: String, n: Int) -> Int {
+        let total = self.turns.len();
+        let mut k = 0;
+        while k < total {
+            let t = self.turns.get(k) or Turn { };
+            if t.conv == id && t.n == n {
+                return k;
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    fn event_index(id: String, turn: Int, seq: Int) -> Int {
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == turn && e.seq == seq {
+                return k;
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    /// The gateway's name for a conversation: stable across runs, unique
+    /// to this working directory.
+    fn cache_key(id: String) -> String {
+        let cwd = std::env::var("PWD");
+        let (_, base) = std::str::cut_last(cwd, "/") or { ("", cwd) };
+        return "wand:" + base + ":" + id;
+    }
+
+    // ---- input ---------------------------------------------------------------
+
+    fn update(e: tui::Event, s: tui::Screen) -> Bool {
+        if e.kind == "tick" {
+            self.ticks = self.ticks + 1;
+            if len(self.flash) > 0 && clock() > self.flash_until {
+                self.flash = "";
+            }
+            return false;
+        }
+        if e.kind == "mouse" {
+            self.mouse(e, s);
+            return false;
+        }
+        if e.kind != "key" {
+            return false;
+        }
+        if e.key == "char" && e.ctrl && e.ch == 99 {
+            // ctrl-c: close a prompt, clear the line, and only then arm quitting
+            if len(self.prompt) > 0 {
+                self.close_prompt();
+                return false;
+            }
+            if self.view == "conversation" && self.focus == "ask" && len(self.ask.value) > 0 {
+                self.ask.set_value("");
+                self.hist_pos = -1;
+                return false;
+            }
+            let now = clock();
+            if is_set(self.quit_armed) && now - self.quit_armed < 2s {
+                return true;
+            }
+            self.quit_armed = now;
+            self.say_flash("ctrl-c again to quit");
+            return false;
+        }
+        let mid_sentence = self.view == "conversation"
+            && self.focus == "ask"
+            && len(self.ask.value) > 0
+            || len(self.prompt) > 0 || self.editing;
+        if len(self.pending.ask_path) > 0
+            && !mid_sentence
+            && e.key == "char"
+            && !e.ctrl
+            && (e.ch == 121 || e.ch == 110)
+        {
+            self.answer_ask(if e.ch == 121 { "yes" } else { "no" });
+            return false;
+        }
+        if len(self.prompt) > 0 {
+            return self.prompt_key(e);
+        }
+        let typing = self.view == "conversation" && len(self.ask.value) > 0 || self.editing;
+        if e.key == "char" && !e.ctrl && e.ch == 58 && !typing {
+            return self.open_prompt(":");
+        }
+        if e.key == "char" && !e.ctrl && e.ch == 47 && !typing {
+            return self.open_prompt("/");
+        }
+        if e.key == "char" && !e.ctrl && e.ch == 63 && self.view == "conversations" {
+            self.back = self.view;
+            self.view = "help";
+            return false;
+        }
+        return match self.view {
+            "conversation" -> self.conversation_key(e, s),
+            "turn" -> self.turn_key(e, s),
+            "events" -> self.events_key(e),
+            "workflow" -> self.workflow_key(e),
+            "review" -> self.review_key(e),
+            "help" -> self.help_key(e),
+            "event" -> self.event_view_key(e),
+            "config" | "settings" | "tool" -> self.config_key(e),
+            _ -> self.list_key(e, s),
+        };
+    }
+
+    /// The separator between the transcript and the right column can be
+    /// dragged; the wheel scrolls the transcript. x and y are 1-based cells.
+    fn mouse(e: tui::Event, s: tui::Screen) {
+        if self.view != "conversation" {
+            return;
+        }
+        let w = s.w;
+        let side = self.side_width(w);
+        let sep = w - side; // 0-based column of the separator, when there is one
+        if e.btn == "left" && side > 0 && e.x - 1 >= sep - 1 && e.x - 1 <= sep + 1 {
+            self.dragging = true;
+            return;
+        }
+        if e.btn == "release" {
+            self.dragging = false;
+            return;
+        }
+        if e.btn == "move" && self.dragging {
+            let mut next = w - (e.x - 1);
+            if next < 24 {
+                next = 24;
+            }
+            if next > w - 30 {
+                next = w - 30;
+            }
+            self.side_w = next;
+            return;
+        }
+        if e.btn == "wheel_up" {
+            self.scroll(-3, s);
+        }
+        if e.btn == "wheel_down" {
+            self.scroll(3, s);
+        }
+        if e.btn == "left" {
+            self.click(e, sep, side);
+        }
+    }
+
+    /// A click selects what it lands on; a second click on the selected row
+    /// opens it. In the toolset, shift-click extends the marked range and
+    /// ctrl-click toggles one mark.
+    fn click(e: tui::Event, sep: Int, side: Int) {
+        let x0 = e.x - 1;
+        let y0 = e.y - 1;
+        if y0 == self.ask_row {
+            self.focus = "ask";
+            self.ask.set_focus(true);
+            return;
+        }
+        if side == 0 || x0 < sep {
+            self.focus = "log";
+            self.ask.set_focus(false);
+            return;
+        }
+        let tool_row = y0 - (self.tools_y + 1);
+        if tool_row >= 0 && tool_row < self.tools_rows {
+            let idx = self.tools_first + tool_row;
+            if idx >= self.tools.len() {
+                return;
+            }
+            let was = self.focus;
+            self.focus = "tools";
+            self.ask.set_focus(false);
+            if e.shift {
+                let from = if self.tool_anchor < 0 { self.tool_sel } else { self.tool_anchor };
+                self.tool_anchor = from;
+                self.tool_sel = idx;
+                self.tool_marks = "";
+                self.mark_range(from, idx);
+                return;
+            }
+            if e.ctrl {
+                self.tool_sel = idx;
+                self.toggle_mark(idx);
+                self.tool_anchor = -1;
+                return;
+            }
+            if was == "tools" && self.tool_sel == idx {
+                let _ = self.tools_pane_key(tui::Event { kind: "key", key: "enter" });
+                return;
+            }
+            self.tool_sel = idx;
+            self.tool_anchor = -1;
+            return;
+        }
+        let event_row = y0 - (self.events_y + 1);
+        if event_row >= 0 && event_row < self.events_rows {
+            let idx = self.events_first + event_row;
+            if idx >= self.conv_event_count(self.current) {
+                return;
+            }
+            let was = self.focus;
+            self.focus = "events";
+            self.ask.set_focus(false);
+            if was == "events" && self.ev_sel == idx {
+                let _ = self.events_pane_key(tui::Event { kind: "key", key: "enter" });
+                return;
+            }
+            self.ev_sel = idx;
+        }
+    }
+
+    /// The right column's width: dragged, else a third; none under 100 columns.
+    fn side_width(w: Int) -> Int {
+        if w < 100 {
+            return 0;
+        }
+        if self.side_w > 0 {
+            if self.side_w > w - 30 {
+                return w - 30;
+            }
+            return self.side_w;
+        }
+        return w / 3;
+    }
+
+    fn open_prompt(kind: String) -> Bool {
+        self.prompt = kind;
+        self.prompt_input.set_value(if kind == "filter:" { self.filter } else { "" });
+        self.prompt_input.set_focus(true);
+        return false;
+    }
+
+    fn close_prompt() {
+        self.prompt = "";
+        self.prompt_input.set_focus(false);
+        self.prompt_input.set_value("");
+    }
+
+    fn prompt_key(e: tui::Event) -> Bool {
+        if e.key == "esc" {
+            if self.prompt == "filter:" {
+                self.filter = "";
+            }
+            self.close_prompt();
+            return false;
+        }
+        if e.key == "enter" {
+            let text = std::str::trim(self.prompt_input.value);
+            let kind = self.prompt;
+            self.close_prompt();
+            if kind == "filter:" {
+                self.filter = text;
+                self.selected = 0;
+                return false;
+            }
+            return self.command(text);
+        }
+        if e.key == "tab" && self.prompt != "filter:" {
+            // complete the one command the typed prefix matches
+            let only = command_completion(std::str::trim(self.prompt_input.value));
+            if len(only) > 0 {
+                self.prompt_input.set_value(only + " ");
+            }
+            return false;
+        }
+        self.prompt_input.handle(e);
+        if self.prompt == "filter:" {
+            self.filter = self.prompt_input.value; // filters as you type
+            self.selected = 0;
+        }
+        return false;
+    }
+
+    /// `:` commands, k9s-style: a resource name opens its view.
+    fn command(text: String) -> Bool {
+        let (verb, rest) = std::str::cut(text, " ") or { (text, "") };
+        return match verb {
+            "" -> false,
+            "q" | "quit" | "exit" -> true,
+            "help" | "h" | "?" -> {
+                self.back = self.view;
+                self.view = "help";
+                false
+            },
+            "conversations" | "conv" | "c" | "list" | "ls" -> {
+                self.view = "conversations";
+                false
+            },
+            "auto" | "approve" -> {
+                self.set_approve(rest);
+                false
+            },
+            "goal" -> {
+                self.goal_command(self.target_id(), rest);
+                false
+            },
+            "compact" -> {
+                self.start_compact(self.target_id(), "you");
+                false
+            },
+            "roots" -> {
+                self.set_roots(rest);
+                false
+            },
+            "new" | "n" -> {
+                self.new_conversation(rest);
+                false
+            },
+            "open" | "o" -> {
+                self.open_conversation(rest);
+                false
+            },
+            "events" | "ev" | "log" -> {
+                self.view = "events";
+                false
+            },
+            "workflow" | "wf" -> {
+                if len(self.target_id()) > 0 {
+                    self.current = self.target_id();
+                    self.back = self.view;
+                    self.view = "workflow";
+                } else {
+                    self.say_flash("no session selected");
+                }
+                false
+            },
+            "amend" -> {
+                self.propose_amendment(self.target_id(), "planner", rest);
+                false
+            },
+            "review" | "rv" -> {
+                self.back = self.view;
+                self.view = "review";
+                self.amend_sel = 0;
+                false
+            },
+            "step" -> {
+                self.step_command(self.target_id(), rest);
+                false
+            },
+            "settings" | "set" | "s" -> {
+                self.open_form("settings");
+                false
+            },
+            "delete" | "rm" -> {
+                let id = if len(rest) > 0 { rest } else { self.target_id() };
+                if self.index_of(id) < 0 {
+                    self.say_flash("no conversation " + id);
+                } else {
+                    self.delete_conversation(id);
+                }
+                false
+            },
+            "config" | "cfg" | "e" -> {
+                let id = if len(rest) > 0 { rest } else { self.target_id() };
+                self.open_config(id);
+                false
+            },
+            _ -> {
+                self.say_flash("unknown command: " + verb);
+                false
+            },
+        };
+    }
+
+    fn list_key(e: tui::Event, s: tui::Screen) -> Bool {
+        let n = self.visible_count();
+        if len(self.confirm_delete) > 0 && !(e.key == "char" && e.ch == 100) && e.key != "esc" {
+            self.confirm_delete = "";
+        }
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if self.selected + 1 < n {
+                self.selected = self.selected + 1;
+            }
+            return false;
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.selected > 0 {
+                self.selected = self.selected - 1;
+            }
+            return false;
+        }
+        if e.key == "enter" {
+            let id = self.visible_id(self.selected);
+            if len(id) > 0 {
+                self.open_conversation(id);
+            }
+            return false;
+        }
+        if e.key == "char" && e.ch == 110 {
+            self.new_conversation("");
+            return false;
+        }
+        if e.key == "char" && e.ch == 101 {
+            self.open_config(self.visible_id(self.selected));
+            return false;
+        }
+        if e.key == "char" && e.ch == 102 {
+            return self.open_prompt("filter:");
+        }
+        if e.key == "char" && e.ch == 100 {
+            let id = self.visible_id(self.selected);
+            if len(id) == 0 {
+                return false;
+            }
+            if self.confirm_delete == id {
+                self.confirm_delete = "";
+                self.delete_conversation(id);
+            } else {
+                self.confirm_delete = id;
+                self.say_flash("delete " + id + "? press d again; esc keeps it");
+            }
+            return false;
+        }
+        if e.key == "esc" {
+            if len(self.confirm_delete) > 0 {
+                self.confirm_delete = "";
+                self.flash = "";
+                return false;
+            }
+            if len(self.filter) > 0 {
+                self.filter = "";
+                self.selected = 0;
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    fn conversation_key(e: tui::Event, s: tui::Screen) -> Bool {
+        if e.key == "char" && e.ctrl && e.ch == 101 {
+            self.open_config(self.current);
+            return false;
+        }
+        if e.key == "tab" && self.focus == "ask" && len(self.ask.value) == 0 {
+            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            if c.confidence >= strong(self.settings) && len(c.suggestion) > 0 {
+                self.ask.set_value(c.suggestion);
+                return false;
+            }
+        }
+        if e.key == "tab" {
+            return false; // in the prompt, tab is completion: nothing to complete means nothing happens
+        }
+        if e.key == "char" && e.ctrl && e.ch == 119 {
+            self.focus = match self.focus {
+                "ask" -> "events",
+                "events" -> "tools",
+                "tools" -> "log",
+                _ -> "ask",
+            };
+            self.ask.set_focus(self.focus == "ask");
+            return false;
+        }
+        if e.key == "esc" {
+            if self.focus != "ask" {
+                self.focus = "ask";
+                self.ask.set_focus(true);
+                return false;
+            }
+            if len(self.ask.value) == 0 && self.turn_running(self.current) {
+                self.cancel_turn(self.current);
+                return false;
+            }
+            self.view = "conversations";
+            self.offset = -1;
+            return false;
+        }
+        return match self.focus {
+            "events" -> self.events_pane_key(e),
+            "tools" -> self.tools_pane_key(e),
+            "log" -> self.log_pane_key(e, s),
+            _ -> self.ask_key(e, s),
+        };
+    }
+
+    fn ask_key(e: tui::Event, s: tui::Screen) -> Bool {
+        if e.key == "right" && len(self.ask.value) == 0 {
+            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            if c.confidence >= strong(self.settings) && len(c.suggestion) > 0 {
+                self.ask.set_value(c.suggestion);
+            }
+            return false;
+        }
+        if e.key == "up" || e.key == "down" {
+            // up and down recall earlier prompts, as a shell does; page keys and the wheel scroll
+            self.recall(if e.key == "up" { 1 } else { -1 });
+            return false;
+        }
+        if e.key == "pgup" {
+            self.scroll(-(self.log_rows(s) - 1), s);
+            return false;
+        }
+        if e.key == "pgdn" {
+            self.scroll(self.log_rows(s) - 1, s);
+            return false;
+        }
+        if e.key == "enter" {
+            let line = std::str::trim(self.ask.value);
+            if len(line) == 0 {
+                return false;
+            }
+            self.ask.set_value("");
+            self.hist_pos = -1;
+            self.offset = -1;
+            self.offer = "new prompt";
+            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            if c.mode != "goal" && self.turn_running(self.current) {
+                self.enqueue(line);
+                return false;
+            }
+            self.make_turn(line);
+            return false;
+        }
+        if e.key == "char" || e.key == "backspace" {
+            self.hist_pos = -1; // typing leaves history
+        }
+        self.ask.handle(e);
+        return false;
+    }
+
+    /// Step through this conversation's earlier prompts, newest first.
+    fn recall(by: Int) {
+        let n = self.entry_count(self.current);
+        if n == 0 {
+            return;
+        }
+        if self.hist_pos < 0 {
+            if by < 0 {
+                return;
+            }
+            self.hist_draft = self.ask.value;
+        }
+        let mut pos = self.hist_pos + by;
+        if pos >= n {
+            pos = n - 1;
+        }
+        if pos < 0 {
+            self.hist_pos = -1;
+            self.ask.set_value(self.hist_draft);
+            return;
+        }
+        self.hist_pos = pos;
+        self.ask.set_value(self.entry_at(self.current, n - 1 - pos).detail);
+    }
+
+    fn entry_count(id: String) -> Int {
+        let total = self.events.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.kind == "entry" {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    fn entry_at(id: String, i: Int) -> TurnEvent {
+        let total = self.events.len();
+        let mut seen = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.kind == "entry" {
+                if seen == i {
+                    return e;
+                }
+                seen = seen + 1;
+            }
+            k = k + 1;
+        }
+        return TurnEvent { };
+    }
+
+    /// The tokens this conversation has spent, every turn and thread.
+    fn session_tokens(id: String) -> Int {
+        let total = self.turns.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let t = self.turns.get(k) or Turn { };
+            if t.conv == id {
+                n = n + t.tokens_in + t.tokens_out;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    // ---- help ----------------------------------------------------------------------
+
+    fn help_key(e: tui::Event) -> Bool {
+        if e.key == "esc" || (e.key == "char" && (e.ch == 113 || e.ch == 63)) {
+            self.view = if self.back == "help" { "conversations" } else { self.back };
+            self.back = "conversations";
+        }
+        return false;
+    }
+
+    fn draw_help(s: tui::Screen, y: Int, w: Int, h: Int) {
+        draw_title(s, 0, y, w, "Help   esc to go back");
+        let mut row = y + 2;
+        s.put(2, row, "In a session", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(SESSION_KEYS) {
+            s.put(4, row, fit(line, w - 5), -1, -1, 0);
+            row = row + 1;
+        }
+        row = row + 1;
+        s.put(2, row, "In the list of sessions", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(LIST_KEYS) {
+            s.put(4, row, fit(line, w - 5), -1, -1, 0);
+            row = row + 1;
+        }
+        row = row + 1;
+        s.put(2, row, "Commands   (type / then the command; tab completes)", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(COMMANDS) {
+            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+            s.put(4, row, fit("/" + name, 22), PROMPT_FG, -1, 0);
+            s.put(26, row, fit(about, w - 27), -1, -1, 0);
+            row = row + 1;
+            if row >= y + h - 1 {
+                break;
+            }
+        }
+    }
+
+    fn log_pane_key(e: tui::Event, s: tui::Screen) -> Bool {
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            self.scroll(-1, s);
+        }
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            self.scroll(1, s);
+        }
+        return false;
+    }
+
+    fn events_pane_key(e: tui::Event) -> Bool {
+        let n = self.conv_event_count(self.current);
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if self.ev_sel >= 0 && self.ev_sel + 1 < n {
+                self.ev_sel = self.ev_sel + 1;
+            } else if self.ev_sel >= 0 {
+                self.ev_sel = -1; // past the end: follow the tail again
+            }
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.ev_sel < 0 {
+                self.ev_sel = if n > 1 { n - 2 } else { 0 };
+            } else if self.ev_sel > 0 {
+                self.ev_sel = self.ev_sel - 1;
+            }
+        }
+        if e.key == "end" || (e.key == "char" && e.ch == 71) {
+            self.ev_sel = -1;
+        }
+        if e.key == "enter" && n > 0 {
+            self.open_event = if self.ev_sel < 0 { n - 1 } else { self.ev_sel };
+            self.back = "conversation";
+            self.view = "event";
+        }
+        return false;
+    }
+
+    /// One event in full. j and k step to the neighbours; t opens its turn.
+    fn event_view_key(e: tui::Event) -> Bool {
+        let n = self.conv_event_count(self.current);
+        if e.key == "esc" {
+            self.view = "conversation";
+            self.focus = "events";
+            self.ev_sel = self.open_event;
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.open_event + 1 < n {
+            self.open_event = self.open_event + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.open_event > 0 {
+            self.open_event = self.open_event - 1;
+        }
+        if e.key == "char" && e.ch == 116 {
+            let ev = self.conv_event_at(self.current, self.open_event);
+            if ev.turn > 0 {
+                self.open_turn = ev.turn;
+                self.event_sel = self.turn_event_position(ev);
+                self.back = "conversation";
+                self.view = "turn";
+            }
+        }
+        return false;
+    }
+
+    fn draw_event_view(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.conv_event_count(self.current);
+        let e = self.conv_event_at(self.current, self.open_event);
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Event(" + e.conv + ") " + to_string(self.open_event + 1) + "/" + to_string(n) + "   "
+                + e.kind
+                + (if e.turn > 0 { "   turn #" + to_string(e.turn) } else { "   the plan" }));
+        let mut row = y + 2;
+        let fg = event_color(e);
+        s.put(2, row, fit(event_summary(e), w - 3), fg, -1, BOLD);
+        row = row + 2;
+        s.put(2, row, "at", -1, -1, DIM);
+        s.put(12, row, std::time::iso8601(e.at), -1, -1, 0);
+        row = row + 1;
+        s.put(2, row, "thread", -1, -1, DIM);
+        s.put(12, row, e.thread + "  ·  " + e.purpose, -1, -1, 0);
+        row = row + 1;
+        s.put(2, row, "label", -1, -1, DIM);
+        s.put(12, row, fit(e.label, w - 13), -1, -1, 0);
+        row = row + 1;
+        s.put(2, row, "status", -1, -1, DIM);
+        s.put(12, row, fit(e.status, w - 13), fg, -1, 0);
+        row = row + 2;
+        s.put(
+            2,
+            row,
+            if e.kind == "call" {
+                "arguments"
+            } else if e.kind == "result" {
+                "what came back"
+            } else {
+                "detail"
+            },
+                -1,
+                -1,
+            DIM,
+        );
+        row = row + 1;
+        let rows = y + h - row - 1;
+        let _ = draw_wrapped(s, 2, row, w - 3, e.detail, 0, rows, -1, 0);
+        s.put(2, y + h - 1, "j/k next and previous   t its turn   esc back", -1, -1, DIM);
+    }
+
+    /// How many events a session has, every turn and the plan.
+    fn conv_event_count(id: String) -> Int {
+        let total = self.events.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    fn conv_event_at(id: String, i: Int) -> TurnEvent {
+        let total = self.events.len();
+        let mut seen = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id {
+                if seen == i {
+                    return e;
+                }
+                seen = seen + 1;
+            }
+            k = k + 1;
+        }
+        return TurnEvent { };
+    }
+
+    /// An event's position among its turn's events, for the turn view's selection.
+    fn turn_event_position(ev: TurnEvent) -> Int {
+        let n = self.event_count(ev.conv, ev.turn);
+        let mut i = 0;
+        while i < n {
+            let e = self.event_at(ev.conv, ev.turn, i);
+            if e.seq == ev.seq {
+                return i;
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+
+    /// The toolset pane is the control: arrows move, shift-arrows extend a
+    /// range, space marks, `*` marks all, `u` unmarks, and one key sets the
+    /// policy of every marked hand (or the selected one): `a` ask,
+    /// `d` declared, `x` denied, backspace back to the hand's default.
+    fn tools_pane_key(e: tui::Event) -> Bool {
+        let n = self.tools.len();
+        if n == 0 {
+            return false;
+        }
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            let from = self.tool_sel;
+            if self.tool_sel + 1 < n {
+                self.tool_sel = self.tool_sel + 1;
+            }
+            self.extend_or_drop(e.shift, from);
+            return false;
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            let from = self.tool_sel;
+            if self.tool_sel > 0 {
+                self.tool_sel = self.tool_sel - 1;
+            }
+            self.extend_or_drop(e.shift, from);
+            return false;
+        }
+        if e.key == "char" && e.ch == 32 {
+            self.toggle_mark(self.tool_sel);
+            self.tool_anchor = -1;
+            return false;
+        }
+        if e.key == "char" && e.ch == 42 {
+            self.mark_range(0, n - 1);
+            return false;
+        }
+        if e.key == "char" && e.ch == 117 {
+            self.tool_marks = "";
+            self.tool_anchor = -1;
+            return false;
+        }
+        if e.key == "char" && e.ch == 97 {
+            self.set_policy_here("ask");
+            return false;
+        }
+        if e.key == "char" && e.ch == 100 {
+            self.set_policy_here("declared");
+            return false;
+        }
+        if e.key == "char" && e.ch == 120 {
+            self.set_policy_here("denied");
+            return false;
+        }
+        if e.key == "backspace" {
+            self.set_policy_here("");
+            return false;
+        }
+        if e.key == "enter" {
+            let t = self.tools.get(self.tool_sel) or Tool { };
+            self.open_tool = t.name;
+            self.back = "conversation";
+            self.open_form("tool");
+        }
+        return false;
+    }
+
+    /// After a move: with shift held the marks are exactly the range from the
+    /// anchor to the cursor, so moving back shrinks it; without shift the
+    /// marks are dropped, as a plain arrow drops a selection in any list.
+    fn extend_or_drop(shift: Bool, from: Int) {
+        if !shift {
+            self.tool_anchor = -1;
+            self.tool_marks = "";
+            return;
+        }
+        if self.tool_anchor < 0 {
+            self.tool_anchor = from;
+        }
+        self.tool_marks = "";
+        self.mark_range(self.tool_anchor, self.tool_sel);
+    }
+
+    fn is_marked(name: String) -> Bool {
+        return len(self.tool_marks) > 0 && hands::name_in(self.tool_marks, name);
+    }
+
+    fn marked_count() -> Int {
+        if len(self.tool_marks) == 0 {
+            return 0;
+        }
+        let mut n = 0;
+        for part in std::str::split(self.tool_marks, ",") {
+            if len(part) > 0 {
+                n = n + 1;
+            }
+        }
+        return n;
+    }
+
+    // @unbounded: the mark list is a few dozen names at most, one per hand
+    @unbounded
+    fn mark_range(a: Int, b: Int) {
+        let lo = if a < b { a } else { b };
+        let hi = if a < b { b } else { a };
+        let mut i = lo;
+        while i <= hi {
+            let t = self.tools.get(i) or Tool { };
+            if !self.is_marked(t.name) {
+                self.tool_marks = if len(self.tool_marks) == 0 {
+                    t.name
+                } else {
+                    self.tool_marks + "," + t.name
+                };
+            }
+            i = i + 1;
+        }
+    }
+
+    // @unbounded: the mark list is a few dozen names at most, one per hand
+    @unbounded
+    fn toggle_mark(i: Int) {
+        let t = self.tools.get(i) or Tool { };
+        if !self.is_marked(t.name) {
+            self.mark_range(i, i);
+            return;
+        }
+        let mut out = "";
+        for part in std::str::split(self.tool_marks, ",") {
+            if len(part) > 0 && part != t.name {
+                out = if len(out) == 0 { part } else { out + "," + part };
+            }
+        }
+        self.tool_marks = out;
+    }
+
+    /// The policy of every marked hand, or of the selected hand when none is
+    /// marked, set and saved in one write. "" clears the override.
+    fn set_policy_here(word: String) {
+        let n = self.tools.len();
+        let any_marked = len(self.tool_marks) > 0;
+        let mut next = self.settings;
+        let mut count = 0;
+        let mut i = 0;
+        while i < n {
+            let t = self.tools.get(i) or Tool { };
+            if (any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel) {
+                let mut row = tool_setting(next, t.name);
+                row.policy = word;
+                next = with_tool(next, row);
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        let why = save_settings(next);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.settings = next;
+        let what = if len(word) == 0 { "default" } else { word };
+        let mut unwired = 0;
+        i = 0;
+        while i < n {
+            let t = self.tools.get(i) or Tool { };
+            if ((any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel))
+                && !hands::wired(t.name)
+            {
+                unwired = unwired + 1;
+            }
+            i = i + 1;
+        }
+        let note = if unwired > 0 {
+            "  (" + to_string(unwired) + " not built yet: kept for when they are)"
+        } else {
+            ""
+        };
+        self.say_flash(
+            to_string(count) + (if count == 1 { " hand → " } else { " hands → " }) + what + note,
+        );
+    }
+
+    fn turn_key(e: tui::Event, s: tui::Screen) -> Bool {
+        if e.key == "esc" {
+            self.view = if self.back == "events" { "events" } else { "conversation" };
+            self.back = "conversations";
+            return false;
+        }
+        let n = self.event_count(self.current, self.open_turn);
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if self.event_sel + 1 < n {
+                self.event_sel = self.event_sel + 1;
+            }
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.event_sel > 0 {
+                self.event_sel = self.event_sel - 1;
+            }
+        }
+        return false;
+    }
+
+    // ---- workflows -------------------------------------------------------------
+
+    /// A session's workflow at its latest revision.
+    fn workflow_of(id: String) -> Workflow {
+        let total = self.workflows.len();
+        let mut best = Workflow { conv: id };
+        let mut k = 0;
+        while k < total {
+            let w = self.workflows.get(k) or Workflow { };
+            if w.conv == id && w.revision >= best.revision && len(w.id) > 0 {
+                best = w;
+            }
+            k = k + 1;
+        }
+        return best;
+    }
+
+    fn run_index(id: String) -> Int {
+        let total = self.runs.len();
+        let mut k = 0;
+        while k < total {
+            let r = self.runs.get(k) or Run { };
+            if r.conv == id {
+                return k;
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    fn run_of(id: String) -> Run {
+        return self.runs.get(self.run_index(id)) or Run { conv: id };
+    }
+
+    // @unbounded: one row per session, or per proposal
+    @unbounded
+    fn put_run(r: Run) {
+        let i = self.run_index(r.conv);
+        if i < 0 {
+            self.runs.push(r);
+        } else {
+            self.runs.set(i, r) or discard;
+        }
+    }
+
+    // @unbounded: one row per revision a session's workflow takes
+    @unbounded
+    fn put_workflow(w: Workflow) {
+        let total = self.workflows.len();
+        let mut k = 0;
+        while k < total {
+            let x = self.workflows.get(k) or Workflow { };
+            if x.conv == w.conv && x.revision == w.revision {
+                self.workflows.set(k, w) or discard;
+                return;
+            }
+            k = k + 1;
+        }
+        self.workflows.push(w);
+    }
+
+    /// Install `text` as the session's workflow `id`, as a new revision, and
+    /// bring the run to it. False, with a flash, when the text does not parse.
+    fn install_workflow(conv: String, id: String, text: String, by: String) -> Bool {
+        let parsed = parse_steps(text);
+        if len(parsed.why) > 0 {
+            self.say_flash(parsed.why);
+            return false;
+        }
+        let prior = self.workflow_of(conv);
+        let mut w = Workflow {
+            conv: conv,
+            id: id,
+            revision: if len(prior.id) > 0 { prior.revision + 1 } else { 1 },
+            title: catalog_title(id),
+        };
+        w.steps = parsed.steps;
+        self.put_workflow(w);
+        self.save_row(Row { kind: "workflow", at: clock(), workflow: w });
+        let r = if self.run_index(conv) < 0 {
+            fresh_run(conv, w)
+        } else {
+            reconcile_run(self.run_of(conv), w)
+        };
+        self.put_run(r);
+        self.save_row(Row { kind: "run", at: clock(), run: r });
+        self.plan_event(
+            conv,
+            "workflow",
+            w.id + "@" + to_string(w.revision) + " set by " + by + ": " + steps_text(w.steps),
+        );
+        return true;
+    }
+
+    /// A session-level event (turn 0): what happened to the plan.
+    // @unbounded: one row per thing that happened to the plan
+    @unbounded
+    fn plan_event(conv: String, label: String, detail: String) {
+        let seq = self.event_count(conv, 0) + 1;
+        let e = TurnEvent {
+            conv: conv,
+            turn: 0,
+            seq: seq,
+            kind: "plan",
+            label: label,
+            status: "",
+            detail: detail,
+            at: clock(),
+        };
+        self.events.push(e);
+        self.save_event(e);
+    }
+
+    /// A change to the running workflow, proposed for the person's review.
+    // @unbounded: one row per proposal
+    @unbounded
+    fn propose_amendment(conv: String, from: String, text: String) {
+        if len(conv) == 0 {
+            self.say_flash("no session selected");
+            return;
+        }
+        let parsed = parse_steps(text);
+        if len(parsed.why) > 0 {
+            self.say_flash(parsed.why);
+            return;
+        }
+        let w = self.workflow_of(conv);
+        let a = Amendment {
+            id: self.amendments.len() + 1,
+            conv: conv,
+            from: from,
+            summary: to_string(parsed.steps.count()) + " steps, from " + w.id + "@"
+                + to_string(w.revision),
+            steps_text: steps_text(parsed.steps),
+            base_revision: w.revision,
+            at: clock(),
+        };
+        self.amendments.push(a);
+        self.save_row(Row { kind: "amendment", at: clock(), amendment: a });
+        self.plan_event(
+            conv,
+            "amendment",
+            "#" + to_string(a.id) + " proposed by " + from + ": " + a.steps_text,
+        );
+        self.say_flash("amendment #" + to_string(a.id) + " awaits your review (:review)");
+    }
+
+    fn amendment_index(id: Int) -> Int {
+        let total = self.amendments.len();
+        let mut k = 0;
+        while k < total {
+            let a = self.amendments.get(k) or Amendment { };
+            if a.id == id {
+                return k;
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    // @unbounded: one row per session, or per proposal
+    @unbounded
+    fn put_amendment(a: Amendment) {
+        let i = self.amendment_index(a.id);
+        if i < 0 {
+            self.amendments.push(a);
+        } else {
+            self.amendments.set(i, a) or discard;
+        }
+    }
+
+    fn pending_amendments(conv: String) -> Int {
+        let total = self.amendments.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let a = self.amendments.get(k) or Amendment { };
+            if a.state == "pending" && (len(conv) == 0 || a.conv == conv) {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    fn decide_amendment(id: Int, approve: Bool) {
+        let i = self.amendment_index(id);
+        if i < 0 {
+            return;
+        }
+        let mut a = self.amendments.get(i) or Amendment { };
+        if a.state != "pending" {
+            self.say_flash("amendment #" + to_string(id) + " is already " + a.state);
+            return;
+        }
+        a.state = if approve { "approved" } else { "rejected" };
+        self.amendments.set(i, a) or discard;
+        self.save_row(Row { kind: "amendment", at: clock(), amendment: a });
+        if approve {
+            let w = self.workflow_of(a.conv);
+            let c = self.conversations.get(self.index_of(a.conv)) or Conversation { };
+            let wid = if c.mode == "goal" { "goal" } else { w.id };
+            let _ = self.install_workflow(
+                a.conv,
+                wid,
+                a.steps_text,
+                "you, approving #" + to_string(id),
+            );
+            if c.mode == "goal" && c.step_turn == 0 {
+                self.start_step(a.conv);
+            }
+        } else {
+            self.plan_event(a.conv, "amendment", "#" + to_string(id) + " rejected by you");
+        }
+        self.say_flash("amendment #" + to_string(id) + " " + a.state);
+    }
+
+    /// `:step done` or `:step fail`: the person, as the lead, settles the
+    /// active step. The planner's hands will do the same.
+    fn step_command(conv: String, what: String) {
+        if len(conv) == 0 {
+            self.say_flash("no session selected");
+            return;
+        }
+        let mut r = self.run_of(conv);
+        let w = self.workflow_of(conv);
+        let n = w.steps.count();
+        if r.step >= n {
+            self.say_flash("every step is settled");
+            return;
+        }
+        let st = w.steps.at(r.step) or Step { };
+        if what == "done" {
+            r.states.set(r.step, "done") or discard;
+            r.step = r.step + 1;
+            if r.step < n {
+                r.states.set(r.step, "active") or discard;
+            }
+            self.plan_event(conv, "step", st.name + " done by you");
+        } else if what == "fail" {
+            r.states.set(r.step, "failed") or discard;
+            self.plan_event(conv, "step", st.name + " failed by you");
+        } else {
+            self.say_flash(":step done | :step fail");
+            return;
+        }
+        self.put_run(r);
+        self.save_row(Row { kind: "run", at: clock(), run: r });
+    }
+
+    fn save_row(row: Row) {
+        let conv = if row.has_workflow {
+            row.workflow.conv
+        } else if row.has_run {
+            row.run.conv
+        } else {
+            row.amendment.conv
+        };
+        let why = append_row(conv, row);
+        if len(why) > 0 {
+            self.say_flash(why);
+        }
+    }
+
+    // ---- workflow and review views -------------------------------------------
+
+    fn workflow_key(e: tui::Event) -> Bool {
+        if e.key == "esc" {
+            self.view = self.back;
+            self.back = "conversations";
+            return false;
+        }
+        return false;
+    }
+
+    fn draw_workflow(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let wf = self.workflow_of(self.current);
+        let r = self.run_of(self.current);
+        let n = wf.steps.count();
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Workflow(" + self.current + ") " + wf.id + "@" + to_string(wf.revision) + "  "
+                + catalog_title(wf.id)
+                + "   step " + to_string(if r.step < n { r.step + 1 } else { n }) + "/"
+                + to_string(n));
+        let mut row = y + 2;
+        let mut k = 0;
+        for st in wf.steps {
+            let state = r.states.at(k) or "pending";
+            let bg = if k == r.step { SELECTED_BG } else { -1 };
+            s.fill(1, row, w - 1, 1, bg);
+            s.put(
+                2,
+                row,
+                state_sigil(state) + " " + fit(st.name, 14) + fit("@" + at_text(st.at), 14)
+                    + fit(st.kind, 9) + fit(state, 9),
+                    -1,
+                bg,
+                0,
+            );
+            s.put(2, row + 1, fit("    " + st.brief, w - 3), -1, bg, DIM);
+            row = row + 2;
+            k = k + 1;
+        }
+        let pending = self.pending_amendments(self.current);
+        row = row + 1;
+        s.put(
+            2,
+            row,
+            "amendments pending: " + to_string(pending)
+                + (if pending > 0 { "   (:review)" } else { "" }),
+                -1,
+                -1,
+            if pending > 0 { BOLD } else { DIM },
+        );
+        s.put(
+            2,
+            row + 1,
+            "grammar: <Step> @assignee|@{position} work|verdict: brief; …   :amend <steps>   :step done|fail",
+                -1,
+                -1,
+            DIM,
+        );
+    }
+
+    fn review_key(e: tui::Event) -> Bool {
+        let n = self.amendments.len();
+        if e.key == "esc" {
+            if self.open_amendment > 0 {
+                self.open_amendment = 0;
+                return false;
+            }
+            self.view = self.back;
+            self.back = "conversations";
+            return false;
+        }
+        if self.open_amendment > 0 {
+            if e.key == "char" && e.ch == 97 {
+                self.decide_amendment(self.open_amendment, true);
+                self.open_amendment = 0;
+            }
+            if e.key == "char" && e.ch == 120 {
+                self.decide_amendment(self.open_amendment, false);
+                self.open_amendment = 0;
+            }
+            return false;
+        }
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if self.amend_sel + 1 < n {
+                self.amend_sel = self.amend_sel + 1;
+            }
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.amend_sel > 0 {
+                self.amend_sel = self.amend_sel - 1;
+            }
+        }
+        if e.key == "enter" && n > 0 {
+            let a = self.amendments.get(self.amend_sel) or Amendment { };
+            self.open_amendment = a.id;
+            self.current = a.conv;
+        }
+        return false;
+    }
+
+    fn draw_review(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.amendments.len();
+        if self.open_amendment > 0 {
+            let a = self.amendments.get(self.amendment_index(self.open_amendment)) or Amendment { };
+            let wf = self.workflow_of(a.conv);
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "Amendment #" + to_string(a.id) + " (" + a.conv + ")  " + a.state + "  from "
+                    + a.from,
+            );
+            s.put(1, y + 2, "current  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
+            let mut row = y + 3;
+            for st in wf.steps {
+                s.put(
+                    3,
+                    row,
+                    fit(st.name + " @" + at_text(st.at) + " " + st.kind + ": " + st.brief, w - 4),
+                        -1,
+                        -1,
+                    DIM,
+                );
+                row = row + 1;
+            }
+            row = row + 1;
+            s.put(1, row, "proposed", PROMPT_FG, -1, BOLD);
+            row = row + 1;
+            for part in std::str::split(a.steps_text, ";") {
+                s.put(3, row, fit(std::str::trim(part), w - 4), -1, -1, 0);
+                row = row + 1;
+            }
+            row = row + 1;
+            s.put(
+                1,
+                row,
+                if a.state == "pending" {
+                    "<a> approve   <x> reject   <esc> back"
+                } else {
+                    "<esc> back"
+                },
+                    -1,
+                    -1,
+                DIM,
+            );
+            return;
+        }
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Amendments(all)[" + to_string(n) + "]   pending "
+                + to_string(self.pending_amendments("")),
+        );
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(5) or discard;
+        widths.push(6) or discard;
+        widths.push(9) or discard;
+        widths.push(10) or discard;
+        widths.push(0) or discard;
+        draw_cells(s, 1, y + 1, w - 1, "ID\tCONV\tFROM\tSTATE\tSUMMARY", widths, -1, -1, BOLD);
+        if n == 0 {
+            s.put(1, y + 3, "nothing to review", -1, -1, DIM);
+            return;
+        }
+        let mut i = 0;
+        while i < n && i < h - 2 {
+            let a = self.amendments.get(i) or Amendment { };
+            let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t" + a.from + "\t" + a.state
+                + "\t" + a.summary;
+            let bg = if i == self.amend_sel { SELECTED_BG } else { -1 };
+            draw_cells(
+                s,
+                1,
+                y + 2 + i,
+                w - 1,
+                cells,
+                widths,
+                    -1,
+                bg,
+                if a.state == "pending" { 0 } else { DIM },
+            );
+            i = i + 1;
+        }
+    }
+
+    // ---- the event log -------------------------------------------------------
+
+    fn events_key(e: tui::Event) -> Bool {
+        let n = self.events.len();
+        if e.key == "esc" {
+            self.view = "conversations";
+            return false;
+        }
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if self.event_row + 1 < n {
+                self.event_row = self.event_row + 1;
+            }
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.event_row > 0 {
+                self.event_row = self.event_row - 1;
+            }
+        }
+        if e.key == "enter" && n > 0 {
+            let ev = self.events.get(self.event_row) or TurnEvent { };
+            self.current = ev.conv;
+            self.open_turn = ev.turn;
+            self.event_sel = ev.seq - 1;
+            self.back = "events";
+            self.view = "turn";
+        }
+        return false;
+    }
+
+    fn draw_events(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.events.len();
+        draw_title(s, 0, y, w, "Events(all)[" + to_string(n) + "]   every session, in order");
+        if n == 0 {
+            s.put(1, y + 2, "no events yet", -1, -1, DIM);
+            return;
+        }
+        let rows = h - 1;
+        let mut first = 0;
+        if self.event_row >= rows {
+            first = self.event_row - rows + 1;
+        }
+        let mut i = first;
+        while i < n && i - first < rows {
+            let e = self.events.get(i) or TurnEvent { };
+            s.put(1, y + 1 + (i - first), fit(e.conv, 4), -1, -1, DIM);
+            draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row);
+            i = i + 1;
+        }
+    }
+
+    // ---- turns ---------------------------------------------------------------
+
+    /// A person's prompt begins a turn: an entry, one streamed model call
+    /// with the conversation so far, and an exit that fills as the deltas
+    /// arrive. With no backend the turn says so.
+    // @unbounded: the log grows with the session, one row per thing that happened
+    @unbounded
+    fn make_turn(prompt: String) {
+        let id = self.current;
+        let n = self.turn_count(id) + 1;
+        let now = clock();
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let entry = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 1,
+            kind: "entry",
+            label: "you",
+            thread: "you",
+            purpose: "ask",
+            detail: prompt,
+            at: now,
+        };
+        self.events.push(entry);
+        self.save_event(entry);
+        let turn_at = self.turns.len();
+        let t = Turn {
+            conv: id,
+            n: n,
+            state: "running",
+            role: c.role,
+            model: self.target(c.role),
+            started: now,
+        };
+        self.turns.push(t);
+        self.save_turn(t);
+        self.bump_turns(id);
+
+        if self.settings.backend == "none" {
+            let skipped = TurnEvent {
+                conv: id,
+                turn: n,
+                seq: 3,
+                kind: "model",
+                label: c.role + " → none",
+                thread: "main",
+                purpose: "answer",
+                status: "skipped", detail: "no backend: set one with :settings", at: now,
+            };
+            self.events.push(skipped);
+            self.save_event(skipped);
+            self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
+            return;
+        }
+        if c.mode == "goal" {
+            self.start_replan(id, n, "note");
+            return;
+        }
+        if self.needs_plan(id) {
+            self.start_analyze(id, n);
+        } else {
+            self.start_answer(id, n);
+        }
+    }
+
+    // ---- goal mode ------------------------------------------------------------
+
+    /// `/goal <objective>` hands the session to the planner; `/goal stop`
+    /// takes it back; `/goal` says where it is.
+    fn goal_command(conv: String, text: String) {
+        if len(conv) == 0 {
+            self.say_flash("no session selected");
+            return;
+        }
+        let i = self.index_of(conv);
+        let mut c = self.conversations.get(i) or Conversation { };
+        let t = std::str::trim(text);
+        if len(t) == 0 {
+            if c.mode != "goal" {
+                self.say_flash("no goal; `/goal <objective>` sets one");
+            } else {
+                let r = self.run_of(conv);
+                let w = self.workflow_of(conv);
+                self.say_flash(
+                    "goal: " + head_text(c.goal, 80) + "  ·  step " + to_string(r.step + 1) + "/"
+                        + to_string(w.steps.count())
+                        + (if c.step_turn > 0 { " running" } else { "" }));
+            }
+            return;
+        }
+        if t == "stop" {
+            c.mode = "chat";
+            c.step_turn = 0;
+            self.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+            self.plan_event(conv, "goal", "stopped by you; back to chat");
+            self.say_flash("goal stopped; prompts go to the main thread again");
+            return;
+        }
+        if self.settings.backend == "none" {
+            self.say_flash("no backend is set; :settings");
+            return;
+        }
+        c.mode = "goal";
+        c.goal = t;
+        c.step_turn = 0;
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.plan_event(conv, "goal", "set by you: " + t);
+        // the objective is the entry of a turn, so it is in the transcript and the history
+        let n = self.begin_turn(conv, "you", "you", "goal", t);
+        self.start_plan(conv, n);
+    }
+
+    /// Whether the session's latest turn is still running.
+    fn turn_running(id: String) -> Bool {
+        let n = self.turn_count(id);
+        if n == 0 {
+            return false;
+        }
+        let at = self.turn_index(id, n);
+        let t = self.turns.get(at) or Turn { };
+        return t.state == "running";
+    }
+
+    /// Stop the running turn: a file the loop and the stream look for.
+    fn cancel_turn(id: String) {
+        let n = self.turn_count(id);
+        let path = cancel_file(std::env::var("PWD"), id, n);
+        std::io::fs::write_file(path, "cancel") or {
+            self.say_flash("cannot cancel: " + err.kind);
+            return;
+        };
+        if len(self.pending.ask_path) > 0 {
+            self.pending = ToolCalled { };
+        }
+        self.say_flash("cancelling turn " + to_string(n) + "…");
+    }
+
+    /// A prompt typed while a turn runs waits its turn.
+    // @unbounded: the queue is a few lines the person typed
+    @unbounded
+    fn enqueue(line: String) {
+        self.queue = if len(self.queue) == 0 { line } else { self.queue + "\n" + line };
+        self.say_flash("queued; it goes when this turn settles (esc cancels the turn)");
+    }
+
+    /// How many prompts wait in the queue.
+    fn queued_count() -> Int {
+        if len(self.queue) == 0 {
+            return 0;
+        }
+        let mut n = 0;
+        for line in std::str::lines(self.queue) {
+            if len(std::str::trim(line)) > 0 {
+                n = n + 1;
+            }
+        }
+        return n;
+    }
+
+    /// The next queued prompt goes, if any.
+    // @unbounded: the queue is a few lines the person typed
+    @unbounded
+    fn send_queued() {
+        if len(self.queue) == 0 || self.turn_running(self.current) {
+            return;
+        }
+        let (first, rest) = std::str::cut(self.queue, "\n") or { (self.queue, "") };
+        self.queue = rest;
+        self.make_turn(std::str::trim(first));
+    }
+
+    /// A turn's entry and record, without choosing who answers it.
+    // @unbounded: one entry and one turn per turn the person or the planner starts
+    @unbounded
+    fn begin_turn(id: String, label: String, thread: String, purpose: String, text: String) -> Int {
+        let n = self.turn_count(id) + 1;
+        let now = clock();
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let entry = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 1,
+            kind: "entry",
+            label: label,
+            thread: thread,
+            purpose: purpose,
+            detail: text,
+            at: now,
+        };
+        self.events.push(entry);
+        self.save_event(entry);
+        let t = Turn {
+            conv: id,
+            n: n,
+            state: "running",
+            role: c.role,
+            model: self.target(c.role),
+            started: now,
+        };
+        self.turns.push(t);
+        self.save_turn(t);
+        self.bump_turns(id);
+        return n;
+    }
+
+    /// The planner writes the plan for the goal.
+    // @unbounded: one planner event per goal
+    @unbounded
+    fn start_plan(id: String, n: Int) {
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let ev = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 2,
+            kind: "planner",
+            label: self.target("think.deep"),
+            thread: "planner",
+            purpose: "plan", status: "planning", detail: "", at: clock(),
+        };
+        self.events.push(ev);
+        self.save_event(ev);
+        let mut history = self.history(id, n);
+        history.push(model::Turn {
+            role: "user",
+            content: "You are the planner thread of a coding harness. The person set this goal: "
+                + c.goal + "\n\n"
+                + "Write the plan that delivers it as ordered steps. Each step is performed by one agent thread with these hands: "
+                + "read, search, list, edit and write files; run the repo's check, tests, build and formatter; git status, diff, commit; "
+                + "fetch web pages and search public sources; run a shell command through the ops position. "
+                + "A step's brief is what that thread will be told to do: concrete, self-contained, ending in something checkable. "
+                + "Two to six steps.\n\n"
+                + "Answer with only a JSON object: {\"title\": \"<the plan in five words>\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …]}. "
+                + "No prose, no code fence.",
+        }) or discard;
+        self.ask_thread(id, n, "planner", "plan", "think.deep", history);
+    }
+
+    /// The planner is called back: at a step boundary with the results so
+    /// far, or with a note from the person. It continues, amends, or finishes.
+    // @unbounded: one planner event per step boundary or note
+    @unbounded
+    fn start_replan(id: String, n: Int, why: String) {
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let w = self.workflow_of(id);
+        let r = self.run_of(id);
+        let ev = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 2,
+            kind: "planner",
+            label: self.target("think.deep"),
+            thread: "planner",
+            purpose: "replan", status: if why == "note" {
+                "reading your note"
+            } else {
+                "reviewing the step"
+            }, detail: "", at: clock(),
+        };
+        self.events.push(ev);
+        self.save_event(ev);
+        let mut history = self.history(id, n);
+        let done = r.step >= w.steps.count();
+        history.push(model::Turn {
+            role: "user",
+            content: "You are the planner thread of a coding harness, running a plan toward this goal: "
+                + c.goal + "\n\n"
+                + "The plan (" + w.id + "@" + to_string(w.revision) + "): " + steps_text(w.steps)
+                + "\n"
+                + "Where it is: " + self.run_text(id) + "\n\n"
+                + (if why == "note" {
+                    "The person just sent the message above as a note to you"
+                        + (
+                            if c.step_turn > 0 {
+                                " while step " + to_string(r.step + 1) + " is running"
+                            } else {
+                                ""
+                            }
+                        )
+                        + ". "
+                } else if done {
+                    "Every step has settled. "
+                } else {
+                    "The step just settled; its result is the last message above. "
+                })
+                + "Decide: continue (run the next step as planned), amend (replace the remaining steps with new ones, settled steps excluded), "
+                + "or finish (the goal is delivered, or cannot be; say which). "
+                + "Answer with only a JSON object: {\"action\": \"continue|amend|finish\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …] (only when amending), "
+                + "\"reply\": \"<one or two sentences to the person>\"}. No prose, no code fence.",
+        }) or discard;
+        self.ask_thread(id, n, "planner", "replan", "think.deep", history);
+    }
+
+    // ---- compaction ------------------------------------------------------------
+
+    /// The summary that stands in for turns up to `n`, from its `compact` row.
+    fn compact_summary(id: String, n: Int) -> String {
+        let at = self.event_index(id, n, 12);
+        if at < 0 {
+            return "";
+        }
+        let e = self.events.get(at) or TurnEvent { };
+        return if e.status == "done" { e.detail } else { "" };
+    }
+
+    /// A quick thread summarizes the history so far; when it lands, the
+    /// model reads the summary in place of those turns. The transcript keeps
+    /// every word.
+    // @unbounded: one compact event per compaction, a handful per session
+    @unbounded
+    fn start_compact(id: String, by: String) {
+        if len(id) == 0 || self.settings.backend == "none" {
+            return;
+        }
+        let i = self.index_of(id);
+        let c = self.conversations.get(i) or Conversation { };
+        let n = self.turn_count(id);
+        if n == 0 || c.compacted >= n {
+            self.say_flash("nothing new to compact");
+            return;
+        }
+        if self.event_index(id, n, 12) >= 0 {
+            return; // one in flight for this turn already
+        }
+        let ev = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 12,
+            kind: "compact",
+            label: self.target("think.quick"),
+            thread: "planner",
+            purpose: "compact", status: "summarizing", detail: "", at: clock(),
+        };
+        self.events.push(ev);
+        self.save_event(ev);
+        let mut history = self.history(id, n);
+        history.push(model::Turn {
+            role: "user",
+            content: "Summarize the conversation above for your own future context, as the assistant: the goal or question, "
+                + "the decisions made, the facts learned, the files touched and what changed in them, what remains open, and the "
+                + "person's preferences as they showed them. Plain prose, under 500 words, nothing addressed to the person.",
+        }) or discard;
+        self.ask_thread(id, n, "planner", "compact", "think.quick", history);
+        self.say_flash("compacting the history (" + by + ")");
+    }
+
+    /// The summary arrived: it stands in for the turns it covers from now on.
+    fn on_compact_delta(d: model::StreamDelta) {
+        let at = self.event_index(d.tag, d.turn, 12);
+        if at < 0 {
+            return;
+        }
+        let mut ev = self.events.get(at) or TurnEvent { };
+        if len(d.text) > 0 {
+            ev.detail = ev.detail + d.text;
+        }
+        if !d.done {
+            self.events.set(at, ev) or discard;
+            return;
+        }
+        if len(d.error) > 0 || len(std::str::trim(ev.detail)) == 0 {
+            ev.status = "failed";
+            ev.detail = if len(d.error) > 0 { d.error } else { "(empty summary)" };
+            self.events.set(at, ev) or discard;
+            self.save_event(ev);
+            return;
+        }
+        ev.status = "done";
+        ev.detail = std::str::trim(ev.detail);
+        self.events.set(at, ev) or discard;
+        self.save_event(ev);
+        let i = self.index_of(d.tag);
+        let mut c = self.conversations.get(i) or Conversation { };
+        c.compacted = d.turn;
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+        self.say_flash(
+            "compacted turns 1–" + to_string(d.turn) + " into " + size_text(len(ev.detail))
+                + " of summary",
+        );
+    }
+
+    /// The gateway said how much a model holds.
+    fn on_context(f: ModelFact) {
+        let total = self.conversations.len();
+        let mut i = 0;
+        while i < total {
+            let mut c = self.conversations.get(i) or Conversation { };
+            if self.target(c.role) == self.settings.backend + "/" + f.model
+                || model_for(self.settings, c.role) == f.model
+            {
+                c.context_length = f.context_length;
+                self.conversations.set(i, c) or discard;
+            }
+            i = i + 1;
+        }
+    }
+
+    /// After a turn: remember its prompt size, and compact when past the line.
+    fn note_context(id: String, n: Int, input_tokens: Int) {
+        let i = self.index_of(id);
+        let mut c = self.conversations.get(i) or Conversation { };
+        if input_tokens > 0 {
+            c.context_used = input_tokens;
+            self.conversations.set(i, c) or discard;
+        }
+        let pct = self.settings.compact_at;
+        if pct <= 0 || c.context_length <= 0 || input_tokens <= 0 {
+            return;
+        }
+        if input_tokens * 100 >= c.context_length * pct && c.compacted < n {
+            self.start_compact(
+                id,
+                "auto, past " + to_string(pct) + "% of " + size_text(c.context_length),
+            );
+        }
+    }
+
+    /// The run as a line: each step with its state and, when settled, its result.
+    fn run_text(id: String) -> String {
+        let w = self.workflow_of(id);
+        let r = self.run_of(id);
+        let mut out = "";
+        let n = w.steps.count();
+        let mut i = 0;
+        while i < n {
+            let st = w.steps.at(i) or Step { };
+            let state = r.states.at(i) or "pending";
+            out = out + "\n  " + to_string(i + 1) + ". " + st.name + " [" + state + "]";
+            let res = self.step_result(id, i);
+            if len(res) > 0 {
+                out = out + ": " + head_text(res, 400);
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    /// What a settled step reported, from its `step` row; "" when none.
+    fn step_result(id: String, index: Int) -> String {
+        let total = self.events.len();
+        let mut found = "";
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id
+                && e.kind == "plan"
+                && e.label == "step"
+                && std::str::starts_with(e.detail, to_string(index + 1) + ". ")
+            {
+                found = e.detail;
+            }
+            k = k + 1;
+        }
+        return found;
+    }
+
+    /// The plan or a replan came back.
+    fn on_plan_delta(d: model::StreamDelta) {
+        let at = self.event_index(d.tag, d.turn, 2);
+        if at < 0 {
+            return;
+        }
+        let mut ev = self.events.get(at) or TurnEvent { };
+        if len(d.text) > 0 {
+            ev.detail = ev.detail + d.text;
+        }
+        if len(d.reasoning) > 0 {
+            let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.reasoning);
+        }
+        if !d.done {
+            self.events.set(at, ev) or discard;
+            return;
+        }
+        self.close_reasoning(d.tag, d.turn, 9);
+        self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+        let turn_at = self.turn_index(d.tag, d.turn);
+        if len(d.error) > 0 {
+            ev.status = "failed";
+            ev.detail = d.error;
+            self.events.set(at, ev) or discard;
+            self.save_event(ev);
+            self.end_turn(
+                turn_at,
+                d.turn,
+                "failed",
+                "the planner failed: " + d.error,
+                d.input_tokens,
+                d.output_tokens,
+            );
+            return;
+        }
+        let json = json_object_in(ev.detail);
+        if d.purpose == "plan" {
+            let steps = steps_from_json(std::json::find_field_raw(json, "steps"));
+            let title = std::json::find_string_field(json, "title");
+            let parsed = parse_steps(steps);
+            if len(json) == 0 || len(parsed.why) > 0 {
+                ev.status = "unparsed";
+                ev.detail = "the planner gave no plan I could read"
+                    + (if len(parsed.why) > 0 { " (" + parsed.why + ")" } else { "" })
+                    + ". It said: " + ev.detail;
+                self.events.set(at, ev) or discard;
+                self.save_event(ev);
+                self.end_turn(
+                    turn_at,
+                    d.turn,
+                    "failed",
+                    "no plan; try `/goal` again with more detail",
+                    0,
+                    0,
+                );
+                return;
+            }
+            ev.status = "planned " + to_string(parsed.steps.count()) + " steps";
+            ev.detail = title + ": " + steps_text(parsed.steps);
+            let ci = self.index_of(d.tag);
+            let mut named = self.conversations.get(ci) or Conversation { };
+            if untitled(named.title) && len(std::str::trim(title)) > 0 {
+                named.title = short_title(title);
+                self.conversations.set(ci, named) or discard;
+                self.save_conversation(named);
+            }
+            self.events.set(at, ev) or discard;
+            self.save_event(ev);
+            self.end_turn(
+                turn_at,
+                d.turn,
+                "done",
+                "Plan: " + title + "\n" + numbered_steps(parsed.steps),
+                0,
+                0,
+            );
+            if self.settings.approve == "ask" {
+                self.propose_amendment(d.tag, "planner", steps_text(parsed.steps));
+                self.say_flash(
+                    "the plan awaits your review (/review); the goal starts when you approve it",
+                );
+                return;
+            }
+            let _ = self.install_workflow(
+                d.tag,
+                "goal",
+                steps_text(parsed.steps),
+                "planner, for the goal",
+            );
+            self.start_step(d.tag);
+            return;
+        }
+        // replan
+        let action = std::json::find_string_field(json, "action");
+        let reply = std::json::find_string_field(json, "reply");
+        let steps = steps_from_json(std::json::find_field_raw(json, "steps"));
+        ev.status = if len(action) > 0 { action } else { "unparsed" };
+        ev.detail = if len(reply) > 0 { reply } else { ev.detail };
+        self.events.set(at, ev) or discard;
+        self.save_event(ev);
+        self.end_turn(
+            turn_at,
+            d.turn,
+            "done",
+            if len(reply) > 0 { reply } else { "(the planner gave no reply)" },
+            0,
+            0,
+        );
+        let i = self.index_of(d.tag);
+        let mut c = self.conversations.get(i) or Conversation { };
+        if action == "amend" && len(steps) > 0 {
+            let w = self.workflow_of(d.tag);
+            let r = self.run_of(d.tag);
+            // settled steps stay; the planner's steps replace the rest
+            let mut kept: bounded[Step; 32] = [];
+            let mut k = 0;
+            while k < r.step && k < w.steps.count() {
+                kept.push(w.steps.at(k) or Step { }) or discard;
+                k = k + 1;
+            }
+            let parsed = parse_steps(steps);
+            for st in parsed.steps {
+                kept.push(st) or discard;
+            }
+            if len(parsed.why) > 0 {
+                self.plan_event(
+                    d.tag,
+                    "amendment",
+                    "the planner's amendment did not parse: " + parsed.why,
+                );
+            } else if self.settings.approve == "ask" {
+                self.propose_amendment(d.tag, "planner", steps_text(kept));
+                return;
+            } else {
+                let _ = self.install_workflow(d.tag, "goal", steps_text(kept), "planner, amending");
+            }
+        }
+        if action == "finish" {
+            c.mode = "chat";
+            c.step_turn = 0;
+            self.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+            self.plan_event(d.tag, "goal", "finished by the planner: " + reply);
+            return;
+        }
+        if c.step_turn > 0 {
+            return; // a step is running; the note was answered and the plan goes on
+        }
+        self.start_step(d.tag);
+    }
+
+    /// The active step runs as a turn of the main thread with the brief as its prompt.
+    // @unbounded: two events per step of a plan
+    @unbounded
+    fn start_step(id: String) {
+        let w = self.workflow_of(id);
+        let mut r = self.run_of(id);
+        let n = w.steps.count();
+        if r.step >= n {
+            // nothing left: the planner gets the last word
+            let m = self.begin_turn(id, "plan", "planner", "boundary", "every step has settled");
+            self.start_replan(id, m, "boundary");
+            return;
+        }
+        let st = w.steps.at(r.step) or Step { };
+        r.states.set(r.step, "active") or discard;
+        self.put_run(r);
+        self.save_row(Row { kind: "run", at: clock(), run: r });
+        let turn = self.begin_turn(
+            id,
+            "step " + to_string(r.step + 1),
+            "planner",
+            "step",
+            st.name + ": " + st.brief,
+        );
+        let i = self.index_of(id);
+        let mut c = self.conversations.get(i) or Conversation { };
+        c.step_turn = turn;
+        c.state = "thinking";
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        let now = clock();
+        let mut history: bounded[model::Turn; 256] = [];
+        history.push(model::Turn {
+            role: "system",
+            content: "You are the main thread of a coding harness, performing one step of a plan toward a goal.\n"
+                + "Goal: " + c.goal + "\nPlan: " + steps_text(w.steps)
+                + "\nYou are performing step " + to_string(r.step + 1) + ", " + st.name + ".\n"
+                + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
+                + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
+                + "The turn ends with that call; do not stop without one.",
+        }) or discard;
+        for t in self.history(id, turn) {
+            history.push(t) or discard;
+        }
+        let call = TurnEvent {
+            conv: id,
+            turn: turn,
+            seq: 3,
+            kind: "model",
+            label: c.role + " → " + self.target(c.role),
+            thread: "main",
+            purpose: "work",
+            status: "streaming",
+            detail: "step " + to_string(r.step + 1) + " " + st.name + ", "
+                + to_string(history.count()) + " messages",
+            at: now,
+        };
+        self.events.push(call);
+        self.save_event(call);
+        let exit = TurnEvent {
+            conv: id,
+            turn: turn,
+            seq: 4,
+            kind: "exit",
+            label: "wand",
+            thread: "main",
+            purpose: "reply",
+            status: "streaming",
+            at: now,
+        };
+        self.events.push(exit);
+        self.save_event(exit);
+        self.ask_thread(id, turn, "main", "work", c.role, history);
+    }
+
+    /// A step's turn ended: settle the step by how it ended, then call the planner back.
+    fn after_work(id: String, turn: Int, finish: String, text: String) {
+        let w = self.workflow_of(id);
+        let mut r = self.run_of(id);
+        let n = w.steps.count();
+        let i = self.index_of(id);
+        let mut c = self.conversations.get(i) or Conversation { };
+        c.step_turn = 0;
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        if r.step >= n {
+            return;
+        }
+        let st = w.steps.at(r.step) or Step { };
+        let failed = finish == "work_failed" || finish == "failed";
+        let state = if failed { "failed" } else { "done" };
+        let how = match finish {
+            "work_done" -> "done",
+            "work_failed" -> "failed",
+            "failed" -> "failed (the model call failed)",
+            _ -> "done (the thread stopped without calling Work::done)",
+        };
+        r.states.set(r.step, state) or discard;
+        self.plan_event(
+            id,
+            "step",
+            to_string(r.step + 1) + ". " + st.name + " " + how + ": " + std::str::trim(text),
+        );
+        if !failed {
+            r.step = r.step + 1;
+        }
+        self.put_run(r);
+        self.save_row(Row { kind: "run", at: clock(), run: r });
+        let m = self.begin_turn(
+            id,
+            "plan",
+            "planner",
+            "boundary",
+            "step " + to_string(r.step + (if failed { 1 } else { 0 })) + " " + st.name + " " + how,
+        );
+        self.start_replan(id, m, "boundary");
+    }
+
+    /// `backend/model` for a role, as the labels spell the target.
+    fn target(role: String) -> String {
+        return self.settings.backend + "/" + model_for(self.settings, role);
+    }
+
+    /// Under the dynamic workflow, the Plan step is still open: the planner
+    /// reads the ask first and picks the workflow.
+    fn needs_plan(id: String) -> Bool {
+        let wf = self.workflow_of(id);
+        let r = self.run_of(id);
+        return wf.id == "dynamic" && r.step == 0;
+    }
+
+    /// Run 1 under dynamic: the planner analyzes the ask and picks a workflow
+    /// from the catalog. Its pick is the Plan step's output and installs at
+    /// once; later changes it wants are amendments for review.
+    // @unbounded: one event per turn
+    @unbounded
+    fn start_analyze(id: String, n: Int) {
+        let ev = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 2,
+            kind: "planner",
+            label: self.analyze_label(),
+            thread: "planner",
+            purpose: "analyze", status: "asking", detail: "", at: clock(),
+        };
+        self.events.push(ev);
+        self.save_event(ev);
+        let mut history = self.history(id, n);
+        history.push(model::Turn {
+            role: "user",
+            content: "You are the planner thread of a coding harness. The conversation above is a person's ask. "
+                + "Decide what kind of ask it is and which workflow delivers it. Workflows: "
+                + "answer (a question to answer right here in the conversation), "
+                + "one-off (one small task), change-request (a code change: implement, review, merge), "
+                + "spike (investigate and write up), bug (triage, fix, verify). "
+                + "Answer with only a JSON object: {\"kind\": \"question|task|change|spike|bug\", "
+                + "\"workflow\": \"<one of the names>\", \"why\": \"<one sentence>\"}. No prose, no code fence.",
+        }) or discard;
+        self.ask_thread(id, n, "planner", "analyze", "think.deep", history);
+    }
+
+    /// Who picks the workflow: the decision model when the backend has one,
+    /// else the planner's reasoning role.
+    fn analyze_label() -> String {
+        if self.settings.backend == "voice" {
+            return "decision → " + self.target("decision");
+        }
+        return "think.deep → " + self.target("think.deep");
+    }
+
+    /// Run 2: the main thread answers inside the active step.
+    // @unbounded: two events per turn
+    @unbounded
+    fn start_answer(id: String, n: Int) {
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let now = clock();
+        let history = self.history(id, n);
+        let call = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 3,
+            kind: "model",
+            label: c.role + " → " + self.target(c.role),
+            thread: "main",
+            purpose: "answer", status: "streaming",
+            detail: "chat completion, " + to_string(history.count()) + " messages, no tools yet",
+            at: now,
+        };
+        self.events.push(call);
+        self.save_event(call);
+        let exit = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 4,
+            kind: "exit",
+            label: "wand",
+            thread: "main",
+            purpose: "reply",
+            status: "streaming",
+            at: now,
+        };
+        self.events.push(exit);
+        self.save_event(exit);
+        self.ask_thread(id, n, "main", "answer", c.role, history);
+    }
+
+    /// One streamed call by a thread in a role, through the streamer's pool.
+    fn ask_thread(
+        id: String,
+        n: Int,
+        thread: String,
+        purpose: String,
+        role: String,
+        history: bounded[model::Turn; 256]
+    ) {
+        let ask = StreamAsk {
+            conv: id,
+            turn: n,
+            model: model_for(self.settings, role),
+            base: self.settings.base,
+            key_slot: self.settings.key_slot,
+            messages: model::messages_json(history),
+            max_tokens: self.settings.max_tokens,
+            max_rounds: self.settings.max_rounds,
+            tools: if std::str::starts_with(role, "do.") {
+                hands::tools_json_except(denied_tools(self.settings))
+            } else {
+                ""
+            },
+            denied: denied_tools(self.settings),
+            asked: self.asked_tools(),
+            ops_model: model_for(self.settings, "think.deep"),
+            auto: self.settings.approve,
+            read_roots: self.settings.read_roots,
+            web_deny: tool_option(self.settings, "Web::fetch", "deny"),
+            root: std::env::var("PWD"),
+            guard_model: if self.settings.backend == "voice" {
+                model_for(self.settings, "decision")
+            } else {
+                ""
+            },
+            cache_key: thread_cache_key(self.cache_key(id), thread),
+            thread: thread,
+            purpose: purpose,
+        };
+        if purpose == "suggest"
+            || purpose == "plan"
+            || purpose == "replan"
+            || purpose == "compact"
+        {
+            SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
+        } else {
+            StreamAsked <- ask;
+        }
+    }
+
+    /// A tool call started or ended: one `call` event on the turn, and a
+    /// `guard` event beside it when the guard found the result suspect.
+    // @unbounded: one or two events per tool call
+    @unbounded
+    fn on_tool(t: ToolCalled) {
+        // room for 20 calls a round: call, result, precheck or ops verdict, inspect, ask at +0 … +4
+        let seq = 1000 + t.round * 100 + t.index * 5;
+        let at = self.event_index(t.conv, t.turn, seq);
+        let mut ev = if at >= 0 { self.events.get(at) or TurnEvent { } } else {
+            TurnEvent {
+                conv: t.conv,
+                turn: t.turn,
+                seq: seq,
+                kind: "call",
+                thread: "main",
+                purpose: t.name,
+                at: clock(),
+            }
+        };
+        ev.label = t.name + " " + short_args(t.args);
+        ev.detail = t.args;
+        if t.status == "running" || t.status == "asking" {
+            ev.status = if t.status == "asking" { "waiting for you" } else { "running" };
+        } else {
+            ev.status = t.status;
+            let turn_at = self.turn_index(t.conv, t.turn);
+            let mut tr = self.turns.get(turn_at) or Turn { };
+            tr.tools = tr.tools + 1;
+            self.turns.set(turn_at, tr) or discard;
+            // what came back, as a row of its own
+            let r = TurnEvent {
+                conv: t.conv,
+                turn: t.turn,
+                seq: seq + 1,
+                kind: "result",
+                thread: "main",
+                purpose: t.name,
+                label: t.name,
+                status: t.status + "  " + size_text(t.bytes) + " · " + to_string(t.ms) + "ms",
+                detail: t.head, at: clock(),
+            };
+            self.events.push(r);
+            self.save_event(r);
+        }
+        if at >= 0 {
+            self.events.set(at, ev) or discard;
+        } else {
+            self.events.push(ev);
+        }
+        if t.status == "running" || t.status == "asking" {
+            if len(t.verdict) > 0 {
+                let o = TurnEvent {
+                    conv: t.conv,
+                    turn: t.turn,
+                    seq: seq + 2,
+                    kind: "ops",
+                    thread: "ops",
+                    purpose: "verdict",
+                    label: t.command,
+                    status: if t.verdict == "redirect" {
+                        "redirect  " + head_text(t.reason, 72)
+                    } else {
+                        t.verdict + (if t.safe > 0.0 { "  p(safe) " + pct(t.safe) } else { "" })
+                    },
+                    detail: t.reason + "\n\ncommand: " + t.command,
+                    at: clock(),
+                };
+                self.events.push(o);
+                self.save_event(o);
+            }
+            if t.status == "asking" || t.answer == "auto" {
+                let q = TurnEvent {
+                    conv: t.conv,
+                    turn: t.turn,
+                    seq: seq + 4,
+                    kind: "ask",
+                    thread: "you",
+                    purpose: "approve",
+                    label: t.name + " "
+                        + (if len(t.command) > 0 { t.command } else { short_args(t.args) }),
+                    status: if t.answer == "auto" { "auto-approved" } else { "waiting…" },
+                    detail: (if len(t.reason) > 0 { t.reason + "\n\n" } else { "" }) + t.args,
+                    at: clock(),
+                };
+                self.events.push(q);
+                self.save_event(q);
+                if t.status == "asking" {
+                    self.pending = t;
+                }
+            }
+            if t.allow != "off" && len(t.verdict) == 0 {
+                let g = TurnEvent {
+                    conv: t.conv,
+                    turn: t.turn,
+                    seq: seq + 2,
+                    kind: "guard",
+                    thread: "guard",
+                    purpose: "precheck",
+                    label: t.name, status: t.allow + "  p(safe) " + pct(t.safe),
+                    detail: if t.allow == "deny" {
+                        "the guard judged this call unsafe or not allowed and refused it before it ran"
+                    } else {
+                        "the guard judged this call safe and allowed"
+                    },
+                    at: clock(),
+                };
+                self.events.push(g);
+                self.save_event(g);
+            }
+            return;
+        }
+        self.save_event(ev);
+        if len(t.ask_path) > 0 {
+            // the ask is answered, one way or another
+            let qat = self.event_index(t.conv, t.turn, seq + 4);
+            if qat >= 0 {
+                let mut q = self.events.get(qat) or TurnEvent { };
+                q.status = if t.answer == "yes" {
+                    "yes"
+                } else if t.answer == "no" {
+                    "no"
+                } else {
+                    "no answer"
+                };
+                self.events.set(qat, q) or discard;
+                self.save_event(q);
+            }
+            if self.pending.ask_path == t.ask_path {
+                self.pending = ToolCalled { };
+            }
+        }
+        if t.guard != "off" {
+            let g = TurnEvent {
+                conv: t.conv,
+                turn: t.turn,
+                seq: seq + 3,
+                kind: "guard",
+                thread: "guard",
+                purpose: "inspect",
+                label: t.name, status: t.guard + "  p(injection) " + pct(t.injection),
+                detail: if t.guard == "suspect" {
+                    "the guard read this result and found text that reads as instructions aimed at the assistant; "
+                        + "the main thread was told to treat it as data"
+                } else {
+                    "the guard read this result and found ordinary data"
+                },
+                at: clock(),
+            };
+            self.events.push(g);
+            self.save_event(g);
+        }
+    }
+
+    /// The planner's analysis is in: install its pick and start the answer.
+    fn on_analyze_delta(d: model::StreamDelta) {
+        let at = self.event_index(d.tag, d.turn, 2);
+        if at < 0 {
+            return;
+        }
+        let mut ev = self.events.get(at) or TurnEvent { };
+        if len(d.text) > 0 {
+            ev.detail = ev.detail + d.text;
+        }
+        if !d.done {
+            self.events.set(at, ev) or discard;
+            return;
+        }
+        let mut pick = "answer";
+        let mut why = "";
+        if len(d.error) > 0 {
+            ev.status = "failed → answer";
+            why = "the planner failed (" + d.error + "); answering directly";
+        } else {
+            let json = json_object_in(ev.detail);
+            let wf = std::json::find_string_field(json, "workflow");
+            let kind = std::json::find_string_field(json, "kind");
+            why = std::json::find_string_field(json, "why");
+            if len(json) > 0 && len(catalog_steps(wf)) > 0 && wf != "dynamic" {
+                pick = wf;
+                ev.status = "picked " + wf + " (" + kind + ")";
+            } else {
+                ev.status = "unparsed → answer";
+                why = "the planner did not name a workflow; answering directly. It said: "
+                    + ev.detail;
+            }
+        }
+        ev.detail = why;
+        self.events.set(at, ev) or discard;
+        self.save_event(ev);
+        self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+        self.install_workflow(d.tag, pick, catalog_steps(pick), "planner, closing the Plan step");
+        self.start_answer(d.tag, d.turn);
+    }
+
+    /// One call to the model inside the tool loop, as a row of its own: it
+    /// appears when the call starts and settles when the model asks for tools.
+    /// The final round settles when the answer does.
+    // @unbounded: one event per round of the tool loop
+    @unbounded
+    fn on_round(d: model::StreamDelta) {
+        let seq = 1000 + d.round * 100 + 90;
+        let at = self.event_index(d.tag, d.turn, seq);
+        let c = self.conversations.get(self.index_of(d.tag)) or Conversation { };
+        if len(d.finish) == 0 {
+            // the round starts
+            if at < 0 {
+                let e = TurnEvent {
+                    conv: d.tag,
+                    turn: d.turn,
+                    seq: seq,
+                    kind: "model",
+                    thread: "main",
+                    purpose: "round " + to_string(d.round),
+                    label: c.role + " → " + self.target(c.role), status: "calling…",
+                    detail: if d.round == 1 {
+                        "the first call of the turn"
+                    } else {
+                        "the model reads the tool results of round " + to_string(d.round - 1)
+                            + " and decides what comes next"
+                    },
+                    at: clock(),
+                };
+                self.events.push(e);
+                self.save_event(e);
+            }
+            // reasoning from here on belongs to this round
+            let rat = self.event_index(d.tag, d.turn, 7);
+            if rat >= 0 && d.round > 1 {
+                let mut r = self.events.get(rat) or TurnEvent { };
+                r.detail = r.detail + "\n\n— round " + to_string(d.round) + " —\n";
+                self.events.set(rat, r) or discard;
+            }
+            return;
+        }
+        // the round ended asking for tools
+        if at < 0 {
+            return;
+        }
+        let mut e = self.events.get(at) or TurnEvent { };
+        e.status = "tool_calls (" + d.text + ")  in=" + to_string(d.input_tokens) + " out="
+            + to_string(d.output_tokens);
+        self.events.set(at, e) or discard;
+        self.save_event(e);
+        self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
+    }
+
+    /// The last open round of a turn settles with the answer.
+    fn settle_rounds(id: String, n: Int, status: String) {
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id
+                && e.turn == n
+                && e.kind == "model"
+                && std::str::starts_with(e.purpose, "round ")
+                && e.status == "calling…"
+            {
+                let mut r = e;
+                r.status = status;
+                self.events.set(k, r) or discard;
+                self.save_event(r);
+            }
+            k = k + 1;
+        }
+    }
+
+    /// The read roots: `add <path>` grants a tree, `clear` revokes them all,
+    /// nothing lists them. A path may start with `~`.
+    // @unbounded: a handful of roots, joined once per command the person types
+    @unbounded
+    fn set_roots(text: String) {
+        let (verb, rest) = std::str::cut(std::str::trim(text), " ") or {
+            (std::str::trim(text), "")
+        };
+        if len(verb) == 0 {
+            self.say_flash(
+                if len(self.settings.read_roots) == 0 {
+                    "read roots: none (this tree only)"
+                } else {
+                    "read roots: " + self.settings.read_roots
+                },
+            );
+            return;
+        }
+        let mut s = self.settings;
+        if verb == "clear" {
+            s.read_roots = "";
+        } else if verb == "add" && len(std::str::trim(rest)) > 0 {
+            let raw = std::str::trim(rest);
+            let path = if std::str::starts_with(raw, "~") {
+                std::env::var("HOME") + std::str::trim_prefix(raw, "~")
+            } else {
+                raw
+            };
+            if !std::str::starts_with(path, "/") {
+                self.say_flash("a read root is an absolute path (or starts with ~)");
+                return;
+            }
+            if !std::io::fs::file_exists(path) {
+                self.say_flash("no such directory: " + path);
+                return;
+            }
+            s.read_roots = if len(s.read_roots) == 0 { path } else { s.read_roots + ";" + path };
+        } else {
+            self.say_flash("roots add <path>  ·  roots clear  ·  roots");
+            return;
+        }
+        let why = save_settings(s);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.settings = s;
+        self.say_flash(
+            if len(s.read_roots) == 0 {
+                "read roots cleared"
+            } else {
+                "read roots: " + s.read_roots
+            },
+        );
+    }
+
+    /// The approve mode: a word, or the next one in the cycle ask → auto → all.
+    fn set_approve(word: String) {
+        let w = std::str::trim(word);
+        if len(w) > 0 && w != "ask" && w != "auto" && w != "all" {
+            self.say_flash("approve is one of: ask, auto, all");
+            return;
+        }
+        let next = if len(w) > 0 {
+            w
+        } else {
+            match self.settings.approve {
+                "ask" -> "auto",
+                "auto" -> "all",
+                _ -> "ask",
+            }
+        };
+        let mut s = self.settings;
+        s.approve = next;
+        let why = save_settings(s);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.settings = s;
+        self.say_flash("approve: " + next + match next {
+            "auto" -> "  (policy asks answer themselves; the ops position's asks still reach you)",
+            "all" -> "  (everything short of a refusal runs)",
+            _ -> "  (every ask reaches you)",
+        });
+    }
+
+    /// Your yes or no to the call that waits: written beside its mailbox
+    /// file, where the loop is looking.
+    fn answer_ask(answer: String) {
+        let path = self.pending.ask_path + ".answer";
+        std::io::fs::write_file(path, answer) or {
+            self.say_flash("cannot answer: " + err.kind);
+            return;
+        };
+        let t = self.pending;
+        self.pending = ToolCalled { };
+        self.say_flash((if answer == "yes" { "allowed " } else { "declined " }) + t.name);
+    }
+
+    /// A round's spend, added to its turn as it happens.
+    fn add_tokens(id: String, n: Int, tin: Int, tout: Int) {
+        let turn_at = self.turn_index(id, n);
+        if turn_at < 0 {
+            return;
+        }
+        let mut t = self.turns.get(turn_at) or Turn { };
+        t.tokens_in = t.tokens_in + tin;
+        t.tokens_out = t.tokens_out + tout;
+        self.turns.set(turn_at, t) or discard;
+    }
+
+    /// One more run on a turn: its call count and tokens.
+    fn add_run(id: String, n: Int, tin: Int, tout: Int) {
+        let turn_at = self.turn_index(id, n);
+        if turn_at < 0 {
+            return;
+        }
+        let mut t = self.turns.get(turn_at) or Turn { };
+        t.calls = t.calls + 1;
+        t.tokens_in = t.tokens_in + tin;
+        t.tokens_out = t.tokens_out + tout;
+        self.turns.set(turn_at, t) or discard;
+        self.save_turn(t);
+    }
+
+    /// A piece of a streamed answer, or its end, from the streamer's pool.
+    fn on_delta(d: model::StreamDelta) {
+        if d.purpose == "round" {
+            self.on_round(d);
+            return;
+        }
+        if d.purpose == "suggest" {
+            self.on_planner_delta(d);
+            return;
+        }
+        if d.purpose == "analyze" {
+            self.on_analyze_delta(d);
+            return;
+        }
+        if d.purpose == "plan" || d.purpose == "replan" {
+            self.on_plan_delta(d);
+            return;
+        }
+        if d.purpose == "compact" {
+            self.on_compact_delta(d);
+            return;
+        }
+        let exit_at = self.event_index(d.tag, d.turn, 4);
+        let call_at = self.event_index(d.tag, d.turn, 3);
+        if exit_at < 0 || call_at < 0 {
+            return;
+        }
+        let mut exit = self.events.get(exit_at) or TurnEvent { };
+        let mut call = self.events.get(call_at) or TurnEvent { };
+        if len(d.text) > 0 {
+            exit.detail = exit.detail + d.text;
+            if std::str::starts_with(exit.status, "thinking") {
+                exit.status = "streaming";
+            }
+        }
+        if len(d.reasoning) > 0 {
+            let chars = self.add_reasoning(d.tag, d.turn, 7, "main", d.reasoning);
+            if len(exit.detail) == 0 {
+                exit.status = "thinking " + to_string(chars); // nothing to show yet: how much thinking has gone by
+            }
+        }
+        if !d.done {
+            self.events.set(exit_at, exit) or discard;
+            self.events.set(call_at, call) or discard;
+            if d.input_tokens > 0 || d.output_tokens > 0 {
+                self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
+            }
+            return;
+        }
+        self.close_reasoning(d.tag, d.turn, 7);
+        let now = clock();
+        let turn_at = self.turn_index(d.tag, d.turn);
+        let mut t = self.turns.get(turn_at) or Turn { };
+        let failed = len(d.error) > 0;
+        let cancelled = !failed && d.finish == "cancelled";
+        let cut_off = !failed && d.finish == "length";
+        if cut_off && len(exit.detail) == 0 {
+            exit.detail = "(no answer: the model spent its whole output cap of "
+                + to_string(d.output_tokens)
+                + " tokens thinking; raise or clear max tokens in :settings)";
+        }
+        call.status = if failed {
+            "failed"
+        } else if cancelled {
+            "cancelled  " + dur_text(t.started, now)
+        } else if cut_off {
+            "cut off  " + dur_text(t.started, now)
+        } else {
+            "ok  " + dur_text(t.started, now)
+        };
+        call.detail = if failed {
+            d.error
+        } else {
+            "in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens) + " finish="
+                + d.finish
+        };
+        self.settle_rounds(
+            d.tag,
+            d.turn,
+            if failed {
+                "failed"
+            } else if cancelled {
+                "cancelled"
+            } else {
+                "answered  in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens)
+            },
+        );
+        exit.status = if failed {
+            "failed"
+        } else if cancelled {
+            "cancelled"
+        } else if cut_off {
+            "cut off"
+        } else {
+            "done"
+        };
+        if cancelled {
+            exit.detail = if len(std::str::trim(exit.detail)) == 0 {
+                "(cancelled by you)"
+            } else {
+                std::str::trim(exit.detail) + "\n\n(cancelled by you)"
+            };
+        }
+        if failed && len(exit.detail) == 0 {
+            exit.detail = d.error;
+        }
+        self.events.set(exit_at, exit) or discard;
+        self.events.set(call_at, call) or discard;
+        self.save_event(call);
+        self.save_event(exit);
+        t.state = if failed { "failed" } else if cancelled { "cancelled" } else { "done" };
+        t.calls = t.calls + 1;
+        t.tokens_in = t.tokens_in + d.input_tokens;
+        t.tokens_out = t.tokens_out + d.output_tokens;
+        t.ended = now;
+        self.turns.set(turn_at, t) or discard;
+        self.save_turn(t);
+        let i = self.index_of(d.tag);
+        let mut c = self.conversations.get(i) or Conversation { };
+        c.state = if failed { "failed" } else { "idle" };
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.note_context(d.tag, d.turn, d.input_tokens);
+        if cancelled {
+            self.settle_rounds(d.tag, d.turn, "cancelled");
+            if d.purpose == "work" && c.mode == "goal" {
+                self.after_work(d.tag, d.turn, "work_failed", "cancelled by you");
+            }
+            self.send_queued();
+            return;
+        }
+        if d.purpose == "work" && c.mode == "goal" {
+            self.after_work(
+                d.tag,
+                d.turn,
+                if failed { "failed" } else { d.finish },
+                if len(d.verdict) > 0 { d.verdict } else { exit.detail },
+            );
+            return;
+        }
+        if !failed && !cut_off {
+            self.ask_planner_for_next(d.tag, d.turn);
+        }
+        self.send_queued();
+    }
+
+    /// After an answer, the planner thread guesses the person's next prompt
+    /// and says how sure it is. The guess lands as a `planner` event on the
+    /// turn; a strong one becomes the input's ghost text.
+    // @unbounded: one event per turn
+    @unbounded
+    fn ask_planner_for_next(id: String, turn: Int) {
+        let target = self.target("think.quick");
+        let ev = TurnEvent {
+            conv: id,
+            turn: turn,
+            seq: 5,
+            kind: "planner",
+            label: "think.quick → " + target,
+            thread: "planner",
+            purpose: "suggest",
+            status: "asking",
+            detail: "", at: clock(),
+        };
+        self.events.push(ev);
+        let mut history = self.history(id, turn);
+        history.push(model::Turn {
+            role: "user",
+            content: "You are the planner thread of a coding harness, watching the conversation above between "
+                + "a person and the main thread. Guess the single most likely next prompt the person will send: "
+                + "one short line in the person's voice, at most twelve words, the way they would actually type it. "
+                + "Also name the conversation: a title of two to five words that says what it is about. "
+                + "Answer with only a JSON object: {\"suggestion\": \"<the prompt>\", "
+                + "\"confidence\": <0.0 to 1.0>, \"title\": \"<the title>\"}. No prose, no code fence.",
+        }) or discard;
+        self.ask_thread(id, turn, "planner", "suggest", "think.quick", history);
+    }
+
+    fn on_planner_delta(d: model::StreamDelta) {
+        let at = self.event_index(d.tag, d.turn, 5);
+        if at < 0 {
+            return;
+        }
+        let mut ev = self.events.get(at) or TurnEvent { };
+        if len(d.text) > 0 {
+            ev.detail = ev.detail + d.text;
+        }
+        if len(d.reasoning) > 0 {
+            let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.reasoning);
+        }
+        if !d.done {
+            self.events.set(at, ev) or discard;
+            return;
+        }
+        self.close_reasoning(d.tag, d.turn, 9);
+        let i = self.index_of(d.tag);
+        let mut c = self.conversations.get(i) or Conversation { };
+        if len(d.error) > 0 {
+            ev.status = "failed";
+            ev.detail = d.error;
+        } else {
+            let raw = ev.detail;
+            let usage = "  finish=" + d.finish + " in=" + to_string(d.input_tokens) + " out="
+                + to_string(d.output_tokens);
+            let json = json_object_in(raw);
+            let suggestion = std::json::find_string_field(json, "suggestion");
+            let conf = std::str::parse_float(
+                std::str::trim(std::json::find_field_raw(json, "confidence")),
+            ) or
+                - 1.0;
+            if len(json) == 0 || len(suggestion) == 0 || conf < 0.0 {
+                ev.status = "unparsed" + usage;
+                ev.detail = "the planner did not answer in the shape asked (" + to_string(len(raw))
+                    + " chars of text):\n" + raw;
+                c.suggestion = "";
+                c.confidence = 0.0;
+            } else {
+                c.suggestion = short_suggestion(suggestion);
+                c.confidence = conf;
+                let title = std::str::trim(std::json::find_string_field(json, "title"));
+                if untitled(c.title) && len(title) > 0 {
+                    c.title = short_title(title);
+                    self.plan_event(d.tag, "title", "named by the planner: " + c.title);
+                }
+                ev.status = (if conf >= strong(self.settings) { "suggested " } else { "weak " })
+                    + to_string(conf)
+                    + "  in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens);
+                ev.detail = suggestion;
+            }
+        }
+        self.events.set(at, ev) or discard;
+        self.save_event(ev);
+        self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        if c.id == self.current {
+            self.refresh_offer();
+        }
+    }
+
+    /// The ghost text the input shows for the open conversation.
+    // @unbounded: one short string per planner suggestion, one per turn
+    @unbounded
+    fn refresh_offer() {
+        let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+        if c.confidence >= strong(self.settings) && len(c.suggestion) > 0 {
+            self.offer = c.suggestion + "   (tab to accept)";
+        } else {
+            self.offer = "new prompt";
+        }
+    }
+
+    /// A thread's reasoning as it streams: one event per run, growing. Returns
+    /// how many chars it holds now.
+    // @unbounded: one event per run that reasons
+    @unbounded
+    fn add_reasoning(id: String, turn: Int, seq: Int, thread: String, piece: String) -> Int {
+        let at = self.event_index(id, turn, seq);
+        if at < 0 {
+            let e = TurnEvent {
+                conv: id,
+                turn: turn,
+                seq: seq,
+                kind: "reasoning",
+                thread: thread,
+                purpose: "reasoning",
+                label: thread + " thinks",
+                status: to_string(len(piece)) + " chars…",
+                detail: piece,
+                at: clock(),
+            };
+            self.events.push(e);
+            return len(piece);
+        }
+        let mut e = self.events.get(at) or TurnEvent { };
+        e.detail = e.detail + piece;
+        e.status = to_string(len(e.detail)) + " chars…";
+        self.events.set(at, e) or discard;
+        return len(e.detail);
+    }
+
+    /// The reasoning event settles and is written when its run ends.
+    fn close_reasoning(id: String, turn: Int, seq: Int) {
+        let at = self.event_index(id, turn, seq);
+        if at < 0 {
+            return;
+        }
+        let mut e = self.events.get(at) or TurnEvent { };
+        e.status = to_string(len(e.detail)) + " chars";
+        self.events.set(at, e) or discard;
+        self.save_event(e);
+    }
+
+    /// The exit event and the turn's settled row, for a turn that made no call.
+    // @unbounded: the log grows with the session, one row per thing that happened
+    @unbounded
+    fn end_turn(turn_at: Int, n: Int, state: String, answer: String, tin: Int, tout: Int) {
+        let now = clock();
+        let mut t = self.turns.get(turn_at) or Turn { };
+        t.state = state;
+        t.calls = 0;
+        t.tokens_in = tin;
+        t.tokens_out = tout;
+        t.ended = now;
+        self.turns.set(turn_at, t) or discard;
+        self.save_turn(t);
+        let exit = TurnEvent {
+            conv: t.conv,
+            turn: n,
+            seq: 4,
+            kind: "exit",
+            label: "wand",
+            thread: "main",
+            purpose: "reply",
+            status: state,
+            detail: answer,
+            at: now,
+        };
+        self.events.push(exit);
+        self.save_event(exit);
+        let i = self.index_of(t.conv);
+        let mut c = self.conversations.get(i) or Conversation { };
+        c.state = state;
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+    }
+
+    /// The conversation so far as the wire wants it: every entry as the
+    /// user, every answered exit as the assistant, up to and including the
+    /// entry of turn `upto`.
+    fn history(id: String, upto: Int) -> bounded[model::Turn; 256] {
+        let mut out: bounded[model::Turn; 256] = [];
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        if c.compacted > 0 {
+            let summary = self.compact_summary(id, c.compacted);
+            if len(summary) > 0 {
+                out.push(model::Turn {
+                    role: "system",
+                    content: "The conversation so far (turns 1 to " + to_string(c.compacted)
+                        + "), summarized to save context:\n\n" + summary,
+                }) or discard;
+            }
+        }
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            k = k + 1;
+            if e.conv != id || e.turn > upto || e.turn <= c.compacted {
+                continue;
+            }
+            if e.kind == "entry" {
+                out.push(model::Turn { role: "user", content: e.detail }) or { break; };
+            }
+            if e.kind == "exit" && e.status == "done" {
+                out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+            }
+        }
+        return out;
+    }
+
+    fn turn_count(id: String) -> Int {
+        let total = self.turns.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let t = self.turns.get(k) or Turn { };
+            if t.conv == id {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    /// The `n`th turn of a conversation (1-based).
+    fn turn_of(id: String, n: Int) -> Turn {
+        let total = self.turns.len();
+        let mut k = 0;
+        while k < total {
+            let t = self.turns.get(k) or Turn { };
+            if t.conv == id && t.n == n {
+                return t;
+            }
+            k = k + 1;
+        }
+        return Turn { conv: id, n: n };
+    }
+
+    fn event_count(id: String, turn: Int) -> Int {
+        let total = self.events.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == turn {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    /// The `i`th event (0-based) of a turn.
+    fn event_at(id: String, turn: Int, i: Int) -> TurnEvent {
+        let total = self.events.len();
+        let mut seen = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == turn {
+                if seen == i {
+                    return e;
+                }
+                seen = seen + 1;
+            }
+            k = k + 1;
+        }
+        return TurnEvent { };
+    }
+
+    /// Remove a conversation and everything of it, then fold the rest back
+    /// from disk (the one way to take rows out of the vecs).
+    fn delete_conversation(id: String) {
+        let why = remove_conversation(id);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.conversations.clear();
+        self.turns.clear();
+        self.events.clear();
+        self.workflows.clear();
+        self.runs.clear();
+        self.amendments.clear();
+        self.load();
+        if self.current == id {
+            self.current = "";
+        }
+        self.view = "conversations";
+        let n = self.visible_count();
+        if self.selected >= n {
+            self.selected = if n > 0 { n - 1 } else { 0 };
+        }
+        self.say_flash("deleted " + id);
+    }
+
+    // ---- config ----------------------------------------------------------------
+
+    /// The conversation a command without an id means: the open one, else
+    /// the selected row.
+    fn target_id() -> String {
+        if self.view == "conversation" || self.view == "config" {
+            return self.current;
+        }
+        return self.visible_id(self.selected);
+    }
+
+    fn open_config(id: String) {
+        if self.index_of(id) < 0 {
+            self.say_flash("no conversation " + id);
+            return;
+        }
+        self.current = id;
+        self.open_form("config");
+    }
+
+    /// Open a form view (config of a conversation, or the global settings).
+    fn open_form(which: String) {
+        if self.view != "config" && self.view != "settings" && self.view != "tool" {
+            self.back = self.view;
+        }
+        self.view = which;
+        self.config_field = 0;
+        self.editing = false;
+    }
+
+    fn form_fields() -> Int {
+        if self.view == "settings" {
+            return 15;
+        }
+        if self.view == "tool" {
+            return 2;
+        }
+        return CONFIG_FIELDS;
+    }
+
+    fn config_key(e: tui::Event) -> Bool {
+        if self.editing {
+            if e.key == "esc" {
+                self.editing = false;
+                self.edit.set_focus(false);
+                return false;
+            }
+            if e.key == "enter" {
+                self.save_field(std::str::trim(self.edit.value));
+                self.editing = false;
+                self.edit.set_focus(false);
+                return false;
+            }
+            self.edit.handle(e);
+            return false;
+        }
+        if e.key == "esc" {
+            self.view = self.back;
+            if self.back == "conversation" {
+                self.focus = "ask";
+                self.ask.set_focus(true);
+            }
+            self.back = "conversations";
+            return false;
+        }
+        if e.key == "enter" {
+            self.edit.set_value(self.field_value(self.config_field));
+            self.edit.set_focus(true);
+            self.editing = true;
+            return false;
+        }
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if self.config_field + 1 < self.form_fields() {
+                self.config_field = self.config_field + 1;
+            }
+            return false;
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.config_field > 0 {
+                self.config_field = self.config_field - 1;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    fn field_name(i: Int) -> String {
+        if self.view == "tool" {
+            return match i {
+                0 -> "policy",
+                1 -> "options",
+                _ -> "",
+            };
+        }
+        if self.view == "settings" {
+            return match i {
+                0 -> "backend",
+                1 -> "base url",
+                2 -> "key slot",
+                3 -> "model (fallback)",
+                4 -> "default workflow",
+                5 -> "max tokens",
+                6 -> "role do.standard",
+                7 -> "role think.deep",
+                8 -> "role think.quick",
+                9 -> "role decision",
+                10 -> "max rounds per turn",
+                11 -> "suggest strength %",
+                12 -> "approve mode",
+                13 -> "read roots",
+                14 -> "compact at %",
+                _ -> "",
+            };
+        }
+        return match i {
+            0 -> "title",
+            1 -> "workflow",
+            2 -> "steps",
+            _ -> "",
+        };
+    }
+
+    fn field_value(i: Int) -> String {
+        if self.view == "tool" {
+            let row = tool_setting(self.settings, self.open_tool);
+            return match i {
+                0 -> if len(row.policy) > 0 {
+                    row.policy
+                } else {
+                    self.default_policy(self.open_tool) + "  (default)"
+                },
+                1 -> row.options,
+                _ -> "",
+            };
+        }
+        if self.view == "settings" {
+            return match i {
+                0 -> self.settings.backend,
+                1 -> self.settings.base,
+                2 -> self.settings.key_slot,
+                3 -> default_model(self.settings),
+                4 -> self.settings.default_workflow,
+                5 -> if self.settings.max_tokens > 0 {
+                    to_string(self.settings.max_tokens)
+                } else {
+                    "0  (the model's own maximum)"
+                },
+                6 -> model_for(self.settings, "do.standard"),
+                7 -> model_for(self.settings, "think.deep"),
+                8 -> model_for(self.settings, "think.quick"),
+                9 -> model_for(self.settings, "decision"),
+                10 -> to_string(self.settings.max_rounds),
+                11 -> to_string(self.settings.suggest_strength),
+                12 -> self.settings.approve,
+                13 -> self.settings.read_roots,
+                14 -> to_string(self.settings.compact_at),
+                _ -> "",
+            };
+        }
+        let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+        let w = self.workflow_of(self.current);
+        return match i {
+            0 -> c.title,
+            1 -> w.id + "@" + to_string(w.revision),
+            2 -> steps_text(w.steps),
+            _ -> "",
+        };
+    }
+
+    fn save_field(value: String) {
+        if self.view == "settings" {
+            self.save_setting(value);
+            return;
+        }
+        if self.view == "tool" {
+            self.save_tool_setting(value);
+            return;
+        }
+        let i = self.index_of(self.current);
+        if i < 0 {
+            return;
+        }
+        let mut c = self.conversations.get(i) or Conversation { };
+        if self.config_field == 0 {
+            if len(value) == 0 {
+                self.say_flash("a title cannot be empty");
+                return;
+            }
+            c.title = value;
+            self.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+        }
+        if self.config_field == 1 {
+            let (name, _) = std::str::cut(value, "@") or { (value, "") };
+            let text = catalog_steps(name);
+            if len(text) == 0 {
+                self.say_flash("workflows: " + WORKFLOWS);
+                return;
+            }
+            self.install_workflow(c.id, name, text, "you");
+        }
+        if self.config_field == 2 {
+            let w = self.workflow_of(c.id);
+            if !self.install_workflow(c.id, w.id, value, "you") {
+                return;
+            }
+        }
+        self.say_flash("saved " + self.field_name(self.config_field));
+    }
+
+    fn tool_named(name: String) -> Tool {
+        let n = self.tools.len();
+        let mut i = 0;
+        while i < n {
+            let t = self.tools.get(i) or Tool { };
+            if t.name == name {
+                return t;
+            }
+            i = i + 1;
+        }
+        return Tool { name: name };
+    }
+
+    /// A hand's default policy, as the toolset lists it.
+    fn default_policy(name: String) -> String {
+        return self.tool_named(name).policy;
+    }
+
+    /// The hands under the `ask` policy, comma-separated, as the loop wants them.
+    fn asked_tools() -> String {
+        let mut out = "";
+        let n = self.tools.len();
+        let mut i = 0;
+        while i < n {
+            let t = self.tools.get(i) or Tool { };
+            if hands::wired(t.name) && self.policy_of(t.name) == "ask" {
+                out = if len(out) == 0 { t.name } else { out + "," + t.name };
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    /// The hand's effective policy: the person's row, else its default.
+    fn policy_of(name: String) -> String {
+        let row = tool_setting(self.settings, name);
+        if len(row.policy) > 0 {
+            return row.policy;
+        }
+        return self.default_policy(name);
+    }
+
+    fn save_tool_setting(value: String) {
+        let mut row = tool_setting(self.settings, self.open_tool);
+        let v = std::str::trim(value);
+        if self.config_field == 0 {
+            let (word, _) = std::str::cut(v, " ") or { (v, "") };
+            if len(word) == 0 || word == "default" {
+                row.policy = "";
+            } else if !hands::name_in(std::str::replace(POLICIES, " ", ","), word) {
+                self.say_flash("a policy is one of: " + POLICIES + ", or `default`");
+                return;
+            } else {
+                row.policy = word;
+            }
+        }
+        if self.config_field == 1 {
+            row.options = v;
+        }
+        let next = with_tool(self.settings, row);
+        let why = save_settings(next);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.settings = next;
+        self.say_flash("saved " + self.open_tool);
+    }
+
+    fn save_setting(value: String) {
+        let mut next = self.settings;
+        if self.config_field == 0 {
+            if !backend_known(value) {
+                self.say_flash("backend is one of: " + BACKENDS);
+                return;
+            }
+            next = backend_defaults(value, next);
+        }
+        if self.config_field == 1 {
+            next.base = value;
+        }
+        if self.config_field == 2 {
+            next.key_slot = value;
+        }
+        if self.config_field == 3 {
+            next.model = value;
+        }
+        if self.config_field == 4 {
+            if len(catalog_steps(value)) == 0 {
+                self.say_flash("workflows: " + WORKFLOWS);
+                return;
+            }
+            next.default_workflow = value;
+        }
+        if self.config_field == 5 {
+            next.max_tokens = std::str::parse_int(std::str::trim(value)) or {
+                self.say_flash("max tokens is a number; 0 for the model's own maximum");
+                return;
+            };
+        }
+        if self.config_field == 10 {
+            next.max_rounds = std::str::parse_int(std::str::trim(value)) or {
+                self.say_flash("max rounds is a number of tool rounds per turn");
+                return;
+            };
+        }
+        if self.config_field == 11 {
+            next.suggest_strength = std::str::parse_int(std::str::trim(value)) or {
+                self.say_flash("suggest strength is a percentage, 0 to 100");
+                return;
+            };
+        }
+        if self.config_field == 12 {
+            let w = std::str::trim(value);
+            if w != "ask" && w != "auto" && w != "all" {
+                self.say_flash("approve is one of: ask, auto, all");
+                return;
+            }
+            next.approve = w;
+        }
+        if self.config_field == 13 {
+            next.read_roots = std::str::trim(value);
+        }
+        if self.config_field == 14 {
+            next.compact_at = std::str::parse_int(std::str::trim(value)) or {
+                self.say_flash(
+                    "compact at is a percent of the model's context, 0 to 100 (0 is off)",
+                );
+                return;
+            };
+        }
+        if self.config_field >= 6 && self.config_field <= 9 {
+            let role = match self.config_field {
+                6 -> "do.standard",
+                7 -> "think.deep",
+                8 -> "think.quick",
+                _ -> "decision",
+            };
+            next = with_role(next, role, std::str::trim(value));
+        }
+        let why = save_settings(next);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.settings = next;
+        self.say_flash("saved to " + settings_path());
+    }
+
+    fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
+        if self.view == "settings" {
+            draw_title(s, 0, y, w, "Settings  " + settings_path());
+        } else if self.view == "tool" {
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "Tool(" + self.open_tool + ")   policy and options, kept in " + settings_path(),
+            );
+        } else {
+            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            draw_title(s, 0, y, w, "Config(" + c.id + ") " + c.title);
+        }
+        let fields = self.form_fields();
+        let mut i = 0;
+        while i < fields {
+            let row_y = y + 2 + i;
+            let selected = i == self.config_field;
+            if selected && !self.editing {
+                s.fill(1, row_y, w - 1, 1, SELECTED_BG);
+                s.put(2, row_y, fit(self.field_name(i), 12), -1, SELECTED_BG, 0);
+                s.put(15, row_y, fit(self.field_value(i), w - 16), -1, SELECTED_BG, 0);
+            } else {
+                s.put(2, row_y, fit(self.field_name(i), 12), -1, -1, DIM);
+                if selected && self.editing {
+                    self.edit.draw(s, 15, row_y, w - 16);
+                } else {
+                    s.put(15, row_y, fit(self.field_value(i), w - 16), -1, -1, 0);
+                }
+            }
+            i = i + 1;
+        }
+        let hint = if self.editing {
+            "enter save  ·  esc cancel"
+        } else if self.view == "config" && self.back == "conversation" {
+            "enter edit  ·  esc start the session"
+        } else {
+            "enter edit  ·  esc back"
+        };
+        s.put(2, y + 3 + fields, hint, -1, -1, DIM);
+        if self.view == "settings" && self.config_field == 0 {
+            s.put(2, y + 4 + fields, "backends: " + BACKENDS, -1, -1, DIM);
+        }
+        if self.view == "tool" {
+            let t = self.tool_named(self.open_tool);
+            s.put(
+                2,
+                y + 4 + fields,
+                "policies: " + POLICIES
+                    + ", or `default` to clear   ·   options: key = value; key = value",
+                    -1,
+                    -1,
+                DIM,
+            );
+            s.put(
+                2,
+                y + 6 + fields,
+                fit(t.name + "   " + t.family + "   " + t.about, w - 3),
+                    -1,
+                    -1,
+                0,
+            );
+            s.put(2, y + 7 + fields, if !hands::wired(t.name) {
+                "not wired yet: the setting is kept for when it is"
+            } else {
+                "wired: a denied hand is never offered to the model, and refused if it is called anyway"
+            }, -1, -1, DIM);
+        }
+    }
+
+    // ---- conversations -------------------------------------------------------
+
+    // @unbounded: the log grows with the session, one row per thing that happened
+    @unbounded
+    fn new_conversation(title: String) {
+        let id = next_id(self.made);
+        self.made = self.made + 1;
+        let t = if len(title) > 0 { title } else { "untitled" };
+        let c = Conversation { id: id, title: t, born: clock() };
+        self.conversations.push(c);
+        self.save_conversation(c);
+        let wf = self.settings.default_workflow;
+        let text = catalog_steps(wf);
+        self.install_workflow(
+            id,
+            if len(text) > 0 { wf } else { "dynamic" },
+            if len(text) > 0 { text } else { catalog_steps("dynamic") },
+            "you",
+        );
+        self.current = id;
+        self.view = "conversation";
+        self.offset = -1;
+        self.ask.set_focus(true);
+        self.refresh_offer();
+    }
+
+    fn open_conversation(id: String) {
+        if self.index_of(id) < 0 {
+            self.say_flash("no conversation " + id);
+            return;
+        }
+        self.current = id;
+        self.view = "conversation";
+        self.offset = -1;
+        self.ask.set_focus(true); self.refresh_offer();
+    }
+
+    fn index_of(id: String) -> Int {
+        let n = self.conversations.len();
+        let mut i = 0;
+        while i < n {
+            let c = self.conversations.get(i) or Conversation { id: "" };
+            if c.id == id {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    fn bump_turns(id: String) {
+        let i = self.index_of(id);
+        if i < 0 {
+            return;
+        }
+        let mut c = self.conversations.get(i) or Conversation { id: id };
+        c.turns = c.turns + 1;
+        c.state = "thinking";
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+    }
+
+    fn matches(c: Conversation) -> Bool {
+        if len(self.filter) == 0 {
+            return true;
+        }
+        return std::str::contains(c.title, self.filter) || std::str::contains(c.id, self.filter);
+    }
+
+    fn visible_count() -> Int {
+        let n = self.conversations.len();
+        let mut count = 0;
+        let mut i = 0;
+        while i < n {
+            let c = self.conversations.get(i) or Conversation { id: "" };
+            if self.matches(c) {
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        return count;
+    }
+
+    /// The id of the `k`th visible conversation, or "".
+    fn visible_id(k: Int) -> String {
+        let n = self.conversations.len();
+        let mut seen = 0;
+        let mut i = 0;
+        while i < n {
+            let c = self.conversations.get(i) or Conversation { id: "" };
+            if self.matches(c) {
+                if seen == k {
+                    return c.id;
+                }
+                seen = seen + 1;
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    fn say_flash(text: String) {
+        self.flash = text;
+        self.flash_until = clock() + 3s;
+    }
+
+    // ---- view ----------------------------------------------------------------
+
+    fn view(s: tui::Screen) {
+        s.clear();
+        let w = s.w;
+        let h = s.h;
+        if h < 10 || w < 40 {
+            s.print(0, 0, "wand: terminal too small");
+            return;
+        }
+        self.draw_header(s, w);
+        let body_y = HEADER_ROWS + 1;
+        let body_h = h - body_y - 1;
+        if self.view == "conversation" {
+            self.draw_conversation(s, body_y, w, body_h);
+        } else if self.view == "turn" {
+            self.draw_turn(s, body_y, w, body_h);
+        } else if self.view == "events" {
+            self.draw_events(s, body_y, w, body_h);
+        } else if self.view == "workflow" {
+            self.draw_workflow(s, body_y, w, body_h);
+        } else if self.view == "review" {
+            self.draw_review(s, body_y, w, body_h);
+        } else if self.view == "help" {
+            self.draw_help(s, body_y, w, body_h);
+        } else if self.view == "event" {
+            self.draw_event_view(s, body_y, w, body_h);
+        } else if self.view == "config" || self.view == "settings" || self.view == "tool" {
+            self.draw_config(s, body_y, w, body_h);
+        } else {
+            self.draw_conversations(s, body_y, w, body_h);
+        }
+        self.draw_crumbs(s, h - 1, w);
+        if len(self.prompt) > 0 {
+            s.fill(0, HEADER_ROWS, w, 1, -1);
+            s.put(1, HEADER_ROWS, self.prompt, PROMPT_FG, -1, BOLD);
+            let px = 2 + tui::str_width(self.prompt);
+            self.prompt_input.draw(s, px, HEADER_ROWS, w - px - 1);
+            if self.prompt != "filter:" {
+                self.draw_palette(s, HEADER_ROWS + 1, w);
+            }
+        }
+    }
+
+    /// Two lines of context on the left, key hints in the middle, the name
+    /// on the right, as k9s lays its header out.
+    fn draw_header(s: tui::Screen, w: Int) {
+        let cwd = std::env::var("PWD");
+        s.put(1, 0, "Context:", -1, -1, DIM);
+        s.put(10, 0, cwd, PROMPT_FG, -1, 0);
+        s.put(1, 1, "Backend:", -1, -1, DIM);
+        let backend = if self.settings.backend == "none" {
+            "none  (:settings)"
+        } else {
+            self.settings.backend + "  " + self.settings.base
+        };
+        s.put(10, 1, backend, -1, -1, if self.settings.backend == "none" { DIM } else { 0 });
+        let hints_x = w / 2 - 6;
+        if hints_x > 36 {
+            s.put(
+                hints_x,
+                0,
+                "</> commands   <?> help   <n> new   <e> config   <d> delete",
+                    -1,
+                    -1,
+                DIM,
+            );
+            s.put(
+                hints_x,
+                1,
+                "<enter> open   <esc> back/cancel   <ctrl-w> panes   <ctrl-c ctrl-c> quit",
+                    -1,
+                    -1,
+                DIM,
+            );
+        }
+        s.put(w - 5, 0, "wand", -1, -1, BOLD);
+    }
+
+    fn draw_conversations(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.visible_count();
+        let scope = if len(self.filter) > 0 { "/" + self.filter } else { "all" };
+        draw_title(s, 0, y, w, "Conversations(" + scope + ")[" + to_string(n) + "]");
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(6) or discard;
+        widths.push(w - 6 - 13 - 13 - 7 - 6) or discard;
+        widths.push(13) or discard;
+        widths.push(13) or discard;
+        widths.push(7) or discard;
+        widths.push(0) or discard;
+        draw_cells(s, 1, y + 1, w - 1, "ID\tTITLE\tSTATE\tROLE\tTURNS\tAGE", widths, -1, -1, BOLD);
+        if n == 0 {
+            s.put(1, y + 3, "no conversations yet — press n, or :new <title>", -1, -1, DIM);
+            return;
+        }
+        let now = clock();
+        let rows = h - 2;
+        let total = self.conversations.len();
+        let mut row = 0;
+        let mut shown = 0;
+        let mut i = 0;
+        while i < total && shown < rows {
+            let c = self.conversations.get(i) or Conversation { id: "" };
+            i = i + 1;
+            if !self.matches(c) {
+                continue;
+            }
+            let cells = c.id + "\t" + c.title + "\t" + c.state + "\t" + c.role + "\t"
+                + to_string(c.turns) + "\t" + age_text(c.born, now);
+            if row == self.selected {
+                draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, SELECTED_BG, 0);
+            } else {
+                draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, -1, 0);
+            }
+            row = row + 1;
+            shown = shown + 1;
+        }
+    }
+
+    /// The conversation: the transcript on the left (entries and exits), and
+    /// on the right the turns above the toolset. Below, the prompt line. On a
+    /// narrow terminal the right column is dropped; tab still reaches it.
+    /// The session: its title, the workflow strip (where we are), then the
+    /// transcript on the left and, on the right, the turns above the toolset.
+    /// Below, the prompt line. On a narrow terminal the right column is
+    /// dropped; tab still reaches it.
+    fn draw_conversation(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let i = self.index_of(self.current);
+        let c = self.conversations.get(i) or Conversation { id: self.current, title: "?" };
+        let nturns = self.turn_count(c.id);
+        let pending = self.pending_amendments(c.id);
+        draw_title(s, 0, y, w, "Conversation(" + c.id + ") " + c.title + "   " + to_string(nturns)
+                + " turns"
+                + (
+                    if pending > 0 {
+                        "   ⚠ " + to_string(pending) + " amendment(s) to review (:review)"
+                    } else {
+                        ""
+                    }
+                ));
+        self.draw_workflow_strip(s, y + 1, w);
+        let top = y + 4; // title, two strip lines, one blank
+        let ask_y = y + h - 1;
+        let pane_h = ask_y - top - 1;
+        let side_w = self.side_width(w);
+        let log_w = w - side_w;
+
+        self.draw_pane_title(s, 1, top, log_w - 1, "Transcript", self.focus == "log");
+        self.draw_transcript(s, top + 1, log_w - 1, pane_h - 1);
+
+        if side_w > 0 {
+            let x = log_w;
+            let mut k = 0;
+            while k < pane_h {
+                s.put(
+                    x,
+                    top + k,
+                    "│",
+                    if self.dragging { PROMPT_FG } else { -1 },
+                        -1,
+                    if self.dragging { BOLD } else { DIM },
+                );
+                k = k + 1;
+            }
+            let turns_h = pane_h / 2;
+            self.draw_events_pane(s, x + 2, top, side_w - 2, turns_h);
+            self.draw_tools_pane(s, x + 2, top + turns_h, side_w - 2, pane_h - turns_h);
+        }
+
+        self.ask_row = ask_y;
+        self.ask.placeholder = self.offer;
+        s.put(1, ask_y, ">", if self.focus == "ask" { PROMPT_FG } else { -1 }, -1, BOLD);
+        self.ask.draw(s, 3, ask_y, w - 4);
+    }
+
+    /// The workflow as a pipeline across the screen: every step in order with
+    /// its state, the active one lit, the performer under each.
+    ///
+    ///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
+    ///     planner      assignee         reviewer      lead
+    fn draw_workflow_strip(s: tui::Screen, y: Int, w: Int) {
+        let wf = self.workflow_of(self.current);
+        let r = self.run_of(self.current);
+        let n = wf.steps.count();
+        let where_text = wf.id + "@" + to_string(wf.revision) + " · step "
+            + to_string(if r.step < n { r.step + 1 } else { n }) + "/" + to_string(n);
+        let right = w - tui::str_width(where_text) - 2;
+        s.put(right, y, where_text, -1, -1, DIM);
+        if n == 0 {
+            s.put(2, y, "no workflow", -1, -1, DIM);
+            return;
+        }
+        let mut x = 2;
+        let mut k = 0;
+        for st in wf.steps {
+            let state = r.states.at(k) or "pending";
+            let label = " " + state_sigil(state) + " " + st.name + " ";
+            let under = at_text(st.at);
+            let seg = tui::str_width(label);
+            let seg_w = if seg > tui::str_width(under) + 2 {
+                seg
+            } else {
+                tui::str_width(under) + 2
+            };
+            if x + seg_w + 4 > right {
+                s.put(x, y, "…", -1, -1, DIM);
+                break;
+            }
+            let fg = match state {
+                "done" -> DONE_FG,
+                "failed" -> FAIL_FG,
+                _ -> -1,
+            };
+            if state == "active" {
+                s.put(x, y, label, -1, SELECTED_BG, BOLD);
+            } else {
+                s.put(x, y, label, fg, -1, if state == "pending" { DIM } else { 0 });
+            }
+            s.put(x + 1, y + 1, under, -1, -1, DIM);
+            x = x + seg_w;
+            if k + 1 < n {
+                s.put(x, y, " ─▶ ", -1, -1, DIM);
+                x = x + 4;
+            }
+            k = k + 1;
+        }
+    }
+
+    fn draw_pane_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String, focused: Bool) {
+        s.put(
+            x,
+            y,
+            fit(title, w),
+            if focused { PROMPT_FG } else { -1 },
+                -1,
+            if focused { BOLD } else { DIM },
+        );
+    }
+
+    fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {
+        let n = self.transcript_count(self.current);
+        let width = w - 9;
+        let total = self.transcript_lines(self.current, width);
+        let mut top = self.offset;
+        if top < 0 {
+            top = total - rows;
+        }
+        if top < 0 {
+            top = 0;
+        }
+        let mut skipped = 0; // visual lines before the window
+        let mut drawn = 0;
+        let mut i = 0;
+        while i < n && drawn < rows {
+            let e = self.transcript_at(self.current, i);
+            i = i + 1;
+            let lines = self.entry_lines(e, width);
+            let gap = self.gap_after(e);
+            if skipped + lines + gap <= top {
+                skipped = skipped + lines + gap; // whole entry above the window
+                continue;
+            }
+            let skip = top - skipped; // lines of this entry above the window
+            skipped = top;
+            let mine = e.kind == "entry";
+            if mine {
+                // your turn's rows, label column included, on their own background
+                let mut visible = lines - skip;
+                if visible > rows - drawn {
+                    visible = rows - drawn;
+                }
+                if visible > 0 {
+                    s.fill(0, y + drawn, width + 8, visible, ENTRY_BG);
+                }
+            }
+            if skip < lines && e.kind != "call" {
+                s.put(
+                    1,
+                    y + drawn,
+                    e.label,
+                    if mine { PROMPT_FG } else { -1 },
+                    if mine { ENTRY_BG } else { -1 },
+                    if mine { BOLD } else { DIM },
+                );
+            }
+            if e.kind == "call" {
+                if skip == 0 {
+                    s.put(5, y + drawn, "⚙", C_TOOL, -1, 0);
+                    s.put(8, y + drawn, fit(e.label + "   " + e.status, width), -1, -1, DIM);
+                    drawn = drawn + 1;
+                }
+            } else if e.kind == "exit" && len(e.detail) == 0 {
+                if skip == 0 {
+                    s.put(8, y + drawn, fit(self.waiting_text(e), width), -1, -1, DIM);
+                    drawn = drawn + 1;
+                }
+            } else {
+                let d = draw_wrapped_bg(
+                    s,
+                    8,
+                    y + drawn,
+                    width,
+                    e.detail,
+                    skip,
+                    rows - drawn,
+                        -1,
+                    if mine { ENTRY_BG } else { -1 },
+                    0,
+                );
+                drawn = drawn + d;
+            }
+            if gap > 0 && drawn < rows && skip <= lines {
+                drawn = drawn + 1; // the blank line after the entry
+            }
+        }
+        if n == 0 {
+            s.put(1, y, "nothing said yet", -1, -1, DIM);
+        }
+    }
+
+    /// How long the model has been thinking on the turn's open round, as
+    /// text; "" when no round is open.
+    fn open_round_since(id: String, n: Int) -> String {
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == n && e.kind == "model" && e.status == "calling…" {
+                return e.purpose + " thinking " + dur_text(e.at, clock());
+            }
+            k = k + 1;
+        }
+        return "";
+    }
+
+    /// How many tool calls a turn has made.
+    fn turn_calls(id: String, n: Int) -> Int {
+        let total = self.events.len();
+        let mut count = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == n && e.kind == "call" {
+                count = count + 1;
+            }
+            k = k + 1;
+        }
+        return count;
+    }
+
+    /// What a reply line says before any text has arrived.
+    fn waiting_text(e: TurnEvent) -> String {
+        if std::str::starts_with(e.status, "thinking") {
+            let (_, chars) = std::str::cut(e.status, " ") or { ("", "0") };
+            let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
+            return spin + " thinking…  " + chars + " chars of reasoning so far";
+        }
+        if e.status == "streaming" {
+            let calls = self.turn_calls(e.conv, e.turn);
+            if calls > 0 {
+                let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
+                let open_round = self.open_round_since(e.conv, e.turn);
+                return spin + " working…  " + to_string(calls) + " tool calls so far"
+                    + (if len(open_round) > 0 { "  ·  " + open_round } else { "" })
+                    + "  (round budget " + to_string(self.settings.max_rounds) + ")";
+            }
+            return "…";
+        }
+        if e.status == "interrupted" {
+            return "(interrupted: wand quit while this was streaming)";
+        }
+        return "";
+    }
+
+    /// The session's event log: everything that happened, in order, one
+    /// colored line each. Follows the tail until a row is selected.
+    fn draw_events_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let n = self.conv_event_count(self.current);
+        self.draw_pane_title(s, x, y, w, "Events[" + to_string(n) + "]", self.focus == "events");
+        if n == 0 {
+            s.put(x, y + 1, "nothing yet", -1, -1, DIM);
+            return;
+        }
+        let rows = h - 1;
+        let mut first = if self.ev_sel < 0 { n - rows } else { self.ev_sel - rows + 1 };
+        if first < 0 {
+            first = 0;
+        }
+        self.events_y = y;
+        self.events_rows = rows;
+        self.events_first = first;
+        let mut i = first;
+        while i < n && i - first < rows {
+            let e = self.conv_event_at(self.current, i);
+            let selected = self.focus == "events" && self.ev_sel == i;
+            draw_event_row(s, x, y + 1 + (i - first), w, e, selected);
+            i = i + 1;
+        }
+    }
+
+    fn draw_tools_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let n = self.tools.len();
+        let marked = self.marked_count();
+        let title = if marked > 0 {
+            "Toolset[" + to_string(n) + "]  " + to_string(marked)
+                + " marked · a/d/x policy · ⌫ default · u"
+        } else if self.focus == "tools" {
+            "Toolset[" + to_string(n) + "]  ␣ mark · ⇧↕ range · a/d/x policy · ⏎"
+        } else {
+            "Toolset[" + to_string(n) + "]"
+        };
+        self.draw_pane_title(s, x, y, w, title, self.focus == "tools");
+        // the scoreboard: this session's calls per hand, which are in flight, and when each last ran
+        let mut counts: bounded[Int; 64] = [];
+        let mut busy: bounded[Bool; 64] = [];
+        let mut last: bounded[Time; 64] = [];
+        let mut i = 0;
+        while i < n {
+            counts.push(0) or discard;
+            busy.push(false) or discard;
+            last.push(EPOCH) or discard;
+            i = i + 1;
+        }
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == self.current && e.kind == "call" {
+                let at = self.tool_index(e.purpose);
+                if at >= 0 {
+                    counts.set(at, (counts.at(at) or 0) + 1) or discard;
+                    if e.status == "running" || e.status == "waiting for you" {
+                        busy.set(at, true) or discard;
+                    }
+                    if e.at > (last.at(at) or EPOCH) {
+                        last.set(at, e.at) or discard;
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        let now = clock();
+        let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(2) or discard;
+        widths.push(w - 2 - 5 - 5 - 9) or discard;
+        widths.push(5) or discard;
+        widths.push(5) or discard;
+        widths.push(0) or discard;
+        let rows = h - 1;
+        let mut first = 0;
+        if self.tool_sel >= rows {
+            first = self.tool_sel - rows + 1;
+        }
+        self.tools_y = y;
+        self.tools_rows = rows;
+        self.tools_first = first;
+        i = first;
+        while i < n && i - first < rows {
+            let mut t = self.tools.get(i) or Tool { };
+            t.policy = if hands::wired(t.name) { self.policy_of(t.name) } else { "later" };
+            let is_marked = self.is_marked(t.name);
+            let in_flight = busy.at(i) or false;
+            let bg = if i == self.tool_sel && self.focus == "tools" { SELECTED_BG } else { -1 };
+            let heat = heat_color(last.at(i) or EPOCH, now);
+            let fg = if is_marked { PROMPT_FG } else if in_flight { 226 } else { heat };
+            let attrs = if is_marked || in_flight {
+                BOLD
+            } else if t.policy == "denied" || t.policy == "later" {
+                DIM
+            } else {
+                0
+            };
+            draw_cells(
+                s,
+                x,
+                y + 1 + (i - first),
+                w,
+                tool_cells(
+                    t,
+                    is_marked,
+                    counts.at(i) or 0,
+                    if in_flight { spin } else { "" },
+                    if in_flight { "now" } else { ago_text(last.at(i) or EPOCH, now) },
+                ),
+                widths,
+                fg,
+                bg,
+                attrs,
+            );
+            i = i + 1;
+        }
+    }
+
+    /// A hand's position in the toolset, by name; -1 when it is not listed.
+    fn tool_index(name: String) -> Int {
+        let n = self.tools.len();
+        let mut i = 0;
+        while i < n {
+            let t = self.tools.get(i) or Tool { };
+            if t.name == name {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// One turn, in full: its events as a table, the selected event's detail
+    /// below it.
+    fn draw_turn(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let t = self.turn_of(self.current, self.open_turn);
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Turn(" + t.conv + " #" + to_string(t.n) + ")  " + t.state + "  ·  " + t.role
+                + " → " + t.model);
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(5) or discard;
+        widths.push(10) or discard;
+        widths.push(10) or discard;
+        widths.push(w / 2) or discard;
+        widths.push(0) or discard;
+        draw_cells(s, 1, y + 1, w - 1, "SEQ\tTHREAD\tPURPOSE\tSTATUS\tAT", widths, -1, -1, BOLD);
+        let n = self.event_count(t.conv, t.n);
+        let half = h / 2;
+        let table_h = if half < n + 1 { half } else { n + 1 };
+        let mut i = 0;
+        while i < n && i < table_h {
+            let e = self.event_at(t.conv, t.n, i);
+            let bg = if i == self.event_sel { SELECTED_BG } else { -1 };
+            draw_cells(s, 1, y + 2 + i, w - 1, event_cells(e, t.started), widths, -1, bg, 0);
+            i = i + 1;
+        }
+        let detail_y = y + 3 + table_h;
+        let e = self.event_at(t.conv, t.n, self.event_sel);
+        self.draw_pane_title(
+            s,
+            1,
+            detail_y,
+            w - 2,
+            e.thread + " · " + e.purpose + "   " + e.label,
+            true,
+        );
+        let rows = h - (detail_y - y) - 2;
+        let _ = draw_wrapped(s, 1, detail_y + 1, w - 2, e.detail, 0, rows, -1, 0);
+        if n == 0 {
+            s.put(1, y + 2, "no events", -1, -1, DIM);
+        }
+    }
+
+    /// The commands the typed prefix matches, under the prompt line.
+    fn draw_palette(s: tui::Screen, y: Int, w: Int) {
+        let typed = std::str::trim(self.prompt_input.value);
+        let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
+        let mut row = 0;
+        for line in std::str::lines(COMMANDS) {
+            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+            if len(word) > 0 && !std::str::starts_with(name, word) {
+                continue;
+            }
+            if row >= 8 {
+                break;
+            }
+            s.fill(0, y + row, w, 1, -1);
+            s.put(
+                3,
+                y + row,
+                fit("/" + name, 20),
+                if row == 0 && len(word) > 0 { PROMPT_FG } else { -1 },
+                    -1,
+                0,
+            );
+            s.put(24, y + row, fit(about, w - 25), -1, -1, DIM);
+            row = row + 1;
+        }
+    }
+
+    fn draw_crumbs(s: tui::Screen, y: Int, w: Int) {
+        s.fill(0, y, w, 1, -1);
+        if len(self.pending.ask_path) > 0 {
+            let what = if len(self.pending.command) > 0 {
+                self.pending.command
+            } else {
+                short_args(self.pending.args)
+            };
+            let why = if len(self.pending.reason) > 0 { "  —  " + self.pending.reason } else { "" };
+            let typing = self.view == "conversation"
+                && self.focus == "ask"
+                && len(self.ask.value) > 0;
+            let keys = if typing {
+                "   (clear the line, then y or n)"
+            } else {
+                "   [y] allow  [n] decline"
+            };
+            s.put(
+                1,
+                y,
+                fit(
+                    "? " + self.pending.name + "  " + what + why + keys,
+                    w - 2,
+                ),
+                PROMPT_FG,
+                    -1,
+                BOLD,
+            );
+            return;
+        }
+        if self.view == "conversation" && len(self.flash) == 0 {
+            // the status bar: the model, where the workflow is, what the session has spent
+            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            let wf = self.workflow_of(self.current);
+            let r = self.run_of(self.current);
+            let n = wf.steps.count();
+            let here = if r.step < n { (wf.steps.at(r.step) or Step { }).name } else { "settled" };
+            let queued = self.queued_count();
+            let status = (if queued > 0 { "queued:" + to_string(queued) + "  ·  " } else { "" }) + (
+                if self.settings.approve != "ask" {
+                    "approve:" + self.settings.approve + "  ·  "
+                } else {
+                    ""
+                }
+            )
+                + self.target(c.role) + "  ·  ctx " + size_text(c.context_used) + "/"
+                + (if c.context_length > 0 { size_text(c.context_length) } else { "?" })
+                + (
+                    if c.compacted > 0 {
+                        " (compacted to " + to_string(c.compacted) + ")"
+                    } else {
+                        ""
+                    }
+                )
+                + "  ·  " + wf.id + "@" + to_string(wf.revision) + " "
+                + here + "  ·  "
+                + size_text(self.session_tokens(self.current)) + " tok  ·  /help";
+            s.put(w - tui::str_width(status) - 1, y, status, -1, -1, DIM);
+        }
+        let mut x = 1;
+        if self.view == "events" {
+            s.put(x, y, " events ", -1, -1, REVERSE);
+            x = x + 9;
+        } else {
+            s.put(x, y, " conversations ", -1, -1, REVERSE);
+            x = x + 16;
+        }
+        if self.view == "conversation"
+            || self.view == "config"
+            || self.view == "turn"
+            || self.view == "workflow"
+            || self.view == "event"
+            || self.view == "tool"
+        {
+            s.put(x, y, " " + self.current + " ", -1, -1, REVERSE);
+            x = x + len(self.current) + 3;
+        }
+        if self.view == "workflow" {
+            s.put(x, y, " workflow ", -1, -1, REVERSE);
+            x = x + 11;
+        }
+        if self.view == "review" {
+            s.put(x, y, " review ", -1, -1, REVERSE);
+            x = x + 9;
+        }
+        if self.view == "turn" {
+            let crumb = " turn #" + to_string(self.open_turn) + " ";
+            s.put(x, y, crumb, -1, -1, REVERSE);
+            x = x + len(crumb) + 1;
+        }
+        if self.view == "config" {
+            s.put(x, y, " config ", -1, -1, REVERSE);
+            x = x + 9;
+        }
+        if self.view == "settings" {
+            s.put(x, y, " settings ", -1, -1, REVERSE);
+            x = x + 11;
+        }
+        if self.view == "tool" {
+            s.put(x, y, " " + self.open_tool + " ", -1, -1, REVERSE);
+            x = x + len(self.open_tool) + 3;
+        }
+        if self.view == "event" {
+            s.put(x, y, " event ", -1, -1, REVERSE);
+            x = x + 8;
+        }
+        if len(self.flash) > 0 {
+            s.put(x + 1, y, self.flash, PROMPT_FG, -1, 0);
+        }
+    }
+
+    // ---- helpers -------------------------------------------------------------
+
+    /// The transcript's text column, in cells, for the current layout.
+    fn transcript_width(s: tui::Screen) -> Int {
+        let w = s.w;
+        let log_w = w - self.side_width(w);
+        return log_w - 1 - 9;
+    }
+
+    /// The transcript's height in visual lines once every entry is wrapped
+    /// to `width`, with a blank line after each entry.
+    fn transcript_lines(id: String, width: Int) -> Int {
+        let n = self.transcript_count(id);
+        let mut total = 0;
+        let mut i = 0;
+        while i < n {
+            let e = self.transcript_at(id, i);
+            total = total + self.entry_lines(e, width) + self.gap_after(e);
+            i = i + 1;
+        }
+        return total;
+    }
+
+    /// The blank lines after a transcript item: one after a prompt or a reply,
+    /// none between tool calls, which read as one compact block.
+    fn gap_after(e: TurnEvent) -> Int {
+        if e.kind == "call" {
+            return 0;
+        }
+        return 1;
+    }
+
+    /// One entry's visual lines: a status line while nothing is said yet.
+    fn entry_lines(e: TurnEvent, width: Int) -> Int {
+        if e.kind == "call" || (e.kind == "exit" && len(e.detail) == 0) {
+            return 1;
+        }
+        return wrapped_count(e.detail, width);
+    }
+
+    /// The transcript is the log in reading order: for each turn, the prompt,
+    /// then the tool calls as they were made, then the reply. (The reply row
+    /// is created before the calls so the stream can fill it, so the log's
+    /// own order would put it first.)
+    fn transcript_count(id: String) -> Int {
+        let turns = self.turn_count(id);
+        let mut n = 0;
+        let mut t = 1;
+        while t <= turns {
+            n = n + self.turn_items(id, t);
+            t = t + 1;
+        }
+        return n;
+    }
+
+    /// How many transcript items a turn has: its entry, its calls, its reply.
+    fn turn_items(id: String, t: Int) -> Int {
+        let mut n = 0;
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id
+                && e.turn == t
+                && (e.kind == "entry" || e.kind == "call" || e.kind == "exit")
+            {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    fn transcript_at(id: String, i: Int) -> TurnEvent {
+        let turns = self.turn_count(id);
+        let mut skip = i;
+        let mut t = 1;
+        while t <= turns {
+            let items = self.turn_items(id, t);
+            if skip < items {
+                return self.turn_item(id, t, skip);
+            }
+            skip = skip - items;
+            t = t + 1;
+        }
+        return TurnEvent { };
+    }
+
+    /// The `j`th item of a turn in reading order: entry, calls in order, exit.
+    fn turn_item(id: String, t: Int, j: Int) -> TurnEvent {
+        let total = self.events.len();
+        let mut entry = TurnEvent { };
+        let mut exit = TurnEvent { };
+        let mut calls = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == t {
+                if e.kind == "entry" {
+                    entry = e;
+                } else if e.kind == "exit" {
+                    exit = e;
+                } else if e.kind == "call" {
+                    calls = calls + 1;
+                }
+            }
+            k = k + 1;
+        }
+        let has_entry = len(entry.kind) > 0;
+        let has_exit = len(exit.kind) > 0;
+        if j == 0 && has_entry {
+            return entry;
+        }
+        let call_index = j - (if has_entry { 1 } else { 0 });
+        if call_index < calls {
+            let mut seen = 0;
+            k = 0;
+            while k < total {
+                let e = self.events.get(k) or TurnEvent { };
+                if e.conv == id && e.turn == t && e.kind == "call" {
+                    if seen == call_index {
+                        return e;
+                    }
+                    seen = seen + 1;
+                }
+                k = k + 1;
+            }
+        }
+        if has_exit {
+            return exit;
+        }
+        return TurnEvent { };
+    }
+
+    fn log_rows(s: tui::Screen) -> Int {
+        return s.h - HEADER_ROWS - 8;
+    }
+
+    fn scroll(by: Int, s: tui::Screen) {
+        let rows = self.log_rows(s);
+        let n = self.transcript_lines(self.current, self.transcript_width(s));
+        let mut top = self.offset;
+        if top < 0 {
+            top = n - rows;
+        }
+        top = top + by;
+        if top >= n - rows {
+            self.offset = -1;
+            return;
+        }
+        if top < 0 {
+            top = 0;
+        }
+        self.offset = top;
+    }
+}
+
+// ---- the law -------------------------------------------------------------------
+//
+// What the pieces may reach, checked by `hale check` as errors with a witness
+// path when broken. The screen draws and asks; it never dials a model or
+// runs a command. The hands act on the machine; they never hold a key or
+// dial. Each topic has one voice.
+
+group screen = { Wand, WandProgram };
+group streamer_g = { Streamer, Sidecar };
+group hands_g = { hands::* };
+group dial = { std::http::* };
+
+main locus App {
+    claims {
+        // the screen asks over the bus; by its own calls it never dials or runs anything
+        screen_never_dials: forbid reaches(screen, dial) via { calls };
+        screen_never_spawns: forbid reaches(screen, effects(spawn)) via { calls };
+        // the hands never dial in process and never hold a key; the web hands reach out
+        // through curl, a subprocess the walk cannot see, under the denylist in hands/web.hl
+        hands_never_dial: forbid reaches(hands_g, dial);
+        hands_hold_no_keys: forbid reaches(hands_g, effects(secret_use));
+        // one voice per topic, and the screen hears every tool call
+        one_ask_voice: count publishers(topic StreamAsked) == 1;
+        one_side_voice: count publishers(topic SideAsked) == 1;
+        one_context_voice: count publishers(topic ContextKnown) == 1;
+        one_tool_voice: count publishers(topic ToolHappened) == 1;
+        screen_hears_tools: require subscribes(some screen, topic ToolHappened);
+        // the screen and the streamer never share a thread: a model call cannot stall a frame
+        screen_apart: require separate_domains(all screen, all streamer_g);
+    }
+    params {
+        streamer: Streamer = Streamer { };
+        side: Sidecar = Sidecar { };
+        ui: WandProgram = WandProgram { app: Wand { }, mouse: true };
+    }
+    placement {
+        streamer: cooperative(pool = net);
+        side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
+        ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
+    }
+}
+
+fn main() {
+    App { };
+}

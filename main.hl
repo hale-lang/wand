@@ -1,0 +1,129 @@
+// wand — a coding harness. For now, its model client, smoke-tested:
+//
+//     wand                                  # the models the key may call
+//     wand <generative model> <prompt…>     # one streamed answer, then the same whole
+//     wand <decision model> <question>      # a yes or no, with its probability
+//     wand <decision model> <question> <option> <option>…
+//                                           # a choice among the options
+//
+// The gateway is `WAND_VOICE` (default http://127.0.0.1:8080); the key is
+// the vault slot `voice-key` (`std::secret`: $HALE_VAULT_DIR, else
+// ~/.cache/hale/vault).
+import "./model" as model;
+
+locus Wand {
+    params {
+        base: String = "http://127.0.0.1:8080";
+        model_name: String = "";
+        /// Every argument after the model, joined: a generative model's prompt.
+        prompt: String = "";
+        /// The first argument after the model: a decision model's question.
+        question: String = "";
+        model: model::Model = model::Model { base: self.base };
+    }
+
+    run() {
+        if len(self.model_name) == 0 {
+            print(self.model.models());
+        } else if self.model.contract(self.model_name) == "decision" {
+            decide_smoke(self.model, self.model_name, self.question, args_listed(3));
+        } else {
+            generate_smoke(self.model, self.model_name, self.prompt);
+        }
+    }
+}
+
+/// One question put to a decision model: a choice when options are given,
+/// else a yes or no. The question is the model's whole context too. (The
+/// options are read from argv here: a bounded list cannot be a literal's field.)
+fn decide_smoke(
+    model: model::Model,
+    name: String,
+    question: String,
+    options: bounded[String; 255]
+) {
+    let mut turns: bounded[model::Turn; 256] = [];
+    turns.push(model::Turn { role: "user", content: question }) or { return; };
+    println("-- decision (", name, ")");
+    let d = model.decide(name, turns, model::question_schema(question, options));
+    if len(d.error) > 0 {
+        println("decision failed: ", d.error);
+        return;
+    }
+    println(d.answer);
+    println("-- probabilities");
+    println(d.probabilities);
+    println("-- in=", d.input_tokens);
+}
+
+/// One streamed answer, then the same question whole, with its accounting.
+fn generate_smoke(model: model::Model, name: String, prompt: String) {
+    let mut turns: bounded[model::Turn; 256] = [];
+    turns.push(model::Turn { role: "user", content: prompt }) or { return; };
+
+    println("-- streamed (", name, ")");
+    let streamed = model.stream(name, turns, 256);
+    println("");
+    if len(streamed.error) > 0 {
+        println("stream failed: ", streamed.error);
+    } else {
+        println("-- finish=", streamed.finish, " reasoning_bytes=", len(streamed.reasoning));
+    }
+
+    println("-- whole");
+    let whole = model.complete(name, turns, 256, "wand-smoke", 1);
+    if len(whole.error) > 0 {
+        println("completion failed: ", whole.error);
+        return;
+    }
+    println(whole.text);
+    println(
+        "-- finish=",
+        whole.finish,
+        " in=",
+        whole.input_tokens,
+        " out=",
+        whole.output_tokens,
+        " reasoning_bytes=",
+        len(whole.reasoning),
+    );
+}
+
+/// The arguments from `from` on, joined by spaces.
+fn args_joined(from: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut i = from;
+    while i < std::env::args_count() {
+        if i > from {
+            out = std::str::builder_append(out, " ");
+        }
+        out = std::str::builder_append(out, std::env::arg(i));
+        i = i + 1;
+    }
+    return std::str::builder_finish(out);
+}
+
+/// The arguments from `from` on, each one an option.
+fn args_listed(from: Int) -> bounded[String; 255] {
+    let mut out: bounded[String; 255] = [];
+    let mut i = from;
+    while i < std::env::args_count() {
+        out.push(std::env::arg(i)) or { break; };
+        i = i + 1;
+    }
+    return out;
+}
+
+fn main() {
+    let base = if std::env::var_exists("WAND_VOICE") {
+        std::env::var("WAND_VOICE")
+    } else {
+        "http://127.0.0.1:8080"
+    };
+    Wand {
+        base: base,
+        model_name: std::env::arg_or(1, ""),
+        prompt: args_joined(2),
+        question: std::env::arg_or(2, ""),
+    };
+}

@@ -1,0 +1,55 @@
+// Every path a hand touches stays inside the working tree: relative, no
+// `..`, no `.git`, no control characters, and no symlink on the way (a
+// link could point anywhere). Ported from dna/core/legs/tool_loop.hl.
+
+/// Whether a path, as given, may be touched at all.
+fn path_ok(path: String) -> Bool {
+    if len(path) == 0 || std::str::starts_with(path, "/") {
+        return false;
+    }
+    let view = std::str::bytes_view(path);
+    let mut i = 0;
+    while i < len(path) {
+        let b = std::str::byte_at(view, i);
+        if b < 32 || b == 127 {
+            return false;
+        }
+        i = i + 1;
+    }
+    for part in std::str::split(path, "/") {
+        if part == ".." || std::str::eq_ignore_case(part, ".git") {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Whether any component of `path` under `root` is a symlink. Asked of the
+/// shell, which has `-L`; the stdlib has no lstat yet.
+fn crosses_symlink(root: String, path: String) -> Bool {
+    let script = "cd \"$1\" || exit 2; p=\"\"; IFS=/; for c in $2; do p=\"${p:+$p/}$c\"; "
+        + "[ -L \"$p\" ] && exit 1; done; exit 0";
+    let out = std::process::run("sh\n-c\n" + script + "\nsh\n" + root + "\n" + path) or {
+        return true;
+    };
+    return out.code != 0;
+}
+
+/// The path a hand may use, or why not.
+fn confined(root: String, path: String) -> String fallible(HandError) {
+    let p = if path == "." || len(path) == 0 { "." } else { std::str::trim_prefix(path, "./") };
+    if p != "." && !path_ok(p) {
+        fail HandError {
+            kind: "refused",
+            reason: "a path stays inside the working tree, relative, without `..` or `.git`: "
+                + path,
+        };
+    }
+    if p != "." && crosses_symlink(root, p) {
+        fail HandError {
+            kind: "refused",
+            reason: "a symlink is on the way, and a link could point anywhere: " + path,
+        };
+    }
+    return p;
+}

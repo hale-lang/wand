@@ -1,0 +1,9 @@
+# hale.toml — the project manifest. The only section is [deps]:
+# `hale fetch` clones each dep into vendor/<name>/ and pins the
+# resolved SHA in hale.lock.
+
+[deps]
+# pond: the contrib libraries (tui, term, …). Pinned to a commit, as
+# pond's README asks: it tracks hale closely enough that "latest" is
+# not a safe default.
+pond = { git = "https://github.com/hale-lang/pond", rev = "35c23921239060a3a9a441de4d9405aae121e9ea" }

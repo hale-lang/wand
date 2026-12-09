@@ -1,0 +1,10 @@
+# wand — per-person environment (direnv). Copy to .envrc, which is
+# gitignored because it names your own gateway.
+
+# The model gateway the root smoke (`hale run . <model> <prompt>`) dials.
+# The TUI reads its backend from ~/.config/wand/settings.json instead.
+export WAND_VOICE=http://127.0.0.1:8080
+
+# Where std::secret looks for vault slots (voice-key, …).
+# Unset means $XDG_CACHE_HOME/hale/vault, else ~/.cache/hale/vault.
+# export HALE_VAULT_DIR=

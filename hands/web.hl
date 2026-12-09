@@ -1,0 +1,307 @@
+// The web hand, over curl for now: a page as text. curl
+// brings TLS, redirects and compression; the hands bring the timeout, the
+// scrubbed environment, the size cap, and a denylist of hosts a fetch may
+// never reach. Private addresses and lab-style names are denied by default;
+// the person's `deny` option (Tool(Web::fetch) in the TUI) adds patterns,
+// `*.example.com` or `example.com`, separated by commas.
+
+/// A page by URL.
+type FetchReq {
+    /// http or https.
+    url: String;
+    /// At most this many bytes of text are returned (default 60000).
+    max_bytes: Int = 60000;
+}
+
+type FetchOut {
+    url: String = "";
+    status: Int = 0;
+    content_type: String = "";
+    text: String = "";
+    bytes: Int = 0;
+    truncated: Bool = false;
+}
+
+/// Hosts a fetch never reaches, whatever the person adds: loopback, private
+/// ranges, link-local, and names that mean "inside".
+const DENY_ALWAYS: String = "localhost,127.*,0.*,10.*,192.168.*,172.16.*,172.17.*,172.18.*,172.19.*,172.2*,172.30.*,172.31.*,169.254.*,::1,*.local,*.internal,*.lan,*.home,*.lab.*";
+
+const USER_AGENT: String = "wand/0.1 (+https://github.com/hale-lang)";
+
+locus Web {
+    params {
+        root: String = ".";
+        /// The person's extra deny patterns, comma-separated.
+        deny: String = "";
+    }
+
+    fn fetch(req: FetchReq) -> FetchOut fallible(HandError) {
+        let url = std::str::trim(req.url);
+        let host = host_of(url) or raise;
+        if host_denied(host, self.deny) {
+            fail HandError {
+                kind: "refused",
+                reason: "the host " + host + " is on the fetch denylist",
+            };
+        }
+        if !have("curl") {
+            fail HandError { kind: "failed", reason: "curl is not on PATH" };
+        }
+        let cap = if req.max_bytes < 1000 {
+            1000
+        } else if req.max_bytes > 400000 {
+            400000
+        } else {
+            req.max_bytes
+        };
+        // an absolute path: mktemp answers one relative to the process's cwd, and curl runs in the tree
+        let body = std::io::fs::mktemp("/tmp/wand-fetch-", ".body") or {
+            fail HandError { kind: "failed", reason: "cannot make a temp file: " + err.kind };
+        };
+        let argv = "curl\n-sSL\n--max-time\n20\n--max-filesize\n2000000\n--max-redirs\n5\n-A\n"
+            + USER_AGENT
+            + "\n-H\nAccept: text/html, text/plain, application/json, */*;q=0.5\n-o\n" + body
+            + "\n-w\n%{http_code} %{content_type}\n" + url;
+        let out = run_cmd(argv, self.root, 25s) or raise;
+        let raw = std::io::fs::read_file(body) or "";
+        std::io::fs::unlink(body) or discard;
+        if out.timed_out {
+            fail HandError { kind: "timeout", reason: "the fetch took more than 20 seconds" };
+        }
+        if out.code != 0 {
+            fail HandError {
+                kind: "failed",
+                reason: "curl exit " + to_string(out.code) + ": " + std::str::trim(out.stderr),
+            };
+        }
+        let (code, ctype) = std::str::cut(std::str::trim(out.stdout), " ") or {
+            (std::str::trim(out.stdout), "")
+        };
+        let status = std::str::parse_int(code) or 0;
+        let is_html = std::str::contains(ctype, "html")
+            || std::str::starts_with(std::str::trim(raw), "<");
+        let text = if is_html { html_to_text(raw) } else { raw };
+        let truncated = len(text) > cap;
+        return FetchOut {
+            url: url,
+            status: status,
+            content_type: ctype,
+            text: clipped(if truncated { cut_utf8(text, cap) } else { text }),
+            bytes: len(raw),
+            truncated: truncated,
+        };
+    }
+}
+
+/// The host of an http(s) URL, lowercased, without a port.
+fn host_of(url: String) -> String fallible(HandError) {
+    if !std::str::starts_with(url, "http://") && !std::str::starts_with(url, "https://") {
+        fail HandError { kind: "refused", reason: "a fetch takes an http or https URL: " + url };
+    }
+    let (_, rest) = std::str::cut(url, "://") or { ("", url) };
+    let (authority, _) = std::str::cut(rest, "/") or { (rest, "") };
+    let (_, after_at) = std::str::cut_last(authority, "@") or { ("", authority) };
+    let (host, _) = std::str::cut(after_at, ":") or { (after_at, "") };
+    let h = std::str::lower(host);
+    if len(h) == 0 {
+        fail HandError { kind: "refused", reason: "a fetch wants a host: " + url };
+    }
+    return h;
+}
+
+/// Whether a host matches the built-in or the person's deny patterns:
+/// `name` exact, `*.suffix` any subdomain, `prefix*` any start.
+fn host_denied(host: String, extra: String) -> Bool {
+    return pattern_in(DENY_ALWAYS, host) || pattern_in(extra, host);
+}
+
+fn pattern_in(patterns: String, host: String) -> Bool {
+    for part in std::str::split(patterns, ",") {
+        let p = std::str::lower(std::str::trim(part));
+        if len(p) == 0 {
+            continue;
+        }
+        if std::str::starts_with(p, "*.") {
+            let suffix = p[1..];
+            if std::str::ends_with(host, suffix) || host == p[2..] {
+                return true;
+            }
+        } else if std::str::ends_with(p, "*") {
+            if std::str::starts_with(host, p[0..(len(p) - 1)]) {
+                return true;
+            }
+        } else if std::str::starts_with(p, "*") {
+            if std::str::ends_with(host, p[1..]) {
+                return true;
+            }
+        } else if host == p {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Percent-encoding for a query string.
+fn url_encode(s: String) -> String {
+    let view = std::str::bytes_view(s);
+    let mut out = std::str::builder_new();
+    let mut i = 0;
+    while i < len(s) {
+        let b = std::str::byte_at(view, i);
+        let keep = (b >= b'a' && b <= b'z')
+            || (b >= b'A' && b <= b'Z')
+            || (b >= b'0' && b <= b'9')
+            || b == b'-'
+            || b == b'_' || b == b'.' || b == b'~';
+        if keep {
+            out = std::str::builder_append(out, s[i..(i + 1)]);
+        } else if b == b' ' {
+            out = std::str::builder_append(out, "+");
+        } else {
+            out = std::str::builder_append(out, "%" + hex2(b));
+        }
+        i = i + 1;
+    }
+    return std::str::builder_finish(out);
+}
+
+fn hex2(b: Int) -> String {
+    let digits = "0123456789ABCDEF";
+    let hi = (b / 16) - ((b / 16) / 16) * 16;
+    let lo = b - (b / 16) * 16;
+    return digits[hi..(hi + 1)] + digits[lo..(lo + 1)];
+}
+
+/// HTML to readable text: scripts and styles dropped, tags removed, block
+/// tags as line breaks, a few entities decoded, whitespace collapsed.
+fn html_to_text(html: String) -> String {
+    let mut out = std::str::builder_new();
+    let n = len(html);
+    let view = std::str::bytes_view(html);
+    let mut i = 0;
+    let mut skip_until = ""; // "</script>" or "</style>" while inside one
+    let mut last_space = true;
+    while i < n {
+        let b = std::str::byte_at(view, i);
+        if len(skip_until) > 0 {
+            let close = std::str::index_of_from(std::str::lower(html), skip_until, i);
+            if close < 0 {
+                break;
+            }
+            i = close + len(skip_until);
+            skip_until = "";
+            continue;
+        }
+        if b == b'<' {
+            let close = std::str::index_of_from(html, ">", i);
+            if close < 0 {
+                break;
+            }
+            let tag = std::str::lower(html[(i + 1)..close]);
+            if std::str::starts_with(tag, "script") {
+                skip_until = "</script>";
+            } else if std::str::starts_with(tag, "style") {
+                skip_until = "</style>";
+            } else if is_block_tag(tag) {
+                out = std::str::builder_append(out, "\n");
+                last_space = true;
+            } else if !last_space {
+                out = std::str::builder_append(out, " ");
+                last_space = true;
+            }
+            i = close + 1;
+            continue;
+        }
+        if b == b'&' {
+            let semi = std::str::index_of_from(html, ";", i);
+            if semi > i && semi - i < 8 {
+                let ent = html[(i + 1)..semi];
+                let dec = entity(ent);
+                if len(dec) > 0 {
+                    out = std::str::builder_append(out, dec);
+                    last_space = false;
+                    i = semi + 1;
+                    continue;
+                }
+            }
+        }
+        if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
+            if !last_space {
+                out = std::str::builder_append(out, " ");
+                last_space = true;
+            }
+        } else {
+            out = std::str::builder_append(out, html[i..(i + 1)]);
+            last_space = false;
+        }
+        i = i + 1;
+    }
+    return std::str::trim(std::str::builder_finish(out));
+}
+
+fn is_block_tag(tag: String) -> Bool {
+    let (name, _) = std::str::cut(tag, " ") or { (tag, "") };
+    let t = std::str::trim_prefix(name, "/");
+    return t == "p"
+        || t == "br"
+        || t == "div"
+        || t == "li"
+        || t == "tr"
+        || t == "h1"
+        || t == "h2"
+        || t == "h3"
+        || t == "h4"
+        || t == "ul"
+        || t == "ol"
+        || t == "table"
+        || t == "section"
+        || t == "article"
+        || t == "pre"
+        || t == "blockquote"
+        || t == "hr"
+        || t == "td"
+        || t == "th"
+        || t == "title"
+        || t == "header"
+        || t == "footer";
+}
+
+fn entity(name: String) -> String {
+    if std::str::starts_with(name, "#") {
+        // a numeric entity: the ASCII ones become their byte, a few common others their char
+        let digits = std::str::trim_prefix(std::str::trim_prefix(name, "#"), "0");
+        let n = std::str::parse_int(if len(digits) == 0 { "0" } else { digits }) or - 1;
+        if n == 39 {
+            return "'";
+        }
+        if n == 160 {
+            return " ";
+        }
+        if n == 8217 || n == 8216 {
+            return "'";
+        }
+        if n == 8220 || n == 8221 {
+            return "\"";
+        }
+        if n == 8211 || n == 8212 {
+            return "-";
+        }
+        if n >= 32 && n < 127 {
+            let ascii = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+            return ascii[(n - 32)..(n - 31)];
+        }
+        return "";
+    }
+    return match name {
+        "amp" -> "&",
+        "lt" -> "<",
+        "gt" -> ">",
+        "quot" -> "\"",
+        "apos" | "#39" -> "'",
+        "nbsp" | "#160" -> " ",
+        "mdash" -> "—",
+        "ndash" -> "–",
+        "hellip" -> "…",
+        _ -> "",
+    };
+}

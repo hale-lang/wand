@@ -1,0 +1,223 @@
+// Workflows, on the fly: a session is born with one, the planner may propose
+// changes to it, the person ratifies them, and execution is read against it.
+//
+// The grammar is DNA's board definition grammar, unchanged, so a workflow
+// written here is promotable to a durable definition:
+//
+//     <Step> @<assignee|{position}> <work|verdict>: <brief>; <Step> …
+//
+// A step is where a fact is written; its member does the work or gives a
+// verdict. `;` separates steps, so a brief never contains one. Members that run in parallel within a step are the engine's
+// shape and come with the plan seed; here one step has one member.
+
+/// One step of a workflow, as DNA's board spells it.
+type Step {
+    name: String = "";
+    at: String = "$assignee"; // $assignee, or position:<id> written as {id}
+    kind: String = "work"; // work | verdict
+    brief: String = "";
+}
+
+/// A workflow definition at a revision, as one session holds it.
+type Workflow {
+    conv: String = "";
+    id: String = ""; // the definition's name: one-off, change-request, …
+    revision: Int = 1;
+    title: String = "";
+    steps: bounded[Step; 32];
+}
+
+/// Where a session is in its workflow.
+type Run {
+    conv: String = "";
+    workflow: String = "";
+    revision: Int = 1;
+    /// The active step, 0-based; equal to the step count when all are done.
+    step: Int = 0;
+    /// One per step: pending | active | done | failed
+    states: bounded[String; 32];
+}
+
+/// A proposed change to a session's workflow, awaiting the person.
+type Amendment {
+    id: Int = 0;
+    conv: String = "";
+    from: String = "planner"; // planner | you
+    summary: String = "";
+    /// The proposed steps, in the grammar.
+    steps_text: String = "";
+    base_revision: Int = 1;
+    state: String = "pending"; // pending | approved | rejected
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+@form(vec)
+locus Amendments {
+    capacity { heap items of Amendment; }
+}
+
+const WORKFLOWS: String = "dynamic answer one-off change-request spike bug";
+
+/// The catalog, as DNA's pack defines them. "" for a name it does not hold.
+fn catalog_steps(id: String) -> String {
+    return match id {
+        "dynamic" -> "Plan @{planner} work: Read the ask, then propose the workflow that delivers it as an amendment for review.",
+        "answer" -> "Answer @assignee work: Answer the question in the conversation, then mark it done.",
+        "one-off" -> "Do it @assignee work: Do what the task says, then mark it done.",
+        "change-request" -> "Implement @assignee work: Make the change on a branch and open a PR.; "
+            + "Review @{reviewer} verdict: Review the PR for correctness, tests and the spec.; "
+            + "Merge @{lead} work: Merge the reviewed PR.",
+        "spike" -> "Investigate @assignee work: Find out, and write it up as a short doc.; "
+            + "Decide @{lead} verdict: Accept the write-up, or send it back.",
+        "bug" -> "Triage @{lead} verdict: Confirm the bug and its severity.; "
+            + "Fix @assignee work: Fix it on a branch, with a test that failed before.; "
+            + "Verify @{reviewer} verdict: Verify the fix closes the issue.",
+        _ -> "",
+    };
+}
+
+fn catalog_title(id: String) -> String {
+    return match id {
+        "dynamic" -> "Dynamic: the planner writes the steps",
+        "goal" -> "Goal: the planner's plan, run step by step",
+        "answer" -> "Answer: a question to answer here",
+        "one-off" -> "One-off",
+        "change-request" -> "Change request",
+        "spike" -> "Spike",
+        "bug" -> "Bug",
+        _ -> id,
+    };
+}
+
+/// Steps from the grammar. `why` is "" when every step parsed, else what
+/// was wrong with the first bad one; the steps parsed so far are kept.
+type ParsedSteps {
+    steps: bounded[Step; 32];
+    why: String = "";
+}
+
+fn parse_steps(text: String) -> ParsedSteps {
+    let mut out = ParsedSteps { };
+    for part in std::str::split(text, ";") {
+        let s = std::str::trim(part);
+        if len(s) == 0 {
+            continue;
+        }
+        // "<Name> @<at> <kind>: <brief>"
+        let (head, brief) = std::str::cut(s, ":") or { (s, "") };
+        let (name, rest) = std::str::cut(std::str::trim(head), "@") or {
+            out.why = "a step needs `@who` (`;` separates steps, so a brief cannot hold one): " + s;
+            return out;
+        };
+        let (at, kind) = std::str::cut(std::str::trim(rest), " ") or {
+            out.why = "a step needs `work` or `verdict` after its @who: " + s;
+            return out;
+        };
+        let k = std::str::trim(kind);
+        if k != "work" && k != "verdict" {
+            out.why = "a step is `work` or `verdict`, not `" + k + "`";
+            return out;
+        }
+        let n = std::str::trim(name);
+        if len(n) == 0 {
+            out.why = "a step needs a name: " + s;
+            return out;
+        }
+        out.steps.push(
+            Step { name: n, at: at_of(std::str::trim(at)), kind: k, brief: std::str::trim(brief) },
+        ) or {
+            out.why = "at most 32 steps";
+            return out;
+        };
+    }
+    if out.steps.count() == 0 {
+        out.why = "a workflow needs at least one step";
+    }
+    return out;
+}
+
+/// `assignee` is `$assignee`; `{lead}` is `position:lead`.
+fn at_of(s: String) -> String {
+    if s == "assignee" || s == "$assignee" {
+        return "$assignee";
+    }
+    let inner = std::str::trim_suffix(std::str::trim_prefix(s, "{"), "}");
+    return "position:" + inner;
+}
+
+/// The grammar's spelling of a step's performer.
+fn at_text(at: String) -> String {
+    if at == "$assignee" {
+        return "assignee";
+    }
+    return "{" + std::str::trim_prefix(at, "position:") + "}";
+}
+
+/// Steps back to the grammar, one line.
+fn steps_text(steps: bounded[Step; 32]) -> String {
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for s in steps {
+        if !first {
+            out = std::str::builder_append(out, "; ");
+        }
+        first = false;
+        out = std::str::builder_append(
+            out,
+            s.name + " @" + at_text(s.at) + " " + s.kind + ": " + s.brief,
+        );
+    }
+    return std::str::builder_finish(out);
+}
+
+/// A fresh run of a workflow: the first step active, the rest pending.
+fn fresh_run(conv: String, w: Workflow) -> Run {
+    let mut r = Run { conv: conv, workflow: w.id, revision: w.revision, step: 0 };
+    let n = w.steps.count();
+    let mut i = 0;
+    while i < n {
+        r.states.push(if i == 0 { "active" } else { "pending" }) or { break; };
+        i = i + 1;
+    }
+    return r;
+}
+
+/// The sigil a step's state is drawn with.
+fn state_sigil(state: String) -> String {
+    return match state {
+        "done" -> "✓",
+        "active" -> "●",
+        "failed" -> "✗",
+        _ -> "○",
+    };
+}
+
+@form(vec)
+locus Workflows {
+    capacity { heap items of Workflow; }
+}
+
+@form(vec)
+locus Runs {
+    capacity { heap items of Run; }
+}
+
+/// A run brought to a new revision of its workflow: states already reached
+/// are kept by index, new steps are pending, and a run past the end stays
+/// at the end.
+fn reconcile_run(r: Run, w: Workflow) -> Run {
+    let mut out = Run { conv: r.conv, workflow: w.id, revision: w.revision, step: r.step };
+    let n = w.steps.count();
+    let mut i = 0;
+    while i < n {
+        let prior = r.states.at(i) or "pending";
+        out.states.push(if i == r.step && prior == "pending" { "active" } else { prior }) or {
+            break;
+        };
+        i = i + 1;
+    }
+    if out.step > n {
+        out.step = n;
+    }
+    return out;
+}

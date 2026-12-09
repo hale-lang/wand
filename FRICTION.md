@@ -1,0 +1,68 @@
+# Friction
+
+What the language or the toolchain made awkward while building wand, with
+the working shape. Read before the next task; append when you hit a wall.
+
+## The voice client: `hale api import` and what it cannot type
+
+Voice's caller plane is Open Responses, whose request and response are
+`allOf` compositions, so `create_response` imports as `std::json::Value`
+in and out. `create_chat_completion` imports typed, but `messages`,
+`tools`, `choices` are arrays with no `maxItems`, so they are
+`std::json::Value` too: the envelope (usage, model, voice's extension) is
+typed, the content is JSON text read with the `std::json` cursors.
+Workable: a harness needs its own message shape anyway.
+
+A row that streams is not called through `api::client`, so the stream
+goes through `std::http::SseReader` on the same route, with the request
+body built by `std::json::Builder`. The credential is handed to the
+reader as `bearer:` (a `std::secret::Credential` on a vault slot), so the
+key is on the wire and nowhere in the program. Two paths, one key slot.
+
+Node-plane rows reference `./protocol.yaml`, which the import does not
+follow (a reference outside the document); they fall back to
+`std::json::Value`. Wand does not call them.
+
+## Claims cannot follow `.split(u)` on a Duration (hale 0.41.0)
+
+`let (mins, rest) = d.split(1min);` typechecks and runs, but a claim whose
+walk reaches the function is refused: "calls `split` on a receiver the
+compiler cannot type, so the walk cannot follow the edge. An unresolvable
+edge fails closed". The claims walker does not resolve a unit-dialect
+method on a quantity, and the message's remedy (bind the receiver to a
+typed local) does not help, since `d` already is one. Workaround: the
+quotient form, `d / 1min` for the count and `d - mins * 1min` for the
+remainder, which the walker follows. Worth an issue on hale: the dialect's
+conversions should be ordinary edges to the claims walk.
+
+## The toolchain under your feet can change
+
+`~/.local/bin/hale` is a shim over `~/.hale/bin`, which a dev build
+replaced mid-session (`.hale-pin: dev:…`, reporting 0.33.0); every bounded
+list method in the tree stopped resolving at once, which read like a
+regression in the last edit. Check `hale --version` first when a whole
+seed breaks on a construct that worked a minute ago. Reinstall the latest
+release with `curl -fsSL https://hale-lang.org/install.sh | sh`.
+
+## `std::io::fs::mktemp` answers a relative path
+
+`mktemp(prefix, suffix)` creates the file in the process's current
+directory and returns `prefix…suffix` with no directory, so a child run with
+another `cwd` (the hands run curl in the tree) writes somewhere else than the
+parent reads. Give the prefix an absolute directory (`/tmp/wand-fetch-`).
+A path that is always absolute would be the kinder contract.
+
+## `run` is a reserved method name on a locus
+
+`fn run(req)` on a locus is refused: `run` is the lifecycle hook. An `api`
+row `rpc Ops::run` therefore cannot exist, since the row names the method.
+The ops hand is `Ops::exec`. A row-to-method mapping that allowed an alias
+would let the wire keep the obvious name.
+
+## `std::process::SpawnOptions` has no stdin
+
+`run_with` cannot feed a child's stdin, and argv is newline-separated and
+capped, so a multi-line body (a commit message) goes through a temporary
+file (`git commit -F <tmp>`), written and unlinked around the call. A
+`stdin: String` option on `SpawnOptions` is the missing piece; the design
+already names argv's cap as friction.

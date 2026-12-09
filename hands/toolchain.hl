@@ -1,0 +1,101 @@
+// The toolchain hands: the repo's own check and test, as its manifest names
+// them. The toolchain is the oracle; wand does not guess what passing means.
+
+locus Toolchain {
+    params {
+        root: String = ".";
+    }
+
+    /// What this repo is, by its manifest at the root: hale | go | cargo | node | none.
+    fn kind() -> String {
+        if std::io::fs::file_exists(self.root + "/hale.toml") {
+            return "hale";
+        }
+        if std::io::fs::file_exists(self.root + "/go.mod") {
+            return "go";
+        }
+        if std::io::fs::file_exists(self.root + "/Cargo.toml") {
+            return "cargo";
+        }
+        if std::io::fs::file_exists(self.root + "/package.json") {
+            return "node";
+        }
+        return "none";
+    }
+
+    fn check(req: ToolchainReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.target) or raise;
+        let argv = match self.kind() {
+            "hale" -> "hale\ncheck\n" + p,
+            "go" -> "go\nvet\n./...",
+            "cargo" -> "cargo\ncheck\n--quiet",
+            "node" -> "npm\nrun\n--silent\nlint",
+            _ -> "",
+        };
+        return self.run_tool(argv, 120s) or raise;
+    }
+
+    fn test(req: ToolchainReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.target) or raise;
+        let argv = match self.kind() {
+            "hale" -> "hale\ntest\n" + p,
+            "go" -> "go\ntest\n./...",
+            "cargo" -> "cargo\ntest\n--quiet",
+            "node" -> "npm\ntest\n--silent",
+            _ -> "",
+        };
+        return self.run_tool(argv, 600s) or raise;
+    }
+
+    fn build(req: ToolchainReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.target) or raise;
+        let argv = match self.kind() {
+            "hale" -> "hale\nbuild\n" + p,
+            "go" -> "go\nbuild\n./...",
+            "cargo" -> "cargo\nbuild\n--quiet",
+            "node" -> "npm\nrun\n--silent\nbuild",
+            _ -> "",
+        };
+        return self.run_tool(argv, 600s) or raise;
+    }
+
+    /// The repo's formatter, writing in place: the diff is the receipt.
+    fn fmt(req: ToolchainReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.target) or raise;
+        let argv = match self.kind() {
+            "hale" -> "hale\nfmt\n" + p,
+            "go" -> "gofmt\n-w\n.",
+            "cargo" -> "cargo\nfmt",
+            "node" -> "npx\n--no-install\nprettier\n--write\n.",
+            _ -> "",
+        };
+        return self.run_tool(argv, 120s) or raise;
+    }
+
+    fn run_tool(argv: String, timeout: Duration) -> RunOut fallible(HandError) {
+        if len(argv) == 0 {
+            fail HandError {
+                kind: "refused",
+                reason: "no manifest at the root names a toolchain (hale.toml, go.mod, Cargo.toml, package.json)",
+            };
+        }
+        let t0 = std::time::monotonic();
+        let out = run_cmd(argv, self.root, timeout) or raise;
+        let ms = (std::time::monotonic() - t0) / 1ms;
+        let text = out.stdout
+            + (
+                if len(out.stderr) > 0 {
+                    (if len(out.stdout) > 0 { "\n" } else { "" }) + out.stderr
+                } else {
+                    ""
+                }
+            );
+        return RunOut {
+            command: std::str::replace(argv, "\n", " "),
+            code: out.code,
+            output: clipped(text),
+            timed_out: out.timed_out,
+            ms: ms,
+        };
+    }
+}

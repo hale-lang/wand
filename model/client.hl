@@ -1,0 +1,768 @@
+// model.hl — the model client: voice, by its contract.
+//
+// `voice.hl` is `hale api import` of voice's OpenAPI document
+// (spec/voice-openapi.yaml, taken at the commit in spec/voice-openapi.rev);
+// `hale api drift .` holds it to that file, and the file is re-imported,
+// never edited. Two reads of one route, `POST /v1/chat/completions`: the
+// typed row for a whole answer (`complete`), and Server-Sent Events for the
+// tokens as they come (`stream`). The key is a vault slot (`std::secret`),
+// never a value this program holds: the typed client reads the slot at each
+// call, and the stream's reader writes the credential onto the connection
+// itself.
+
+/// One turn of the conversation as the wire carries it.
+type Turn {
+    role: String;
+    content: String;
+}
+
+/// A whole answer, or why there is none.
+type Answer {
+    text: String = "";
+    reasoning: String = "";
+    finish: String = "";
+    input_tokens: Int = 0;
+    output_tokens: Int = 0;
+    error: String = "";
+}
+
+/// A decision: each question's most likely answer as the schema's JSON, and
+/// voice's probabilities for every option, as `voice.decision` gives them.
+type Decision {
+    answer: String = "";
+    probabilities: String = "";
+    input_tokens: Int = 0;
+    error: String = "";
+}
+
+/// A piece of a streamed answer, as the wire gives it.
+type Delta {
+    text: String = "";
+    reasoning: String = "";
+    finish: String = "";
+}
+
+/// A streamed answer's progress, on the bus: `tag` and `turn` name the
+/// conversation turn it belongs to; `done` marks the last one, which
+/// carries the finish, the usage, and the error when the stream failed.
+type StreamDelta {
+    tag: String = "";
+    turn: Int = 0;
+    /// Which thread of the session asked: main, planner, guard, …
+    thread: String = "main";
+    /// What the thread was doing: answer, analyze, suggest, …
+    purpose: String = "answer";
+    /// The round of the tool loop a marker belongs to; 0 when it is not a marker.
+    round: Int = 0;
+    /// A work's verdict text when the turn settled through Work::done or Work::fail.
+    verdict: String = "";
+    text: String = "";
+    reasoning: String = "";
+    finish: String = "";
+    done: Bool = false;
+    error: String = "";
+    input_tokens: Int = 0;
+    output_tokens: Int = 0;
+}
+
+topic DeltaArrived {
+    payload: StreamDelta;
+    subject: "wand.model.delta";
+}
+
+/// How a stream ended, for the caller that must decide what happens next:
+/// the model's finish, the tool calls it asked for (a JSON array of
+/// `{id, name, arguments}`, assembled from the deltas), its text, the usage
+/// and any error.
+type StreamEnd {
+    finish: String = "";
+    calls: String = "[]";
+    text: String = "";
+    error: String = "";
+    input_tokens: Int = 0;
+    output_tokens: Int = 0;
+}
+
+/// One tool call as the stream assembles it: the deltas give an index, an
+/// id and a name once, then the arguments in pieces.
+type ToolCall {
+    index: Int = -1;
+    id: String = "";
+    name: String = "";
+    arguments: String = "";
+}
+
+/// The calls of one stream, folded as the chunks arrive.
+@form(vec)
+locus Calls {
+    capacity { heap items of ToolCall; }
+}
+
+/// How long one streamed answer may take, head to `[DONE]`.
+const STREAM_TIMEOUT_MS: Int = 600000;
+
+locus Model {
+    params {
+        /// When this file appears, a stream in flight stops and reports `cancelled`.
+        cancel_path: String = "";
+        base: String = "http://127.0.0.1:8080";
+        key_slot: String = "voice-key";
+        creds: std::api::VaultPrincipals = std::api::VaultPrincipals {
+            slots: "*=" + self.key_slot,
+        };
+        voice: api::Client = api::client(
+            Voice,
+            http::Client { base: self.base, principals: self.creds },
+        );
+        key: std::secret::Credential = std::secret::Credential { vault: self.key_slot };
+    }
+    bus {
+        publish DeltaArrived;
+    }
+
+    /// The models this key may call, one id per line; or one line saying why not.
+    fn models() -> String {
+        return match self.voice.list_models() {
+            VoiceListModelsOutcome::Result(l) -> model_ids(l.data.text),
+            VoiceListModelsOutcome::HandlerError(f) -> "error: " + failure_text(f),
+            VoiceListModelsOutcome::Refusal(r) -> "refused: " + r.kind + " " + r.reason,
+            VoiceListModelsOutcome::ServerError -> "error: voice failed",
+            VoiceListModelsOutcome::Lost(why) -> "lost: " + why,
+        };
+    }
+
+    /// The context length the gateway lists for a model; 0 when unknown.
+    fn context_of(name: String) -> Int {
+        let listing = match self.voice.list_models() {
+            VoiceListModelsOutcome::Result(l) -> l.data.text,
+            _ -> "",
+        };
+        let mut it = std::json::array_first(listing);
+        while !it.done {
+            if std::json::find_string_field(it.element, "id") == name {
+                // voice keeps its facts under `voice`; a plain listing may carry it at the top
+                let ext = std::json::find_field_raw(it.element, "voice");
+                let mut n = std::str::parse_int(
+                    std::str::trim(std::json::find_field_raw(ext, "context_length")),
+                ) or 0;
+                if n == 0 {
+                    n = std::str::parse_int(
+                        std::str::trim(std::json::find_field_raw(it.element, "context_length")),
+                    ) or 0;
+                }
+                return n;
+            }
+            it = std::json::array_next(it);
+        }
+        return 0;
+    }
+
+    /// One whole answer through the typed row. `cache_key` names the
+    /// conversation to the gateway (`prompt_cache_key`, so its prefix cache
+    /// holds the shared turns) and, with `turn`, attributes the call.
+    fn complete(
+        model: String,
+        turns: bounded[Turn; 256],
+        max_tokens: Int,
+        cache_key: String,
+        turn: Int
+    ) -> Answer {
+        let mut req = VoiceChatCompletionRequest {
+            model: model,
+            messages: std::json::Value::parse(messages_json(turns)) or std::json::Value::null(),
+        };
+        if max_tokens > 0 {
+            req.max_tokens = max_tokens;
+        }
+        if len(cache_key) > 0 {
+            req.prompt_cache_key = cache_key;
+            req.metadata = std::json::Value::parse(
+                metadata_json(cache_key, turn),
+            ) or std::json::Value::null();
+        }
+        return match self.voice.create_chat_completion(req) {
+            VoiceCreateChatCompletionOutcome::Result(c) -> answer_of(c),
+            VoiceCreateChatCompletionOutcome::HandlerError(f) -> Answer { error: failure_text(f) },
+            VoiceCreateChatCompletionOutcome::Refusal(r) -> Answer {
+                error: "refused: " + r.kind + " " + r.reason,
+            },
+            VoiceCreateChatCompletionOutcome::ServerError -> Answer { error: "voice failed" },
+            VoiceCreateChatCompletionOutcome::Lost(why) -> Answer { error: "lost: " + why },
+        };
+    }
+
+    /// The same answer as events: each delta is printed as it arrives (the
+    /// smoke test's reader; the harness will hand deltas on instead), and
+    /// the whole is returned once the stream ends.
+    fn stream(model: String, turns: bounded[Turn; 256], max_tokens: Int) -> Answer {
+        let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
+            return Answer { error: "bad url: " + err.detail };
+        };
+        let body = request_body(model, messages_json(turns), max_tokens, true, "", 0);
+        let up = std::http::SseReader {
+            req: std::http::ClientRequest {
+                method: "POST",
+                url: url,
+                headers: "Content-Type: application/json",
+                body: std::bytes::from_string(body),
+            },
+            bearer: self.key,
+            timeout_ms: STREAM_TIMEOUT_MS,
+        };
+        if up.body.status != 200 {
+            return Answer {
+                error: "voice answered " + to_string(up.body.status) + " to the stream",
+            };
+        }
+        let mut text = std::str::builder_new();
+        let mut reasoning = std::str::builder_new();
+        let mut finish = "";
+        let mut end_kind = "end";
+        let mut end_detail = "";
+        while true {
+            let e = up.event() or {
+                end_kind = err.kind;
+                end_detail = err.detail;
+                break;
+            };
+            if e.data == "[DONE]" {
+                break;
+            }
+            if len(self.cancel_path) > 0 && std::io::fs::file_exists(self.cancel_path) {
+                finish = "cancelled";
+                end_kind = "end";
+                break;
+            }
+            let d = delta_of(e.data);
+            if len(d.text) > 0 {
+                print(d.text);
+                text = std::str::builder_append(text, d.text);
+            }
+            if len(d.reasoning) > 0 {
+                reasoning = std::str::builder_append(reasoning, d.reasoning);
+            }
+            if len(d.finish) > 0 {
+                finish = d.finish;
+            }
+        }
+        return Answer {
+            text: std::str::builder_finish(text),
+            reasoning: std::str::builder_finish(reasoning),
+            finish: finish,
+            error: if end_kind == "end" { "" } else { end_kind + ": " + end_detail },
+        };
+    }
+    /// What a model answers: `generative` text, or a `decision` to a schema
+    /// of questions; "" when the gateway does not say or the model is unknown.
+    fn contract(model: String) -> String {
+        return match self.voice.get_model(VoiceGetModelRequest { model: model }) {
+            VoiceGetModelOutcome::Result(m) -> if m.voice.has_contract {
+                VoiceModelVoiceContract::name(m.voice.contract)
+            } else {
+                ""
+            },
+            _ -> "",
+        };
+    }
+
+    /// A decision model's answer to a schema of questions (voice's `decision`
+    /// contract): no length, no sampling, no stream. `schema` is the JSON
+    /// schema object whose every property is a question.
+    fn decide(model: String, turns: bounded[Turn; 256], schema: String) -> Decision {
+        let req = VoiceChatCompletionRequest {
+            model: model,
+            messages: std::json::Value::parse(messages_json(turns)) or std::json::Value::null(),
+            response_format: std::json::Value::parse(decision_format_json(schema))
+            or std::json::Value::null(),
+        };
+        return match self.voice.create_chat_completion(req) {
+            VoiceCreateChatCompletionOutcome::Result(c) -> decision_of(c),
+            VoiceCreateChatCompletionOutcome::HandlerError(f) -> Decision {
+                error: failure_text(f),
+            },
+            VoiceCreateChatCompletionOutcome::Refusal(r) -> Decision {
+                error: "refused: " + r.kind + " " + r.reason,
+            },
+            VoiceCreateChatCompletionOutcome::ServerError -> Decision { error: "voice failed" },
+            VoiceCreateChatCompletionOutcome::Lost(why) -> Decision { error: "lost: " + why },
+        };
+    }
+
+    /// The same stream, published: one `DeltaArrived` per piece, then one
+    /// with `done` carrying the finish, the usage and any error. For a caller
+    /// on another pool, such as a screen that must keep drawing.
+    fn stream_to_bus(
+        model: String,
+        messages: String,
+        tools: String,
+        max_tokens: Int,
+        cache_key: String,
+        tag: String,
+        turn: Int,
+        thread: String,
+        purpose: String
+    ) -> StreamEnd {
+        let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
+            DeltaArrived <- StreamDelta {
+                tag: tag,
+                turn: turn,
+                thread: thread,
+                purpose: purpose,
+                done: true,
+                error: "bad url: " + err.detail,
+            };
+            return StreamEnd { error: "bad url: " + err.detail };
+        };
+        let body = request_body_with_tools(
+            model,
+            messages,
+            tools,
+            max_tokens,
+            true,
+            cache_key,
+            turn,
+        );
+        let up = std::http::SseReader {
+            req: std::http::ClientRequest {
+                method: "POST",
+                url: url,
+                headers: "Content-Type: application/json",
+                body: std::bytes::from_string(body),
+            },
+            bearer: self.key,
+            timeout_ms: STREAM_TIMEOUT_MS,
+        };
+        if up.body.status != 200 {
+            let why = if up.body.status == 0 { "no answer from " + self.base } else {
+                "voice answered " + to_string(up.body.status) + " to the stream"
+            };
+            DeltaArrived <- StreamDelta {
+                tag: tag,
+                turn: turn,
+                thread: thread,
+                purpose: purpose,
+                done: true,
+                error: why,
+            };
+            return StreamEnd { error: why };
+        }
+        let mut finish = "";
+        let mut end_kind = "end";
+        let mut end_detail = "";
+        let mut tin = 0;
+        let mut tout = 0;
+        let mut text = std::str::builder_new();
+        let calls = Calls { };
+        while true {
+            let e = up.event() or {
+                end_kind = err.kind;
+                end_detail = err.detail;
+                break;
+            };
+            if e.data == "[DONE]" {
+                break;
+            }
+            if len(self.cancel_path) > 0 && std::io::fs::file_exists(self.cancel_path) {
+                finish = "cancelled";
+                end_kind = "end";
+                break;
+            }
+            let d = delta_of(e.data);
+            if len(d.finish) > 0 {
+                finish = d.finish;
+            }
+            if len(d.text) > 0 {
+                text = std::str::builder_append(text, d.text);
+            }
+            fold_tool_calls(calls, e.data);
+            let u = usage_of(e.data);
+            if u.input_tokens > 0 || u.output_tokens > 0 {
+                tin = u.input_tokens;
+                tout = u.output_tokens;
+            }
+            if len(d.text) > 0 || len(d.reasoning) > 0 {
+                DeltaArrived <- StreamDelta {
+                    tag: tag,
+                    turn: turn,
+                    thread: thread,
+                    purpose: purpose,
+                    text: d.text,
+                    reasoning: d.reasoning,
+                };
+            }
+        }
+        let error = if end_kind == "end" { "" } else { end_kind + ": " + end_detail };
+        let calls_json = calls_json(calls);
+        if finish != "tool_calls" || len(error) > 0 {
+            // a turn that ends in tool calls is not over: the caller continues it,
+            // and the screen hears the end only when an answer comes; a stream
+            // that failed is over whatever it had said, and the screen hears that
+            DeltaArrived <- StreamDelta {
+                tag: tag,
+                turn: turn,
+                thread: thread,
+                purpose: purpose,
+                done: true,
+                finish: finish,
+                input_tokens: tin,
+                output_tokens: tout,
+                error: error,
+            };
+        }
+        return StreamEnd {
+            finish: finish,
+            calls: calls_json,
+            text: std::str::builder_finish(text),
+            error: error,
+            input_tokens: tin,
+            output_tokens: tout,
+        };
+    }
+}
+
+// ---- the wire's text ---------------------------------------------------------
+
+/// The `messages` array of a chat completion.
+fn messages_json(turns: bounded[Turn; 256]) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    for t in turns {
+        b.begin_object();
+        b.string_field("role", t.role);
+        b.string_field("content", t.content);
+        b.end_object();
+    }
+    b.end_array();
+    return b.result();
+}
+
+/// A whole chat completion request, as the stream sends it.
+fn request_json(model: String, turns: bounded[Turn; 256], max_tokens: Int, stream: Bool) -> String {
+    return request_body(model, messages_json(turns), max_tokens, stream, "", 0);
+}
+
+/// The request over ready-made `messages` JSON. `max_tokens` at or below 0
+/// sends no cap, so the catalogue's per-model maximum applies: a thinking
+/// model given a small cap spends it all reasoning and answers nothing. A
+/// non-empty `cache_key` is the gateway's `prompt_cache_key` and names the
+/// conversation in `metadata`; a stream asks for its usage in the last chunk.
+fn request_body(
+    model: String,
+    messages: String,
+    max_tokens: Int,
+    stream: Bool,
+    cache_key: String,
+    turn: Int
+) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("model", model);
+    b.raw_field("messages", messages);
+    if max_tokens > 0 {
+        b.int_field("max_tokens", max_tokens);
+    }
+    b.bool_field("stream", stream);
+    if stream {
+        b.begin_object_field("stream_options");
+        b.bool_field("include_usage", true);
+        b.end_object();
+    }
+    if len(cache_key) > 0 {
+        b.string_field("prompt_cache_key", cache_key);
+        b.raw_field("metadata", metadata_json(cache_key, turn));
+    }
+    b.end_object();
+    return b.result();
+}
+
+/// The request with the tools the model may call (a JSON array; "" or "[]"
+/// offers none).
+fn request_body_with_tools(
+    model: String,
+    messages: String,
+    tools: String,
+    max_tokens: Int,
+    stream: Bool,
+    cache_key: String,
+    turn: Int
+) -> String {
+    let base = request_body(model, messages, max_tokens, stream, cache_key, turn);
+    if len(tools) < 3 {
+        return base;
+    }
+    // splice `"tools": [...]` in before the closing brace
+    return base[0..(len(base) - 1)] + ", \"tools\": " + tools + "}";
+}
+
+/// Tool-call deltas folded into the calls so far: a chunk's
+/// `choices[0].delta.tool_calls[*]` each name an index; the first piece
+/// carries the id and the name, every piece may carry argument text.
+// @unbounded: one row per tool call the model makes in one stream
+@unbounded
+fn fold_tool_calls(calls: Calls, chunk: String) {
+    let first = std::json::array_first(std::json::find_field_raw(chunk, "choices"));
+    if first.done {
+        return;
+    }
+    let delta = std::json::find_field_raw(first.element, "delta");
+    let raw = std::json::find_field_raw(delta, "tool_calls");
+    if len(raw) < 2 {
+        return;
+    }
+    let mut it = std::json::array_first(raw);
+    while !it.done {
+        let idx = std::json::find_int_field(it.element, "index");
+        let id = text_field(it.element, "id");
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = text_field(f, "name");
+        let args = text_field(f, "arguments");
+        let n = calls.len();
+        let mut k = 0;
+        let mut placed = false;
+        while k < n {
+            let c = calls.get(k) or ToolCall { };
+            if c.index == idx {
+                calls.set(k, ToolCall {
+                    index: idx,
+                    id: if len(id) > 0 { id } else { c.id },
+                    name: if len(name) > 0 { name } else { c.name },
+                    arguments: c.arguments + args,
+                }) or discard;
+                placed = true;
+                break;
+            }
+            k = k + 1;
+        }
+        if !placed {
+            calls.push(ToolCall { index: idx, id: id, name: name, arguments: args });
+        }
+        it = std::json::array_next(it);
+    }
+}
+
+/// The assembled calls as a JSON array of `{id, name, arguments}`.
+fn calls_json(calls: Calls) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let n = calls.len();
+    let mut k = 0;
+    while k < n {
+        let c = calls.get(k) or ToolCall { };
+        k = k + 1;
+        b.begin_object();
+        b.string_field("id", c.id);
+        b.string_field("name", c.name);
+        b.string_field("arguments", c.arguments);
+        b.end_object();
+    }
+    b.end_array();
+    return b.result();
+}
+
+/// The assistant message that carries the model's tool calls, as the wire
+/// wants it echoed back before the tool results.
+fn assistant_calls_message(text: String, calls: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("role", "assistant");
+    if len(text) > 0 {
+        b.string_field("content", text);
+    } else {
+        b.null_field("content");
+    }
+    b.begin_array_field("tool_calls");
+    let mut it = std::json::array_first(calls);
+    while !it.done {
+        b.begin_object();
+        b.string_field("id", std::json::find_string_field(it.element, "id"));
+        b.string_field("type", "function");
+        b.begin_object_field("function");
+        b.string_field("name", std::json::find_string_field(it.element, "name"));
+        b.string_field("arguments", std::json::find_string_field(it.element, "arguments"));
+        b.end_object();
+        b.end_object();
+        it = std::json::array_next(it);
+    }
+    b.end_array();
+    b.end_object();
+    return b.result();
+}
+
+/// One user message, for the harness to speak to the model between rounds.
+fn tool_message_user(content: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("role", "user");
+    b.string_field("content", content);
+    b.end_object();
+    return b.result();
+}
+
+/// One tool result, as the wire wants it.
+fn tool_message(call_id: String, content: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("role", "tool");
+    b.string_field("tool_call_id", call_id);
+    b.string_field("content", content);
+    b.end_object();
+    return b.result();
+}
+
+/// `messages` with more messages appended: both are JSON arrays.
+fn messages_plus(messages: String, more: String) -> String {
+    let head = std::str::trim(messages);
+    let tail = std::str::trim(more);
+    if len(head) < 2 {
+        return tail;
+    }
+    if len(tail) <= 2 {
+        return head;
+    }
+    return head[0..(len(head) - 1)] + ", " + tail[1..];
+}
+
+/// What a call is attributed by at the gateway: the conversation and the turn.
+fn metadata_json(cache_key: String, turn: Int) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("conversation", cache_key);
+    b.string_field("turn", to_string(turn));
+    b.string_field("client", "wand");
+    b.end_object();
+    return b.result();
+}
+
+/// A chunk's usage, when it carries one (the last chunk, with
+/// `stream_options.include_usage`); zeros otherwise.
+fn usage_of(chunk: String) -> Answer {
+    let u = std::json::find_field_raw(chunk, "usage");
+    if len(u) < 2 {
+        return Answer { };
+    }
+    return Answer {
+        input_tokens: std::json::find_int_field(u, "prompt_tokens"),
+        output_tokens: std::json::find_int_field(u, "completion_tokens"),
+    };
+}
+
+/// The ids in a `/v1/models` answer's `data`, one per line.
+fn model_ids(data: String) -> String {
+    let mut out = std::str::builder_new();
+    let mut it = std::json::array_first(data);
+    while !it.done {
+        let id = std::json::string_field(it.element, "id");
+        if id.kind == "string" {
+            out = std::str::builder_append(out, id.text + "\n");
+        }
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+/// A whole completion's first choice.
+fn answer_of(c: VoiceChatCompletion) -> Answer {
+    let mut a = Answer {
+        input_tokens: c.usage.prompt_tokens,
+        output_tokens: c.usage.completion_tokens,
+    };
+    let first = std::json::array_first(c.choices.text);
+    if first.done {
+        a.error = "no choices";
+        return a;
+    }
+    let message = std::json::find_field_raw(first.element, "message");
+    a.text = text_field(message, "content");
+    a.reasoning = text_field(message, "reasoning_content");
+    a.finish = text_field(first.element, "finish_reason");
+    return a;
+}
+
+/// One streamed chunk's first choice.
+fn delta_of(chunk: String) -> Delta {
+    let first = std::json::array_first(std::json::find_field_raw(chunk, "choices"));
+    if first.done {
+        return Delta { };
+    }
+    let delta = std::json::find_field_raw(first.element, "delta");
+    return Delta {
+        text: text_field(delta, "content"),
+        reasoning: text_field(delta, "reasoning_content"),
+        finish: text_field(first.element, "finish_reason"),
+    };
+}
+
+/// A string member, or "" when it is null, missing or not a string.
+fn text_field(json: String, name: String) -> String {
+    let f = std::json::string_field(json, name);
+    if f.kind == "string" {
+        return f.text;
+    }
+    return "";
+}
+
+/// What a failed row says: voice's error body, else the class and status.
+fn failure_text(f: std::api::Failure) -> String {
+    let message = text_field(std::json::find_field_raw(f.body, "error"), "message");
+    if len(message) > 0 {
+        return message;
+    }
+    return "voice answered " + to_string(f.status)
+        + (if len(f.class) > 0 { " " + f.class } else { "" });
+}
+
+/// The `response_format` of a decision request: the schema under a name.
+fn decision_format_json(schema: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("type", "json_schema");
+    b.begin_object_field("json_schema");
+    b.string_field("name", "decision");
+    b.raw_field("schema", schema);
+    b.end_object();
+    b.end_object();
+    return b.result();
+}
+
+/// A decision's answer and probabilities out of the completion that carried it.
+fn decision_of(c: VoiceChatCompletion) -> Decision {
+    let mut d = Decision { input_tokens: c.usage.prompt_tokens };
+    let first = std::json::array_first(c.choices.text);
+    if first.done {
+        d.error = "no choices";
+        return d;
+    }
+    d.answer = text_field(std::json::find_field_raw(first.element, "message"), "content");
+    if c.voice.has_decision {
+        d.probabilities = c.voice.decision.text;
+    }
+    return d;
+}
+
+/// A schema of one question, `answer`: a choice among `options` when there
+/// are any, else a yes or no. The question is the property's instructions.
+fn question_schema(question: String, options: bounded[String; 255]) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("type", "object");
+    b.begin_object_field("properties");
+    b.begin_object_field("answer");
+    if options.count() > 0 {
+        b.string_field("type", "string");
+        b.begin_array_field("enum");
+        for o in options {
+            b.string_value(o);
+        }
+        b.end_array();
+    } else {
+        b.string_field("type", "boolean");
+    }
+    b.string_field("description", question);
+    b.end_object();
+    b.end_object();
+    b.begin_array_field("required");
+    b.string_value("answer");
+    b.end_array();
+    b.end_object();
+    return b.result();
+}

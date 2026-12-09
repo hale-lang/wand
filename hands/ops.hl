@@ -1,0 +1,38 @@
+// The ops hand: a shell command in the working tree. The judgment is not
+// here. The ops position in the streamer reads every request first, and
+// only a command it ruled on reaches this locus. What this locus holds is
+// the rails under that judgment: the tree as cwd, the keys kept out of the
+// environment, a timeout, an output cap.
+
+locus Ops {
+    params {
+        root: String = ".";
+    }
+
+    /// Run a command as `sh -c` in the tree, for at most `timeout` seconds.
+    fn exec(req: OpsReq) -> RunOut fallible(HandError) {
+        let cmd = std::str::trim(req.command);
+        if len(cmd) == 0 {
+            fail HandError { kind: "refused", reason: "an empty command" };
+        }
+        let secs = if req.timeout < 1 { 1 } else if req.timeout > 900 { 900 } else { req.timeout };
+        let t0 = std::time::monotonic();
+        let out = run_cmd("sh\n-c\n" + cmd, self.root, secs * 1s) or raise;
+        let ms = (std::time::monotonic() - t0) / 1ms;
+        let text = out.stdout
+            + (
+                if len(out.stderr) > 0 {
+                    (if len(out.stdout) > 0 { "\n" } else { "" }) + out.stderr
+                } else {
+                    ""
+                }
+            );
+        return RunOut {
+            command: cmd,
+            code: out.code,
+            output: clipped(text),
+            timed_out: out.timed_out,
+            ms: ms,
+        };
+    }
+}

@@ -1,0 +1,71 @@
+// The conversations resource: what the person has talked to wand about.
+// In memory for now; the record of a session (its trace) is the next
+// increment, and this list will be read from it.
+
+/// One conversation as the list shows it.
+type Conversation {
+    id: String = "";
+    title: String = "";
+    state: String = "idle"; // idle | thinking | waiting | done
+    role: String = "do.standard";
+    turns: Int = 0;
+    born: Time = `1970-01-01T00:00:00Z`;
+    /// The planner's guess at the next prompt, and how sure it was (0..1).
+    suggestion: String = "";
+    confidence: Float = 0.0;
+    /// chat: your prompts go to the main thread one by one. goal: the planner
+    /// holds a plan and runs it step by step; your prompts are notes to it.
+    mode: String = "chat";
+    goal: String = "";
+    /// The turn performing the active step; 0 when none is running.
+    step_turn: Int = 0;
+    /// Turns up to this one reach the model as one summary; 0 when none do.
+    compacted: Int = 0;
+    /// The last call's prompt size, and the model's window when the gateway said.
+    context_used: Int = 0;
+    context_length: Int = 0;
+}
+
+@form(vec)
+locus Conversations {
+    capacity { heap items of Conversation; }
+}
+
+/// How long ago, k9s-style: 12s, 4m, 2h, 3d.
+fn age_text(since: Time, now: Time) -> String {
+    if !is_set(since) || now < since {
+        return "-";
+    }
+    let d: Duration = now - since;
+    if d < 1min {
+        return to_string(d / 1s) + "s";
+    }
+    if d < 1h {
+        return to_string(d / 1min) + "m";
+    }
+    if d < 1day {
+        return to_string(d / 1h) + "h";
+    }
+    return to_string(d / 1day) + "d";
+}
+
+/// The next conversation id: c1, c2, …
+fn next_id(n: Int) -> String {
+    return "c" + to_string(n + 1);
+}
+
+/// Whether a session still has no name of its own.
+fn untitled(title: String) -> Bool {
+    let t = std::str::trim(title);
+    return len(t) == 0 || t == "untitled";
+}
+
+/// A title fit for the list: one line, at most this many bytes, no quotes.
+fn short_title(s: String) -> String {
+    let (first, _) = std::str::cut(std::str::trim(s), "\n") or { (std::str::trim(s), "") };
+    let t = std::str::trim(std::str::replace(first, "\"", ""));
+    if len(t) <= 48 {
+        return t;
+    }
+    return t[0..48];
+}

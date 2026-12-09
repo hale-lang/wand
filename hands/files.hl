@@ -1,0 +1,274 @@
+// The files hands: a window of a file, a search, the tree's files.
+
+locus Files {
+    params {
+        /// The working tree, absolute.
+        root: String = ".";
+        /// Other trees the person granted for reading, absolute, `;`-separated.
+        /// Reads, searches and lists may reach them; edits and writes never do.
+        read_roots: String = "";
+    }
+
+    /// Where a path lives: relative paths are in the working tree; an
+    /// absolute path is accepted when it is the working tree or one of the
+    /// read roots, and confined within that tree like any other.
+    fn place(path: String) -> Placed fallible(HandError) {
+        let t = std::str::trim(path);
+        if !std::str::starts_with(t, "/") {
+            let p = confined(self.root, t) or raise;
+            return Placed { cwd: self.root, path: p };
+        }
+        let mut roots: bounded[String; 32] = [];
+        roots.push(self.root) or discard;
+        for r in std::str::split(self.read_roots, ";") {
+            let root = std::str::trim_suffix(std::str::trim(r), "/");
+            if len(root) > 0 {
+                roots.push(root) or discard;
+            }
+        }
+        let mut i = 0;
+        while i < roots.count() {
+            let root = roots.at(i) or "";
+            i = i + 1;
+            let own = root == self.root;
+            if t == root {
+                return Placed { cwd: root, path: ".", prefix: if own { "" } else { root + "/" } };
+            }
+            if std::str::starts_with(t, root + "/") {
+                let rel = t[(len(root) + 1)..len(t)];
+                let p = confined(root, rel) or raise;
+                return Placed { cwd: root, path: p, prefix: if own { "" } else { root + "/" } };
+            }
+        }
+        fail HandError {
+            kind: "refused",
+            reason: "a path stays inside the working tree"
+                + (
+                    if len(self.read_roots) > 0 {
+                        " or the read roots (" + self.read_roots + ")"
+                    } else {
+                        ""
+                    }
+                )
+                + ": " + path
+                + ". The person can grant another tree for reading with /roots; say so if you need it.",
+        };
+    }
+
+    /// A window of a file by line, so a long file never lands whole in a turn.
+    fn read(req: ReadReq) -> ReadOut fallible(HandError) {
+        let pl = self.place(req.path) or raise;
+        let p = pl.path;
+        if p == "." {
+            fail HandError { kind: "refused", reason: "read wants a file, not the tree" };
+        }
+        let full = pl.cwd + "/" + p;
+        if !std::io::fs::file_exists(full) {
+            fail HandError { kind: "not_found", reason: "no file " + req.path };
+        }
+        let text = std::io::fs::read_file(full) or {
+            fail HandError { kind: "failed", reason: "cannot read " + req.path + ": " + err.kind };
+        };
+        let from = if req.offset < 1 { 1 } else { req.offset };
+        let limit = if req.limit < 1 { 1 } else if req.limit > 2000 { 2000 } else { req.limit };
+        let mut out = std::str::builder_new();
+        let mut n = 0;
+        let mut taken = 0;
+        for line in std::str::lines(text) {
+            n = n + 1;
+            if n < from || taken >= limit {
+                continue;
+            }
+            out = std::str::builder_append(out, to_string(n) + "\t" + line + "\n");
+            taken = taken + 1;
+        }
+        return ReadOut {
+            path: pl.prefix + p,
+            from: from,
+            to: if taken == 0 { from - 1 } else { from + taken - 1 },
+            total: n,
+            text: clipped(std::str::builder_finish(out)),
+        };
+    }
+
+    /// Lines matching a pattern, by ripgrep (else grep), at most `max`.
+    fn search(req: SearchReq) -> SearchOut fallible(HandError) {
+        let pl = self.place(req.path) or raise;
+        let p = pl.path;
+        if len(std::str::trim(req.pattern)) == 0 {
+            fail HandError { kind: "refused", reason: "search wants a pattern" };
+        }
+        let max = if req.max < 1 { 1 } else if req.max > 1000 { 1000 } else { req.max };
+        let argv = if have("rg") {
+            "rg\n-n\n--no-heading\n--color\nnever\n-m\n" + to_string(max) + "\n-e\n" + req.pattern
+                + "\n" + p
+        } else {
+            "grep\n-rn\n-E\n-e\n" + req.pattern + "\n" + p
+        };
+        let out = run_cmd(argv, pl.cwd, 20s) or raise;
+        if out.timed_out {
+            fail HandError { kind: "timeout", reason: "search took more than 20 seconds" };
+        }
+        if out.code > 1 {
+            fail HandError { kind: "failed", reason: std::str::trim(out.stderr) };
+        }
+        let mut count = 0;
+        let mut kept = std::str::builder_new();
+        let mut truncated = false;
+        for line in std::str::lines(out.stdout) {
+            if count >= max {
+                truncated = true;
+                break;
+            }
+            kept = std::str::builder_append(
+                kept,
+                pl.prefix + std::str::trim_prefix(line, "./") + "\n",
+            );
+            count = count + 1;
+        }
+        return SearchOut {
+            matches: clipped(std::str::builder_finish(kept)),
+            count: count,
+            truncated: truncated,
+        };
+    }
+
+    /// The tree's files: what git tracks plus what it does not ignore; in a
+    /// tree git does not know, every file but the hidden ones.
+    fn list(req: ListReq) -> ListOut fallible(HandError) {
+        let pl = self.place(req.path) or raise;
+        let p = pl.path;
+        let find = "find\n" + p + "\n-type\nf\n-not\n-path\n*/.*";
+        let mut out = run_cmd(find, pl.cwd, 20s) or raise;
+        if have("git") {
+            let git = run_cmd(
+                "git\nls-files\n--cached\n--others\n--exclude-standard\n--\n" + p,
+                pl.cwd,
+                20s,
+            ) or raise;
+            if git.code == 0 {
+                out = git;
+            }
+        }
+        if out.code != 0 {
+            fail HandError { kind: "failed", reason: std::str::trim(out.stderr) };
+        }
+        let mut count = 0;
+        let mut kept = std::str::builder_new();
+        let mut truncated = false;
+        for line in std::str::lines(out.stdout) {
+            if count >= 2000 {
+                truncated = true;
+                break;
+            }
+            kept = std::str::builder_append(
+                kept,
+                pl.prefix + std::str::trim_prefix(line, "./") + "\n",
+            );
+            count = count + 1;
+        }
+        return ListOut {
+            files: clipped(std::str::builder_finish(kept)),
+            count: count,
+            truncated: truncated,
+        };
+    }
+
+    /// Replace one span: `old` must occur exactly once, so an edit can never
+    /// land somewhere unintended. The file is rewritten through a temporary
+    /// file beside it and renamed over, so a crash leaves the old file whole.
+    fn edit(req: EditReq) -> EditOut fallible(HandError) {
+        let p = confined(self.root, req.path) or raise;
+        if p == "." {
+            fail HandError { kind: "refused", reason: "edit wants a file, not the tree" };
+        }
+        if len(req.old) == 0 {
+            fail HandError {
+                kind: "refused",
+                reason: "edit needs the text to replace; use Files::write for a whole file",
+            };
+        }
+        let full = self.root + "/" + p;
+        if !std::io::fs::file_exists(full) {
+            fail HandError { kind: "not_found", reason: "no file " + req.path };
+        }
+        let text = std::io::fs::read_file(full) or {
+            fail HandError { kind: "failed", reason: "cannot read " + req.path + ": " + err.kind };
+        };
+        let first = std::str::index_of(text, req.old);
+        if first < 0 {
+            fail HandError {
+                kind: "refused",
+                reason: "the text to replace is not in " + req.path
+                    + "; read the file again and match it exactly",
+            };
+        }
+        let second = std::str::index_of_from(text, req.old, first + len(req.old));
+        if second >= 0 {
+            fail HandError {
+                kind: "refused",
+                reason: "the text to replace occurs more than once in " + req.path
+                    + "; include more context so it is unique",
+            };
+        }
+        let next = text[0..first] + req.new + text[(first + len(req.old))..len(text)];
+        replace_file(full, next) or raise;
+        return EditOut {
+            path: p,
+            line: line_at(text, first),
+            bytes_before: len(text),
+            bytes_after: len(next),
+        };
+    }
+
+    /// Write a whole file. The parent directory must exist: creating
+    /// directories is a decision the person sees, not a side effect.
+    fn write(req: WriteReq) -> WriteOut fallible(HandError) {
+        let p = confined(self.root, req.path) or raise;
+        if p == "." {
+            fail HandError { kind: "refused", reason: "write wants a file, not the tree" };
+        }
+        let full = self.root + "/" + p;
+        let created = !std::io::fs::file_exists(full);
+        let (dir, _) = std::str::cut_last(full, "/") or { (self.root, "") };
+        if created && !std::io::fs::file_exists(dir) {
+            fail HandError {
+                kind: "refused",
+                reason: "no directory for " + req.path + "; ask Ops::exec to make it",
+            };
+        }
+        replace_file(full, req.content) or raise;
+        return WriteOut { path: p, bytes: len(req.content), created: created };
+    }
+}
+
+/// Write `content` to a temporary file beside `full`, then rename it over.
+fn replace_file(full: String, content: String) fallible(HandError) {
+    let (dir, _) = std::str::cut_last(full, "/") or { (".", full) };
+    let tmp = std::io::fs::mktemp(dir + "/.wand-edit-", ".tmp") or {
+        fail HandError {
+            kind: "failed",
+            reason: "cannot make a temporary file in " + dir + ": " + err.kind,
+        };
+    };
+    std::io::fs::write_file(tmp, content) or {
+        fail HandError { kind: "failed", reason: "cannot write " + tmp + ": " + err.kind };
+    };
+    std::io::fs::rename(tmp, full) or {
+        fail HandError { kind: "failed", reason: "cannot replace " + full + ": " + err.kind };
+    };
+}
+
+/// The 1-based line a byte offset falls on: one more than the newlines before it.
+fn line_at(text: String, offset: Int) -> Int {
+    let view = std::str::bytes_view(text);
+    let mut n = 1;
+    let mut i = 0;
+    while i < offset {
+        if std::str::byte_at(view, i) == 10 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}

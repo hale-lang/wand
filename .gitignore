@@ -1,0 +1,14 @@
+# the build artifact (`hale build .` names it after the directory)
+/wand
+# toolchain-managed dependency clones (`hale fetch`)
+/vendor/
+# seed binaries (`hale build <seed>` names each after its directory)
+/tui/tui
+/model/model
+/hands/hands
+# per-person environment (direnv); names your own gateway
+/.envrc
+# session records, asks and cancels: the event logs of whoever launched wand here
+/.wand/
+/.wand*/
+__pycache__/

@@ -1,0 +1,485 @@
+// Turns, their events and the toolset: what the harness did, as resources.
+//
+import "../hands" as hands;
+//
+// A conversation is a sequence of turns. A turn begins at a person's prompt
+// (its entry), runs model calls and tool calls, and ends at an answer (its
+// exit). The transcript shows entries and exits; the turn's events show
+// everything between. The toolset is the hands this conversation's role may
+// use, with the policy that governs each.
+
+/// One turn of a conversation.
+type Turn {
+    conv: String = "";
+    n: Int = 0;
+    state: String = "running"; // running | done | failed | skipped
+    role: String = "do.standard";
+    model: String = "";
+    calls: Int = 0; // model calls
+    tools: Int = 0; // tool calls
+    tokens_in: Int = 0;
+    tokens_out: Int = 0;
+    started: Time = `1970-01-01T00:00:00Z`;
+    ended: Time = `1970-01-01T00:00:00Z`; // the epoch while the turn runs
+}
+
+/// One event inside a turn, in order.
+type TurnEvent {
+    conv: String = "";
+    turn: Int = 0;
+    seq: Int = 0;
+    kind: String = ""; // entry | model | planner | call | result | exit | plan
+    label: String = "";
+    /// Which thread acted (you, main, planner, guard) and what it was doing.
+    thread: String = "";
+    purpose: String = "";
+    status: String = "";
+    detail: String = "";
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// One hand as the toolset lists it.
+type Tool {
+    name: String = "";
+    family: String = "";
+    policy: String = "declared"; // declared | ask | denied
+    about: String = "";
+}
+
+@form(vec)
+locus Turns {
+    capacity { heap items of Turn; }
+}
+
+@form(vec)
+locus Events {
+    capacity { heap items of TurnEvent; }
+}
+
+@form(vec)
+locus Tools {
+    capacity { heap items of Tool; }
+}
+
+/// The hands as the toolset lists them: `declared` ones are wired and offered
+/// to the main thread without asking; `later` ones are the planned surface.
+fn default_tools(tools: Tools) {
+    tools.push(Tool { name: "Files::read", family: "files", about: "a window of a file" });
+    tools.push(Tool { name: "Files::search", family: "files", about: "rg over the tree" });
+    tools.push(Tool { name: "Files::list", family: "files", about: "git ls-files" });
+    tools.push(
+        Tool {
+            name: "Files::edit",
+            family: "files",
+            policy: "ask",
+            about: "replace one unique span",
+        },
+    );
+    tools.push(
+        Tool { name: "Files::write", family: "files", policy: "ask", about: "write a whole file" },
+    );
+    tools.push(
+        Tool {
+            name: "Ops::exec",
+            family: "ops",
+            policy: "ask",
+            about: "a shell command; the ops position rules on it first",
+        },
+    );
+    tools.push(
+        Tool { name: "Git::status", family: "git", about: "git status, short, with the branch" },
+    );
+    tools.push(Tool { name: "Git::diff", family: "git", about: "git diff, unstaged or staged" });
+    tools.push(
+        Tool {
+            name: "Git::commit",
+            family: "git",
+            policy: "ask",
+            about: "git commit with a message",
+        },
+    );
+    tools.push(Tool { name: "Toolchain::check", family: "toolchain", about: "the repo's check" });
+    tools.push(Tool { name: "Toolchain::test", family: "toolchain", about: "the repo's tests" });
+    tools.push(
+        Tool {
+            name: "Web::fetch",
+            family: "web",
+            about: "a page as text, over curl; options: deny = host patterns",
+        },
+    );
+    tools.push(
+        Tool {
+            name: "Sources::search",
+            family: "web",
+            about: "github, wikipedia, hn, stackoverflow, mdn, arxiv; no key",
+        },
+    );
+    tools.push(Tool { name: "Toolchain::build", family: "toolchain", about: "the repo's build" });
+    tools.push(
+        Tool {
+            name: "Toolchain::fmt",
+            family: "toolchain",
+            about: "the repo's formatter, in place",
+        },
+    );
+    tools.push(
+        Tool { name: "Forge::open_pr", family: "forge", policy: "denied", about: "not in tty yet" },
+    );
+    tools.push(
+        Tool {
+            name: "Forge::merge",
+            family: "forge",
+            policy: "denied",
+            about: "the forge decides",
+        },
+    );
+    tools.push(Tool { name: "Work::done", family: "work", about: "the turn's verdict" });
+    tools.push(Tool { name: "Work::fail", family: "work", about: "" });
+    tools.push(Tool { name: "Work::ask_person", family: "work", about: "a question for you" });
+}
+
+/// Unset: a `Time` field that nothing has stamped yet.
+const EPOCH: Time = `1970-01-01T00:00:00Z`;
+
+fn is_set(t: Time) -> Bool {
+    return t > EPOCH;
+}
+
+/// The wall clock, as rows are stamped with it.
+fn clock() -> Time {
+    return std::time::current();
+}
+
+/// A duration, short: 0.4s, 12s, 3m12s, 2h05m. `to_string` on a Duration is
+/// its nanosecond count, so this is the reading a person wants. Written with
+/// `Duration / Duration` counts rather than `.split(u)`: the claims walker
+/// cannot certify a method call on a quantity yet (FRICTION.md).
+fn dur_text(from: Time, to: Time) -> String {
+    if !is_set(from) || !is_set(to) || to < from {
+        return "-";
+    }
+    let d: Duration = to - from;
+    if d < 1s {
+        return "0." + to_string(d / 100ms) + "s";
+    }
+    if d < 1min {
+        return to_string(d / 1s) + "s";
+    }
+    if d < 1h {
+        let mins = d / 1min;
+        let rest: Duration = d - mins * 1min;
+        return to_string(mins) + "m" + pad2(rest / 1s) + "s";
+    }
+    let hours = d / 1h;
+    let rest: Duration = d - hours * 1h;
+    return to_string(hours) + "h" + pad2(rest / 1min) + "m";
+}
+
+/// Two digits, zero-padded.
+fn pad2(n: Int) -> String {
+    if n < 10 {
+        return "0" + to_string(n);
+    }
+    return to_string(n);
+}
+
+/// A turn as a table row.
+fn turn_cells(t: Turn, now: Time) -> String {
+    let end = if is_set(t.ended) { t.ended } else { now };
+    return "#" + to_string(t.n) + "\t" + t.state + "\t" + to_string(t.calls) + "\t"
+        + to_string(t.tokens_in + t.tokens_out) + "\t" + dur_text(t.started, end);
+}
+
+/// A turn's event as a table row.
+fn event_cells(e: TurnEvent, start: Time) -> String {
+    let at = if is_set(e.at) && is_set(start) { "+" + dur_text(start, e.at) } else { "" };
+    return to_string(e.seq) + "\t" + e.thread + "\t" + e.purpose + "\t" + e.status + "\t" + at;
+}
+
+/// A run of a turn (one thread doing one thing) as a row under its turn.
+fn run_cells(e: TurnEvent) -> String {
+    return "  " + e.thread + "\t" + e.purpose + "\t" + e.status;
+}
+
+/// Whether an event is a run: a thread's model call, as opposed to the
+/// person's entry or the reply.
+fn is_run(e: TurnEvent) -> Bool {
+    return e.kind == "model" || e.kind == "planner" || e.kind == "guard" || e.kind == "call";
+}
+
+/// A tool as a table row: a sigil for its policy, then its name.
+fn tool_cells(t: Tool, marked: Bool, count: Int, spin: String, ago: String) -> String {
+    let sigil = if len(spin) > 0 {
+        spin
+    } else if marked {
+        "▸"
+    } else {
+        match t.policy {
+            "declared" -> "✓",
+            "ask" -> "?",
+            "later" -> "·",
+            _ -> "✗",
+        }
+    };
+    let word = if t.policy == "later" { "not yet" } else { t.policy };
+    let uses = if count > 0 { to_string(count) } else { "" };
+    return sigil + "\t" + t.name + "\t" + uses + "\t" + ago + "\t" + word;
+}
+
+/// How long ago, in the shortest form that reads at a glance: `5s`, `2m`,
+/// `1h`; "" when never.
+fn ago_text(since: Time, now: Time) -> String {
+    if !is_set(since) || now < since {
+        return "";
+    }
+    let age = now - since;
+    if age < 1min {
+        return to_string(age / 1s) + "s";
+    }
+    if age < 1h {
+        return to_string(age / 1min) + "m";
+    }
+    if age < 1day {
+        return to_string(age / 1h) + "h";
+    }
+    return to_string(age / 1day) + "d";
+}
+
+/// The color a hand's name fades through after its last use: hot for the
+/// first seconds, cooling over minutes, plain after half an hour.
+fn heat_color(since: Time, now: Time) -> Int {
+    if !is_set(since) || now < since {
+        return -1;
+    }
+    let age = now - since;
+    if age < 15s {
+        return 226;
+    }
+    if age < 1min {
+        return 220;
+    }
+    if age < 5min {
+        return 178;
+    }
+    if age < 30min {
+        return 136;
+    }
+    return -1;
+}
+
+/// The first JSON object in a text, braces included; "" when there is none.
+/// A model asked for only JSON sometimes wraps it in prose or a fence.
+fn json_object_in(text: String) -> String {
+    let open = std::str::index_of(text, "{");
+    let close = std::str::last_index_of(text, "}");
+    if open < 0 || close < open {
+        return "";
+    }
+    return text[open..(close + 1)];
+}
+
+/// The arguments of a call, short enough for a label.
+fn short_args(args: String) -> String {
+    let a = std::str::replace(std::str::trim(args), "\n", " ");
+    if len(a) > 48 {
+        return hands::cut_utf8(a, 47) + "…";
+    }
+    return a;
+}
+
+/// Bytes, short: 812b, 4.1k, 2.3M.
+fn size_text(n: Int) -> String {
+    if n < 1024 {
+        return to_string(n) + "b";
+    }
+    if n < 1048576 {
+        return to_string(n / 1024) + "." + to_string(((n * 10) / 1024) - (n / 1024) * 10) + "k";
+    }
+    return to_string(n / 1048576) + "." + to_string(((n * 10) / 1048576) - (n / 1048576) * 10)
+        + "M";
+}
+
+/// A probability as a percentage: 0.0623 is "6%".
+fn pct(p: Float) -> String {
+    let n = Int(p * 100.0);
+    return to_string(if n < 0 { 0 } else if n > 100 { 100 } else { n }) + "%";
+}
+
+/// The one command a typed prefix completes to; "" when none or several.
+fn command_completion(typed: String) -> String {
+    let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
+    if len(word) == 0 {
+        return "";
+    }
+    let mut found = "";
+    let mut hits = 0;
+    for line in std::str::lines(COMMANDS) {
+        let (name, _) = std::str::cut(line, "\t") or { (line, "") };
+        if std::str::starts_with(name, word) {
+            found = name;
+            hits = hits + 1;
+        }
+    }
+    return if hits == 1 { found } else { "" };
+}
+
+// ---- the event log's rows -------------------------------------------------------
+//
+// One line per event, colored by kind: what a person scanning the log needs
+// to tell a prompt from a tool call from a guard verdict at a glance.
+
+const C_PROMPT: Int = 214; // orange: the person
+const C_MODEL: Int = 75; // blue: a model run
+const C_PLANNER: Int = 141; // purple: the planner and the plan
+const C_TOOL: Int = 178; // yellow: a tool call and its result
+const C_OK: Int = 34; // green: a guard that passed
+const C_BAD: Int = 160; // red: a refusal, a failure, a suspect result
+const C_QUIET: Int = 245;
+const C_OPS: Int = 208; // gray: reasoning
+
+/// HH:MM:SS of a stamp, UTC.
+fn time_hms(t: Time) -> String {
+    if !is_set(t) {
+        return "        ";
+    }
+    let iso = std::time::iso8601(t);
+    if len(iso) < 19 {
+        return iso;
+    }
+    return iso[11..19];
+}
+
+/// The first `n` bytes of a text, on one line.
+fn head_text(s: String, n: Int) -> String {
+    let one = std::str::replace(s, "\n", " ");
+    if len(one) > n {
+        return hands::cut_utf8(one, n) + "…";
+    }
+    return one;
+}
+
+/// The color an event's row is drawn in.
+fn event_color(e: TurnEvent) -> Int {
+    let bad = std::str::starts_with(e.status, "failed")
+        || std::str::starts_with(e.status, "refused")
+        || std::str::starts_with(e.status, "deny") || std::str::starts_with(e.status, "suspect")
+        || std::str::starts_with(e.status, "cut off")
+        || std::str::starts_with(e.status, "cancelled")
+        || std::str::starts_with(e.status, "interrupted")
+        || std::str::starts_with(e.status, "unparsed");
+    if bad {
+        return C_BAD;
+    }
+    return match e.kind {
+        "entry" -> C_PROMPT,
+        "model" -> C_MODEL,
+        "planner" | "plan" -> C_PLANNER,
+        "call" | "result" -> C_TOOL,
+        "guard" -> C_OK,
+        "ops" -> C_OPS,
+        "ask" -> C_PROMPT,
+        "compact" -> C_PLANNER,
+        "reasoning" -> C_QUIET,
+        _ -> -1,
+    };
+}
+
+/// One line that says what the event was.
+fn event_summary(e: TurnEvent) -> String {
+    return match e.kind {
+        "entry" -> "you  " + head_text(e.detail, 200),
+        "exit" -> if std::str::starts_with(e.status, "thinking") {
+            "wand  thinking…"
+        } else if e.status == "streaming" {
+            "wand  replying…"
+        } else if e.status == "interrupted" {
+            "wand  (interrupted)"
+        } else {
+            "wand  " + head_text(e.detail, 200)
+        },
+        "model" -> if std::str::starts_with(e.purpose, "round ") {
+            e.thread + " " + e.purpose + "  " + e.status
+                + (
+                    if e.status == "calling…" {
+                        " " + dur_text(e.at, clock()) + " waiting on the model"
+                    } else {
+                        ""
+                    }
+                )
+        } else {
+            e.thread + " " + e.purpose + "  " + e.label + "  " + e.status
+        },
+        "planner" -> "planner " + e.purpose + "  " + e.status
+            + (if len(e.detail) > 0 { "  " + head_text(e.detail, 120) } else { "" }),
+        "call" -> "⚙ " + e.label,
+        "result" -> "↳ " + e.purpose + "  " + e.status,
+        "guard" -> "guard " + e.purpose + "  " + e.status + "  " + e.label,
+        "ops" -> "ops " + e.status + "  " + head_text(e.label, 120),
+        "compact" -> "compact  " + e.status
+            + (
+                if e.status == "done" {
+                    "  " + size_text(len(e.detail)) + " of summary"
+                } else {
+                    ""
+                }
+            ),
+        "ask" -> "you  " + e.status + "  " + e.label,
+        "reasoning" -> e.thread + " reasoning  " + e.status,
+        "plan" -> "plan " + e.label + "  " + head_text(e.detail, 160),
+        _ -> e.kind + "  " + e.label + "  " + e.status,
+    };
+}
+
+/// A suggestion fit for the prompt line: its first line, at most this many
+/// bytes, cut at a word. A model that writes a paragraph gets a sentence.
+fn short_suggestion(s: String) -> String {
+    let (first, _) = std::str::cut(std::str::trim(s), "\n") or { (std::str::trim(s), "") };
+    let one = std::str::trim(first);
+    if len(one) <= SUGGEST_MAX {
+        return one;
+    }
+    let cut = hands::cut_utf8(one, SUGGEST_MAX);
+    let (head, _) = std::str::cut_last(cut, " ") or { (cut, "") };
+    return head + "…";
+}
+
+/// The longest suggestion the prompt line offers.
+const SUGGEST_MAX: Int = 96;
+
+/// Steps as a numbered list, one per line, for the transcript.
+fn numbered_steps(steps: bounded[Step; 32]) -> String {
+    let mut out = "";
+    let mut i = 0;
+    for s in steps {
+        i = i + 1;
+        out = out + (if i > 1 { "\n" } else { "" }) + to_string(i) + ". " + s.name + ": " + s.brief;
+    }
+    return out;
+}
+
+/// Steps the planner gave as a JSON array of {name, brief}, in the grammar:
+/// every step is a work of the assignee, and a `;` in a brief becomes a `,`
+/// so it can never read as a step break.
+fn steps_from_json(array: String) -> String {
+    let mut out = "";
+    let mut it = std::json::array_first(array);
+    while !it.done {
+        let name = std::str::replace(
+            std::str::trim(std::json::find_string_field(it.element, "name")),
+            ";",
+            ",",
+        );
+        let brief = std::str::replace(
+            std::str::trim(std::json::find_string_field(it.element, "brief")),
+            ";",
+            ",",
+        );
+        if len(name) > 0 {
+            out = out + (if len(out) > 0 { "; " } else { "" })
+                + std::str::replace(std::str::replace(name, "@", ""), ":", " ")
+                + " @assignee work: " + brief;
+        }
+        it = std::json::array_next(it);
+    }
+    return out;
+}

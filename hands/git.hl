@@ -1,0 +1,69 @@
+// The git hands: status and diff read the tree; commit writes its history.
+// Each is one git command with fixed arguments, so the model can never
+// pass a flag that was not meant.
+
+locus Git {
+    params {
+        root: String = ".";
+    }
+
+    fn status(req: StatusReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.path) or raise;
+        return self.run_git("git\nstatus\n--short\n--branch\n--\n" + p, 30s) or raise;
+    }
+
+    fn diff(req: DiffReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.path) or raise;
+        let argv = if req.staged { "git\ndiff\n--staged\n--\n" + p } else { "git\ndiff\n--\n" + p };
+        return self.run_git(argv, 30s) or raise;
+    }
+
+    /// The message goes through a file, never argv: a body with newlines survives.
+    fn commit(req: CommitReq) -> RunOut fallible(HandError) {
+        if len(std::str::trim(req.message)) == 0 {
+            fail HandError { kind: "refused", reason: "a commit needs a message" };
+        }
+        let tmp = std::io::fs::mktemp("/tmp/wand-commit-", ".txt") or {
+            fail HandError {
+                kind: "failed",
+                reason: "cannot make a file for the message: " + err.kind,
+            };
+        };
+        std::io::fs::write_file(tmp, req.message) or {
+            fail HandError { kind: "failed", reason: "cannot write the message: " + err.kind };
+        };
+        let argv = (if req.all { "git\ncommit\n-a\n-q\n-F\n" } else { "git\ncommit\n-q\n-F\n" })
+            + tmp;
+        let out = self.run_git(argv, 60s) or {
+            std::io::fs::unlink(tmp) or discard;
+            fail err;
+        };
+        std::io::fs::unlink(tmp) or discard;
+        return out;
+    }
+
+    fn run_git(argv: String, timeout: Duration) -> RunOut fallible(HandError) {
+        let t0 = std::time::monotonic();
+        let out = run_cmd(argv, self.root, timeout) or raise;
+        return run_out(argv, out, (std::time::monotonic() - t0) / 1ms);
+    }
+}
+
+/// A process's end as the result record every command hand returns.
+fn run_out(argv: String, out: std::process::ProcessOutput, ms: Int) -> RunOut {
+    let text = out.stdout
+        + (
+            if len(out.stderr) > 0 {
+                (if len(out.stdout) > 0 { "\n" } else { "" }) + out.stderr
+            } else {
+                ""
+            }
+        );
+    return RunOut {
+        command: std::str::replace(argv, "\n", " "),
+        code: out.code,
+        output: clipped(text),
+        timed_out: out.timed_out,
+        ms: ms,
+    };
+}

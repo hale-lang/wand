@@ -1,0 +1,126 @@
+// Persistence: conversations, turns and events as append-only JSONL under
+// the workspace's `.wand/`, one file per conversation. Each line is a Row
+// the api codec writes and reads; a later row for the same thing replaces
+// the earlier one when the files are folded back at startup. The directory
+// ignores itself, so it never lands in the repo it sits in.
+
+/// One line of a conversation's file.
+type Row {
+    kind: String = ""; // conversation | turn | event | workflow | run | amendment
+    at: Time = `1970-01-01T00:00:00Z`;
+    conversation?: Conversation;
+    turn?: Turn;
+    event?: TurnEvent;
+    workflow?: Workflow;
+    run?: Run;
+    amendment?: Amendment;
+}
+
+fn wand_dir() -> String {
+    return ".wand";
+}
+
+fn conversations_dir() -> String {
+    return wand_dir() + "/conversations";
+}
+
+fn conversation_path(id: String) -> String {
+    return conversations_dir() + "/" + id + ".jsonl";
+}
+
+/// Make `.wand/conversations/` and the `.gitignore` that hides `.wand/`.
+/// "" when ready, else why not.
+fn ensure_wand_dir() -> String {
+    if !std::io::fs::file_exists(wand_dir()) {
+        std::io::fs::mkdir(wand_dir()) or { return "cannot create .wand: " + err.kind; };
+    }
+    let ignore = wand_dir() + "/.gitignore";
+    if !std::io::fs::file_exists(ignore) {
+        std::io::fs::write_file(ignore, "*\n") or discard;
+    }
+    if !std::io::fs::file_exists(conversations_dir()) {
+        std::io::fs::mkdir(conversations_dir()) or {
+            return "cannot create .wand/conversations: " + err.kind;
+        };
+    }
+    return "";
+}
+
+/// Append one row to a conversation's file; "" when written, else why not.
+fn append_row(id: String, row: Row) -> String {
+    std::io::fs::write_file_append(conversation_path(id), Row::api_encode(row) + "\n") or {
+        return "cannot write " + conversation_path(id) + ": " + err.kind;
+    };
+    return "";
+}
+
+/// The ids with a file, from the directory's names.
+fn stored_conversation_ids() -> bounded[String; 512] {
+    let mut out: bounded[String; 512] = [];
+    let dir = conversations_dir();
+    if !std::io::fs::file_exists(dir) {
+        return out;
+    }
+    let n = std::io::fs::list_dir_count(dir) or 0;
+    let mut i = 0;
+    while i < n {
+        let name = std::io::fs::list_dir_at(dir, i) or "";
+        i = i + 1;
+        if !std::str::ends_with(name, ".jsonl") {
+            continue;
+        }
+        out.push(std::str::trim_suffix(name, ".jsonl")) or { break; };
+    }
+    return sorted_ids(out);
+}
+
+/// Ids in numeric order (c2 before c10): the directory lists them in no
+/// order. Picked by number rather than swapped in place, so nothing is copied.
+fn sorted_ids(ids: bounded[String; 512]) -> bounded[String; 512] {
+    let mut out: bounded[String; 512] = [];
+    let mut max = 0;
+    for id in ids {
+        let n = id_number(id);
+        if n > max {
+            max = n;
+        }
+    }
+    let mut k = 1;
+    while k <= max {
+        let want = "c" + to_string(k);
+        for id in ids {
+            if id == want {
+                out.push(id) or discard;
+                break;
+            }
+        }
+        k = k + 1;
+    }
+    // ids not of the `c<n>` shape go last, as they came
+    for id in ids {
+        if id_number(id) == 0 {
+            out.push(id) or discard;
+        }
+    }
+    return out;
+}
+
+/// A conversation's file, whole; "" when there is none.
+fn read_conversation(id: String) -> String {
+    return std::io::fs::read_file(conversation_path(id)) or "";
+}
+
+/// The number in an id like `c12`; 0 when it is not that shape.
+fn id_number(id: String) -> Int {
+    return std::str::parse_int(std::str::trim_prefix(id, "c")) or 0;
+}
+
+/// Remove a conversation's file; "" when gone, else why not.
+fn remove_conversation(id: String) -> String {
+    let path = conversation_path(id);
+    if !std::io::fs::file_exists(path) {
+        return "";
+    }
+    std::io::fs::unlink(path) or { return "cannot remove " + path + ": " + err.kind; };
+    return "";
+}

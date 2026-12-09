@@ -1,0 +1,123 @@
+// The frame loop. pond's `tui::Program` blocks on stdin between frames, so
+// a bus delivery to the app never lands while it runs. This one polls stdin
+// without waiting and then sleeps the frame budget; on a `where async_io`
+// pool that sleep parks, and the pool delivers what arrived (a model's
+// deltas) before the next frame. Terminal lifecycle as pond's: raw mode,
+// alternate screen, mouse and paste modes on in birth, restored at the end.
+
+import "vendor/pond/tui" as tui;
+
+locus WandProgram {
+    params {
+        app: Wand;
+        mouse: Bool = true;
+        is_term: Bool = false;
+        quit: Bool = false;
+        raw: std::term::RawMode = std::term::RawMode { };
+        screen: tui::Screen = tui::Screen { };
+        /// One tick event, reused every frame so the loop allocates nothing.
+        tick: tui::Event = tui::Event { kind: "tick" };
+    }
+
+    birth() {
+        self.is_term = std::term::is_tty(0);
+        if self.is_term {
+            let mut setup = "\x1b[?1049h\x1b[?25l\x1b[?2004h";
+            if self.mouse {
+                setup = setup + "\x1b[?1002h\x1b[?1006h";
+            }
+            std::io::stdout::write_bytes(setup);
+        }
+        let ts = std::term::size();
+        let mut w = 80;
+        let mut h = 24;
+        if ts.cols > 0 {
+            w = ts.cols;
+            h = ts.rows;
+        }
+        self.screen.resize(w, h);
+    }
+
+    run() {
+        self.app.init(self.screen);
+        while !self.quit {
+            // every byte already waiting (at most 64 a frame), then one tick
+            let mut handled = 0;
+            while handled < 64 && !self.quit {
+                let e = tui::next_event(0);
+                if e.kind == "none" {
+                    break;
+                }
+                if e.kind == "eof" {
+                    self.quit = true;
+                }
+                if e.kind == "key" && e.key == "char" && e.ctrl && e.ch == 122 {
+                    self.suspend(); // ctrl-z: raw mode ate the signal, so we do the job's work
+                } else if e.kind == "key" || e.kind == "mouse" || e.kind == "paste" {
+                    if self.app.update(e, self.screen) {
+                        self.quit = true;
+                    }
+                }
+                handled = handled + 1;
+            }
+            if !self.quit {
+                self.check_resize();
+                if self.app.update(self.tick, self.screen) {
+                    self.quit = true;
+                }
+            }
+            self.app.view(self.screen);
+            self.screen.flush();
+            if !self.quit {
+                std::time::sleep(33ms); // the bus drains during the sleep: deliveries land here
+            }
+        }
+        self.app.update(tui::Event { kind: "quit" }, self.screen);
+        self.teardown();
+        std::process::exit(0);
+    }
+
+    fn check_resize() {
+        let ts = std::term::size();
+        if ts.cols == 0 {
+            return;
+        }
+        if ts.cols != self.screen.w || ts.rows != self.screen.h {
+            self.screen.resize(ts.cols, ts.rows);
+            self.app.update(tui::Event { kind: "resize", w: ts.cols, h: ts.rows }, self.screen);
+        }
+    }
+
+    /// Hand the terminal back and stop the whole job, as ctrl-z would have
+    /// without raw mode; when the shell continues us, take the terminal again.
+    fn suspend() {
+        if !self.is_term {
+            return;
+        }
+        self.teardown();
+        // the terminal's own settings back, then SIGTSTP to our process group: the
+        // shell sees its foreground job stop. The child shell has a group of its
+        // own, so the signal does not stop it before it is sent.
+        std::process::run(
+            "sh\n-c\nstty sane; kill -TSTP -$(ps -o pgid= -p $PPID | tr -d ' ')",
+        ) or discard;
+        // …and here we are again, continued by `fg`
+        std::process::run("sh\n-c\nstty raw -echo") or discard;
+        let mut setup = "\x1b[?1049h\x1b[?25l\x1b[?2004h";
+        if self.mouse {
+            setup = setup + "\x1b[?1002h\x1b[?1006h";
+        }
+        std::io::stdout::write_bytes(setup);
+        let ts = std::term::size();
+        if ts.cols > 0 {
+            self.screen.resize(ts.cols, ts.rows); // a full repaint on the next frame
+        }
+    }
+
+    fn teardown() {
+        if self.is_term {
+            let mut tear = "\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h\x1b[0m\x1b[?1049l";
+            std::io::stdout::write_bytes(tear);
+        }
+    }
+}

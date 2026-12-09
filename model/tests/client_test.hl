@@ -1,0 +1,99 @@
+// `hale test` discovers *_test.hl recursively. Each test file is
+// its own program: it imports the seed under test and asserts —
+// typechecked, next to the code. Nothing here dials a gateway.
+
+import ".." as app;
+
+fn main() {
+    let mut turns: bounded[app::Turn; 256] = [];
+    turns.push(app::Turn { role: "system", content: "Be terse." }) or raise;
+    turns.push(app::Turn { role: "user", content: "say \"hi\"\n" }) or raise;
+
+    std::test::assert_eq_str(
+        app::messages_json(turns),
+        "[{\"role\": \"system\", \"content\": \"Be terse.\"}, {\"role\": \"user\", \"content\": \"say \\\"hi\\\"\\n\"}]",
+        "messages_json escapes and orders the turns",
+    );
+
+    let req = app::request_json("coder", turns, 32, true);
+    std::test::assert_eq_str(
+        std::json::find_string_field(req, "model"),
+        "coder",
+        "request_json names the model",
+    );
+    std::test::assert_eq_int(
+        std::json::find_int_field(req, "max_tokens"),
+        32,
+        "request_json carries max_tokens",
+    );
+    std::test::assert(std::json::valid_object(req), "request_json is one well-formed object");
+
+    let chunk = "{\"id\":\"resp_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\",\"reasoning_content\":null},\"finish_reason\":null}]}";
+    let d = app::delta_of(chunk);
+    std::test::assert_eq_str(d.text, "Hel", "delta_of reads the content delta");
+    std::test::assert_eq_str(d.reasoning, "", "delta_of reads a null reasoning delta as nothing");
+    std::test::assert_eq_str(d.finish, "", "delta_of reads a null finish as nothing");
+
+    let last = "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}";
+    std::test::assert_eq_str(app::delta_of(last).finish, "stop", "delta_of reads the finish");
+
+    let fmt = app::decision_format_json("{\"type\": \"object\"}");
+    std::test::assert(
+        std::json::valid_object(fmt),
+        "decision_format_json is one well-formed object",
+    );
+    std::test::assert_eq_str(
+        std::json::find_string_field(fmt, "type"),
+        "json_schema",
+        "decision_format_json asks for a json_schema",
+    );
+    std::test::assert_eq_str(
+        std::json::find_field_raw(std::json::find_field_raw(fmt, "json_schema"), "schema"),
+        "{\"type\": \"object\"}",
+        "decision_format_json carries the schema raw",
+    );
+
+    let mut options: bounded[String; 255] = [];
+    let yes_no = app::question_schema("Is it raining?", options);
+    std::test::assert(
+        std::json::valid_object(yes_no),
+        "question_schema with no options is one object",
+    );
+    let yes_no_answer = std::json::find_field_raw(
+        std::json::find_field_raw(yes_no, "properties"),
+        "answer",
+    );
+    std::test::assert_eq_str(
+        std::json::find_string_field(yes_no_answer, "type"),
+        "boolean",
+        "no options is a yes or no",
+    );
+    std::test::assert_eq_str(
+        std::json::find_string_field(yes_no_answer, "description"),
+        "Is it raining?",
+        "the question is the instructions",
+    );
+    options.push("chocolate") or raise;
+    options.push("vanilla") or raise;
+    let choice = app::question_schema("Which is better?", options);
+    let choice_answer = std::json::find_field_raw(
+        std::json::find_field_raw(choice, "properties"),
+        "answer",
+    );
+    std::test::assert_eq_str(
+        std::json::find_string_field(choice_answer, "type"),
+        "string",
+        "options make a choice",
+    );
+    std::test::assert_eq_str(
+        std::json::find_field_raw(choice_answer, "enum"),
+        "[\"chocolate\", \"vanilla\"]",
+        "the options are the enum",
+    );
+
+    std::test::assert_eq_str(
+        app::model_ids("[{\"id\":\"coder\",\"object\":\"model\"},{\"id\":\"general\"}]"),
+        "coder\ngeneral\n",
+        "model_ids lists one id per line",
+    );
+}

@@ -1,0 +1,73 @@
+// The hands against this very tree: a window of a file, a search, the list,
+// and the receipts a bad call gets. Nothing dials a model.
+
+import ".." as hands;
+
+fn main() {
+    let h = hands::Hands { root: std::env::var("PWD") };
+
+    let r = h.dispatch(
+        "Files::read",
+        "{\"path\": \"hands/types.hl\", \"offset\": 1, \"limit\": 3}",
+    );
+    std::test::assert(r.ok, "read a window of a file: " + r.content);
+    std::test::assert(
+        std::str::contains(r.content, "\"from\":1"),
+        "the window starts at line 1: " + r.content,
+    );
+    std::test::assert(
+        std::str::contains(r.content, "\"to\":3"),
+        "and ends at line 3: " + r.content,
+    );
+    std::test::assert(
+        std::str::contains(r.content, "wand/hands"),
+        "the first line is in the text: " + r.content,
+    );
+
+    let bad = h.dispatch("Files::read", "{\"path\": \"../etc/passwd\"}");
+    std::test::assert(!bad.ok, "a path outside the tree is refused");
+    std::test::assert(std::str::contains(bad.content, "refused"), "and says so: " + bad.content);
+
+    let missing = h.dispatch("Files::read", "{\"path\": \"hands/nope.hl\"}");
+    std::test::assert(
+        !missing.ok && std::str::contains(missing.content, "not_found"),
+        "a missing file is not_found: " + missing.content,
+    );
+
+    let malformed = h.dispatch("Files::read", "{\"offset\": \"one\"}");
+    std::test::assert(
+        !malformed.ok && std::str::contains(malformed.content, "malformed"),
+        "a malformed call is a receipt: " + malformed.content,
+    );
+
+    let unknown = h.dispatch("Files::delete_everything", "{}");
+    std::test::assert(
+        !unknown.ok && std::str::contains(unknown.content, "no hand named"),
+        "an unknown name is a receipt: " + unknown.content,
+    );
+
+    let found = h.dispatch("Files::search", "{\"pattern\": \"locus Hands\", \"path\": \"hands\"}");
+    std::test::assert(found.ok, "search runs: " + found.content);
+    std::test::assert(
+        std::str::contains(found.content, "surface.hl"),
+        "and finds the surface: " + found.content,
+    );
+
+    let listed = h.dispatch("Files::list", "{\"path\": \"hands\"}");
+    std::test::assert(listed.ok, "list runs: " + listed.content);
+    std::test::assert(
+        std::str::contains(listed.content, "hands/surface.hl"),
+        "and lists the surface: " + listed.content,
+    );
+
+    std::test::assert(
+        std::json::valid(hands::tools_json()),
+        "the tool definitions are one JSON array",
+    );
+    std::test::assert(
+        std::str::contains(hands::tools_json(), "Toolchain__test"),
+        "and name every hand by its wire name",
+    );
+    let wired = h.dispatch("Files__list", "{\"path\": \"hands\"}");
+    std::test::assert(wired.ok, "a wire name dispatches: " + wired.content);
+}

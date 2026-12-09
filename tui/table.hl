@@ -1,0 +1,202 @@
+// Table drawing over tab-separated cells, k9s-shaped: a title line with
+// the count, a bold header row, one row per item, the selected row
+// reversed. Widths are fixed per column; the last column takes the rest.
+
+import "vendor/pond/tui" as tui;
+import "../hands" as hands;
+
+const ATTR_BOLD: Int = 1;
+const ATTR_DIM: Int = 2;
+const ATTR_REVERSE: Int = 16;
+
+/// `s` cut or padded to exactly `w` display columns.
+fn fit(s: String, w: Int) -> String {
+    let width = tui::str_width(s);
+    if width == w {
+        return s;
+    }
+    if width > w {
+        if w <= 1 {
+            return "…";
+        }
+        // a byte count stands in for display columns; the cut never splits a character
+        return hands::cut_utf8(s, w - 1) + "…";
+    }
+    let mut out = std::str::builder_new();
+    out = std::str::builder_append(out, s);
+    let mut i = width;
+    while i < w {
+        out = std::str::builder_append(out, " ");
+        i = i + 1;
+    }
+    return std::str::builder_finish(out);
+}
+
+/// Draw one row of tab-separated cells at `y`, each cell in its column.
+fn draw_cells(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    cells: String,
+    widths: bounded[Int; 8],
+    fg: Int,
+    bg: Int,
+    attrs: Int
+) {
+    if bg >= 0 || attrs == ATTR_REVERSE {
+        s.fill(x, y, w, 1, bg);
+    }
+    let mut col = x;
+    let mut i = 0;
+    for cell in std::str::split(cells, "\t") {
+        let cw = widths.at(i) or(x + w - col);
+        let cwid = if cw <= 0 { x + w - col } else { cw };
+        if col >= x + w {
+            break;
+        }
+        let room = if col + cwid > x + w { x + w - col } else { cwid };
+        s.put(col, y, fit(cell, room - 1), fg, bg, attrs);
+        col = col + cwid;
+        i = i + 1;
+    }
+}
+
+/// The resource title line: ` Conversations(all)[3] ` reversed, k9s-style.
+fn draw_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String) {
+    s.fill(x, y, w, 1, -1);
+    s.put(x + 1, y, " " + title + " ", -1, -1, ATTR_REVERSE);
+}
+
+// ---- word wrap ----------------------------------------------------------------
+//
+// A text wrapped to `w` columns: paragraphs at its newlines, words joined
+// greedily, a word wider than the column on a line of its own (and cut).
+// `wrapped_count` is how many lines that makes; `draw_wrapped` draws them,
+// skipping the first `skip` and stopping after `rows`, and returns how many
+// it drew. The two walk the text the same way so a scroll offset in lines
+// means the same thing to both.
+
+fn wrapped_count(text: String, w: Int) -> Int {
+    if len(text) == 0 {
+        return 1;
+    }
+    let width = if w < 1 { 1 } else { w };
+    let mut n = 0;
+    for para in std::str::lines(text) {
+        if len(std::str::trim(para)) == 0 {
+            n = n + 1;
+            continue;
+        }
+        let mut col = -1;
+        for word in std::str::words(para) {
+            let ww = tui::str_width(word);
+            if col < 0 {
+                n = n + 1;
+                col = ww;
+            } else if col + 1 + ww <= width {
+                col = col + 1 + ww;
+            } else {
+                n = n + 1;
+                col = ww;
+            }
+        }
+    }
+    return n;
+}
+
+/// Word-wrapped text with no background; see `draw_wrapped_bg`.
+fn draw_wrapped(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    text: String,
+    skip: Int,
+    rows: Int,
+    fg: Int,
+    attrs: Int
+) -> Int {
+    return draw_wrapped_bg(s, x, y, w, text, skip, rows, fg, -1, attrs);
+}
+
+fn draw_wrapped_bg(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    text: String,
+    skip: Int,
+    rows: Int,
+    fg: Int,
+    bg: Int,
+    attrs: Int
+) -> Int {
+    let width = if w < 1 { 1 } else { w };
+    let mut emitted = 0; // lines completed so far, drawn or skipped
+    let mut drawn = 0;
+    for para in std::str::lines(text) {
+        if drawn >= rows {
+            break;
+        }
+        if len(std::str::trim(para)) == 0 {
+            if emitted >= skip {
+                drawn = drawn + 1;
+            }
+            emitted = emitted + 1;
+            continue;
+        }
+        let mut line = std::str::builder_new();
+        let mut col = -1;
+        for word in std::str::words(para) {
+            let ww = tui::str_width(word);
+            if col < 0 {
+                line = std::str::builder_append(line, word);
+                col = ww;
+            } else if col + 1 + ww <= width {
+                line = std::str::builder_append(line, " " + word);
+                col = col + 1 + ww;
+            } else {
+                // the line is full: draw it (or skip it) and start the next
+                if emitted >= skip && drawn < rows {
+                    s.put(x, y + drawn, fit(std::str::builder_finish(line), width), fg, bg, attrs);
+                    drawn = drawn + 1;
+                } else {
+                    let _ = std::str::builder_finish(line);
+                }
+                emitted = emitted + 1;
+                line = std::str::builder_new();
+                line = std::str::builder_append(line, word);
+                col = ww;
+            }
+        }
+        if col >= 0 {
+            if emitted >= skip && drawn < rows {
+                s.put(x, y + drawn, fit(std::str::builder_finish(line), width), fg, bg, attrs);
+                drawn = drawn + 1;
+            } else {
+                let _ = std::str::builder_finish(line);
+            }
+            emitted = emitted + 1;
+        }
+    }
+    return drawn;
+}
+
+/// One event as a log row: its time, then its summary in its kind's color.
+fn draw_event_row(s: tui::Screen, x: Int, y: Int, w: Int, e: TurnEvent, selected: Bool) {
+    let bg = if selected { 24 } else { -1 };
+    if selected {
+        s.fill(x, y, w, 1, bg);
+    }
+    s.put(x, y, time_hms(e.at), -1, bg, ATTR_DIM);
+    let fg = event_color(e);
+    let attrs = if e.kind == "entry" {
+        ATTR_BOLD
+    } else if e.kind == "reasoning" {
+        ATTR_DIM
+    } else {
+        0
+    };
+    s.put(x + 10, y, fit(event_summary(e), w - 11), fg, bg, attrs);
+}

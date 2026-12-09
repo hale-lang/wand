@@ -1,0 +1,340 @@
+// Named sources with real APIs, none needing a key: one hand, `source` picks
+// the integration. Each is a small function from a query to results shaped
+// the same way: a title, a URL and a snippet per result. Adding a source is
+// adding one arm and one parser; the tool's description lists them.
+//
+//   github-repos   repositories, by gh
+//   github-code    code, by gh (your GitHub login's search)
+//   github-issues  issues and pull requests, by gh
+//   wikipedia      articles (English)
+//   hn             Hacker News stories and comments, by Algolia
+//   stackoverflow  questions, by the Stack Exchange API
+//   mdn            web platform docs
+//   arxiv          papers
+
+/// A search of one named source.
+type SourceReq {
+    /// github-repos | github-code | github-issues | wikipedia | hn | stackoverflow | mdn | arxiv
+    source: String;
+    query: String;
+    /// At most this many results (default 8).
+    max: Int = 8;
+}
+
+type SourceOut {
+    source: String = "";
+    /// A title, a URL and a snippet per result, blank line between.
+    results: String = "";
+    count: Int = 0;
+    note: String = "";
+}
+
+const SOURCES: String = "github-repos github-code github-issues wikipedia hn stackoverflow mdn arxiv";
+
+locus Sources {
+    params {
+        root: String = ".";
+    }
+
+    fn search(req: SourceReq) -> SourceOut fallible(HandError) {
+        let q = std::str::trim(req.query);
+        if len(q) == 0 {
+            fail HandError { kind: "refused", reason: "search wants a query" };
+        }
+        let max = if req.max < 1 { 1 } else if req.max > 25 { 25 } else { req.max };
+        let source = std::str::trim(req.source);
+        let body = match source {
+            "github-repos" -> self.gh(
+                "repos\n" + q + "\n--limit\n" + to_string(max)
+                    + "\n--json\nfullName,url,description",
+            ) or raise,
+            "github-code" -> self.gh(
+                "code\n" + q + "\n--limit\n" + to_string(max) + "\n--json\npath,repository,url",
+            ) or raise,
+            "github-issues" -> self.gh(
+                "issues\n" + q + "\n--limit\n" + to_string(max)
+                    + "\n--json\ntitle,url,repository,state",
+            ) or raise,
+            "wikipedia" -> self.get(
+                "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit="
+                    + to_string(max) + "&srsearch=" + url_encode(q)) or raise,
+            "hn" -> self.get(
+                "https://hn.algolia.com/api/v1/search?hitsPerPage=" + to_string(max) + "&query="
+                    + url_encode(q),
+            ) or raise,
+            "stackoverflow" -> self.get(
+                "https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&site=stackoverflow&pagesize="
+                    + to_string(max) + "&q=" + url_encode(q)) or raise,
+            "mdn" -> self.get(
+                "https://developer.mozilla.org/api/v1/search?locale=en-US&q=" + url_encode(q),
+            ) or raise,
+            "arxiv" -> self.get(
+                "https://export.arxiv.org/api/query?max_results=" + to_string(max)
+                    + "&search_query=all:" + url_encode(q),
+            ) or raise,
+            _ -> {
+                fail HandError {
+                    kind: "refused",
+                    reason: "no source named `" + source + "`; the sources are: " + SOURCES,
+                };
+            },
+        };
+        let results = match source {
+            "github-repos" -> parse_gh_repos(body, max),
+            "github-code" -> parse_gh_code(body, max),
+            "github-issues" -> parse_gh_issues(body, max),
+            "wikipedia" -> parse_wikipedia(body, max),
+            "hn" -> parse_hn(body, max),
+            "stackoverflow" -> parse_stackoverflow(body, max),
+            "mdn" -> parse_mdn(body, max),
+            _ -> parse_arxiv(body, max),
+        };
+        let count = result_count(results);
+        return SourceOut {
+            source: source,
+            results: clipped(results),
+            count: count,
+            note: if count == 0 { "no results" } else { "" },
+        };
+    }
+
+    /// `gh search <args>`, as the person's own GitHub login.
+    fn gh(args: String) -> String fallible(HandError) {
+        if !have("gh") {
+            fail HandError {
+                kind: "failed",
+                reason: "gh (the GitHub CLI) is not on PATH; the github sources need it",
+            };
+        }
+        let out = run_cmd("gh\nsearch\n" + args, self.root, 25s) or raise;
+        if out.timed_out {
+            fail HandError { kind: "timeout", reason: "gh took more than 25 seconds" };
+        }
+        if out.code != 0 {
+            fail HandError { kind: "failed", reason: "gh: " + std::str::trim(out.stderr) };
+        }
+        return out.stdout;
+    }
+
+    /// A GET of a public API, decompressed, as wand.
+    fn get(url: String) -> String fallible(HandError) {
+        if !have("curl") {
+            fail HandError { kind: "failed", reason: "curl is not on PATH" };
+        }
+        let out = run_cmd(
+            "curl\n-sSL\n--compressed\n--max-time\n20\n-A\n" + USER_AGENT
+                + "\n-H\nAccept: application/json, application/atom+xml, */*\n" + url,
+            self.root,
+            25s,
+        ) or raise;
+        if out.timed_out {
+            fail HandError { kind: "timeout", reason: "the source took more than 20 seconds" };
+        }
+        if out.code != 0 {
+            fail HandError {
+                kind: "failed",
+                reason: "curl exit " + to_string(out.code) + ": " + std::str::trim(out.stderr),
+            };
+        }
+        return out.stdout;
+    }
+}
+
+// ---- the parsers: each answers "title\nurl\nsnippet\n\n" per result ------------
+
+fn result_count(results: String) -> Int {
+    let mut n = 0;
+    let mut blank = true;
+    for line in std::str::lines(results) {
+        if len(line) == 0 {
+            blank = true;
+        } else if blank {
+            n = n + 1;
+            blank = false;
+        }
+    }
+    return n;
+}
+
+fn entry(title: String, url: String, snippet: String) -> String {
+    return head_line(title) + "\n" + url + "\n" + head_line(snippet) + "\n\n";
+}
+
+/// Text on one line, tags removed, entities decoded.
+fn head_line(s: String) -> String {
+    return std::str::trim(html_to_text(s));
+}
+
+fn parse_gh_repos(json: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(json);
+    while !it.done && n < max {
+        out = std::str::builder_append(out, entry(
+            std::json::find_string_field(it.element, "fullName"),
+            std::json::find_string_field(it.element, "url"),
+            std::json::find_string_field(it.element, "description"),
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+fn parse_gh_code(json: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(json);
+    while !it.done && n < max {
+        let repo = std::json::find_field_raw(it.element, "repository");
+        out = std::str::builder_append(out, entry(
+            std::json::find_string_field(repo, "nameWithOwner") + ": "
+                + std::json::find_string_field(it.element, "path"),
+            std::json::find_string_field(it.element, "url"),
+            "",
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+fn parse_gh_issues(json: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(json);
+    while !it.done && n < max {
+        let repo = std::json::find_field_raw(it.element, "repository");
+        out = std::str::builder_append(out, entry(
+            std::json::find_string_field(it.element, "title"),
+            std::json::find_string_field(it.element, "url"),
+            std::json::find_string_field(repo, "nameWithOwner") + " · "
+                + std::json::find_string_field(it.element, "state"),
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+fn parse_wikipedia(json: String, max: Int) -> String {
+    let query = std::json::find_field_raw(json, "query");
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(std::json::find_field_raw(query, "search"));
+    while !it.done && n < max {
+        let title = std::json::find_string_field(it.element, "title");
+        out = std::str::builder_append(out, entry(
+            title,
+            "https://en.wikipedia.org/wiki/" + std::str::replace(title, " ", "_"),
+            std::json::find_string_field(it.element, "snippet"),
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+fn parse_hn(json: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(std::json::find_field_raw(json, "hits"));
+    while !it.done && n < max {
+        let title = std::json::find_string_field(it.element, "title");
+        let story = std::json::find_string_field(it.element, "story_title");
+        let url = std::json::find_string_field(it.element, "url");
+        let id = std::json::find_string_field(it.element, "objectID");
+        let points = std::json::find_int_field(it.element, "points");
+        let comments = std::json::find_int_field(it.element, "num_comments");
+        out = std::str::builder_append(out, entry(
+            if len(title) > 0 { title } else { "comment on: " + story },
+            if len(url) > 0 { url } else { "https://news.ycombinator.com/item?id=" + id },
+            to_string(points) + " points · " + to_string(comments)
+                + " comments · https://news.ycombinator.com/item?id=" + id,
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+fn parse_stackoverflow(json: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(std::json::find_field_raw(json, "items"));
+    while !it.done && n < max {
+        let answered = std::json::find_bool_field(it.element, "is_answered");
+        out = std::str::builder_append(out, entry(
+            std::json::find_string_field(it.element, "title"),
+            std::json::find_string_field(it.element, "link"),
+            to_string(std::json::find_int_field(it.element, "score")) + " votes · "
+                + to_string(std::json::find_int_field(it.element, "answer_count"))
+                + " answers" + (if answered { " · accepted" } else { "" }) + " · "
+                + std::str::replace(std::json::find_field_raw(it.element, "tags"), "\"", ""),
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+fn parse_mdn(json: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut it = std::json::array_first(std::json::find_field_raw(json, "documents"));
+    while !it.done && n < max {
+        out = std::str::builder_append(out, entry(
+            std::json::find_string_field(it.element, "title"),
+            "https://developer.mozilla.org" + std::json::find_string_field(it.element, "mdn_url"),
+            std::json::find_string_field(it.element, "summary"),
+        ));
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+/// arXiv answers Atom: one <entry> per paper with <title>, <id> and <summary>.
+fn parse_arxiv(xml: String, max: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut n = 0;
+    let mut from = 0;
+    while n < max {
+        let start = std::str::index_of_from(xml, "<entry>", from);
+        if start < 0 {
+            break;
+        }
+        let end = std::str::index_of_from(xml, "</entry>", start);
+        if end < 0 {
+            break;
+        }
+        let e = xml[start..end];
+        out = std::str::builder_append(
+            out,
+            entry(tag_text(e, "title"), tag_text(e, "id"), tag_text(e, "summary")),
+        );
+        n = n + 1;
+        from = end + 8;
+    }
+    return std::str::builder_finish(out);
+}
+
+/// The text of the first <tag>…</tag> in a piece of XML, collapsed.
+fn tag_text(xml: String, tag: String) -> String {
+    let open = std::str::index_of(xml, "<" + tag + ">");
+    if open < 0 {
+        return "";
+    }
+    let body_at = open + len(tag) + 2;
+    let close = std::str::index_of_from(xml, "</" + tag + ">", body_at);
+    if close < 0 {
+        return "";
+    }
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for w in std::str::words(xml[body_at..close]) {
+        out = std::str::builder_append(out, (if first { "" } else { " " }) + w);
+        first = false;
+    }
+    return std::str::builder_finish(out);
+}

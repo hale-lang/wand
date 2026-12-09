@@ -1,0 +1,278 @@
+// The surface: the rows the model may call, their tool definitions, and the
+// dispatch by name. `api Hands` makes the compiler check every row and write
+// the request decoders the dispatcher leans on.
+
+/// The hands an agent may call.
+api Hands {
+    /// A window of a file by line: `path`, optional `offset` (1-based) and `limit`.
+    rpc Files::read;
+    /// Lines matching a regular expression under a path: `pattern`, optional `path`, `max`.
+    rpc Files::search;
+    /// The files of the tree under a path, as git sees them.
+    rpc Files::list;
+    /// The repo's own check, by its manifest; optional `target`.
+    rpc Toolchain::check;
+    /// The repo's own tests, by its manifest; optional `target`.
+    rpc Toolchain::test;
+    /// A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
+    rpc Web::fetch;
+    /// Search one named source, no key needed: `source` is one of github-repos, github-code, github-issues,
+    /// wikipedia, hn, stackoverflow, mdn, arxiv; `query`; optional `max`. Each result is a title, a URL and a snippet.
+    rpc Sources::search;
+    /// Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.
+    rpc Files::edit;
+    /// Write a whole file: `path`, `content`. Creates the file; its directory must exist.
+    rpc Files::write;
+    /// A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
+    /// repo). Not for reading, listing or searching files, git status or diff, or the toolchain: those calls are
+    /// refused and redirected to the typed hand. `intent` (one sentence, why), `command` (as `sh -c` runs it),
+    /// optional `timeout` seconds. The ops position may run it, rewrite it, ask the person, or refuse.
+    rpc Ops::exec;
+    /// `git status --short --branch`, optional `path`.
+    rpc Git::status;
+    /// `git diff` of the unstaged changes, or the staged ones with `staged: true`; optional `path`.
+    rpc Git::diff;
+    /// `git commit` with `message`; `all` (default true) stages every tracked change first.
+    rpc Git::commit;
+    /// The repo's own build, by its manifest; optional `target`.
+    rpc Toolchain::build;
+    /// The repo's own formatter, in place; optional `target`.
+    rpc Toolchain::fmt;
+    /// The step's work is complete: `summary` of what was done and what the next step needs to know. Call it
+    /// once, last; the turn ends with it.
+    rpc Work::done;
+    /// The step's work cannot be completed: `reason`, and what would unblock it. Call it once, last.
+    rpc Work::fail;
+}
+
+/// Every hand, with its receivers for one working tree.
+locus Hands {
+    params {
+        root: String = ".";
+        /// The person's extra deny patterns for the web hands.
+        web_deny: String = "";
+        /// Other trees the person granted for reading, `;`-separated.
+        read_roots: String = "";
+        files: Files = Files { root: self.root, read_roots: self.read_roots };
+        toolchain: Toolchain = Toolchain { root: self.root };
+        web: Web = Web { root: self.root, deny: self.web_deny };
+        sources: Sources = Sources { root: self.root };
+        ops: Ops = Ops { root: self.root };
+        git: Git = Git { root: self.root };
+        work: Work = Work { };
+    }
+
+    /// One call by name with its JSON arguments, as the model made it. A
+    /// malformed call, an unknown name and a refusal are receipts that say
+    /// so; nothing here fails the loop.
+    fn dispatch(wire: String, args: String) -> Receipt {
+        let t0 = std::time::monotonic();
+        let name = row_name(wire);
+        let a = if len(std::str::trim(args)) == 0 { "{}" } else { args };
+        let content = match name {
+            "Files::read" -> {
+                let req = ReadReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.files.read(req) or { return failed(err, t0); };
+                ReadOut::api_encode(out)
+            },
+            "Files::search" -> {
+                let req = SearchReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.files.search(req) or { return failed(err, t0); };
+                SearchOut::api_encode(out)
+            },
+            "Files::list" -> {
+                let req = ListReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.files.list(req) or { return failed(err, t0); };
+                ListOut::api_encode(out)
+            },
+            "Toolchain::check" -> {
+                let req = ToolchainReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.toolchain.check(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Toolchain::test" -> {
+                let req = ToolchainReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.toolchain.test(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Web::fetch" -> {
+                let req = FetchReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.web.fetch(req) or { return failed(err, t0); };
+                FetchOut::api_encode(out)
+            },
+            "Sources::search" -> {
+                let req = SourceReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.sources.search(req) or { return failed(err, t0); };
+                SourceOut::api_encode(out)
+            },
+            "Files::edit" -> {
+                let req = EditReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.files.edit(req) or { return failed(err, t0); };
+                EditOut::api_encode(out)
+            },
+            "Files::write" -> {
+                let req = WriteReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.files.write(req) or { return failed(err, t0); };
+                WriteOut::api_encode(out)
+            },
+            "Ops::exec" -> {
+                let req = OpsReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.ops.exec(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Git::status" -> {
+                let req = StatusReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.git.status(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Git::diff" -> {
+                let req = DiffReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.git.diff(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Git::commit" -> {
+                let req = CommitReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.git.commit(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Toolchain::build" -> {
+                let req = ToolchainReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.toolchain.build(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            "Work::done" -> {
+                let req = DoneReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.work.done(req) or { return failed(err, t0); };
+                WorkOut::api_encode(out)
+            },
+            "Work::fail" -> {
+                let req = FailReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.work.fail(req) or { return failed(err, t0); };
+                WorkOut::api_encode(out)
+            },
+            "Toolchain::fmt" -> {
+                let req = ToolchainReq::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.toolchain.fmt(req) or { return failed(err, t0); };
+                RunOut::api_encode(out)
+            },
+            _ -> {
+                return Receipt {
+                    ok: false,
+                    content: "refused: no hand named " + name + "; the hands are " + HAND_NAMES,
+                    ms: since_ms(t0),
+                };
+            },
+        };
+        return Receipt { ok: true, content: content, bytes: len(content), ms: since_ms(t0) };
+    }
+}
+
+const HAND_NAMES: String = "Files::read Files::search Files::list Files::edit Files::write Toolchain::check Toolchain::test Toolchain::build Toolchain::fmt Web::fetch Sources::search Ops::exec Git::status Git::diff Git::commit Work::done Work::fail";
+
+/// The hands that change the tree or its history, or run arbitrary code.
+const WRITING_HANDS: String = "Files::edit Files::write Ops::exec Git::commit Toolchain::fmt";
+
+/// Whether a hand may change something.
+fn writes(name: String) -> Bool {
+    return name_in(std::str::replace(WRITING_HANDS, " ", ","), name);
+}
+
+/// Whether a hand exists behind its name: only these rows are ever offered
+/// to a model, whatever a policy says about the rest.
+fn wired(name: String) -> Bool {
+    return name_in(std::str::replace(HAND_NAMES, " ", ","), name);
+}
+
+fn since_ms(t0: Duration) -> Int {
+    return (std::time::monotonic() - t0) / 1ms;
+}
+
+fn malformed(name: String, kind: String, field: String, t0: Duration) -> Receipt {
+    return Receipt {
+        ok: false,
+        content: "malformed call to " + name + ": " + kind
+            + (if len(field) > 0 { " at `" + field + "`" } else { "" })
+            + "; the arguments must match the tool's schema",
+        ms: since_ms(t0),
+    };
+}
+
+fn failed(e: HandError, t0: Duration) -> Receipt {
+    return Receipt { ok: false, content: e.kind + ": " + e.reason, ms: since_ms(t0) };
+}
+
+/// The tool definitions the model is offered: generated from this surface
+/// by hands/tools.sh (see tools_gen.hl).
+fn tools_json() -> String {
+    return TOOLS_JSON;
+}
+
+/// The tool definitions without the hands a person denied (row names,
+/// comma-separated): a denied hand is never offered, and refused if called.
+fn tools_json_except(denied: String) -> String {
+    if len(std::str::trim(denied)) == 0 {
+        return TOOLS_JSON;
+    }
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut it = std::json::array_first(TOOLS_JSON);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = row_name(std::json::find_string_field(f, "name"));
+        if !name_in(denied, name) {
+            b.raw_value(it.element);
+        }
+        it = std::json::array_next(it);
+    }
+    b.end_array();
+    return b.result();
+}
+
+/// Whether `name` is one of a comma-separated list.
+fn name_in(list: String, name: String) -> Bool {
+    for part in std::str::split(list, ",") {
+        if std::str::trim(part) == name {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A wire name back to its row: `Files__read` is `Files::read`.
+fn row_name(wire: String) -> String {
+    return std::str::replace(wire, "__", "::");
+}

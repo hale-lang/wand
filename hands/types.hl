@@ -1,0 +1,174 @@
+// wand/hands — what an agent may do to this machine. Each hand is one
+// strict request record in, one result record out, and a receipt the loop
+// hands back to the model. The `api Hands` surface in surface.hl names the
+// rows; the compiler writes their decoders (`ReadReq::api_decode`), which
+// is what makes a malformed call a receipt rather than a crash.
+//
+// This cut is read-only: a window of a file, a search, the tree's files,
+// and the repo's own check and test. Nothing here writes or runs an
+// arbitrary command.
+
+/// Why a hand refused or failed.
+type HandError {
+    kind: String = ""; // refused | not_found | failed | timeout
+    reason: String = "";
+}
+
+/// A window of a file, by line.
+type ReadReq {
+    /// A path relative to the working tree.
+    path: String;
+    /// The first line to return, 1-based.
+    offset: Int = 1;
+    /// How many lines at most.
+    limit: Int = 200;
+}
+
+type ReadOut {
+    path: String = "";
+    from: Int = 0;
+    to: Int = 0;
+    total: Int = 0;
+    text: String = "";
+}
+
+/// Lines matching a pattern under a path.
+type SearchReq {
+    /// A regular expression, as ripgrep reads it.
+    pattern: String;
+    /// A path relative to the working tree; "." for all of it.
+    path: String = ".";
+    /// At most this many matching lines.
+    max: Int = 100;
+}
+
+type SearchOut {
+    /// `path:line:text`, one per line.
+    matches: String = "";
+    count: Int = 0;
+    truncated: Bool = false;
+}
+
+/// The files of the tree (what git tracks, plus untracked, minus ignored).
+type ListReq {
+    /// A path relative to the working tree; "." for all of it.
+    path: String = ".";
+}
+
+type ListOut {
+    files: String = "";
+    count: Int = 0;
+    truncated: Bool = false;
+}
+
+/// The repo's own check or tests, as its manifest names them.
+type ToolchainReq {
+    /// A path relative to the working tree; "." for the whole repo.
+    target: String = ".";
+}
+
+type RunOut {
+    command: String = "";
+    code: Int = 0;
+    output: String = "";
+    timed_out: Bool = false;
+    ms: Int = 0;
+}
+
+/// What the loop hands back to the model for one call.
+type Receipt {
+    ok: Bool = false;
+    /// The result as JSON, or the refusal or failure as text.
+    content: String = "";
+    bytes: Int = 0;
+    ms: Int = 0;
+}
+
+/// Replace one span of a file: `old` must occur exactly once.
+type EditReq {
+    /// A path relative to the working tree.
+    path: String;
+    /// The exact text to replace; it must occur exactly once in the file.
+    old: String;
+    /// What takes its place.
+    new: String;
+}
+
+type EditOut {
+    path: String = "";
+    /// The line the replaced span started on.
+    line: Int = 0;
+    bytes_before: Int = 0;
+    bytes_after: Int = 0;
+}
+
+/// Write a whole file, creating it when it does not exist.
+type WriteReq {
+    /// A path relative to the working tree; parent directories must exist.
+    path: String;
+    /// The file's whole content.
+    content: String;
+}
+
+type WriteOut {
+    path: String = "";
+    bytes: Int = 0;
+    created: Bool = false;
+}
+
+/// A shell command, run by the ops position after it has judged it.
+type OpsReq {
+    /// Why the command is needed, in one sentence: context for the ops position, not the thing judged.
+    intent: String = "";
+    /// The command, as `sh -c` runs it, in the working tree.
+    command: String;
+    /// Seconds before the command is killed.
+    timeout: Int = 60;
+}
+
+/// `git status`, short form, with the branch.
+type StatusReq {
+    /// A path relative to the working tree; "." for all of it.
+    path: String = ".";
+}
+
+/// `git diff` of the working tree, or of the index with `staged`.
+type DiffReq {
+    /// A path relative to the working tree; "." for all of it.
+    path: String = ".";
+    /// The staged changes instead of the unstaged ones.
+    staged: Bool = false;
+}
+
+/// `git commit` of the tracked changes, with a message.
+type CommitReq {
+    /// The commit message; the first line is its subject.
+    message: String;
+    /// Stage every tracked change first (`-a`); otherwise only what is staged.
+    all: Bool = true;
+}
+
+/// Where a path a hand was given lives: the tree to run in, the path
+/// relative to it, and the prefix that makes output paths whole again when
+/// the tree is not the working tree.
+type Placed {
+    cwd: String = ".";
+    path: String = ".";
+    prefix: String = "";
+}
+
+/// The work is complete: what was done, for the record and the planner.
+type DoneReq {
+    /// What was done and what the next step needs to know, in a few sentences.
+    summary: String;
+}
+
+/// The work cannot be completed: why, for the planner to act on.
+type FailReq {
+    /// What blocked it and what would unblock it.
+    reason: String;
+}
+
+type WorkOut {
+    noted: Bool = true;
+}

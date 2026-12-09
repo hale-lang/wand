@@ -1,0 +1,296 @@
+// Global settings: the backend wand talks to. Persisted outside the repo,
+// in the person's config directory, as JSON the api codec reads and
+// writes (`Settings::api_decode` / `api_encode`): strict, defaults fill
+// absent fields, and nothing downstream is ever named in the tree.
+//
+//   $XDG_CONFIG_HOME/wand/settings.json, else ~/.config/wand/settings.json
+
+/// The backend and how to reach it. The key is a vault slot, never a value.
+type Settings {
+    backend: String = "none"; // none | voice | openrouter | openai
+    base: String = "";
+    key_slot: String = "";
+    /// The model id the backend serves; "" takes the backend's default.
+    model: String = "";
+    /// The workflow a new session is born with.
+    default_workflow: String = "dynamic";
+    /// The output cap per call; 0 sends none and the model's own maximum
+    /// applies. A thinking model needs thousands, or it answers nothing.
+    max_tokens: Int = 0;
+    /// How many rounds of tool calls one turn may run before the model is
+    /// asked to answer with what it has.
+    max_rounds: Int = 40;
+    /// How sure the planner must be, in percent, before its guess at your next
+    /// prompt is offered as ghost text.
+    suggest_strength: Int = 70;
+    /// How asks are answered: ask | auto | all. `auto` lets a policy ask
+    /// answer itself and still brings the ops position's own asks to you;
+    /// `all` runs everything short of a refusal.
+    approve: String = "ask";
+    /// Other trees the file hands may read, absolute, `;`-separated.
+    read_roots: String = "";
+    /// Autocompact: when a turn's context passes this percent of the model's
+    /// window (as the gateway lists it), the history is summarized. 0 turns it off.
+    compact_at: Int = 70;
+    /// Which model answers for each role (`<mode>.<size>`); a role with no
+    /// row takes the backend's default for its mode. On the wire a map:
+    /// {"do.standard": "coder", "think.deep": "general"}.
+    roles: bounded[RoleModel; 16] indexed_by role -> model;
+    /// Per-hand settings: a policy that overrides the default, and the hand's
+    /// own options as `key = value` pairs separated by `;`. On the wire a map
+    /// keyed by the hand: {"Web::fetch": {"policy": "ask", "options": "deny = *.internal"}}.
+    tools: bounded[ToolSetting; 64] indexed_by tool;
+}
+
+/// One hand's settings.
+type ToolSetting {
+    tool: String = "";
+    /// declared | ask | denied; "" keeps the hand's default.
+    policy: String = "";
+    /// The hand's own options, `key = value; key = value`.
+    options: String = "";
+}
+
+const POLICIES: String = "declared ask denied";
+
+/// A hand's settings, or the empty row when nothing is set.
+fn tool_setting(s: Settings, tool: String) -> ToolSetting {
+    for t in s.tools {
+        if t.tool == tool {
+            return ToolSetting { tool: t.tool, policy: t.policy, options: t.options };
+        }
+    }
+    return ToolSetting { tool: tool };
+}
+
+/// One option of a hand, by key; "" when unset.
+fn tool_option(s: Settings, tool: String, key: String) -> String {
+    let t = tool_setting(s, tool);
+    for part in std::str::split(t.options, ";") {
+        let (k, val) = std::str::cut(part, "=") or { (part, "") };
+        if std::str::trim(k) == key {
+            return std::str::trim(val);
+        }
+    }
+    return "";
+}
+
+/// The settings with one hand's row replaced (an empty row removes it).
+fn with_tool(s: Settings, row: ToolSetting) -> Settings {
+    let mut out = Settings {
+        backend: s.backend,
+        base: s.base,
+        key_slot: s.key_slot,
+        model: s.model,
+        default_workflow: s.default_workflow,
+        max_tokens: s.max_tokens,
+        max_rounds: s.max_rounds,
+        suggest_strength: s.suggest_strength,
+        approve: s.approve,
+        read_roots: s.read_roots,
+        compact_at: s.compact_at,
+    };
+    for r in s.roles {
+        out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
+    }
+    let keep = len(row.policy) > 0 || len(row.options) > 0;
+    let mut placed = false;
+    for t in s.tools {
+        if t.tool == row.tool {
+            if keep {
+                out.tools.push(
+                    ToolSetting { tool: row.tool, policy: row.policy, options: row.options },
+                ) or discard;
+            }
+            placed = true;
+        } else {
+            out.tools.push(
+                ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
+            ) or discard;
+        }
+    }
+    if !placed && keep {
+        out.tools.push(
+            ToolSetting { tool: row.tool, policy: row.policy, options: row.options },
+        ) or discard;
+    }
+    return out;
+}
+
+/// The hands a person has denied, comma-separated, for the streamer and the offer.
+fn denied_tools(s: Settings) -> String {
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for t in s.tools {
+        if t.policy == "denied" {
+            out = std::str::builder_append(out, (if first { "" } else { "," }) + t.tool);
+            first = false;
+        }
+    }
+    return std::str::builder_finish(out);
+}
+
+/// One row of the roles table.
+type RoleModel {
+    role: String = "";
+    model: String = "";
+}
+
+/// The model a role is answered by: its row, else the backend's default for
+/// the role's mode (a `think` role on voice is `general`, a `decision` role
+/// is `decision`), else the fallback model.
+fn model_for(s: Settings, role: String) -> String {
+    for r in s.roles {
+        if r.role == role && len(r.model) > 0 {
+            return r.model;
+        }
+    }
+    if s.backend == "voice" {
+        if role == "decision" {
+            return "decision";
+        }
+        if std::str::starts_with(role, "think.") {
+            return "general";
+        }
+    }
+    return default_model(s);
+}
+
+/// The settings with one role bound to a model ("" removes the row).
+fn with_role(s: Settings, role: String, model: String) -> Settings {
+    let mut out = Settings {
+        backend: s.backend,
+        base: s.base,
+        key_slot: s.key_slot,
+        model: s.model,
+        default_workflow: s.default_workflow,
+        max_tokens: s.max_tokens,
+        max_rounds: s.max_rounds,
+        suggest_strength: s.suggest_strength,
+        approve: s.approve,
+        read_roots: s.read_roots,
+        compact_at: s.compact_at,
+    };
+    for t in s.tools {
+        out.tools.push(
+            ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
+        ) or discard;
+    }
+    let mut placed = false;
+    for r in s.roles {
+        if r.role == role {
+            if len(model) > 0 {
+                out.roles.push(RoleModel { role: role, model: model }) or discard;
+            }
+            placed = true;
+        } else {
+            out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
+        }
+    }
+    if !placed && len(model) > 0 {
+        out.roles.push(RoleModel { role: role, model: model }) or discard;
+    }
+    return out;
+}
+
+const ROLES: String = "do.standard think.deep think.quick decision";
+
+/// The model a backend answers with when none is named.
+fn default_model(s: Settings) -> String {
+    if len(s.model) > 0 {
+        return s.model;
+    }
+    return match s.backend {
+        "voice" -> "coder",
+        "openai" -> "gpt-4o-mini",
+        _ -> "",
+    };
+}
+
+const BACKENDS: String = "none voice openrouter openai";
+
+fn backend_known(name: String) -> Bool {
+    for b in std::str::words(BACKENDS) {
+        if b == name {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What a backend needs when it is chosen and nothing is set yet.
+fn backend_defaults(name: String, s: Settings) -> Settings {
+    let mut out = s;
+    out.backend = name;
+    if name == "voice" {
+        if len(out.key_slot) == 0 || out.key_slot == "openrouter-key" {
+            out.key_slot = "voice-key";
+        }
+        if out.base == "https://openrouter.ai/api/v1" || out.base == "https://api.openai.com/v1" {
+            out.base = "";
+        }
+    }
+    if name == "openrouter" {
+        out.base = "https://openrouter.ai/api/v1";
+        out.key_slot = "openrouter-key";
+    }
+    if name == "openai" {
+        out.base = "https://api.openai.com/v1";
+        if len(out.key_slot) == 0
+            || out.key_slot == "voice-key"
+            || out.key_slot == "openrouter-key"
+        {
+            out.key_slot = "openai-key";
+        }
+    }
+    if name == "none" {
+        out.base = "";
+        out.key_slot = "";
+    }
+    return out;
+}
+
+fn settings_dir() -> String {
+    if std::env::var_exists("XDG_CONFIG_HOME") {
+        return std::env::var("XDG_CONFIG_HOME") + "/wand";
+    }
+    return std::env::var("HOME") + "/.config/wand";
+}
+
+fn settings_path() -> String {
+    return settings_dir() + "/settings.json";
+}
+
+/// The saved settings, or the defaults when there is no file or it does not read.
+fn load_settings() -> Settings {
+    let path = settings_path();
+    if !std::io::fs::file_exists(path) {
+        return Settings { };
+    }
+    let text = std::io::fs::read_file(path) or "";
+    return Settings::api_decode(text) or Settings { };
+}
+
+/// Write the settings; "" when written, else why not.
+fn save_settings(s: Settings) -> String {
+    let dir = settings_dir();
+    if !std::io::fs::file_exists(dir) {
+        std::io::fs::mkdir(dir) or { return "cannot create " + dir + ": " + err.kind; };
+    }
+    std::io::fs::write_file(settings_path(), Settings::api_encode(s) + "\n") or {
+        return "cannot write " + settings_path() + ": " + err.kind;
+    };
+    return "";
+}
+
+/// The suggestion threshold as a probability.
+fn strong(s: Settings) -> Float {
+    let p = if s.suggest_strength < 0 {
+        0
+    } else if s.suggest_strength > 100 {
+        100
+    } else {
+        s.suggest_strength
+    };
+    return Float(p) / 100.0;
+}

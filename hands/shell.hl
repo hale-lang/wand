@@ -1,0 +1,67 @@
+// Subprocesses: one way to run a command, with a working directory, a
+// timeout, and the key variables kept out of the child's environment. argv
+// is newline-separated, as std::process reads it; bodies never go on argv.
+
+/// At most this much of a tool's output reaches the model.
+const OUTPUT_MAX: Int = 32768;
+
+/// Variables a child never sees: the model keys, and anything named like one.
+const HIDDEN_ENV: String = "ANTHROPIC_API_KEY\nOPENAI_API_KEY\nOPENROUTER_API_KEY\nHALE_VAULT_TOKEN";
+
+/// Run `argv` (newline-separated) in `cwd` for at most `timeout`.
+fn run_cmd(
+    argv: String,
+    cwd: String,
+    timeout: Duration
+) -> std::process::ProcessOutput fallible(HandError) {
+    let out = std::process::run_with(
+        argv,
+        std::process::SpawnOptions { cwd: cwd, unset_env: HIDDEN_ENV, timeout: timeout },
+    ) or {
+        fail HandError {
+            kind: "failed",
+            reason: "could not run " + first_word(argv) + ": " + err.kind,
+        };
+    };
+    return out;
+}
+
+/// The first line of a newline-separated argv: the program.
+fn first_word(argv: String) -> String {
+    let (head, _) = std::str::cut(argv, "\n") or { (argv, "") };
+    return head;
+}
+
+/// Output cut to the cap, with a note saying how much is missing.
+fn clipped(s: String) -> String {
+    if len(s) <= OUTPUT_MAX {
+        return s;
+    }
+    return cut_utf8(s, OUTPUT_MAX) + "\n… (" + to_string(len(s) - OUTPUT_MAX)
+        + " more bytes not shown)";
+}
+
+/// The first `n` bytes of `s`, never splitting a UTF-8 sequence: the cut
+/// backs up over continuation bytes to the last character boundary.
+fn cut_utf8(s: String, n: Int) -> String {
+    if n >= len(s) {
+        return s;
+    }
+    if n <= 0 {
+        return "";
+    }
+    let view = std::str::bytes_view(s);
+    let mut at = n;
+    while at > 0 && std::str::byte_at(view, at) >= 128 && std::str::byte_at(view, at) < 192 {
+        at = at - 1;
+    }
+    return s[0..at];
+}
+
+/// Whether a program is on PATH.
+fn have(program: String) -> Bool {
+    let out = std::process::run("sh\n-c\ncommand -v " + program + " >/dev/null 2>&1") or {
+        return false;
+    };
+    return out.code == 0;
+}
