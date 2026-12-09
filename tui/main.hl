@@ -226,12 +226,27 @@ locus Wand {
                 }
                 if r.kind == "event" && r.has_event {
                     let mut e = r.event;
-                    if (e.kind == "exit" || e.kind == "model")
+                    // whatever was in flight when the process that wrote this died is over
+                    let open = e.status == "streaming"
+                        || std::str::starts_with(e.status, "thinking")
+                        || e.status == "calling…"
+                        || e.status == "running"
+                        || e.status == "waiting for you"
+                        || e.status == "asking"
+                        || e.status == "waiting…"
+                        || e.status == "summarizing"
+                        || e.status == "planning"
+                        || e.status == "reviewing the step"
+                        || e.status == "reading your note";
+                    if open
                         && (
-                            e.status == "streaming" || std::str::starts_with(e.status, "thinking")
-                        ) {
-                            e.status = "interrupted";
-                        }
+                            e.kind == "exit"
+                                || e.kind == "model"
+                                || e.kind == "call"
+                                || e.kind == "ask"
+                                || e.kind == "planner" || e.kind == "compact") {
+                                    e.status = "interrupted";
+                                }
                     self.put_event(e);
                 }
                 if r.kind == "workflow" && r.has_workflow {
