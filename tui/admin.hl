@@ -67,6 +67,23 @@ type LedgerReq {
     last: Int = 30;
 }
 
+/// The screen's layout, orientation and theme; "" leaves a field as it is.
+type UiReq {
+    /// side or stack.
+    layout: String = "";
+    /// With side: left or right.
+    orientation: String = "";
+    /// dark, light, mono, or a theme defined with theme_define.
+    theme: String = "";
+}
+
+/// Define or replace a theme: `name`, and `colors` as `key=value;key=value`
+/// with 256-color indexes (-1 for the terminal's default) over the dark theme.
+type ThemeReq {
+    name: String;
+    colors: String;
+}
+
 /// Drive a session's goal: `start` with an objective, or `stop`.
 type GoalReq {
     conv: String;
@@ -95,10 +112,20 @@ api Admin {
     rpc Admin::ledger;
     /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting.
     rpc Admin::goal;
+    /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
+    rpc Admin::ui_get;
+    /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
+    rpc Admin::ui_set;
+    /// Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,
+    /// quiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.
+    rpc Admin::theme_define;
 }
 
 /// The admin rows that change something; the rest only read.
-const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal";
+const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define";
+
+/// The hands an admin thread holds besides its own: the readers.
+const ADMIN_READS: String = "Files::read,Files::search,Files::list";
 
 fn admin_write(name: String) -> Bool {
     return hands::name_in(ADMIN_WRITES, name);
@@ -322,6 +349,77 @@ locus Admin {
         };
     }
 
+    fn ui_get(req: NoReq) -> TextOut fallible(hands::HandError) {
+        let s = load_settings();
+        let mut out = "layout: " + s.ui.layout + "\norientation: " + s.ui.orientation + "\ntheme: "
+            + s.ui.theme + "\n\nthemes:\n";
+        for n in std::str::split(SHIPPED_THEMES, " ") {
+            out = out + "  " + n + " (shipped): "
+                + (if len(shipped_theme(n)) > 0 { shipped_theme(n) } else { "the defaults" })
+                + "\n";
+        }
+        for t in s.themes {
+            out = out + "  " + t.name + " (defined): " + t.colors + "\n";
+        }
+        out = out + "\ncolor keys: " + PALETTE_KEYS
+            + "\ndefaults (dark): prompt=214;model=75;planner=141;tool=178;ok=34;bad=160;quiet=245;ops=208;fail=160;selected_bg=24;entry_bg=236;heat_hot=226;heat_warm=220\n";
+        return TextOut { text: out };
+    }
+
+    fn ui_set(req: UiReq) -> ChangeOut fallible(hands::HandError) {
+        let s = load_settings();
+        let layout = std::str::trim(req.layout);
+        let orientation = std::str::trim(req.orientation);
+        let theme = std::str::trim(req.theme);
+        if len(layout) > 0 && layout != "side" && layout != "stack" {
+            fail hands::HandError { kind: "refused", reason: "layout is side or stack" };
+        }
+        if len(orientation) > 0 && orientation != "left" && orientation != "right" {
+            fail hands::HandError { kind: "refused", reason: "orientation is left or right" };
+        }
+        if len(theme) > 0 && !theme_known(s, theme) {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "no theme named " + theme + "; define it with theme_define, or use one of "
+                    + SHIPPED_THEMES,
+            };
+        }
+        if len(layout) == 0 && len(orientation) == 0 && len(theme) == 0 {
+            fail hands::HandError { kind: "refused", reason: "nothing to set" };
+        }
+        let next = with_ui(s, layout, orientation, theme);
+        let why = save_settings(next);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        return ChangeOut {
+            changed: "ui: layout " + s.ui.layout + " → " + next.ui.layout + ", orientation "
+                + s.ui.orientation + " → " + next.ui.orientation
+                + ", theme " + s.ui.theme + " → " + next.ui.theme,
+        };
+    }
+
+    fn theme_define(req: ThemeReq) -> ChangeOut fallible(hands::HandError) {
+        let name = std::str::trim(req.name);
+        if len(name) == 0 || std::str::contains(name, " ") {
+            fail hands::HandError { kind: "refused", reason: "a theme name is one word" };
+        }
+        let (_, why) = parse_colors(req.colors);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "refused", reason: why };
+        }
+        let s = load_settings();
+        let next = with_theme(s, Theme { name: name, colors: std::str::trim(req.colors) });
+        let saved = save_settings(next);
+        if len(saved) > 0 {
+            fail hands::HandError { kind: "failed", reason: saved };
+        }
+        return ChangeOut {
+            changed: "theme " + name + " defined: " + std::str::trim(req.colors) + " (ui_set theme="
+                + name + " applies it)",
+        };
+    }
+
     /// One call by name with its JSON arguments; the shape every hand shares.
     fn dispatch(name: String, args: String) -> hands::Receipt {
         let t0 = std::time::monotonic();
@@ -373,6 +471,21 @@ locus Admin {
             "Admin::goal" -> {
                 let req = GoalReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
                 let out = self.goal(req) or { return failed_admin(err, t0); };
+                ChangeOut::api_encode(out)
+            },
+            "Admin::ui_get" -> {
+                let req = NoReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
+                let out = self.ui_get(req) or { return failed_admin(err, t0); };
+                TextOut::api_encode(out)
+            },
+            "Admin::ui_set" -> {
+                let req = UiReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
+                let out = self.ui_set(req) or { return failed_admin(err, t0); };
+                ChangeOut::api_encode(out)
+            },
+            "Admin::theme_define" -> {
+                let req = ThemeReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
+                let out = self.theme_define(req) or { return failed_admin(err, t0); };
                 ChangeOut::api_encode(out)
             },
             _ -> {

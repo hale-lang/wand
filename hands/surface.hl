@@ -262,6 +262,36 @@ fn tools_json_except(denied: String) -> String {
     return b.result();
 }
 
+/// The tool definitions of only these hands (row names, comma-separated).
+fn tools_json_only(names: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut it = std::json::array_first(TOOLS_JSON);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = row_name(std::json::find_string_field(f, "name"));
+        if name_in(names, name) {
+            b.raw_value(it.element);
+        }
+        it = std::json::array_next(it);
+    }
+    b.end_array();
+    return b.result();
+}
+
+/// Two `tools` arrays as one.
+fn tools_json_merge(a: String, b: String) -> String {
+    let x = std::str::trim(a);
+    let y = std::str::trim(b);
+    if len(x) <= 2 {
+        return y;
+    }
+    if len(y) <= 2 {
+        return x;
+    }
+    return x[0..(len(x) - 1)] + ", " + y[1..len(y)];
+}
+
 /// Whether `name` is one of a comma-separated list.
 fn name_in(list: String, name: String) -> Bool {
     for part in std::str::split(list, ",") {

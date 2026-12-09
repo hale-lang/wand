@@ -247,22 +247,22 @@ fn ago_text(since: Time, now: Time) -> String {
 
 /// The color a hand's name fades through after its last use: hot for the
 /// first seconds, cooling over minutes, plain after half an hour.
-fn heat_color(since: Time, now: Time) -> Int {
+fn heat_color(since: Time, now: Time, pal: Palette) -> Int {
     if !is_set(since) || now < since {
         return -1;
     }
     let age = now - since;
     if age < 15s {
-        return 226;
+        return pal.heat_hot;
     }
     if age < 1min {
-        return 220;
+        return pal.heat_warm;
     }
     if age < 5min {
-        return 178;
+        return pal.tool;
     }
     if age < 30min {
-        return 136;
+        return pal.quiet;
     }
     return -1;
 }
@@ -359,7 +359,7 @@ fn head_text(s: String, n: Int) -> String {
 }
 
 /// The color an event's row is drawn in.
-fn event_color(e: TurnEvent) -> Int {
+fn event_color(e: TurnEvent, pal: Palette) -> Int {
     let bad = std::str::starts_with(e.status, "failed")
         || std::str::starts_with(e.status, "refused")
         || std::str::starts_with(e.status, "deny") || std::str::starts_with(e.status, "suspect")
@@ -368,19 +368,19 @@ fn event_color(e: TurnEvent) -> Int {
         || std::str::starts_with(e.status, "interrupted")
         || std::str::starts_with(e.status, "unparsed");
     if bad {
-        return C_BAD;
+        return pal.bad;
     }
     return match e.kind {
-        "entry" -> C_PROMPT,
-        "model" -> C_MODEL,
-        "planner" | "plan" -> C_PLANNER,
-        "call" | "result" -> C_TOOL,
-        "guard" -> C_OK,
-        "ops" -> C_OPS,
-        "ask" -> C_PROMPT,
-        "compact" -> C_PLANNER,
-        "admin" -> C_OPS,
-        "reasoning" -> C_QUIET,
+        "entry" -> pal.prompt,
+        "model" -> pal.model,
+        "planner" | "plan" -> pal.planner,
+        "call" | "result" -> pal.tool,
+        "guard" -> pal.ok,
+        "ops" -> pal.ops,
+        "ask" -> pal.prompt,
+        "compact" -> pal.planner,
+        "admin" -> pal.ops,
+        "reasoning" -> pal.quiet,
         _ -> -1,
     };
 }

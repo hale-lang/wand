@@ -16,10 +16,6 @@ const HEADER_ROWS: Int = 3; // two lines of context and hints, one blank
 const DIM: Int = 2;
 const BOLD: Int = 1;
 const REVERSE: Int = 16;
-const SELECTED_BG: Int = 24;
-/// Behind what you said in the transcript, so your turns stand apart from wand's.
-const ENTRY_BG: Int = 236;
-const PROMPT_FG: Int = 214;
 const CONFIG_FIELDS: Int = 3;
 const DONE_FG: Int = 34;
 
@@ -35,6 +31,7 @@ const COMMANDS: String = """
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
     admin	switch this session to the admin position, which stays on until `admin off`
+    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; alone it reports
     roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
     workflow	this session's workflow, with briefs
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
@@ -65,7 +62,6 @@ const LIST_KEYS: String = """
     f                     filter as you type;  esc clears it
     j k arrows            move
     """;
-const FAIL_FG: Int = 160;
 const SPINNER: [String; 4] = ["◐", "◓", "◑", "◒"];
 
 locus Wand {
@@ -112,6 +108,14 @@ locus Wand {
         pending: ToolCalled = ToolCalled { };
         /// Prompts sent while a turn was running, newline-separated, oldest first.
         queue: String = "";
+        /// The colors of the theme in the settings.
+        pal: Palette = Palette { };
+        /// The pane rectangles as last drawn, so a click can find its pane.
+        log_x: Int = 1;
+        events_x0: Int = 0;
+        events_x1: Int = 0;
+        tools_x0: Int = 0;
+        tools_x1: Int = 0;
         /// The event log pane's selected row; -1 follows the tail.
         ev_sel: Int = -1;
         /// The event open in the event view: its position among the session's events.
@@ -163,7 +167,7 @@ locus Wand {
 
     fn init(s: tui::Screen) {
         self.started = clock();
-        self.settings = load_settings();
+        self.adopt(load_settings());
         default_tools(self.tools);
         let why = ensure_wand_dir();
         if len(why) > 0 {
@@ -415,8 +419,10 @@ locus Wand {
             return;
         }
         let w = s.w;
-        let side = self.side_width(w);
-        let sep = w - side; // 0-based column of the separator, when there is one
+        let stack = self.settings.ui.layout == "stack";
+        let left = self.settings.ui.orientation == "left";
+        let side = if stack { 0 } else { self.side_width(w) };
+        let sep = if left { side - 1 } else { w - side }; // 0-based column of the separator, when there is one
         if e.btn == "left" && side > 0 && e.x - 1 >= sep - 1 && e.x - 1 <= sep + 1 {
             self.dragging = true;
             return;
@@ -426,7 +432,7 @@ locus Wand {
             return;
         }
         if e.btn == "move" && self.dragging {
-            let mut next = w - (e.x - 1);
+            let mut next = if left { e.x } else { w - (e.x - 1) };
             if next < 24 {
                 next = 24;
             }
@@ -458,13 +464,10 @@ locus Wand {
             self.ask.set_focus(true);
             return;
         }
-        if side == 0 || x0 < sep {
-            self.focus = "log";
-            self.ask.set_focus(false);
-            return;
-        }
+        let in_tools = x0 >= self.tools_x0 && x0 < self.tools_x1;
+        let in_events = x0 >= self.events_x0 && x0 < self.events_x1;
         let tool_row = y0 - (self.tools_y + 1);
-        if tool_row >= 0 && tool_row < self.tools_rows {
+        if in_tools && tool_row >= 0 && tool_row < self.tools_rows {
             let idx = self.tools_first + tool_row;
             if idx >= self.tools.len() {
                 return;
@@ -495,7 +498,7 @@ locus Wand {
             return;
         }
         let event_row = y0 - (self.events_y + 1);
-        if event_row >= 0 && event_row < self.events_rows {
+        if in_events && event_row >= 0 && event_row < self.events_rows {
             let idx = self.events_first + event_row;
             if idx >= self.conv_event_count(self.current) {
                 return;
@@ -509,6 +512,8 @@ locus Wand {
             }
             self.ev_sel = idx;
         }
+        self.focus = "log";
+        self.ask.set_focus(false);
     }
 
     /// The right column's width: dragged, else a third; none under 100 columns.
@@ -602,6 +607,10 @@ locus Wand {
             },
             "admin" -> {
                 self.admin_command(self.target_id(), rest);
+                false
+            },
+            "ui" -> {
+                self.ui_command(rest);
                 false
             },
             "roots" -> {
@@ -928,7 +937,7 @@ locus Wand {
         row = row + 1;
         for line in std::str::lines(COMMANDS) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
-            s.put(4, row, fit("/" + name, 22), PROMPT_FG, -1, 0);
+            s.put(4, row, fit("/" + name, 22), self.pal.prompt, -1, 0);
             s.put(26, row, fit(about, w - 27), -1, -1, 0);
             row = row + 1;
             if row >= y + h - 1 {
@@ -1013,7 +1022,7 @@ locus Wand {
                 + e.kind
                 + (if e.turn > 0 { "   turn #" + to_string(e.turn) } else { "   the plan" }));
         let mut row = y + 2;
-        let fg = event_color(e);
+        let fg = event_color(e, self.pal);
         s.put(2, row, fit(event_summary(e), w - 3), fg, -1, BOLD);
         row = row + 2;
         s.put(2, row, "at", -1, -1, DIM);
@@ -1250,7 +1259,7 @@ locus Wand {
             self.say_flash(why);
             return;
         }
-        self.settings = next;
+        self.adopt(next);
         let what = if len(word) == 0 { "default" } else { word };
         let mut unwired = 0;
         i = 0;
@@ -1585,7 +1594,7 @@ locus Wand {
         let mut k = 0;
         for st in wf.steps {
             let state = r.states.at(k) or "pending";
-            let bg = if k == r.step { SELECTED_BG } else { -1 };
+            let bg = if k == r.step { self.pal.selected_bg } else { -1 };
             s.fill(1, row, w - 1, 1, bg);
             s.put(
                 2,
@@ -1688,7 +1697,7 @@ locus Wand {
                 row = row + 1;
             }
             row = row + 1;
-            s.put(1, row, "proposed", PROMPT_FG, -1, BOLD);
+            s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
             row = row + 1;
             for part in std::str::split(a.steps_text, ";") {
                 s.put(3, row, fit(std::str::trim(part), w - 4), -1, -1, 0);
@@ -1733,7 +1742,7 @@ locus Wand {
             let a = self.amendments.get(i) or Amendment { };
             let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t" + a.from + "\t" + a.state
                 + "\t" + a.summary;
-            let bg = if i == self.amend_sel { SELECTED_BG } else { -1 };
+            let bg = if i == self.amend_sel { self.pal.selected_bg } else { -1 };
             draw_cells(
                 s,
                 1,
@@ -1794,7 +1803,7 @@ locus Wand {
         while i < n && i - first < rows {
             let e = self.events.get(i) or TurnEvent { };
             s.put(1, y + 1 + (i - first), fit(e.conv, 4), -1, -1, DIM);
-            draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row);
+            draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row, self.pal);
             i = i + 1;
         }
     }
@@ -1866,6 +1875,65 @@ locus Wand {
         } else {
             self.start_answer(id, n);
         }
+    }
+
+    /// `/ui theme <name>`, `/ui layout side|stack`, `/ui side left|right`.
+    fn ui_command(text: String) {
+        let (what, value) = std::str::cut(std::str::trim(text), " ") or {
+            (std::str::trim(text), "")
+        };
+        let v = std::str::trim(value);
+        let u = self.settings.ui;
+        if len(what) == 0 {
+            self.say_flash(
+                "ui: theme " + u.theme + " · layout " + u.layout + " · side " + u.orientation
+                    + "   (themes: " + SHIPPED_THEMES + self.defined_themes() + ")");
+            return;
+        }
+        let mut next = self.settings;
+        if what == "theme" {
+            if !theme_known(self.settings, v) {
+                self.say_flash(
+                    "no theme named " + v + "; themes: " + SHIPPED_THEMES + self.defined_themes(),
+                );
+                return;
+            }
+            next = with_ui(self.settings, "", "", v);
+        } else if what == "layout" {
+            if v != "side" && v != "stack" {
+                self.say_flash("layout is side or stack");
+                return;
+            }
+            next = with_ui(self.settings, v, "", "");
+        } else if what == "side" {
+            if v != "left" && v != "right" {
+                self.say_flash("side is left or right");
+                return;
+            }
+            next = with_ui(self.settings, "", v, "");
+        } else {
+            self.say_flash("ui theme <name> · ui layout side|stack · ui side left|right");
+            return;
+        }
+        let why = save_settings(next);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.adopt(next);
+        self.say_flash(
+            "ui: theme " + next.ui.theme + " · layout " + next.ui.layout + " · side "
+                + next.ui.orientation,
+        );
+    }
+
+    /// The themes defined on the fly, as ` name name`.
+    fn defined_themes() -> String {
+        let mut out = "";
+        for t in self.settings.themes {
+            out = out + " " + t.name;
+        }
+        return out;
     }
 
     // ---- admin ----------------------------------------------------------------
@@ -1959,7 +2027,7 @@ locus Wand {
     /// An admin hand changed the harness: reload what the screen holds,
     /// record it in the session, and drive a goal when that is what it asked.
     fn on_admin(act: AdminAction) {
-        self.settings = load_settings();
+        self.adopt(load_settings());
         self.plan_event(act.conv, "admin", act.name + "  " + act.changed);
         if act.name == "Admin::goal" && len(act.target) > 0 {
             if act.action == "start" {
@@ -2017,6 +2085,52 @@ locus Wand {
         // the objective is the entry of a turn, so it is in the transcript and the history
         let n = self.begin_turn(conv, "you", "you", "goal", t);
         self.start_plan(conv, n);
+    }
+
+    /// A turn that a quit interrupted is run again when the session is
+    /// reopened soon enough: the same prompt, or the same step of a goal.
+    fn resume_if_needed(id: String) {
+        let n = self.turn_count(id);
+        if n == 0 || self.settings.resume_within <= 0 {
+            return;
+        }
+        let at = self.turn_index(id, n);
+        let mut t = self.turns.get(at) or Turn { };
+        if t.state != "interrupted" {
+            return;
+        }
+        let age = clock() - t.started;
+        let window = self.settings.resume_within * 1min;
+        if age > window {
+            self.say_flash(
+                "turn " + to_string(n) + " was interrupted " + dur_text(t.started, clock())
+                    + " ago; send it again to redo it",
+            );
+            return;
+        }
+        t.state = "resumed";
+        self.turns.set(at, t) or discard;
+        self.save_turn(t);
+        let i = self.index_of(id);
+        let mut c = self.conversations.get(i) or Conversation { };
+        self.plan_event(
+            id,
+            "resume",
+            "turn " + to_string(n) + " was interrupted " + dur_text(t.started, clock())
+                + " ago; running it again",
+        );
+        if c.mode == "goal" && c.step_turn == n {
+            c.step_turn = 0;
+            self.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+            self.start_step(id);
+            return;
+        }
+        let eat = self.event_index(id, n, 1);
+        let entry = self.events.get(eat) or TurnEvent { };
+        if len(std::str::trim(entry.detail)) > 0 && entry.thread == "you" {
+            self.make_turn(entry.detail);
+        }
     }
 
     /// Whether the session's latest turn is still running.
@@ -2741,7 +2855,7 @@ locus Wand {
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
             tools: if purpose == "admin" {
-                ADMIN_TOOLS_JSON
+                hands::tools_json_merge(ADMIN_TOOLS_JSON, hands::tools_json_only(ADMIN_READS))
             } else if std::str::starts_with(role, "do.") {
                 hands::tools_json_except(denied_tools(self.settings))
             } else {
@@ -3087,7 +3201,7 @@ locus Wand {
             self.say_flash(why);
             return;
         }
-        self.settings = s;
+        self.adopt(s);
         self.say_flash(
             if len(s.read_roots) == 0 {
                 "read roots cleared"
@@ -3120,7 +3234,7 @@ locus Wand {
             self.say_flash(why);
             return;
         }
-        self.settings = s;
+        self.adopt(s);
         self.say_flash("approve: " + next + match next {
             "auto" -> "  (policy asks answer themselves; the ops position's asks still reach you)",
             "all" -> "  (everything short of a refusal runs)",
@@ -3646,7 +3760,7 @@ locus Wand {
 
     fn form_fields() -> Int {
         if self.view == "settings" {
-            return 15;
+            return 16;
         }
         if self.view == "tool" {
             return 2;
@@ -3725,6 +3839,7 @@ locus Wand {
                 12 -> "approve mode",
                 13 -> "read roots",
                 14 -> "compact at %",
+                15 -> "resume within min",
                 _ -> "",
             };
         }
@@ -3770,6 +3885,7 @@ locus Wand {
                 12 -> self.settings.approve,
                 13 -> self.settings.read_roots,
                 14 -> to_string(self.settings.compact_at),
+                15 -> to_string(self.settings.resume_within),
                 _ -> "",
             };
         }
@@ -3842,6 +3958,12 @@ locus Wand {
         return self.tool_named(name).policy;
     }
 
+    /// New settings take effect everywhere at once: the palette follows.
+    fn adopt(s: Settings) {
+        self.settings = s;
+        self.pal = palette_of(s);
+    }
+
     /// The hands under the `ask` policy, comma-separated, as the loop wants them.
     fn asked_tools() -> String {
         let mut out = "";
@@ -3889,7 +4011,7 @@ locus Wand {
             self.say_flash(why);
             return;
         }
-        self.settings = next;
+        self.adopt(next);
         self.say_flash("saved " + self.open_tool);
     }
 
@@ -3955,6 +4077,12 @@ locus Wand {
                 return;
             };
         }
+        if self.config_field == 15 {
+            next.resume_within = std::str::parse_int(std::str::trim(value)) or {
+                self.say_flash("resume within is a number of minutes (0 never resumes by itself)");
+                return;
+            };
+        }
         if self.config_field >= 6 && self.config_field <= 9 {
             let role = match self.config_field {
                 6 -> "do.standard",
@@ -3969,7 +4097,7 @@ locus Wand {
             self.say_flash(why);
             return;
         }
-        self.settings = next;
+        self.adopt(next);
         self.say_flash("saved to " + settings_path());
     }
 
@@ -3994,9 +4122,9 @@ locus Wand {
             let row_y = y + 2 + i;
             let selected = i == self.config_field;
             if selected && !self.editing {
-                s.fill(1, row_y, w - 1, 1, SELECTED_BG);
-                s.put(2, row_y, fit(self.field_name(i), 12), -1, SELECTED_BG, 0);
-                s.put(15, row_y, fit(self.field_value(i), w - 16), -1, SELECTED_BG, 0);
+                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
+                s.put(2, row_y, fit(self.field_name(i), 12), -1, self.pal.selected_bg, 0);
+                s.put(15, row_y, fit(self.field_value(i), w - 16), -1, self.pal.selected_bg, 0);
             } else {
                 s.put(2, row_y, fit(self.field_name(i), 12), -1, -1, DIM);
                 if selected && self.editing {
@@ -4080,6 +4208,7 @@ locus Wand {
         self.view = "conversation";
         self.offset = -1;
         self.ask.set_focus(true); self.refresh_offer();
+        self.resume_if_needed(id);
     }
 
     fn index_of(id: String) -> Int {
@@ -4186,7 +4315,7 @@ locus Wand {
         self.draw_crumbs(s, h - 1, w);
         if len(self.prompt) > 0 {
             s.fill(0, HEADER_ROWS, w, 1, -1);
-            s.put(1, HEADER_ROWS, self.prompt, PROMPT_FG, -1, BOLD);
+            s.put(1, HEADER_ROWS, self.prompt, self.pal.prompt, -1, BOLD);
             let px = 2 + tui::str_width(self.prompt);
             self.prompt_input.draw(s, px, HEADER_ROWS, w - px - 1);
             if self.prompt != "filter:" {
@@ -4200,7 +4329,7 @@ locus Wand {
     fn draw_header(s: tui::Screen, w: Int) {
         let cwd = std::env::var("PWD");
         s.put(1, 0, "Context:", -1, -1, DIM);
-        s.put(10, 0, cwd, PROMPT_FG, -1, 0);
+        s.put(10, 0, cwd, self.pal.prompt, -1, 0);
         s.put(1, 1, "Backend:", -1, -1, DIM);
         let backend = if self.settings.backend == "none" {
             "none  (:settings)"
@@ -4261,7 +4390,7 @@ locus Wand {
             let cells = c.id + "\t" + c.title + "\t" + c.state + "\t" + c.role + "\t"
                 + to_string(c.turns) + "\t" + age_text(c.born, now);
             if row == self.selected {
-                draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, SELECTED_BG, 0);
+                draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
             } else {
                 draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, -1, 0);
             }
@@ -4295,34 +4424,59 @@ locus Wand {
         let top = y + 4; // title, two strip lines, one blank
         let ask_y = y + h - 1;
         let pane_h = ask_y - top - 1;
-        let side_w = self.side_width(w);
+        let stack = self.settings.ui.layout == "stack";
+        let left = self.settings.ui.orientation == "left";
+        let side_w = if stack { 0 } else { self.side_width(w) };
         let log_w = w - side_w;
+        self.events_x0 = 0;
+        self.events_x1 = 0;
+        self.tools_x0 = 0;
+        self.tools_x1 = 0;
 
-        self.draw_pane_title(s, 1, top, log_w - 1, "Transcript", self.focus == "log");
-        self.draw_transcript(s, top + 1, log_w - 1, pane_h - 1);
-
-        if side_w > 0 {
-            let x = log_w;
-            let mut k = 0;
-            while k < pane_h {
-                s.put(
-                    x,
-                    top + k,
-                    "│",
-                    if self.dragging { PROMPT_FG } else { -1 },
-                        -1,
-                    if self.dragging { BOLD } else { DIM },
-                );
-                k = k + 1;
+        if stack {
+            // the transcript on top, the events and the toolset side by side under a rule
+            let bottom_h = if h >= 24 { pane_h * 2 / 5 } else { 0 };
+            let log_h = pane_h - bottom_h - (if bottom_h > 0 { 1 } else { 0 });
+            self.log_x = 1;
+            self.draw_pane_title(s, 1, top, w - 1, "Transcript", self.focus == "log");
+            self.draw_transcript(s, top + 1, w - 1, log_h - 1);
+            if bottom_h > 0 {
+                let rule_y = top + log_h;
+                s.put(0, rule_y, std::str::repeat("─", w), -1, -1, DIM);
+                let half = w / 2;
+                self.draw_events_pane(s, 1, rule_y + 1, half - 2, bottom_h);
+                self.draw_tools_pane(s, half + 1, rule_y + 1, w - half - 2, bottom_h);
             }
-            let turns_h = pane_h / 2;
-            self.draw_events_pane(s, x + 2, top, side_w - 2, turns_h);
-            self.draw_tools_pane(s, x + 2, top + turns_h, side_w - 2, pane_h - turns_h);
+        } else {
+            // the side column on the right, or on the left
+            let log_x = if left && side_w > 0 { side_w + 1 } else { 1 };
+            self.log_x = log_x;
+            self.draw_pane_title(s, log_x, top, log_w - 1, "Transcript", self.focus == "log");
+            self.draw_transcript(s, top + 1, log_w - 1, pane_h - 1);
+            if side_w > 0 {
+                let sep = if left { side_w - 1 } else { log_w };
+                let mut k = 0;
+                while k < pane_h {
+                    s.put(
+                        sep,
+                        top + k,
+                        "│",
+                        if self.dragging { self.pal.prompt } else { -1 },
+                            -1,
+                        if self.dragging { BOLD } else { DIM },
+                    );
+                    k = k + 1;
+                }
+                let x = if left { 1 } else { log_w + 2 };
+                let turns_h = pane_h / 2;
+                self.draw_events_pane(s, x, top, side_w - 2, turns_h);
+                self.draw_tools_pane(s, x, top + turns_h, side_w - 2, pane_h - turns_h);
+            }
         }
 
         self.ask_row = ask_y;
         self.ask.placeholder = self.offer;
-        s.put(1, ask_y, ">", if self.focus == "ask" { PROMPT_FG } else { -1 }, -1, BOLD);
+        s.put(1, ask_y, ">", if self.focus == "ask" { self.pal.prompt } else { -1 }, -1, BOLD);
         self.ask.draw(s, 3, ask_y, w - 4);
     }
 
@@ -4361,11 +4515,11 @@ locus Wand {
             }
             let fg = match state {
                 "done" -> DONE_FG,
-                "failed" -> FAIL_FG,
+                "failed" -> self.pal.fail,
                 _ -> -1,
             };
             if state == "active" {
-                s.put(x, y, label, -1, SELECTED_BG, BOLD);
+                s.put(x, y, label, -1, self.pal.selected_bg, BOLD);
             } else {
                 s.put(x, y, label, fg, -1, if state == "pending" { DIM } else { 0 });
             }
@@ -4384,7 +4538,7 @@ locus Wand {
             x,
             y,
             fit(title, w),
-            if focused { PROMPT_FG } else { -1 },
+            if focused { self.pal.prompt } else { -1 },
                 -1,
             if focused { BOLD } else { DIM },
         );
@@ -4423,41 +4577,48 @@ locus Wand {
                     visible = rows - drawn;
                 }
                 if visible > 0 {
-                    s.fill(0, y + drawn, width + 8, visible, ENTRY_BG);
+                    s.fill(self.log_x - 1, y + drawn, width + 8, visible, self.pal.entry_bg);
                 }
             }
             if skip < lines && e.kind != "call" {
                 s.put(
-                    1,
+                    self.log_x,
                     y + drawn,
                     e.label,
-                    if mine { PROMPT_FG } else { -1 },
-                    if mine { ENTRY_BG } else { -1 },
+                    if mine { self.pal.prompt } else { -1 },
+                    if mine { self.pal.entry_bg } else { -1 },
                     if mine { BOLD } else { DIM },
                 );
             }
             if e.kind == "call" {
                 if skip == 0 {
-                    s.put(5, y + drawn, "⚙", C_TOOL, -1, 0);
-                    s.put(8, y + drawn, fit(e.label + "   " + e.status, width), -1, -1, DIM);
+                    s.put(self.log_x + 4, y + drawn, "⚙", self.pal.tool, -1, 0);
+                    s.put(
+                        self.log_x + 7,
+                        y + drawn,
+                        fit(e.label + "   " + e.status, width),
+                            -1,
+                            -1,
+                        DIM,
+                    );
                     drawn = drawn + 1;
                 }
             } else if e.kind == "exit" && len(e.detail) == 0 {
                 if skip == 0 {
-                    s.put(8, y + drawn, fit(self.waiting_text(e), width), -1, -1, DIM);
+                    s.put(self.log_x + 7, y + drawn, fit(self.waiting_text(e), width), -1, -1, DIM);
                     drawn = drawn + 1;
                 }
             } else {
                 let d = draw_wrapped_bg(
                     s,
-                    8,
+                    self.log_x + 7,
                     y + drawn,
                     width,
                     e.detail,
                     skip,
                     rows - drawn,
                         -1,
-                    if mine { ENTRY_BG } else { -1 },
+                    if mine { self.pal.entry_bg } else { -1 },
                     0,
                 );
                 drawn = drawn + d;
@@ -4467,7 +4628,7 @@ locus Wand {
             }
         }
         if n == 0 {
-            s.put(1, y, "nothing said yet", -1, -1, DIM);
+            s.put(self.log_x, y, "nothing said yet", -1, -1, DIM);
         }
     }
 
@@ -4542,11 +4703,13 @@ locus Wand {
         self.events_y = y;
         self.events_rows = rows;
         self.events_first = first;
+        self.events_x0 = x;
+        self.events_x1 = x + w;
         let mut i = first;
         while i < n && i - first < rows {
             let e = self.conv_event_at(self.current, i);
             let selected = self.focus == "events" && self.ev_sel == i;
-            draw_event_row(s, x, y + 1 + (i - first), w, e, selected);
+            draw_event_row(s, x, y + 1 + (i - first), w, e, selected, self.pal);
             i = i + 1;
         }
     }
@@ -4608,15 +4771,21 @@ locus Wand {
         self.tools_y = y;
         self.tools_rows = rows;
         self.tools_first = first;
+        self.tools_x0 = x;
+        self.tools_x1 = x + w;
         i = first;
         while i < n && i - first < rows {
             let mut t = self.tools.get(i) or Tool { };
             t.policy = if hands::wired(t.name) { self.policy_of(t.name) } else { "later" };
             let is_marked = self.is_marked(t.name);
             let in_flight = busy.at(i) or false;
-            let bg = if i == self.tool_sel && self.focus == "tools" { SELECTED_BG } else { -1 };
-            let heat = heat_color(last.at(i) or EPOCH, now);
-            let fg = if is_marked { PROMPT_FG } else if in_flight { 226 } else { heat };
+            let bg = if i == self.tool_sel && self.focus == "tools" {
+                self.pal.selected_bg
+            } else {
+                    -1
+            };
+            let heat = heat_color(last.at(i) or EPOCH, now, self.pal);
+            let fg = if is_marked { self.pal.prompt } else if in_flight { 226 } else { heat };
             let attrs = if is_marked || in_flight {
                 BOLD
             } else if t.policy == "denied" || t.policy == "later" {
@@ -4683,7 +4852,7 @@ locus Wand {
         let mut i = 0;
         while i < n && i < table_h {
             let e = self.event_at(t.conv, t.n, i);
-            let bg = if i == self.event_sel { SELECTED_BG } else { -1 };
+            let bg = if i == self.event_sel { self.pal.selected_bg } else { -1 };
             draw_cells(s, 1, y + 2 + i, w - 1, event_cells(e, t.started), widths, -1, bg, 0);
             i = i + 1;
         }
@@ -4722,7 +4891,7 @@ locus Wand {
                 3,
                 y + row,
                 fit("/" + name, 20),
-                if row == 0 && len(word) > 0 { PROMPT_FG } else { -1 },
+                if row == 0 && len(word) > 0 { self.pal.prompt } else { -1 },
                     -1,
                 0,
             );
@@ -4755,7 +4924,7 @@ locus Wand {
                     "? " + self.pending.name + "  " + what + why + keys,
                     w - 2,
                 ),
-                PROMPT_FG,
+                self.pal.prompt,
                     -1,
                 BOLD,
             );
@@ -4839,7 +5008,7 @@ locus Wand {
             x = x + 8;
         }
         if len(self.flash) > 0 {
-            s.put(x + 1, y, self.flash, PROMPT_FG, -1, 0);
+            s.put(x + 1, y, self.flash, self.pal.prompt, -1, 0);
         }
     }
 

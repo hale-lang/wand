@@ -184,13 +184,21 @@ fn draw_wrapped_bg(
 }
 
 /// One event as a log row: its time, then its summary in its kind's color.
-fn draw_event_row(s: tui::Screen, x: Int, y: Int, w: Int, e: TurnEvent, selected: Bool) {
-    let bg = if selected { 24 } else { -1 };
+fn draw_event_row(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    e: TurnEvent,
+    selected: Bool,
+    pal: Palette
+) {
+    let bg = if selected { pal.selected_bg } else { -1 };
     if selected {
         s.fill(x, y, w, 1, bg);
     }
     s.put(x, y, time_hms(e.at), -1, bg, ATTR_DIM);
-    let fg = event_color(e);
+    let fg = event_color(e, pal);
     let attrs = if e.kind == "entry" {
         ATTR_BOLD
     } else if e.kind == "reasoning" {

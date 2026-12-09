@@ -32,6 +32,13 @@ type Settings {
     /// Autocompact: when a turn's context passes this percent of the model's
     /// window (as the gateway lists it), the history is summarized. 0 turns it off.
     compact_at: Int = 70;
+    /// A turn interrupted by a quit is resumed when the session is reopened
+    /// within this many minutes; 0 never resumes by itself.
+    resume_within: Int = 15;
+    /// How the screen is laid out and colored.
+    ui: UiSettings = UiSettings { };
+    /// Themes defined on the fly, beside the shipped ones (dark, light, mono).
+    themes: bounded[Theme; 16] indexed_by name;
     /// Which model answers for each role (`<mode>.<size>`); a role with no
     /// row takes the backend's default for its mode. On the wire a map:
     /// {"do.standard": "coder", "think.deep": "general"}.
@@ -89,7 +96,12 @@ fn with_tool(s: Settings, row: ToolSetting) -> Settings {
         approve: s.approve,
         read_roots: s.read_roots,
         compact_at: s.compact_at,
+        resume_within: s.resume_within,
+        ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
     };
+    for th in s.themes {
+        out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
+    }
     for r in s.roles {
         out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
     }
@@ -170,7 +182,12 @@ fn with_role(s: Settings, role: String, model: String) -> Settings {
         approve: s.approve,
         read_roots: s.read_roots,
         compact_at: s.compact_at,
+        resume_within: s.resume_within,
+        ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
     };
+    for th in s.themes {
+        out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
+    }
     for t in s.tools {
         out.tools.push(
             ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
@@ -293,4 +310,199 @@ fn strong(s: Settings) -> Float {
         s.suggest_strength
     };
     return Float(p) / 100.0;
+}
+
+/// How the screen is laid out and colored.
+type UiSettings {
+    /// side: the events and toolset panes beside the transcript. stack: under it.
+    layout: String = "side";
+    /// With the side layout: the panes on the right or the left.
+    orientation: String = "right";
+    /// A shipped theme (dark, light, mono) or one defined on the fly.
+    theme: String = "dark";
+}
+
+/// A theme: a name and its colors, `key=value;key=value`, 256-color indexes
+/// (-1 for the terminal's default). Keys: PALETTE_KEYS.
+type Theme {
+    name: String = "";
+    colors: String = "";
+}
+
+/// The colors the screen draws with, by role.
+type Palette {
+    prompt: Int = 214; // the person, the prompt, a hint
+    model: Int = 75; // a model call
+    planner: Int = 141; // the planner and the plan
+    tool: Int = 178; // a tool call and its result
+    ok: Int = 34; // a verdict that passed
+    bad: Int = 160; // a refusal, a failure, a suspect result
+    quiet: Int = 245; // reasoning and other asides
+    ops: Int = 208; // the ops position and the admin
+    fail: Int = 160; // a failed session in the list
+    selected_bg: Int = 24; // the selected row
+    entry_bg: Int = 236; // behind what you said in the transcript
+    heat_hot: Int = 226; // a hand used in the last seconds
+    heat_warm: Int = 220; // …the last minute
+}
+
+const PALETTE_KEYS: String = "prompt,model,planner,tool,ok,bad,quiet,ops,fail,selected_bg,entry_bg,heat_hot,heat_warm";
+
+const SHIPPED_THEMES: String = "dark light mono";
+
+/// A shipped theme's colors; "" for a name that is not shipped.
+fn shipped_theme(name: String) -> String {
+    return match name {
+        "dark" -> "",
+        "light" -> "prompt=166;model=25;planner=91;tool=136;ok=28;bad=124;quiet=244;ops=166;fail=124;selected_bg=153;entry_bg=254;heat_hot=130;heat_warm=136",
+        "mono" -> "prompt=-1;model=-1;planner=-1;tool=-1;ok=-1;bad=-1;quiet=245;ops=-1;fail=-1;selected_bg=240;entry_bg=236;heat_hot=-1;heat_warm=-1",
+        _ -> "",
+    };
+}
+
+/// A theme's colors by name: defined on the fly first, then shipped.
+fn theme_colors(s: Settings, name: String) -> String {
+    for t in s.themes {
+        if t.name == name {
+            return t.colors;
+        }
+    }
+    return shipped_theme(name);
+}
+
+fn theme_known(s: Settings, name: String) -> Bool {
+    for t in s.themes {
+        if t.name == name {
+            return true;
+        }
+    }
+    for n in std::str::split(SHIPPED_THEMES, " ") {
+        if n == name {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The palette the settings ask for: the theme's colors over the dark defaults.
+fn palette_of(s: Settings) -> Palette {
+    let (p, _) = parse_colors(theme_colors(s, s.ui.theme));
+    return p;
+}
+
+/// Colors from `key=value;…` over the defaults; the second value is "" when
+/// every key and value was good, else what was wrong with the first bad one.
+fn parse_colors(spec: String) -> (Palette, String) {
+    let mut p = Palette { };
+    for part in std::str::split(spec, ";") {
+        let item = std::str::trim(part);
+        if len(item) == 0 {
+            continue;
+        }
+        let (k, raw) = std::str::cut(item, "=") or {
+            return (p, "a color is `key=value`: " + item);
+        };
+        let key = std::str::trim(k);
+        let n = std::str::parse_int(std::str::trim(raw)) or {
+            return (p, "a color is a number from -1 to 255: " + item);
+        };
+        if n < -1 || n > 255 {
+            return (p, "a color is a number from -1 to 255: " + item);
+        }
+        if key == "prompt" {
+            p.prompt = n;
+        } else if key == "model" {
+            p.model = n;
+        } else if key == "planner" {
+            p.planner = n;
+        } else if key == "tool" {
+            p.tool = n;
+        } else if key == "ok" {
+            p.ok = n;
+        } else if key == "bad" {
+            p.bad = n;
+        } else if key == "quiet" {
+            p.quiet = n;
+        } else if key == "ops" {
+            p.ops = n;
+        } else if key == "fail" {
+            p.fail = n;
+        } else if key == "selected_bg" {
+            p.selected_bg = n;
+        } else if key == "entry_bg" {
+            p.entry_bg = n;
+        } else if key == "heat_hot" {
+            p.heat_hot = n;
+        } else if key == "heat_warm" {
+            p.heat_warm = n;
+        } else {
+            return (p, "no color named " + key + "; the keys are " + PALETTE_KEYS);
+        }
+    }
+    return (p, "");
+}
+
+/// The settings with one theme defined or replaced.
+fn with_theme(s: Settings, th: Theme) -> Settings {
+    let mut out = copy_settings(s);
+    let mut placed = false;
+    for t in s.themes {
+        if t.name == th.name {
+            out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
+            placed = true;
+        } else {
+            out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
+        }
+    }
+    if !placed {
+        out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
+    }
+    return out;
+}
+
+/// The settings with the screen's layout, orientation or theme changed; ""
+/// leaves a field as it is.
+fn with_ui(s: Settings, layout: String, orientation: String, theme: String) -> Settings {
+    let mut out = copy_settings(s);
+    for t in s.themes {
+        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
+    }
+    if len(layout) > 0 {
+        out.ui.layout = layout;
+    }
+    if len(orientation) > 0 {
+        out.ui.orientation = orientation;
+    }
+    if len(theme) > 0 {
+        out.ui.theme = theme;
+    }
+    return out;
+}
+
+/// Every scalar, the roles and the tools; the themes are the caller's.
+fn copy_settings(s: Settings) -> Settings {
+    let mut out = Settings {
+        backend: s.backend,
+        base: s.base,
+        key_slot: s.key_slot,
+        model: s.model,
+        default_workflow: s.default_workflow,
+        max_tokens: s.max_tokens,
+        max_rounds: s.max_rounds,
+        suggest_strength: s.suggest_strength,
+        approve: s.approve,
+        read_roots: s.read_roots,
+        compact_at: s.compact_at,
+        resume_within: s.resume_within,
+        ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
+    };
+    for r in s.roles {
+        out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
+    }
+    for t in s.tools {
+        out.tools.push(
+            ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
+        ) or discard;
+    }
+    return out;
 }

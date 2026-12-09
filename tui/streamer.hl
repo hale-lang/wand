@@ -265,6 +265,11 @@ locus Streamer {
                 let mut command = "";
                 if hands::name_in(a.denied, name) {
                     allow = "denied";
+                } else if a.thread == "admin"
+                    && !std::str::starts_with(name, "Admin::")
+                    && !hands::name_in(ADMIN_READS, name)
+                {
+                    allow = "denied"; // the admin thread reads the tree and holds its own rows, nothing more
                 } else if name == "Ops::exec" {
                     // the ops position rules on every command; the guard's precheck is its job here
                     let v = self.ops_judge(m, a, args);

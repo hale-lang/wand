@@ -183,6 +183,68 @@ const ADMIN_TOOLS_JSON: String = """
             "description": "One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, compact_at."
           }
         }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__theme_define",
+          "description": "Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,\nquiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "colors": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "colors"
+            ],
+            "description": "Define or replace a theme: `name`, and `colors` as `key=value;key=value`\nwith 256-color indexes (-1 for the terminal's default) over the dark theme."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__ui_get",
+          "description": "The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "description": "Nothing to say."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__ui_set",
+          "description": "Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; \"\" leaves one as it is. Applies at once.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "description": "side or stack."
+              },
+              "orientation": {
+                "type": "string",
+                "description": "With side: left or right."
+              },
+              "theme": {
+                "type": "string",
+                "description": "dark, light, mono, or a theme defined with theme_define."
+              }
+            },
+            "required": [],
+            "description": "The screen's layout, orientation and theme; \"\" leaves a field as it is."
+          }
+        }
       }
     ]
     """;

@@ -115,14 +115,26 @@ the history is summarized by a quick thread and the model reads the summary
 in place of those turns; the transcript keeps every word. `/compact` does
 it by hand.
 
+**The screen.** `/ui theme dark|light|mono`, `/ui layout side|stack`
+and `/ui side left|right` change the colors, where the events and toolset
+panes sit, and which side; the same three are rows of the admin surface,
+and a theme can be defined on the fly as `key=value;…` over the dark
+defaults (`Admin::theme_define`), then applied by name.
+
+**Resume.** A turn interrupted by a quit is run again when the session is
+reopened within `resume within min` of its start (15 by default; 0 never
+resumes by itself). A goal resumes its active step.
+
 **Admin.** `/admin` switches the session to the admin position and it
 stays there until `/admin off`. Your prompts go to an `admin` thread that
 knows the harness's own design, generated from this tree at build time
 (the README, the hands and their descriptions, the settings and their
 defaults, the laws), and holds the `Admin` hands: the sessions and their
 events, the settings, the roles, the policies, the gateway's models, the
-goal of any session, and a harness-wide ledger of every admin action. It
-reads the record and writes configuration, never code; each write goes
+goal of any session, the screen's layout and themes, and a harness-wide
+ledger of every admin action. Besides those it holds only the three file
+readers. It reads the record and writes configuration, never code; each
+write goes
 through the same ask as any other hand and is logged in the session and
 the ledger. One admin, standing wherever you are: the flag is per session,
 the authority and the ledger are global. The same surface is what the
