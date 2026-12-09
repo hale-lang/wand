@@ -44,6 +44,8 @@ const COMMANDS: String = """
 
 const SESSION_KEYS: String = """
     type and enter        send a prompt; up and down recall earlier prompts
+    / or :                the command line (they are the same); tab completes a command
+    ctrl-a                admin on or off: the prompt line reads `admin >` while it is on
     tab                   accept the planner's suggestion (also →); after / it completes the command
     ctrl-w                cycle the panes: prompt, events, toolset, transcript; esc returns to the prompt
     esc                   while a turn runs and the line is empty: cancel it
@@ -761,6 +763,11 @@ locus Wand {
     fn conversation_key(e: tui::Event, s: tui::Screen) -> Bool {
         if e.key == "char" && e.ctrl && e.ch == 101 {
             self.open_config(self.current);
+            return false;
+        }
+        if e.key == "char" && e.ctrl && e.ch == 97 {
+            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            self.admin_command(self.current, if c.admin { "off" } else { "on" });
             return false;
         }
         if e.key == "tab" && self.focus == "ask" && len(self.ask.value) == 0 {
@@ -1981,10 +1988,21 @@ locus Wand {
             if on { "switched on by you" } else { "switched off by you" },
         );
         self.say_flash(if on {
-            "admin: your prompts go to the admin position, with the Admin hands; /admin off returns"
+            "admin on: the prompt line reads `admin >`; ctrl-a or /admin off returns"
         } else {
             "admin off: prompts go to the main thread again"
         });
+        if on && self.settings.backend != "none" && !self.turn_running(conv) {
+            // the admin says hello: what it sees and can do from here
+            let n = self.begin_turn(
+                conv,
+                "wand",
+                "admin",
+                "hello",
+                "You were just switched on in this session. In two or three lines, say what you see here and what you can do, then wait.",
+            );
+            self.start_admin(conv, n);
+        }
     }
 
     /// Your prompt goes to the admin thread, which knows the harness's design
@@ -4357,7 +4375,7 @@ locus Wand {
             s.put(
                 hints_x,
                 0,
-                "</> commands   <?> help   <n> new   <e> config   <d> delete",
+                "</ or :> commands   <?> help   <n> new   <ctrl-a> admin   <e> config",
                     -1,
                     -1,
                 DIM,
@@ -4491,8 +4509,10 @@ locus Wand {
 
         self.ask_row = ask_y;
         self.ask.placeholder = self.offer;
-        s.put(1, ask_y, ">", if self.focus == "ask" { self.pal.prompt } else { -1 }, -1, BOLD);
-        self.ask.draw(s, 3, ask_y, w - 4);
+        let prefix = if c.admin { "admin >" } else if c.mode == "goal" { "goal >" } else { ">" };
+        s.put(1, ask_y, prefix, if self.focus == "ask" { self.pal.prompt } else { -1 }, -1, BOLD);
+        let px = 2 + tui::str_width(prefix);
+        self.ask.draw(s, px, ask_y, w - px - 1);
     }
 
     /// The workflow as a pipeline across the screen: every step in order with

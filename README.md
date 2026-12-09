@@ -73,8 +73,10 @@ it in, and ignores that directory from git itself.
 
 ## Using it
 
-The TUI is chat-first: type a prompt and press enter. `/` opens the command
-palette, with tab completion; `?` is the help.
+The TUI is chat-first: type a prompt and press enter. `/` or `:` opens the
+command line, with tab completion; `?` is the help. The prompt line names
+the mode you are in: `>` is a chat, `goal >` a running goal, `admin >` the
+admin position.
 
 | key | in a session |
 |---|---|
@@ -83,6 +85,7 @@ palette, with tab completion; `?` is the help.
 | tab | accept the planner's suggested next prompt (also →) |
 | ctrl-w | cycle the panes: prompt, events, toolset, transcript |
 | y / n | allow or decline the call waiting in the status bar |
+| ctrl-a | admin on or off; the prompt line reads `admin >` while it is on |
 | ctrl-e | this session's config |
 | ctrl-z | suspend to the shell; `fg` returns |
 | ctrl-c | clear the line; twice on an empty line quits |
