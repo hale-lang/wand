@@ -84,6 +84,21 @@ type ThemeReq {
     colors: String;
 }
 
+/// One topic of the knowledge base.
+type TopicReq {
+    topic: String;
+}
+
+/// A word or phrase to find in the knowledge base.
+type SearchReq {
+    query: String;
+}
+
+/// A saved screen profile by name.
+type ProfileReq {
+    name: String;
+}
+
 /// Drive a session's goal: `start` with an objective, or `stop`.
 type GoalReq {
     conv: String;
@@ -119,10 +134,20 @@ api Admin {
     /// Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,
     /// quiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.
     rpc Admin::theme_define;
+    /// Save the screen as it is (theme, layout, orientation) as a profile: `name`.
+    rpc Admin::profile_save;
+    /// Apply a saved profile: `name`. Applies at once.
+    rpc Admin::profile_load;
+    /// The knowledge base about the harness: its topics, one per line as `topic: title`.
+    rpc Admin::kb_topics;
+    /// One topic of the knowledge base, in full: `topic` as kb_topics lists it.
+    rpc Admin::kb;
+    /// The topics whose text mentions `query` (case-insensitive), each with the line that matched.
+    rpc Admin::kb_search;
 }
 
 /// The admin rows that change something; the rest only read.
-const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define";
+const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load";
 
 /// The hands an admin thread holds besides its own: the readers.
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";
@@ -361,6 +386,8 @@ locus Admin {
         for t in s.themes {
             out = out + "  " + t.name + " (defined): " + t.colors + "\n";
         }
+        out = out + "\nprofiles: "
+            + (if len(profile_names(s)) > 0 { profile_names(s) } else { "(none saved)" }) + "\n";
         out = out + "\ncolor keys: " + PALETTE_KEYS
             + "\ndefaults (dark): prompt=214;model=75;planner=141;tool=178;ok=34;bad=160;quiet=245;ops=208;fail=160;selected_bg=24;entry_bg=236;heat_hot=226;heat_warm=220\n";
         return TextOut { text: out };
@@ -418,6 +445,124 @@ locus Admin {
             changed: "theme " + name + " defined: " + std::str::trim(req.colors) + " (ui_set theme="
                 + name + " applies it)",
         };
+    }
+
+    fn profile_save(req: ProfileReq) -> ChangeOut fallible(hands::HandError) {
+        let name = std::str::trim(req.name);
+        if len(name) == 0 || std::str::contains(name, " ") {
+            fail hands::HandError { kind: "refused", reason: "a profile name is one word" };
+        }
+        let s = load_settings();
+        let prior = profile_named(s, name);
+        let next = with_profile(s, UiProfile {
+            name: name,
+            layout: s.ui.layout,
+            orientation: s.ui.orientation,
+            theme: s.ui.theme,
+            side_w: prior.side_w,
+        });
+        let why = save_settings(next);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        return ChangeOut {
+            changed: "profile " + name + " saved: theme " + s.ui.theme + ", layout " + s.ui.layout
+                + ", orientation " + s.ui.orientation,
+        };
+    }
+
+    fn profile_load(req: ProfileReq) -> ChangeOut fallible(hands::HandError) {
+        let s = load_settings();
+        let pr = profile_named(s, std::str::trim(req.name));
+        if len(pr.name) == 0 {
+            fail hands::HandError {
+                kind: "not_found",
+                reason: "no profile named " + req.name
+                    + (
+                        if len(profile_names(s)) > 0 {
+                            "; profiles: " + profile_names(s)
+                        } else {
+                            "; none are saved"
+                        }
+                    ),
+            };
+        }
+        let why = save_settings(with_profile_applied(s, pr));
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        return ChangeOut {
+            changed: "profile " + pr.name + " applied: theme " + pr.theme + ", layout " + pr.layout
+                + ", orientation " + pr.orientation,
+        };
+    }
+
+    fn kb_topics(req: NoReq) -> TextOut fallible(hands::HandError) {
+        let mut out = std::str::builder_new();
+        let mut it = std::json::array_first(KB_JSON);
+        while !it.done {
+            out = std::str::builder_append(
+                out,
+                std::json::find_string_field(it.element, "topic") + ": "
+                    + std::json::find_string_field(it.element, "title") + "\n",
+            );
+            it = std::json::array_next(it);
+        }
+        return TextOut { text: std::str::builder_finish(out) };
+    }
+
+    fn kb(req: TopicReq) -> TextOut fallible(hands::HandError) {
+        let want = std::str::trim(req.topic);
+        let mut it = std::json::array_first(KB_JSON);
+        while !it.done {
+            if std::json::find_string_field(it.element, "topic") == want {
+                return TextOut {
+                    text: "# " + std::json::find_string_field(it.element, "title") + "\n\n"
+                        + std::json::find_string_field(it.element, "text"),
+                };
+            }
+            it = std::json::array_next(it);
+        }
+        fail hands::HandError {
+            kind: "not_found",
+            reason: "no topic " + want + "; kb_topics lists them",
+        };
+    }
+
+    fn kb_search(req: SearchReq) -> TextOut fallible(hands::HandError) {
+        let q = std::str::lower(std::str::trim(req.query));
+        if len(q) == 0 {
+            fail hands::HandError { kind: "refused", reason: "search wants a word or phrase" };
+        }
+        let mut out = std::str::builder_new();
+        let mut hits = 0;
+        let mut it = std::json::array_first(KB_JSON);
+        while !it.done {
+            let text = std::json::find_string_field(it.element, "text");
+            let topic = std::json::find_string_field(it.element, "topic");
+            let mut shown = false;
+            for line in std::str::lines(text) {
+                if !shown && std::str::contains(std::str::lower(line), q) {
+                    out = std::str::builder_append(out, topic + ": " + std::str::trim(line) + "\n");
+                    shown = true;
+                    hits = hits + 1;
+                }
+            }
+            if !shown
+                && std::str::contains(
+                    std::str::lower(std::json::find_string_field(it.element, "title")),
+                    q,
+                )
+            {
+                out = std::str::builder_append(out, topic + ": (title)\n");
+                hits = hits + 1;
+            }
+            it = std::json::array_next(it);
+        }
+        if hits == 0 {
+            return TextOut { text: "nothing mentions " + req.query };
+        }
+        return TextOut { text: std::str::builder_finish(out) };
     }
 
     /// One call by name with its JSON arguments; the shape every hand shares.
@@ -487,6 +632,37 @@ locus Admin {
                 let req = ThemeReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
                 let out = self.theme_define(req) or { return failed_admin(err, t0); };
                 ChangeOut::api_encode(out)
+            },
+            "Admin::profile_save" -> {
+                let req = ProfileReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.profile_save(req) or { return failed_admin(err, t0); };
+                ChangeOut::api_encode(out)
+            },
+            "Admin::profile_load" -> {
+                let req = ProfileReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.profile_load(req) or { return failed_admin(err, t0); };
+                ChangeOut::api_encode(out)
+            },
+            "Admin::kb_topics" -> {
+                let req = NoReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
+                let out = self.kb_topics(req) or { return failed_admin(err, t0); };
+                TextOut::api_encode(out)
+            },
+            "Admin::kb" -> {
+                let req = TopicReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
+                let out = self.kb(req) or { return failed_admin(err, t0); };
+                TextOut::api_encode(out)
+            },
+            "Admin::kb_search" -> {
+                let req = SearchReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.kb_search(req) or { return failed_admin(err, t0); };
+                TextOut::api_encode(out)
             },
             _ -> {
                 return hands::Receipt {

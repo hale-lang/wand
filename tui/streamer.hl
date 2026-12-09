@@ -631,7 +631,11 @@ locus Streamer {
                 conv: a.conv,
                 name: name,
                 changed: if len(why) > 0 { changed + " (" + why + ")" } else { changed },
-                target: std::json::find_string_field(args, "conv"),
+                target: if std::str::starts_with(name, "Admin::profile_") {
+                    std::json::find_string_field(args, "name")
+                } else {
+                    std::json::find_string_field(args, "conv")
+                },
                 action: std::json::find_string_field(args, "action"),
                 objective: std::json::find_string_field(args, "objective"),
             };

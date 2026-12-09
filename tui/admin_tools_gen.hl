@@ -62,6 +62,57 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__kb",
+          "description": "One topic of the knowledge base, in full: `topic` as kb_topics lists it.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "topic": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic"
+            ],
+            "description": "One topic of the knowledge base."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__kb_search",
+          "description": "The topics whose text mentions `query` (case-insensitive), each with the line that matched.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "description": "A word or phrase to find in the knowledge base."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__kb_topics",
+          "description": "The knowledge base about the harness: its topics, one per line as `topic: title`.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "description": "Nothing to say."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__ledger",
           "description": "The ledger of admin actions across every session, latest last; optional `last`.",
           "parameters": {
@@ -109,6 +160,44 @@ const ADMIN_TOOLS_JSON: String = """
               "policy"
             ],
             "description": "Set a hand's policy: declared, ask, denied, or default to clear."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__profile_load",
+          "description": "Apply a saved profile: `name`. Applies at once.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "A saved screen profile by name."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__profile_save",
+          "description": "Save the screen as it is (theme, layout, orientation) as a profile: `name`.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "A saved screen profile by name."
           }
         }
       },

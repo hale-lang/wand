@@ -39,6 +39,8 @@ type Settings {
     ui: UiSettings = UiSettings { };
     /// Themes defined on the fly, beside the shipped ones (dark, light, mono).
     themes: bounded[Theme; 16] indexed_by name;
+    /// Saved screen profiles: a theme, a layout, a side and a column width under a name.
+    profiles: bounded[UiProfile; 16] indexed_by name;
     /// Which model answers for each role (`<mode>.<size>`); a role with no
     /// row takes the backend's default for its mode. On the wire a map:
     /// {"do.standard": "coder", "think.deep": "general"}.
@@ -101,6 +103,9 @@ fn with_tool(s: Settings, row: ToolSetting) -> Settings {
     };
     for th in s.themes {
         out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
+    }
+    for pr in s.profiles {
+        out.profiles.push(profile_copy(pr)) or discard;
     }
     for r in s.roles {
         out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
@@ -187,6 +192,9 @@ fn with_role(s: Settings, role: String, model: String) -> Settings {
     };
     for th in s.themes {
         out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
+    }
+    for pr in s.profiles {
+        out.profiles.push(profile_copy(pr)) or discard;
     }
     for t in s.tools {
         out.tools.push(
@@ -445,6 +453,9 @@ fn parse_colors(spec: String) -> (Palette, String) {
 /// The settings with one theme defined or replaced.
 fn with_theme(s: Settings, th: Theme) -> Settings {
     let mut out = copy_settings(s);
+    for p in s.profiles {
+        out.profiles.push(profile_copy(p)) or discard;
+    }
     let mut placed = false;
     for t in s.themes {
         if t.name == th.name {
@@ -466,6 +477,9 @@ fn with_ui(s: Settings, layout: String, orientation: String, theme: String) -> S
     let mut out = copy_settings(s);
     for t in s.themes {
         out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
+    }
+    for p in s.profiles {
+        out.profiles.push(profile_copy(p)) or discard;
     }
     if len(layout) > 0 {
         out.ui.layout = layout;
@@ -503,6 +517,71 @@ fn copy_settings(s: Settings) -> Settings {
         out.tools.push(
             ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
         ) or discard;
+    }
+    return out;
+}
+
+/// A saved screen profile.
+type UiProfile {
+    name: String = "";
+    layout: String = "side";
+    orientation: String = "right";
+    theme: String = "dark";
+    /// The side column's width in cells; 0 is automatic.
+    side_w: Int = 0;
+}
+
+fn profile_copy(p: UiProfile) -> UiProfile {
+    return UiProfile {
+        name: p.name,
+        layout: p.layout,
+        orientation: p.orientation,
+        theme: p.theme,
+        side_w: p.side_w,
+    };
+}
+
+/// A profile by name; its name is "" when there is none.
+fn profile_named(s: Settings, name: String) -> UiProfile {
+    for p in s.profiles {
+        if p.name == name {
+            return profile_copy(p);
+        }
+    }
+    return UiProfile { name: "" };
+}
+
+/// The settings with one profile saved or replaced.
+fn with_profile(s: Settings, pr: UiProfile) -> Settings {
+    let mut out = copy_settings(s);
+    for t in s.themes {
+        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
+    }
+    let mut placed = false;
+    for p in s.profiles {
+        if p.name == pr.name {
+            out.profiles.push(profile_copy(pr)) or discard;
+            placed = true;
+        } else {
+            out.profiles.push(profile_copy(p)) or discard;
+        }
+    }
+    if !placed {
+        out.profiles.push(profile_copy(pr)) or discard;
+    }
+    return out;
+}
+
+/// The settings with a profile applied to the screen.
+fn with_profile_applied(s: Settings, pr: UiProfile) -> Settings {
+    return with_ui(s, pr.layout, pr.orientation, pr.theme);
+}
+
+/// The saved profiles' names, space-separated.
+fn profile_names(s: Settings) -> String {
+    let mut out = "";
+    for p in s.profiles {
+        out = out + (if len(out) > 0 { " " } else { "" }) + p.name;
     }
     return out;
 }

@@ -122,11 +122,20 @@ it by hand.
 and `/ui side left|right` change the colors, where the events and toolset
 panes sit, and which side; the same three are rows of the admin surface,
 and a theme can be defined on the fly as `key=value;…` over the dark
-defaults (`Admin::theme_define`), then applied by name.
+defaults (`Admin::theme_define`), then applied by name. `/ui save <name>` keeps the
+screen as it is, column width included, as a profile; `/ui load <name>`
+brings it back; `/ui profiles` lists them.
 
 **Resume.** A turn interrupted by a quit is run again when the session is
 reopened within `resume within min` of its start (15 by default; 0 never
 resumes by itself). A goal resumes its active step.
+
+**The knowledge base.** The admin thread can look the harness up: a
+knowledge base generated from this tree at build time, one topic per
+README and FRICTION section, per module's header comment and exports, plus
+the hands, the settings, the laws, the commands and the keys.
+`Admin::kb_topics` lists it, `Admin::kb` reads a topic, `Admin::kb_search`
+finds the topics that mention a word. `tui/design.sh` regenerates it.
 
 **Admin.** `/admin` switches the session to the admin position and it
 stays there until `/admin off`. Your prompts go to an `admin` thread that

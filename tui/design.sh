@@ -1,20 +1,61 @@
 #!/bin/sh
-# Regenerate tui/design_gen.hl: what the admin thread knows about the harness,
-# taken from the tree itself so it never drifts: the README, the hands with
-# their descriptions, the settings with their defaults, and the laws. Run
-# after changing any of those.
+# Regenerate what the admin thread knows about the harness, from the tree
+# itself so it never drifts:
+#   tui/design_gen.hl  the design layer in its prompt (README, hands, settings, laws)
+#   tui/kb_gen.hl      the knowledge base its hands query: every README and
+#                      FRICTION section, every module's header and exports,
+#                      the hands, the admin hands, the settings, the laws,
+#                      the commands and the keys
+# Run after changing any of those.
 set -eu
 cd "$(dirname "$0")/.."
-python3 - > tui/design_gen.hl <<'PY'
-import json, re
+python3 - <<'PY'
+import json, re, glob, os
+
+def sections(path, prefix):
+    text = open(path).read()
+    out = []
+    title, body = None, []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if title is not None:
+                out.append((prefix + "/" + slug(title), title, "\n".join(body).strip()))
+            title, body = line[3:].strip(), []
+        elif title is not None:
+            body.append(line)
+    if title is not None:
+        out.append((prefix + "/" + slug(title), title, "\n".join(body).strip()))
+    return out
+
+def slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
 readme = open("README.md").read().strip()
-gen = open("hands/tools_gen.hl").read()
-tools = json.loads(gen[gen.index('"""') + 3 : gen.rindex('"""')])
-hands = "\n".join(f"- `{t['function']['name'].replace('__', '::')}`: {t['function']['description']}" for t in tools)
+entries = []
+entries.append(("readme", "wand, in full", readme))
+entries += sections("README.md", "readme")
+entries += sections("FRICTION.md", "friction")
+
+def tool_lines(gen_path):
+    gen = open(gen_path).read()
+    tools = json.loads(gen[gen.index('"""') + 3 : gen.rindex('"""')])
+    lines = []
+    for t in tools:
+        f = t["function"]
+        props = f.get("parameters", {}).get("properties", {})
+        req = set(f.get("parameters", {}).get("required", []))
+        args = ", ".join(f"{k}{'' if k in req else '?'}: {v.get('type','')}" + (f" ({v['description']})" if v.get('description') else "") for k, v in props.items())
+        lines.append(f"- `{f['name'].replace('__', '::')}`({args}): {f['description']}")
+    return "\n".join(lines)
+
+hands = tool_lines("hands/tools_gen.hl")
+admin_hands = tool_lines("tui/admin_tools_gen.hl")
+entries.append(("hands", "the hands the main thread is offered", hands))
+entries.append(("admin-hands", "the hands the admin thread holds", admin_hands))
+
 src = open("tui/settings.hl").read()
 block = src[src.index("type Settings {") : src.index("\n}\n", src.index("type Settings {"))]
-fields = []
-doc = []
+fields, doc = [], []
 for line in block.splitlines()[1:]:
     s = line.strip()
     if s.startswith("///"):
@@ -25,10 +66,45 @@ for line in block.splitlines()[1:]:
         fields.append(f"- `{name}` (default {default}): {' '.join(doc)}".rstrip(": "))
         doc = []
 settings = "\n".join(fields)
+entries.append(("settings", "the settings, with their defaults", settings))
+
 main = open("tui/main.hl").read()
 laws = main[main.index("    claims {") : main.index("    }\n", main.index("    claims {")) + 6]
 laws = "\n".join(l[4:] if l.startswith("    ") else l for l in laws.splitlines())
-text = f"""{readme}
+entries.append(("laws", "the laws, as the compiler holds them", "```\n" + laws + "\n```"))
+
+def const_block(name):
+    m = re.search(r'const ' + name + r': String = """\n(.*?)\n\s*""";', main, re.S)
+    return "\n".join(l.strip() for l in m.group(1).splitlines()) if m else ""
+entries.append(("commands", "the commands (type / or : then the command)", const_block("COMMANDS")))
+entries.append(("keys", "the keys in a session, and in the list", const_block("SESSION_KEYS") + "\n\nIn the list:\n" + const_block("LIST_KEYS")))
+
+for path in sorted(glob.glob("*/*.hl") + glob.glob("*.hl")):
+    if path.endswith("_gen.hl") or path.endswith("voice.hl") or "/tests/" in path:
+        continue
+    text = open(path).read()
+    head = []
+    for line in text.splitlines():
+        if line.startswith("//"):
+            head.append(line[2:].strip())
+        elif line.strip() == "" and not head:
+            continue
+        else:
+            break
+    names = re.findall(r"^(?:fn|locus|type|api|topic|const)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.M)
+    exports = ", ".join(dict.fromkeys(names))
+    body = ("\n".join(head).strip() + "\n\n" if head else "") + "Declares: " + exports
+    entries.append(("module/" + path, "module " + path, body))
+
+kb = [{"topic": t, "title": ti, "text": tx} for t, ti, tx in entries]
+body = json.dumps(kb, indent=1, ensure_ascii=False)
+assert '"""' not in body, "a triple quote in the knowledge base would end the block string"
+with open("tui/kb_gen.hl", "w") as f:
+    f.write("// Generated by tui/design.sh from the tree. Do not edit; run the script.\n\n")
+    f.write("/// The knowledge base the admin thread queries: one entry per topic,\n/// `{topic, title, text}`, as JSON.\n")
+    f.write('const KB_JSON: String = """\n' + body + '\n""";\n')
+
+design = f"""{readme}
 
 ## The hands the main thread is offered
 
@@ -43,14 +119,17 @@ text = f"""{readme}
 ```
 {laws}
 ```
+
+## The knowledge base
+
+Everything above and more is at your hands as a knowledge base: `Admin::kb_topics` lists its topics,
+`Admin::kb` reads one, `Admin::kb_search` finds the topics that mention a word. Read it before answering
+a question about how the harness works, and cite the topic.
 """
-assert '"""' not in text, "a triple quote in the design text would end the block string"
-print("// Generated by tui/design.sh from README.md, hands/tools_gen.hl, tui/settings.hl")
-print("// and the claims in tui/main.hl. Do not edit; run the script.")
-print("")
-print("/// What the admin thread knows about the harness: its own design, from the tree.")
-print('const DESIGN: String = """')
-print(text)
-print('""";')
+assert '"""' not in design
+with open("tui/design_gen.hl", "w") as f:
+    f.write("// Generated by tui/design.sh from README.md, hands/tools_gen.hl, tui/settings.hl\n// and the claims in tui/main.hl. Do not edit; run the script.\n\n")
+    f.write("/// What the admin thread knows about the harness: its own design, from the tree.\n")
+    f.write('const DESIGN: String = """\n' + design + '\n""";\n')
+print(f"wrote tui/design_gen.hl ({os.path.getsize('tui/design_gen.hl')} bytes) and tui/kb_gen.hl ({os.path.getsize('tui/kb_gen.hl')} bytes, {len(kb)} topics)")
 PY
-echo "wrote tui/design_gen.hl ($(wc -c < tui/design_gen.hl | tr -d ' ') bytes)"

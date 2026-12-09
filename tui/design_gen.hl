@@ -127,11 +127,20 @@ const DESIGN: String = """
     and `/ui side left|right` change the colors, where the events and toolset
     panes sit, and which side; the same three are rows of the admin surface,
     and a theme can be defined on the fly as `key=value;…` over the dark
-    defaults (`Admin::theme_define`), then applied by name.
+    defaults (`Admin::theme_define`), then applied by name. `/ui save <name>` keeps the
+    screen as it is, column width included, as a profile; `/ui load <name>`
+    brings it back; `/ui profiles` lists them.
 
     **Resume.** A turn interrupted by a quit is run again when the session is
     reopened within `resume within min` of its start (15 by default; 0 never
     resumes by itself). A goal resumes its active step.
+
+    **The knowledge base.** The admin thread can look the harness up: a
+    knowledge base generated from this tree at build time, one topic per
+    README and FRICTION section, per module's header comment and exports, plus
+    the hands, the settings, the laws, the commands and the keys.
+    `Admin::kb_topics` lists it, `Admin::kb` reads a topic, `Admin::kb_search`
+    finds the topics that mention a word. `tui/design.sh` regenerates it.
 
     **Admin.** `/admin` switches the session to the admin position and it
     stays there until `/admin off`. Your prompts go to an `admin` thread that
@@ -231,28 +240,28 @@ const DESIGN: String = """
 
     ## The hands the main thread is offered
 
-    - `Files::edit`: Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.
-    - `Files::list`: The files of the tree under a path, as git sees them.
-    - `Files::read`: A window of a file by line: `path`, optional `offset` (1-based) and `limit`.
-    - `Files::search`: Lines matching a regular expression under a path: `pattern`, optional `path`, `max`.
-    - `Files::write`: Write a whole file: `path`, `content`. Creates the file; its directory must exist.
-    - `Git::commit`: `git commit` with `message`; `all` (default true) stages every tracked change first.
-    - `Git::diff`: `git diff` of the unstaged changes, or the staged ones with `staged: true`; optional `path`.
-    - `Git::status`: `git status --short --branch`, optional `path`.
-    - `Ops::exec`: A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
+    - `Files::edit`(path: string (A path relative to the working tree.), old: string (The exact text to replace; it must occur exactly once in the file.), new: string (What takes its place.)): Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.
+    - `Files::list`(path?: string (A path relative to the working tree; "." for all of it.)): The files of the tree under a path, as git sees them.
+    - `Files::read`(path: string (A path relative to the working tree.), offset?: integer (The first line to return, 1-based.), limit?: integer (How many lines at most.)): A window of a file by line: `path`, optional `offset` (1-based) and `limit`.
+    - `Files::search`(pattern: string (A regular expression, as ripgrep reads it.), path?: string (A path relative to the working tree; "." for all of it.), max?: integer (At most this many matching lines.)): Lines matching a regular expression under a path: `pattern`, optional `path`, `max`.
+    - `Files::write`(path: string (A path relative to the working tree; parent directories must exist.), content: string (The file's whole content.)): Write a whole file: `path`, `content`. Creates the file; its directory must exist.
+    - `Git::commit`(message: string (The commit message; the first line is its subject.), all?: boolean (Stage every tracked change first (`-a`); otherwise only what is staged.)): `git commit` with `message`; `all` (default true) stages every tracked change first.
+    - `Git::diff`(path?: string (A path relative to the working tree; "." for all of it.), staged?: boolean (The staged changes instead of the unstaged ones.)): `git diff` of the unstaged changes, or the staged ones with `staged: true`; optional `path`.
+    - `Git::status`(path?: string (A path relative to the working tree; "." for all of it.)): `git status --short --branch`, optional `path`.
+    - `Ops::exec`(intent?: string (Why the command is needed, in one sentence: context for the ops position, not the thing judged.), command: string (The command, as `sh -c` runs it, in the working tree.), timeout?: integer (Seconds before the command is killed.)): A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
     repo). Not for reading, listing or searching files, git status or diff, or the toolchain: those calls are
     refused and redirected to the typed hand. `intent` (one sentence, why), `command` (as `sh -c` runs it),
     optional `timeout` seconds. The ops position may run it, rewrite it, ask the person, or refuse.
-    - `Sources::search`: Search one named source, no key needed: `source` is one of github-repos, github-code, github-issues,
+    - `Sources::search`(source: string (github-repos | github-code | github-issues | wikipedia | hn | stackoverflow | mdn | arxiv), query: string, max?: integer (At most this many results (default 8).)): Search one named source, no key needed: `source` is one of github-repos, github-code, github-issues,
     wikipedia, hn, stackoverflow, mdn, arxiv; `query`; optional `max`. Each result is a title, a URL and a snippet.
-    - `Toolchain::build`: The repo's own build, by its manifest; optional `target`.
-    - `Toolchain::check`: The repo's own check, by its manifest; optional `target`.
-    - `Toolchain::fmt`: The repo's own formatter, in place; optional `target`.
-    - `Toolchain::test`: The repo's own tests, by its manifest; optional `target`.
-    - `Web::fetch`: A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
-    - `Work::done`: The step's work is complete: `summary` of what was done and what the next step needs to know. Call it
+    - `Toolchain::build`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own build, by its manifest; optional `target`.
+    - `Toolchain::check`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own check, by its manifest; optional `target`.
+    - `Toolchain::fmt`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own formatter, in place; optional `target`.
+    - `Toolchain::test`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own tests, by its manifest; optional `target`.
+    - `Web::fetch`(url: string (http or https.), max_bytes?: integer (At most this many bytes of text are returned (default 60000).)): A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
+    - `Work::done`(summary: string (What was done and what the next step needs to know, in a few sentences.)): The step's work is complete: `summary` of what was done and what the next step needs to know. Call it
     once, last; the turn ends with it.
-    - `Work::fail`: The step's work cannot be completed: `reason`, and what would unblock it. Call it once, last.
+    - `Work::fail`(reason: string (What blocked it and what would unblock it.)): The step's work cannot be completed: `reason`, and what would unblock it. Call it once, last.
 
     ## The settings, with their defaults
 
@@ -270,6 +279,7 @@ const DESIGN: String = """
     - `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
     - `ui` (default UiSettings { }): How the screen is laid out and colored.
     - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).
+    - `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.
     - `roles` (default (table)): Which model answers for each role (`<mode>.<size>`); a role with no row takes the backend's default for its mode. On the wire a map: {"do.standard": "coder", "think.deep": "general"}.
     - `tools` (default (table)): Per-hand settings: a policy that overrides the default, and the hand's own options as `key = value` pairs separated by `;`. On the wire a map keyed by the hand: {"Web::fetch": {"policy": "ask", "options": "deny = *.internal"}}.
 
@@ -298,5 +308,11 @@ const DESIGN: String = """
         screen_apart: require separate_domains(all screen, all streamer_g);
     }
     ```
+
+    ## The knowledge base
+
+    Everything above and more is at your hands as a knowledge base: `Admin::kb_topics` lists its topics,
+    `Admin::kb` reads one, `Admin::kb_search` finds the topics that mention a word. Read it before answering
+    a question about how the harness works, and cite the topic.
 
     """;

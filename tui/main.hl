@@ -31,7 +31,7 @@ const COMMANDS: String = """
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
     admin	switch this session to the admin position, which stays on until `admin off`
-    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; alone it reports
+    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save <name>`, `ui load <name>`, `ui profiles`
     roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
     workflow	this session's workflow, with briefs
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
@@ -1913,6 +1913,70 @@ locus Wand {
             return;
         }
         let mut next = self.settings;
+        if what == "profiles" {
+            let names = profile_names(self.settings);
+            self.say_flash(
+                if len(names) == 0 {
+                    "no saved profiles; `/ui save <name>` keeps the screen as it is"
+                } else {
+                    "profiles: " + names
+                },
+            );
+            return;
+        }
+        if what == "save" {
+            if len(v) == 0 || std::str::contains(v, " ") {
+                self.say_flash("a profile name is one word: /ui save <name>");
+                return;
+            }
+            next = with_profile(self.settings, UiProfile {
+                name: v,
+                layout: u.layout,
+                orientation: u.orientation,
+                theme: u.theme,
+                side_w: self.side_w,
+            });
+            let why = save_settings(next);
+            if len(why) > 0 {
+                self.say_flash(why);
+                return;
+            }
+            self.adopt(next);
+            self.say_flash(
+                "saved profile " + v + ": theme " + u.theme + " · layout " + u.layout + " · side "
+                    + u.orientation
+                    + (if self.side_w > 0 { " · width " + to_string(self.side_w) } else { "" }));
+            return;
+        }
+        if what == "load" {
+            let pr = profile_named(self.settings, v);
+            if len(pr.name) == 0 {
+                self.say_flash(
+                    "no profile named " + v
+                        + (
+                            if len(profile_names(self.settings)) > 0 {
+                                "; profiles: " + profile_names(self.settings)
+                            } else {
+                                ""
+                            }
+                        ),
+                );
+                return;
+            }
+            next = with_profile_applied(self.settings, pr);
+            let why = save_settings(next);
+            if len(why) > 0 {
+                self.say_flash(why);
+                return;
+            }
+            self.adopt(next);
+            self.side_w = pr.side_w;
+            self.say_flash(
+                "profile " + pr.name + ": theme " + pr.theme + " · layout " + pr.layout + " · side "
+                    + pr.orientation,
+            );
+            return;
+        }
         if what == "theme" {
             if !theme_known(self.settings, v) {
                 self.say_flash(
@@ -1934,7 +1998,9 @@ locus Wand {
             }
             next = with_ui(self.settings, "", v, "");
         } else {
-            self.say_flash("ui theme <name> · ui layout side|stack · ui side left|right");
+            self.say_flash(
+                "ui theme <name> · ui layout side|stack · ui side left|right · ui save|load <name> · ui profiles",
+            );
             return;
         }
         let why = save_settings(next);
@@ -2061,6 +2127,12 @@ locus Wand {
     /// record it in the session, and drive a goal when that is what it asked.
     fn on_admin(act: AdminAction) {
         self.adopt(load_settings());
+        if act.name == "Admin::profile_load" {
+            let pr = profile_named(self.settings, act.target);
+            if len(pr.name) > 0 {
+                self.side_w = pr.side_w;
+            }
+        }
         self.plan_event(act.conv, "admin", act.name + "  " + act.changed);
         if act.name == "Admin::goal" && len(act.target) > 0 {
             if act.action == "start" {
