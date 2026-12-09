@@ -115,6 +115,19 @@ the history is summarized by a quick thread and the model reads the summary
 in place of those turns; the transcript keeps every word. `/compact` does
 it by hand.
 
+**Admin.** `/admin` switches the session to the admin position and it
+stays there until `/admin off`. Your prompts go to an `admin` thread that
+knows the harness's own design, generated from this tree at build time
+(the README, the hands and their descriptions, the settings and their
+defaults, the laws), and holds the `Admin` hands: the sessions and their
+events, the settings, the roles, the policies, the gateway's models, the
+goal of any session, and a harness-wide ledger of every admin action. It
+reads the record and writes configuration, never code; each write goes
+through the same ask as any other hand and is logged in the session and
+the ledger. One admin, standing wherever you are: the flag is per session,
+the authority and the ledger are global. The same surface is what the
+harness will serve over MCP.
+
 ## The hands
 
 | hand | policy | what it does |
@@ -128,6 +141,7 @@ it by hand.
 | `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
 | `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
 | `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
+| `Admin::*` | admin only | the harness's record and configuration; writes ask |
 
 Every subprocess runs with the working tree as its directory, with the key
 variables removed from its environment, under a timeout, with its output
@@ -160,7 +174,11 @@ FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
 ```
 
-Three seeds, each checked, verified and tested on its own:
+Generated files and their generators: `hands/tools_gen.hl` from
+`hands/tools.sh`, `tui/admin_tools_gen.hl` from `tui/admin.sh`,
+`tui/design_gen.hl` from `tui/design.sh` (rerun it after editing this
+README, a hand's doc comment, a setting or a law). Three seeds, each
+checked, verified and tested on its own:
 
 ```sh
 hale check ./tui && hale verify ./tui && hale build ./tui
@@ -170,6 +188,9 @@ hale fmt --check .
 
 ## Where it is going
 
+- **The admin surface over MCP**, on loopback with a vault token, so an
+  outside agent can read the record and drive sessions under the same
+  policy ladder.
 - **Parallel works in a step**, each its own thread with its own brief,
   role and hands, with the barrier semantics the grammar already implies.
 - **A workflow graph pane**, so a goal's steps and works are a live picture

@@ -66,3 +66,14 @@ capped, so a multi-line body (a commit message) goes through a temporary
 file (`git commit -F <tmp>`), written and unlinked around the call. A
 `stdin: String` option on `SpawnOptions` is the missing piece; the design
 already names argv's cap as friction.
+
+## A seed with a `main locus` cannot be imported by its own tests
+
+`hale test ./tui` fails before any test runs: a test's `import ".." as tui`
+brings the seed's `main locus App` along, and its claims (`separate_domains`,
+`count publishers`) cannot be certified for "instances born outside the
+arrangement". The admin receivers in `tui/admin.hl` are therefore exercised
+live (a headless pty run) rather than by a unit test. A way to import a
+seed's types and free functions without its arrangement, or to scope claims
+to the arrangement that declares them, would let the screen seed be tested
+like the hands seed is.

@@ -34,6 +34,7 @@ const COMMANDS: String = """
     auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
+    admin	switch this session to the admin position, which stays on until `admin off`
     roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
     workflow	this session's workflow, with briefs
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
@@ -157,6 +158,7 @@ locus Wand {
         subscribe model::DeltaArrived as on_delta;
         subscribe ToolHappened as on_tool;
         subscribe ContextKnown as on_context;
+        subscribe AdminActed as on_admin;
     }
 
     fn init(s: tui::Screen) {
@@ -596,6 +598,10 @@ locus Wand {
             },
             "compact" -> {
                 self.start_compact(self.target_id(), "you");
+                false
+            },
+            "admin" -> {
+                self.admin_command(self.target_id(), rest);
                 false
             },
             "roots" -> {
@@ -1847,6 +1853,10 @@ locus Wand {
             self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
             return;
         }
+        if c.admin {
+            self.start_admin(id, n);
+            return;
+        }
         if c.mode == "goal" {
             self.start_replan(id, n, "note");
             return;
@@ -1855,6 +1865,108 @@ locus Wand {
             self.start_analyze(id, n);
         } else {
             self.start_answer(id, n);
+        }
+    }
+
+    // ---- admin ----------------------------------------------------------------
+
+    /// `/admin` switches the session to the admin position; `/admin off`
+    /// switches it back. Persistent: it is a field of the session.
+    fn admin_command(conv: String, text: String) {
+        if len(conv) == 0 {
+            self.say_flash("no session selected");
+            return;
+        }
+        let i = self.index_of(conv);
+        let mut c = self.conversations.get(i) or Conversation { };
+        let t = std::str::trim(text);
+        if t != "off" && t != "on" && len(t) > 0 {
+            self.say_flash("/admin, /admin on, /admin off");
+            return;
+        }
+        let on = t != "off";
+        if on == c.admin {
+            self.say_flash(if on { "already admin" } else { "not admin" });
+            return;
+        }
+        c.admin = on;
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.plan_event(
+            conv,
+            "admin",
+            if on { "switched on by you" } else { "switched off by you" },
+        );
+        self.say_flash(if on {
+            "admin: your prompts go to the admin position, with the Admin hands; /admin off returns"
+        } else {
+            "admin off: prompts go to the main thread again"
+        });
+    }
+
+    /// Your prompt goes to the admin thread, which knows the harness's design
+    /// and holds the Admin hands.
+    // @unbounded: two events per admin turn
+    @unbounded
+    fn start_admin(id: String, n: Int) {
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let now = clock();
+        let mut history: bounded[model::Turn; 256] = [];
+        history.push(model::Turn {
+            role: "system",
+            content: "You are the admin position of this coding harness, talking to the person who runs it. "
+                + "What follows is the harness's own design, generated from its tree.\n\n" + DESIGN
+                + "\n\n"
+                + "## Right now\n\nYou are standing in session " + c.id + " (\"" + c.title
+                + "\", mode " + c.mode + "), whose history follows. "
+                + "Your hands read the harness's record and write its configuration; nothing else. Read the settings, the sessions or the "
+                + "ledger through them before changing anything, and say in one line what you changed and why. A write asks the person "
+                + "unless their approve mode is auto or all. You cannot change the laws or the code; say so when asked.",
+        }) or discard;
+        for t in self.history(id, n) {
+            history.push(t) or discard;
+        }
+        let call = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 3,
+            kind: "model",
+            label: "think.deep → " + self.target("think.deep"),
+            thread: "admin",
+            purpose: "admin",
+            status: "streaming",
+            detail: "admin, " + to_string(history.count()) + " messages",
+            at: now,
+        };
+        self.events.push(call);
+        self.save_event(call);
+        let exit = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 4,
+            kind: "exit",
+            label: "admin",
+            thread: "admin",
+            purpose: "reply",
+            status: "streaming",
+            at: now,
+        };
+        self.events.push(exit);
+        self.save_event(exit);
+        self.ask_thread(id, n, "admin", "admin", "think.deep", history);
+    }
+
+    /// An admin hand changed the harness: reload what the screen holds,
+    /// record it in the session, and drive a goal when that is what it asked.
+    fn on_admin(act: AdminAction) {
+        self.settings = load_settings();
+        self.plan_event(act.conv, "admin", act.name + "  " + act.changed);
+        if act.name == "Admin::goal" && len(act.target) > 0 {
+            if act.action == "start" {
+                self.goal_command(act.target, act.objective);
+            } else if act.action == "stop" {
+                self.goal_command(act.target, "stop");
+            }
         }
     }
 
@@ -2628,7 +2740,9 @@ locus Wand {
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
-            tools: if std::str::starts_with(role, "do.") {
+            tools: if purpose == "admin" {
+                ADMIN_TOOLS_JSON
+            } else if std::str::starts_with(role, "do.") {
                 hands::tools_json_except(denied_tools(self.settings))
             } else {
                 ""
@@ -4655,13 +4769,14 @@ locus Wand {
             let n = wf.steps.count();
             let here = if r.step < n { (wf.steps.at(r.step) or Step { }).name } else { "settled" };
             let queued = self.queued_count();
-            let status = (if queued > 0 { "queued:" + to_string(queued) + "  ·  " } else { "" }) + (
-                if self.settings.approve != "ask" {
-                    "approve:" + self.settings.approve + "  ·  "
-                } else {
-                    ""
-                }
-            )
+            let status = (if c.admin { "ADMIN  ·  " } else { "" })
+                + (if queued > 0 { "queued:" + to_string(queued) + "  ·  " } else { "" }) + (
+                    if self.settings.approve != "ask" {
+                        "approve:" + self.settings.approve + "  ·  "
+                    } else {
+                        ""
+                    }
+                )
                 + self.target(c.role) + "  ·  ctx " + size_text(c.context_used) + "/"
                 + (if c.context_length > 0 { size_text(c.context_length) } else { "?" })
                 + (
@@ -4894,6 +5009,7 @@ locus Wand {
 
 group screen = { Wand, WandProgram };
 group streamer_g = { Streamer, Sidecar };
+group admin_g = { Admin };
 group hands_g = { hands::* };
 group dial = { std::http::* };
 
@@ -4912,6 +5028,10 @@ main locus App {
         one_context_voice: count publishers(topic ContextKnown) == 1;
         one_tool_voice: count publishers(topic ToolHappened) == 1;
         screen_hears_tools: require subscribes(some screen, topic ToolHappened);
+        // the admin's rows are reached by the streamer alone, for the admin thread alone
+        hands_never_admin: forbid reaches(hands_g, admin_g);
+        screen_never_admin: forbid reaches(screen, admin_g) via { calls };
+        one_admin_voice: count publishers(topic AdminActed) == 1;
         // the screen and the streamer never share a thread: a model call cannot stall a frame
         screen_apart: require separate_domains(all screen, all streamer_g);
     }

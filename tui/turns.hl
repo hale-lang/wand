@@ -379,6 +379,7 @@ fn event_color(e: TurnEvent) -> Int {
         "ops" -> C_OPS,
         "ask" -> C_PROMPT,
         "compact" -> C_PLANNER,
+        "admin" -> C_OPS,
         "reasoning" -> C_QUIET,
         _ -> -1,
     };
@@ -388,15 +389,16 @@ fn event_color(e: TurnEvent) -> Int {
 fn event_summary(e: TurnEvent) -> String {
     return match e.kind {
         "entry" -> "you  " + head_text(e.detail, 200),
-        "exit" -> if std::str::starts_with(e.status, "thinking") {
-            "wand  thinking…"
-        } else if e.status == "streaming" {
-            "wand  replying…"
-        } else if e.status == "interrupted" {
-            "wand  (interrupted)"
-        } else {
-            "wand  " + head_text(e.detail, 200)
-        },
+        "exit" -> (if len(e.label) > 0 { e.label } else { "wand" }) + "  "
+            + (if std::str::starts_with(e.status, "thinking") {
+                "thinking…"
+            } else if e.status == "streaming" {
+                "replying…"
+            } else if e.status == "interrupted" {
+                "(interrupted)"
+            } else {
+                head_text(e.detail, 200)
+            }),
         "model" -> if std::str::starts_with(e.purpose, "round ") {
             e.thread + " " + e.purpose + "  " + e.status
                 + (

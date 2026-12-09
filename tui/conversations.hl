@@ -19,6 +19,8 @@ type Conversation {
     goal: String = "";
     /// The turn performing the active step; 0 when none is running.
     step_turn: Int = 0;
+    /// Switched to admin: prompts go to the admin thread, with the Admin hands.
+    admin: Bool = false;
     /// Turns up to this one reach the model as one summary; 0 when none do.
     compacted: Int = 0;
     /// The last call's prompt size, and the model's window when the gateway said.

@@ -122,6 +122,22 @@ topic ToolHappened {
     subject: "wand.tool";
 }
 
+/// An admin hand changed something: the screen reloads and records it.
+type AdminAction {
+    conv: String = "";
+    name: String = "";
+    changed: String = "";
+    /// For Admin::goal: the session driven, the action, the objective.
+    target: String = "";
+    action: String = "";
+    objective: String = "";
+}
+
+topic AdminActed {
+    payload: AdminAction;
+    subject: "wand.admin";
+}
+
 /// What the gateway says a model can hold, learned once per model per run.
 type ModelFact {
     model: String = "";
@@ -167,6 +183,7 @@ locus Streamer {
         subscribe StreamAsked as on_ask;
         publish ToolHappened;
         publish ContextKnown;
+        publish AdminActed;
         publish model::DeltaArrived; // the loop's own end, when the round budget runs out
     }
 
@@ -265,6 +282,10 @@ locus Streamer {
                     }
                 } else if std::str::starts_with(name, "Work::") {
                     allow = "off"; // a verdict hand runs nothing: there is nothing to judge
+                } else if std::str::starts_with(name, "Admin::") {
+                    // the admin's authority is the person's: the guard does not sit between them,
+                    // and no thread but the admin's reaches these rows
+                    allow = if a.thread == "admin" { "off" } else { "denied" };
                 } else {
                     let (g, p) = self.precheck(m, a.guard_model, a.read_roots, name, args);
                     allow = g;
@@ -279,7 +300,7 @@ locus Streamer {
                     }
                 }
                 let would_ask = allow != "denied" && allow != "deny"
-                    && (verdict == "ask" || hands::name_in(a.asked, name));
+                    && (verdict == "ask" || hands::name_in(a.asked, name) || admin_write(name));
                 // auto-approve: a policy ask answers itself; `all` answers the ops position's too
                 let auto_yes = would_ask
                     && (a.auto == "all" || (a.auto == "auto" && verdict != "ask"));
@@ -358,6 +379,8 @@ locus Streamer {
                             + "(p(safe) = " + to_string(safe)
                             + "). Do not retry it; explain to the person instead.",
                     };
+                } else if std::str::starts_with(name, "Admin::") {
+                    r = self.admin_dispatch(m, a, name, args);
                 } else {
                     r = h.dispatch(wire, args);
                     let (g, pi) = self.inspect(m, a.guard_model, name, r.content);
@@ -569,6 +592,46 @@ locus Streamer {
             std::str::trim(std::json::find_field_raw(answer, "noul")),
         ) or 0.0;
         return (if p >= SAFE { "allow" } else { "deny" }, p);
+    }
+
+    /// An admin hand: decoded and run by the Admin locus, except the gateway
+    /// listing, which only the model client can answer. A write that
+    /// succeeds lands in the ledger and reaches the screen.
+    fn admin_dispatch(m: model::Model, a: StreamAsk, name: String, args: String) -> hands::Receipt {
+        if name == "Admin::models" {
+            let t0 = std::time::monotonic();
+            let mut out = "";
+            for id in std::str::lines(m.models()) {
+                if len(std::str::trim(id)) == 0 {
+                    continue;
+                }
+                let n = m.context_of(id);
+                out = out + id + "\t" + m.contract(id) + "\t"
+                    + (if n > 0 { to_string(n) + " tokens of context" } else { "context unknown" })
+                    + "\n";
+            }
+            return hands::Receipt {
+                ok: true,
+                content: out,
+                bytes: len(out),
+                ms: (std::time::monotonic() - t0) / 1ms,
+            };
+        }
+        let adm = Admin { root: a.root };
+        let r = adm.dispatch(name, args);
+        if r.ok && admin_write(name) {
+            let changed = std::json::find_string_field(r.content, "changed");
+            let why = ledger_append(a.conv, name, changed);
+            AdminActed <- AdminAction {
+                conv: a.conv,
+                name: name,
+                changed: if len(why) > 0 { changed + " (" + why + ")" } else { changed },
+                target: std::json::find_string_field(args, "conv"),
+                action: std::json::find_string_field(args, "action"),
+                objective: std::json::find_string_field(args, "objective"),
+            };
+        }
+        return r;
     }
 
     /// The ops position rules on a command before it runs. The fast path is
