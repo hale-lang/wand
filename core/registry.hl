@@ -1,0 +1,158 @@
+// The registry: one directory per agent under the agents directory, with
+// a record written when the agent is spawned and rewritten whenever
+// something about its session changes. No heartbeat lives here: on a
+// laptop an agent is alive when the process behind its hub answers; under
+// an organism, presence is on the nerves. A screen lists the directory to
+// find agents, live or gone, and reads an agent's record to reach it.
+
+/// What the registry says about one agent.
+type AgentRecord {
+    id: String = "";
+    pid: Int = 0;
+    /// The working tree, absolute: its `.wand/` holds the session's record.
+    workspace: String = "";
+    /// The hub a screen attaches to, `ws://127.0.0.1:<port>`, and the file holding its bearer.
+    hub: String = "";
+    token_file: String = "";
+    /// The session the agent runs, and what the record says about it.
+    session: String = "";
+    title: String = "";
+    mode: String = "chat";
+    state: String = "";
+    identity: String = "";
+    backend: String = "local";
+    started: Time = `1970-01-01T00:00:00Z`;
+    changed: Time = `1970-01-01T00:00:00Z`;
+    /// Set when the agent exits in order; a missing process says the rest.
+    ended: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// Where agents register: `WAND_AGENTS_DIR`, else the launch's, else
+/// `/opt/hale/agents` when it can be written, else the user's own.
+fn agents_dir(launch: String) -> String {
+    if std::env::var_exists("WAND_AGENTS_DIR") {
+        return std::env::var("WAND_AGENTS_DIR");
+    }
+    if len(launch) > 0 {
+        return launch;
+    }
+    if std::io::fs::file_exists("/opt/hale/agents") {
+        return "/opt/hale/agents";
+    }
+    let home = std::env::var("HOME");
+    let base = if std::env::var_exists("XDG_DATA_HOME") {
+        std::env::var("XDG_DATA_HOME")
+    } else {
+        home + "/.local/share"
+    };
+    return base + "/wand/agents";
+}
+
+fn agent_dir(root: String, id: String) -> String {
+    return root + "/" + id;
+}
+
+fn record_path(root: String, id: String) -> String {
+    return agent_dir(root, id) + "/agent.json";
+}
+
+/// Make the agent's directory and every one above it; "" when ready, else why not.
+fn ensure_agent_dir(root: String, id: String) -> String {
+    let n = len(root);
+    let mut i = 1;
+    while i <= n {
+        if i == n || root[i..(i + 1)] == "/" {
+            let prefix = root[0..i];
+            if !std::io::fs::file_exists(prefix) {
+                std::io::fs::mkdir(prefix) or { return "cannot make " + prefix + ": " + err.kind; };
+            }
+        }
+        i = i + 1;
+    }
+    let dir = agent_dir(root, id);
+    if !std::io::fs::file_exists(dir) {
+        std::io::fs::mkdir(dir) or { return "cannot make " + dir + ": " + err.kind; };
+    }
+    return "";
+}
+
+/// Write the record whole; "" when written, else why not.
+fn write_record(root: String, r: AgentRecord) -> String {
+    let path = record_path(root, r.id);
+    let tmp = path + ".tmp";
+    std::io::fs::write_file(tmp, AgentRecord::api_encode(r)) or {
+        return "cannot write " + tmp + ": " + err.kind;
+    };
+    std::io::fs::rename(tmp, path) or { return "cannot replace " + path + ": " + err.kind; };
+    return "";
+}
+
+fn read_record(root: String, id: String) -> AgentRecord {
+    let text = std::io::fs::read_file(record_path(root, id)) or "";
+    return AgentRecord::api_decode(text) or AgentRecord { };
+}
+
+/// Every agent the registry knows, by id, in the directory's order.
+fn registered(root: String) -> bounded[String; 256] {
+    let mut out: bounded[String; 256] = [];
+    if !std::io::fs::file_exists(root) {
+        return out;
+    }
+    let n = std::io::fs::list_dir_count(root) or 0;
+    let mut i = 0;
+    while i < n {
+        let name = std::io::fs::list_dir_at(root, i) or "";
+        if len(name) > 0
+            && !std::str::starts_with(name, ".")
+            && std::io::fs::file_exists(record_path(root, name))
+        {
+            out.push(name) or { break; };
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// Whether the process behind a record is still running.
+fn alive(r: AgentRecord) -> Bool {
+    if r.pid <= 0 || is_set(r.ended) {
+        return false;
+    }
+    let out = std::process::run("kill\n-0\n" + to_string(r.pid)) or { return false; };
+    return out.code == 0;
+}
+
+/// An id for an agent nobody named: the host's short name, the pid and the time.
+fn fresh_agent_id() -> String {
+    let host = std::process::run("hostname\n-s") or {
+        return "local-" + to_string(std::process::pid());
+    };
+    let h = std::str::trim(host.stdout);
+    let short = if len(h) > 0 { h } else { "local" };
+    return short + "-" + to_string(std::process::pid()) + "-"
+        + to_string(std::time::unix(std::time::current()));
+}
+
+/// A loopback port nobody listens on, from a range of this program's own.
+fn free_port() -> Int {
+    let mut p = 47600 + (std::process::pid() - (std::process::pid() / 400) * 400);
+    let mut tries = 0;
+    while tries < 200 {
+        let fd = std::io::tcp::listen_socket("127.0.0.1", p) or {
+            p = p + 1;
+            tries = tries + 1;
+            continue;
+        };
+        let _ = std::io::tcp::close_fd(fd);
+        return p;
+    }
+    return 0;
+}
+
+/// A bearer for the hub: 32 random bytes as hex, kept in a file only the
+/// user reads. Loopback and the file's mode are the gate; the token keeps a
+/// stray local client honest.
+fn fresh_token() -> String {
+    let b = std::os::getrandom(32) or { return ""; };
+    return std::hex::encode(b);
+}

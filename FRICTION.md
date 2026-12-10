@@ -77,3 +77,23 @@ live (a headless pty run) rather than by a unit test. A way to import a
 seed's types and free functions without its arrangement, or to scope claims
 to the arrangement that declares them, would let the screen seed be tested
 like the hands seed is.
+
+## A `ws::Hub` in a main locus without `run()` never listens
+
+A `main locus` whose params hold a `ws::Hub` with streams bound to it, and
+whose children do the work, binds nothing: no port opens and nothing is
+said. Adding `run() { while !self.draining { std::time::sleep(50ms); } }`
+to the main locus makes the hub listen. The compiler's own hub programs all
+have such a loop, so the shape is intended, but a hub that never binds
+deserves a diagnostic at check time or a line at boot.
+
+## A hub names an imported topic by its merged symbol
+
+A `ws::Hub` stream bound from an imported seed's topic (`core::RowAppended:
+self.hub …`) is described, subscribed and delivered as
+`__lib_core___record__RowAppended`: the merged-symbol name, with the import
+alias and the file stem in it. A client written against the topic's own name
+(`RowAppended`, or `core::RowAppended`) is refused, and `hale watch` with
+that name says the stream does not exist. The subject (`wand.row`) stays
+clean, so a client can map through `GET /.description`, which is what wand's
+screen does; the hub should name the stream as the source does.

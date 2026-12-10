@@ -279,6 +279,24 @@ fn tools_json_only(names: String) -> String {
     return b.result();
 }
 
+/// Every hand not in a list (row names, comma-separated): the complement
+/// of a whitelist, to refuse by.
+fn names_except(keep: String) -> String {
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    let mut it = std::json::array_first(TOOLS_JSON);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = row_name(std::json::find_string_field(f, "name"));
+        if !name_in(keep, name) {
+            out = std::str::builder_append(out, (if first { "" } else { "," }) + name);
+            first = false;
+        }
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
 /// Two `tools` arrays as one.
 fn tools_json_merge(a: String, b: String) -> String {
     let x = std::str::trim(a);

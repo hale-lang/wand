@@ -125,14 +125,18 @@ locus Record {
         }
     }
 
-    /// Forget everything and fold it back: after a delete.
-    fn reload() {
+    fn clear() {
         self.conversations.clear();
         self.turns.clear();
         self.events.clear();
         self.workflows.clear();
         self.runs.clear();
         self.amendments.clear();
+    }
+
+    /// Forget everything and fold it back: after a delete.
+    fn reload() {
+        self.clear();
         self.load();
     }
 

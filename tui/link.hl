@@ -1,0 +1,236 @@
+// The link: a screen's end of an agent's hub, in two parts on two
+// connections. `Follow` is the ear: it subscribes to the agent's streams
+// and says each frame again on this process's bus, so the screen hears
+// rows, deltas and notices as it would from a session in process; its read
+// blocks, so it has a thread of its own. `Caller` is the voice: each
+// command the screen publishes goes up as a call and is answered at once.
+
+import "vendor/pond/websocket" as ws;
+import "../core" as core;
+import "../model" as model;
+
+/// The subjects the screen follows, as their topics declare them.
+const SUBJECTS: String = "wand.row,wand.notice,wand.opened,wand.removed,wand.model.delta,wand.tool,wand.setup.models,wand.admin";
+
+/// A stream as the hub names it, and the subject it carries. The hub names
+/// an imported topic by its merged symbol (FRICTION.md), so the names come
+/// from its description, keyed by subject.
+type Stream {
+    topic: String = "";
+    subject: String = "";
+}
+
+@form(vec)
+locus Streams {
+    capacity { heap items of Stream; }
+}
+
+locus Follow {
+    params {
+        url: String = "";
+        token: String = "";
+        streams: Streams = Streams { };
+    }
+
+    bus {
+        publish core::RowAppended;
+        publish core::Notice;
+        publish core::Opened;
+        publish core::Removed;
+        publish model::DeltaArrived;
+        publish core::ToolHappened;
+        publish core::ModelsListed;
+        publish core::AdminActed;
+    }
+
+    run() {
+        if len(self.url) == 0 {
+            return;
+        }
+        let conn = ws::WsClient {
+            url: self.url,
+            extra_headers: "Authorization: Bearer " + self.token,
+            auto_reconnect: false,
+        };
+        while !self.draining {
+            if !conn.connected {
+                // the agent may still be binding its hub, or be gone for a moment
+                if !conn.open() {
+                    std::time::sleep(250ms);
+                    continue;
+                }
+                if self.streams.len() == 0 {
+                    self.learn();
+                }
+                let n = self.streams.len();
+                let mut i = 0;
+                while i < n {
+                    let s = self.streams.get(i) or Stream { };
+                    conn.send_text(
+                        "{\"type\":\"subscribe\",\"topic\":\"" + s.topic + "\"}",
+                    ) or discard;
+                    i = i + 1;
+                }
+            }
+            if conn.read_msg() {
+                self.on_frame(std::str::clone(conn.last_message.text));
+            }
+        }
+        conn.close() or discard;
+    }
+
+    /// The hub's names for the subjects followed, from its description.
+    // @unbounded: one row per stream the hub describes, read once per connection
+    @unbounded
+    fn learn() {
+        let http = "http://" + std::str::trim_prefix(self.url, "ws://") + "/.description";
+        let url = std::http::parse_url(http) or { return; };
+        let rsp = std::http::request(std::http::ClientRequest {
+            method: "GET",
+            url: url,
+            headers: "Authorization: Bearer " + self.token,
+            body: std::bytes::from_string(""),
+        }) or { return; };
+        if rsp.status != 200 {
+            return;
+        }
+        let body = std::str::from_bytes(rsp.body);
+        self.streams.clear();
+        let mut it = std::json::array_first(std::json::find_field_raw(body, "streams"));
+        while !it.done {
+            let subject = std::json::find_string_field(it.element, "subject");
+            if hands_name_in(SUBJECTS, subject) {
+                self.streams.push(
+                    Stream {
+                        topic: std::json::find_string_field(it.element, "topic"),
+                        subject: subject,
+                    },
+                );
+            }
+            it = std::json::array_next(it);
+        }
+    }
+
+    fn subject_of(topic: String) -> String {
+        let n = self.streams.len();
+        let mut i = 0;
+        while i < n {
+            let s = self.streams.get(i) or Stream { };
+            if s.topic == topic {
+                return s.subject;
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    /// A frame from the hub: an event is said again on the bus, by its
+    /// subject; a refusal or a close is told to the person.
+    fn on_frame(text: String) {
+        let kind = std::json::find_string_field(text, "type");
+        if kind == "refusal" || kind == "unauthorized" || kind == "closed" {
+            core::Notice <- core::Said {
+                text: "the agent: " + kind + " " + std::json::find_string_field(text, "reason")
+                    + std::json::find_field_raw(text, "refusal"),
+            };
+            return;
+        }
+        if kind != "event" {
+            return;
+        }
+        let subject = self.subject_of(std::json::find_string_field(text, "topic"));
+        let payload = std::json::find_field_raw(text, "payload");
+        if subject == "wand.row" {
+            let v = core::Row::api_decode(payload) or { return; };
+            core::RowAppended <- v;
+        } else if subject == "wand.notice" {
+            let v = core::Said::api_decode(payload) or { return; };
+            core::Notice <- v;
+        } else if subject == "wand.opened" {
+            let v = core::Where::api_decode(payload) or { return; };
+            core::Opened <- v;
+        } else if subject == "wand.removed" {
+            let v = core::Where::api_decode(payload) or { return; };
+            core::Removed <- v;
+        } else if subject == "wand.model.delta" {
+            let v = model::StreamDelta::api_decode(payload) or { return; };
+            model::DeltaArrived <- v;
+        } else if subject == "wand.tool" {
+            let v = core::ToolCalled::api_decode(payload) or { return; };
+            core::ToolHappened <- v;
+        } else if subject == "wand.setup.models" {
+            let v = core::ModelsListing::api_decode(payload) or { return; };
+            core::ModelsListed <- v;
+        } else if subject == "wand.admin" {
+            let v = core::AdminAction::api_decode(payload) or { return; };
+            core::AdminActed <- v;
+        }
+    }
+}
+
+/// Whether `name` is one of a comma-separated list.
+fn hands_name_in(list: String, name: String) -> Bool {
+    for part in std::str::split(list, ",") {
+        if std::str::trim(part) == name {
+            return true;
+        }
+    }
+    return false;
+}
+
+locus Caller {
+    params {
+        url: String = "";
+        token: String = "";
+        sent: Int = 0;
+        conn: ws::WsClient = ws::WsClient {
+            url: self.url,
+            extra_headers: "Authorization: Bearer " + self.token,
+            auto_reconnect: false,
+        };
+    }
+
+    bus {
+        subscribe core::Command as on_command;
+        publish core::Notice;
+    }
+
+    /// A command up as a call; its reply read before the next.
+    fn on_command(a: core::Ask) {
+        if len(self.url) == 0 {
+            return;
+        }
+        let mut tries = 0;
+        while !self.conn.connected && tries < 20 {
+            if !self.conn.open() {
+                std::time::sleep(250ms);
+            }
+            tries = tries + 1;
+        }
+        if !self.conn.connected {
+            core::Notice <- core::Said { text: "the agent is not answering at " + self.url };
+            return;
+        }
+        self.sent = self.sent + 1;
+        let mut why = "";
+        self.conn.send_text(
+            "{\"type\":\"call\",\"id\":\"c" + to_string(self.sent)
+                + "\",\"call\":\"Desk::command\",\"payload\":"
+                + core::Ask::api_encode(a) + "}",
+        ) or {
+            why = err.detail;
+        };
+        if len(why) > 0 {
+            core::Notice <- core::Said { text: "the agent did not take a command: " + why };
+            return;
+        }
+        if self.conn.read_msg() {
+            let reply = std::str::clone(self.conn.last_message.text);
+            if !std::json::find_bool_field(reply, "ok") {
+                core::Notice <- core::Said {
+                    text: "the agent refused: " + std::json::find_field_raw(reply, "error"),
+                };
+            }
+        }
+    }
+}

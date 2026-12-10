@@ -13,6 +13,13 @@ locus Session {
         tools: Tools = Tools { };
         /// The conversation commands act on when they name none.
         current: String = "";
+        /// The working tree the hands act on: the process's directory.
+        root: String = "";
+        /// The hands this session may hold at all, comma-separated; "" is every hand.
+        /// A rail: a hand outside it is never offered, whatever the policy says.
+        allowed: String = "";
+        /// Whether the admin rows may be held at all.
+        admin_allowed: Bool = true;
         /// A call waiting for a yes or no; its mailbox path is "" when none is.
         pending: ToolCalled = ToolCalled { };
         /// Prompts sent while a turn was running, newline-separated, oldest first.
@@ -37,7 +44,10 @@ locus Session {
 
     birth() {
         self.started = clock();
-        self.adopt(load_settings());
+        if len(self.root) == 0 {
+            self.root = std::env::var("PWD");
+        }
+        self.adopt(load_layers().settings);
         default_tools(self.tools);
         let why = ensure_wand_dir();
         if len(why) > 0 {
@@ -61,14 +71,16 @@ locus Session {
             (std::str::trim(a.text), "")
         };
         let conv = self.current;
-        if verb == "prompt" {
+        if verb == "replay" {
+            self.replay();
+        } else if verb == "prompt" {
             self.make_turn(rest);
         } else if verb == "answer" {
             self.answer_ask(std::str::trim(rest));
         } else if verb == "cancel" {
             self.cancel_turn(conv);
         } else if verb == "settings" {
-            self.adopt(load_settings());
+            self.adopt(load_layers().settings);
             self.answer_by_mode();
         } else if verb == "workflow" {
             let name = std::str::trim(rest);
@@ -115,6 +127,71 @@ locus Session {
     }
 
     // ---- the record, written and told ---------------------------------------
+
+    /// The whole record again, as rows: what a screen that just attached
+    /// mirrors. Rows are keyed, so a screen that already had them is unmoved.
+    fn replay() {
+        let now = clock();
+        let nc = self.record.conversations.len();
+        let mut i = 0;
+        while i < nc {
+            RowAppended <- Row {
+                kind: "conversation",
+                at: now,
+                conversation: self.record.conversations.get(i) or Conversation { },
+            };
+            i = i + 1;
+        }
+        let nt = self.record.turns.len();
+        i = 0;
+        while i < nt {
+            RowAppended <- Row {
+                kind: "turn",
+                at: now,
+                turn: self.record.turns.get(i) or Turn { },
+            };
+            i = i + 1;
+        }
+        let ne = self.record.events.len();
+        i = 0;
+        while i < ne {
+            RowAppended <- Row {
+                kind: "event",
+                at: now,
+                event: self.record.events.get(i) or TurnEvent { },
+            };
+            i = i + 1;
+        }
+        let nw = self.record.workflows.len();
+        i = 0;
+        while i < nw {
+            RowAppended <- Row {
+                kind: "workflow",
+                at: now,
+                workflow: self.record.workflows.get(i) or Workflow { },
+            };
+            i = i + 1;
+        }
+        let nr = self.record.runs.len();
+        i = 0;
+        while i < nr {
+            RowAppended <- Row { kind: "run", at: now, run: self.record.runs.get(i) or Run { } };
+            i = i + 1;
+        }
+        let na = self.record.amendments.len();
+        i = 0;
+        while i < na {
+            RowAppended <- Row {
+                kind: "amendment",
+                at: now,
+                amendment: self.record.amendments.get(i) or Amendment { },
+            };
+            i = i + 1;
+        }
+        if len(self.current) > 0 {
+            Opened <- Where { conv: self.current };
+        }
+    }
 
     fn save_conversation(c: Conversation) {
         let row = Row { kind: "conversation", at: clock(), conversation: c };
@@ -510,7 +587,7 @@ locus Session {
     /// record it in the session, and drive a goal when that is what it asked.
 
     fn on_admin(act: AdminAction) {
-        self.adopt(load_settings());
+        self.adopt(load_layers().settings);
         self.plan_event(act.conv, "admin", act.name + "  " + act.changed);
         if act.name == "Admin::goal" && len(act.target) > 0 {
             if act.action == "start" {
@@ -1500,22 +1577,26 @@ locus Session {
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
             tools: if purpose == "admin" {
-                hands::tools_json_merge(
-                    ADMIN_TOOLS_JSON,
-                    hands::tools_json_only(ADMIN_READS),
-                )
+                if self.admin_allowed {
+                    hands::tools_json_merge(ADMIN_TOOLS_JSON, hands::tools_json_only(ADMIN_READS))
+                } else {
+                    hands::tools_json_only(ADMIN_READS)
+                }
             } else if std::str::starts_with(role, "do.") {
-                hands::tools_json_except(denied_tools(self.settings))
+                allowed_tools(self.allowed, denied_tools(self.settings))
             } else {
                 ""
             },
-            denied: denied_tools(self.settings),
+            denied: denied_tools(self.settings)
+                + (
+                    if len(self.allowed) > 0 { "," + hands::names_except(self.allowed) } else { "" }
+                ),
             asked: self.asked_tools(),
             ops_model: model_for(self.settings, "think.deep"),
             auto: self.settings.approve,
             read_roots: self.settings.read_roots,
             web_deny: tool_option(self.settings, "Web::fetch", "deny"),
-            root: std::env::var("PWD"),
+            root: self.root,
             guard_model: if self.settings.backend == "voice" {
                 model_for(self.settings, "decision")
             } else {

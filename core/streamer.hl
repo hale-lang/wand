@@ -82,6 +82,7 @@ locus Sidecar {
             a.turn,
             a.thread,
             a.purpose,
+            call_file(a.conv, a.turn, a.purpose),
         );
     }
 }
@@ -291,6 +292,7 @@ locus Streamer {
                 a.turn,
                 a.thread,
                 a.purpose,
+                call_file(a.conv, a.turn, "r" + to_string(round + 1)),
             );
             if end.finish != "tool_calls" || len(end.error) > 0 {
                 if end.finish == "cancelled" {
@@ -532,6 +534,7 @@ locus Streamer {
             a.turn,
             a.thread,
             a.purpose,
+            call_file(a.conv, a.turn, "closing"),
         );
     }
 

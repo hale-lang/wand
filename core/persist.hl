@@ -30,6 +30,24 @@ fn conversation_path(id: String) -> String {
 
 /// Make `.wand/conversations/` and the `.gitignore` that hides `.wand/`.
 /// "" when ready, else why not.
+/// Where the model client keeps one exchange: `.wand/calls/<conv>/t<turn>-<label>.json`,
+/// the label `r<n>` for the n-th round of a turn, else the call's purpose.
+fn call_path(conv: String, turn: Int, label: String) -> String {
+    return wand_dir() + "/calls/" + conv + "/t" + to_string(turn) + "-" + label + ".json";
+}
+
+/// The same, with its directories made: for the side that writes.
+fn call_file(conv: String, turn: Int, label: String) -> String {
+    let calls = wand_dir() + "/calls";
+    if !std::io::fs::file_exists(calls) {
+        std::io::fs::mkdir(calls) or discard;
+    }
+    if !std::io::fs::file_exists(calls + "/" + conv) {
+        std::io::fs::mkdir(calls + "/" + conv) or discard;
+    }
+    return call_path(conv, turn, label);
+}
+
 fn ensure_wand_dir() -> String {
     if !std::io::fs::file_exists(wand_dir()) {
         std::io::fs::mkdir(wand_dir()) or { return "cannot create .wand: " + err.kind; };

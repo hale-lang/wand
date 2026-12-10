@@ -621,3 +621,81 @@ fn canon_verb(verb: String) -> String {
         _ -> verb,
     };
 }
+
+/// The label of the exchange file behind an event, "" when none backs it.
+fn exchange_label(e: TurnEvent) -> String {
+    if e.kind == "model" && std::str::starts_with(e.purpose, "round ") {
+        return "r" + std::str::trim_prefix(e.purpose, "round ");
+    }
+    if e.kind == "planner" || e.kind == "compact" {
+        return e.purpose;
+    }
+    return "";
+}
+
+/// One kept exchange, as text: every message sent, then what came back.
+fn exchange_text(json: String, path: String) -> String {
+    let mut out = std::str::builder_new();
+    out = std::str::builder_append(out, "file  " + path + "\n");
+    let req = std::json::find_field_raw(json, "request");
+    if len(req) == 0 {
+        return std::str::builder_finish(out);
+    }
+    out = std::str::builder_append(out, "model  " + std::json::find_string_field(req, "model"));
+    let tools = std::json::find_field_raw(req, "tools");
+    let mut nt = 0;
+    let mut ti = std::json::array_first(tools);
+    while !ti.done {
+        nt = nt + 1;
+        ti = std::json::array_next(ti);
+    }
+    out = std::str::builder_append(out, "   tools  " + to_string(nt) + "   max_tokens  "
+            + to_string(std::json::find_int_field(req, "max_tokens")) + "\n");
+    out = std::str::builder_append(out, "\n── request ──────────────\n");
+    let mut it = std::json::array_first(std::json::find_field_raw(req, "messages"));
+    let mut n = 0;
+    while !it.done {
+        n = n + 1;
+        let role = std::json::find_string_field(it.element, "role");
+        out = std::str::builder_append(out, "\n[" + to_string(n) + " " + role + "]\n");
+        let content = std::json::find_string_field(it.element, "content");
+        if len(content) > 0 {
+            out = std::str::builder_append(out, content + "\n");
+        }
+        let calls = std::json::find_field_raw(it.element, "tool_calls");
+        if len(calls) > 0 {
+            out = std::str::builder_append(out, "tool_calls " + calls + "\n");
+        }
+        let call_id = std::json::find_string_field(it.element, "tool_call_id");
+        if len(call_id) > 0 {
+            out = std::str::builder_append(out, "(for call " + call_id + ")\n");
+        }
+        it = std::json::array_next(it);
+    }
+    out = std::str::builder_append(out, "\n── response ─────────────\n");
+    if !std::json::find_bool_field(json, "answered") {
+        out = std::str::builder_append(out, "(none yet: the stream is open, or died)\n");
+        return std::str::builder_finish(out);
+    }
+    let rsp = std::json::find_field_raw(json, "response");
+    out = std::str::builder_append(out, "finish  " + std::json::find_string_field(rsp, "finish")
+            + "   in  " + to_string(std::json::find_int_field(rsp, "input_tokens"))
+            + "   out  " + to_string(std::json::find_int_field(rsp, "output_tokens")) + "\n");
+    let error = std::json::find_string_field(rsp, "error");
+    if len(error) > 0 {
+        out = std::str::builder_append(out, "error  " + error + "\n");
+    }
+    let reasoning = std::json::find_string_field(rsp, "reasoning");
+    if len(reasoning) > 0 {
+        out = std::str::builder_append(out, "\n[reasoning]\n" + reasoning + "\n");
+    }
+    let text = std::json::find_string_field(rsp, "text");
+    if len(text) > 0 {
+        out = std::str::builder_append(out, "\n[assistant]\n" + text + "\n");
+    }
+    let calls = std::json::find_field_raw(rsp, "tool_calls");
+    if len(calls) > 2 {
+        out = std::str::builder_append(out, "\n[tool_calls]\n" + calls + "\n");
+    }
+    return std::str::builder_finish(out);
+}

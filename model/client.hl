@@ -301,7 +301,9 @@ locus Model {
         tag: String,
         turn: Int,
         thread: String,
-        purpose: String
+        purpose: String,
+        /// A file to keep the exchange in, request then response; "" keeps none.
+        keep: String
     ) -> StreamEnd {
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             DeltaArrived <- StreamDelta {
@@ -323,6 +325,10 @@ locus Model {
             cache_key,
             turn,
         );
+        if len(keep) > 0 {
+            // the request first, so a stream that dies still leaves what was asked
+            std::io::fs::write_file(keep, exchange_json(body, StreamEnd { }, "", false)) or discard;
+        }
         let up = std::http::SseReader {
             req: std::http::ClientRequest {
                 method: "POST",
@@ -354,6 +360,7 @@ locus Model {
         let mut tin = 0;
         let mut tout = 0;
         let mut text = std::str::builder_new();
+        let mut reasoning = std::str::builder_new();
         let calls = Calls { };
         while true {
             let e = up.event() or {
@@ -375,6 +382,9 @@ locus Model {
             }
             if len(d.text) > 0 {
                 text = std::str::builder_append(text, d.text);
+            }
+            if len(d.reasoning) > 0 && len(keep) > 0 {
+                reasoning = std::str::builder_append(reasoning, d.reasoning);
             }
             fold_tool_calls(calls, e.data);
             let u = usage_of(e.data);
@@ -411,7 +421,7 @@ locus Model {
                 error: error,
             };
         }
-        return StreamEnd {
+        let end = StreamEnd {
             finish: finish,
             calls: calls_json,
             text: std::str::builder_finish(text),
@@ -419,7 +429,36 @@ locus Model {
             input_tokens: tin,
             output_tokens: tout,
         };
+        if len(keep) > 0 {
+            std::io::fs::write_file(
+                keep,
+                exchange_json(body, end, std::str::builder_finish(reasoning), true),
+            ) or discard;
+        }
+        return end;
     }
+}
+
+/// One exchange with the model as a file: what was sent, and what came
+/// back once it has. `answered` is false while the stream is open.
+fn exchange_json(request: String, end: StreamEnd, reasoning: String, answered: Bool) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.raw_field("request", request);
+    b.bool_field("answered", answered);
+    if answered {
+        b.begin_object_field("response");
+        b.string_field("finish", end.finish);
+        b.string_field("text", end.text);
+        b.string_field("reasoning", reasoning);
+        b.raw_field("tool_calls", if len(end.calls) > 0 { end.calls } else { "[]" });
+        b.int_field("input_tokens", end.input_tokens);
+        b.int_field("output_tokens", end.output_tokens);
+        b.string_field("error", end.error);
+        b.end_object();
+    }
+    b.end_object();
+    return b.result();
 }
 
 // ---- the wire's text ---------------------------------------------------------

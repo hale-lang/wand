@@ -142,6 +142,12 @@ locus Wand {
         ev_sel: Int = -1;
         /// The event open in the event view: its position among the session's events.
         open_event: Int = 0;
+        /// The session named on the command line, opened once the record arrives.
+        wanted: String = "";
+        /// Whether this screen started its agent: then quitting ends the agent too.
+        owns_agent: Bool = false;
+        /// Wrapped lines of the open event's detail scrolled off the top.
+        event_scroll: Int = 0;
         /// The hand open in the tool view.
         open_tool: String = "";
         tool_sel: Int = 0;
@@ -186,6 +192,7 @@ locus Wand {
         subscribe model::DeltaArrived as on_delta;
         subscribe core::ToolHappened as on_tool;
         subscribe core::ModelsListed as on_models;
+        subscribe core::AdminActed as on_admin;
     }
 
     fn init(s: tui::Screen) {
@@ -193,18 +200,14 @@ locus Wand {
         self.adopt(core::load_settings());
         core::default_tools(self.tools);
         core::admin_tool_list(self.admin_tools, self.tools);
-        self.record.load();
+        self.send("", "replay");
         if self.settings.backend == "none" {
             self.open_setup(false);
             return;
         }
-        let wanted = std::env::arg_or(1, "");
-        if len(wanted) > 0 && self.record.index_of(wanted) >= 0 {
-            self.send("", "open " + wanted);
+        if len(self.wanted) > 0 {
+            self.send("", "open " + self.wanted);
             return;
-        }
-        if len(wanted) > 0 {
-            self.say_flash("no session " + wanted + "; started a new one");
         }
         self.send("", "new");
     }
@@ -276,6 +279,18 @@ locus Wand {
         }
     }
 
+    /// The admin changed the harness: the screen takes the new settings, and
+    /// a loaded profile's column width.
+    fn on_admin(act: core::AdminAction) {
+        self.adopt(core::load_settings());
+        if act.name == "Admin::profile_load" {
+            let pr = core::profile_named(self.settings, act.target);
+            if len(pr.name) > 0 {
+                self.side_w = pr.side_w;
+            }
+        }
+    }
+
     fn on_notice(n: core::Said) {
         self.say_flash(n.text);
     }
@@ -289,7 +304,8 @@ locus Wand {
     }
 
     fn on_removed(w: core::Where) {
-        self.record.reload();
+        self.record.clear();
+        self.send("", "replay");
         if self.current == w.conv {
             self.current = "";
         }
@@ -366,6 +382,14 @@ locus Wand {
             self.mouse(e, s);
             return false;
         }
+        if e.kind == "paste" {
+            // a bracketed paste lands whole in the input that has focus; the prompt is one line
+            let mut flat = e;
+            flat.text = std::str::replace(std::str::replace(e.text, "\r\n", " "), "\n", " ");
+            self.ask.handle(flat);
+            self.edit.handle(flat);
+            return false;
+        }
         if e.kind != "key" {
             return false;
         }
@@ -382,6 +406,9 @@ locus Wand {
             }
             let now = core::clock();
             if core::is_set(self.quit_armed) && now - self.quit_armed < 2s {
+                if self.owns_agent {
+                    self.send("", "quit");
+                }
                 return true;
             }
             self.quit_armed = now;
@@ -633,7 +660,12 @@ locus Wand {
         }
         return match verb {
             "" -> false,
-            "q" | "quit" | "exit" -> true,
+            "q" | "quit" | "exit" -> {
+                if self.owns_agent {
+                    self.send("", "quit");
+                }
+                true
+            },
             "help" | "h" | "?" -> {
                 self.back = self.view;
                 self.view = "help";
@@ -1082,6 +1114,7 @@ locus Wand {
         }
         if e.key == "enter" && n > 0 {
             self.open_event = if self.ev_sel < 0 { n - 1 } else { self.ev_sel };
+            self.event_scroll = 0;
             self.back = "conversation";
             self.view = "event";
         }
@@ -1100,9 +1133,17 @@ locus Wand {
         }
         if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.open_event + 1 < n {
             self.open_event = self.open_event + 1;
+            self.event_scroll = 0;
         }
         if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.open_event > 0 {
             self.open_event = self.open_event - 1;
+            self.event_scroll = 0;
+        }
+        if e.key == "pgdn" || (e.key == "char" && e.ch == 32) {
+            self.event_scroll = self.event_scroll + 10;
+        }
+        if e.key == "pgup" || (e.key == "char" && e.ch == 98) {
+            self.event_scroll = if self.event_scroll > 10 { self.event_scroll - 10 } else { 0 };
         }
         if e.key == "char" && e.ch == 116 {
             let ev = self.conv_event_at(self.current, self.open_event);
@@ -1159,8 +1200,34 @@ locus Wand {
         );
         row = row + 1;
         let rows = y + h - row - 1;
-        let _ = draw_wrapped(s, 2, row, w - 3, e.detail, 0, rows, -1, 0);
-        s.put(2, y + h - 1, "j/k next and previous   t its turn   esc back", -1, -1, DIM);
+        let label = core::exchange_label(e);
+        let kept = if len(label) > 0 {
+            std::io::fs::read_file(core::call_path(e.conv, e.turn, label)) or ""
+        } else {
+            ""
+        };
+        let text = if len(kept) > 0 {
+            e.detail + "\n\n" + core::exchange_text(kept, core::call_path(e.conv, e.turn, label))
+        } else {
+            e.detail
+        };
+        let _ = draw_wrapped(s, 2, row, w - 3, text, self.event_scroll, rows, -1, 0);
+        s.put(
+            2,
+            y + h - 1,
+            "j/k next and previous   space/b or pgdn/pgup scroll"
+                + (
+                    if self.event_scroll > 0 {
+                        " (" + to_string(self.event_scroll) + " lines up)"
+                    } else {
+                        ""
+                    }
+                )
+                + "   t its turn   esc back",
+                -1,
+                -1,
+            DIM,
+        );
     }
 
     /// How many events a session has, every turn and the plan.
@@ -3781,10 +3848,7 @@ locus Wand {
 // dial. Each topic has one voice.
 
 group screen = { Wand, WandProgram };
-group session_g = { core::Session };
-group streamer_g = { core::Streamer, core::Sidecar };
-group admin_g = { core::Admin };
-group hands_g = { hands::* };
+group link_g = { Follow, Caller };
 group dial = { std::http::* };
 
 main locus App {
@@ -3792,46 +3856,120 @@ main locus App {
         // the screen asks over the bus; by its own calls it never dials or runs anything
         screen_never_dials: forbid reaches(screen, dial) via { calls };
         screen_never_spawns: forbid reaches(screen, effects(spawn)) via { calls };
-        // the hands never dial in process and never hold a key; the web hands reach out
-        // through curl, a subprocess the walk cannot see, under the denylist in hands/web.hl
-        hands_never_dial: forbid reaches(hands_g, dial);
-        hands_hold_no_keys: forbid reaches(hands_g, effects(secret_use));
-        // one voice per topic, and the screen hears every tool call
-        one_ask_voice: count publishers(topic core::StreamAsked) == 1;
-        one_side_voice: count publishers(topic core::SideAsked) == 1;
-        one_context_voice: count publishers(topic core::ContextKnown) == 1;
-        one_tool_voice: count publishers(topic core::ToolHappened) == 1;
-        screen_hears_tools: require subscribes(some screen, topic core::ToolHappened);
-        // the admin's rows are reached by the streamer alone, for the admin thread alone
-        hands_never_admin: forbid reaches(hands_g, admin_g);
-        screen_never_admin: forbid reaches(screen, admin_g) via { calls };
-        one_admin_voice: count publishers(topic core::AdminActed) == 1;
-        one_setup_voice: count publishers(topic core::SetupAsked) == 1;
-        one_listing_voice: count publishers(topic core::ModelsListed) == 1;
-        // the screen and the session speak only over the bus: the screen never calls the loop,
-        // and one voice each way (rows down, commands up)
-        screen_never_loops: forbid reaches(screen, session_g) via { calls };
-        one_row_voice: count publishers(topic core::RowAppended) == 1;
+        // the screen asks with one voice, and hears the rows and the tools the link says
         one_command_voice: count publishers(topic core::Command) == 1;
-        one_notice_voice: count publishers(topic core::Notice) == 1;
-        // the screen, the session and the streamer never share a thread: a model call cannot stall a frame
-        screen_apart: require separate_domains(all screen, all streamer_g);
-        session_apart: require separate_domains(all screen, all session_g);
+        screen_hears_rows: require subscribes(some screen, topic core::RowAppended);
+        screen_hears_tools: require subscribes(some screen, topic core::ToolHappened);
+        // the screen and the link never share a thread: a slow socket cannot stall a frame
+        screen_apart: require separate_domains(all screen, all link_g);
     }
     params {
-        session: core::Session = core::Session { };
-        streamer: core::Streamer = core::Streamer { };
-        side: core::Sidecar = core::Sidecar { };
-        ui: WandProgram = WandProgram { app: Wand { }, mouse: true };
+        hub_url: String = "";
+        hub_token: String = "";
+        wanted: String = "";
+        owns_agent: Bool = false;
+        follow: Follow = Follow { url: self.hub_url, token: self.hub_token };
+        caller: Caller = Caller { url: self.hub_url, token: self.hub_token };
+        ui: WandProgram = WandProgram {
+            app: Wand { wanted: self.wanted, owns_agent: self.owns_agent },
+            mouse: true,
+        };
     }
     placement {
-        session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
-        streamer: cooperative(pool = net);
-        side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
+        follow: cooperative(pool = follow); // its own thread: its read waits on the socket
+        caller: cooperative(pool = call); // its own: a call waits for its reply
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
 }
 
+/// The directory of a path, with its slash; "" for a bare name.
+fn dir_of(path: String) -> String {
+    let mut dir = "";
+    let mut rest = path;
+    let mut at = std::str::index_of(rest, "/");
+    while at >= 0 {
+        dir = dir + rest[0..(at + 1)];
+        rest = rest[(at + 1)..len(rest)];
+        at = std::str::index_of(rest, "/");
+    }
+    return dir;
+}
+
+/// The agent binary: `WAND_AGENT`, else `wand-agent` beside this binary, else
+/// the development tree's `agent/agent`, else `wand-agent` on the path.
+fn agent_binary() -> String {
+    if std::env::var_exists("WAND_AGENT") {
+        return std::env::var("WAND_AGENT");
+    }
+    let here = dir_of(std::env::arg(0));
+    if std::io::fs::file_exists(here + "wand-agent") {
+        return here + "wand-agent";
+    }
+    if std::io::fs::file_exists(here + "../agent/agent") {
+        return here + "../agent/agent";
+    }
+    return "wand-agent";
+}
+
+/// A local agent for this directory, with this screen's settings and launch
+/// as its record. A shell backgrounds it, so it outlives the screen and its
+/// output goes to its own log.
+fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
+    let id = core::fresh_agent_id();
+    let why = core::ensure_agent_dir(root, id);
+    if len(why) > 0 {
+        println(why);
+        std::process::exit(2);
+    }
+    let dir = core::agent_dir(root, id);
+    std::io::fs::write_file(dir + "/spawn.json", core::Spawn::api_encode(sp)) or {
+        println("cannot write " + dir + "/spawn.json: " + err.kind);
+        std::process::exit(2);
+    };
+    let cmd = core::shell_quoted(agent_binary()) + " --config "
+        + core::shell_quoted(dir + "/spawn.json") + " --id "
+        + core::shell_quoted(id) + " --agents-dir " + core::shell_quoted(root) + " </dev/null >"
+        + core::shell_quoted(dir + "/agent.log") + " 2>&1 &";
+    std::process::run("sh\n-c\n" + cmd) or {
+        println("cannot start the agent: " + err.kind);
+        std::process::exit(2);
+    };
+    let mut tries = 0;
+    while tries < 200 {
+        let r = core::read_record(root, id);
+        if len(r.hub) > 0 {
+            return r;
+        }
+        std::time::sleep(50ms);
+        tries = tries + 1;
+    }
+    println("the agent did not start; its log is " + dir + "/agent.log");
+    std::process::exit(2);
+    return core::AgentRecord { };
+}
+
 fn main() {
-    App { };
+    let sp = core::load_layers();
+    let named = core::free_arg();
+    let root = core::agents_dir(sp.launch.agents_dir);
+    let mut rec = core::AgentRecord { };
+    let mut open = "";
+    let mut owns = false;
+    if len(named) > 0 && std::io::fs::file_exists(core::record_path(root, named)) {
+        rec = core::read_record(root, named);
+        if !core::alive(rec) {
+            println(
+                "agent " + named + " is not running; its record is "
+                    + core::record_path(root, named),
+            );
+            std::process::exit(1);
+        }
+        open = rec.session;
+    } else {
+        open = named;
+        rec = spawn_agent(sp, root);
+        owns = true;
+    }
+    let token = std::str::trim(std::io::fs::read_file(rec.token_file) or "");
+    App { hub_url: rec.hub, hub_token: token, wanted: open, owns_agent: owns };
 }

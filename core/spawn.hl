@@ -1,0 +1,254 @@
+// How an agent is configured, in three layers, each overriding the one
+// below: the user's settings file, then `--config <file>` (the spawn
+// record a spawner composes), then individual flags with the last word.
+// One name per field across all three, so a flag is a setting is a config
+// key. A spawner that hands a record for the bulk and pins the few things
+// that must not drift as flags leaves the command line as the record of
+// what it meant.
+
+/// What a spawn says beyond the settings: where to work, as whom, on what,
+/// and the hands the agent may hold at all.
+type Launch {
+    /// The agent's id in the registry; "" lets the agent make one.
+    id: String = "";
+    /// The working tree the hands act on; "" is the current directory.
+    workspace: String = "";
+    /// A brief to start on: a prompt in chat mode, the objective in goal mode; "" waits for a screen.
+    brief: String = "";
+    /// chat | goal
+    mode: String = "chat";
+    /// Who the agent works as, for the record and the backend.
+    identity: String = "";
+    /// local, or habitat: where the agent's work and settlement come from.
+    backend: String = "local";
+    /// The nerves URL and the vault slot of its credential, under habitat.
+    nerves: String = "";
+    nerves_slot: String = "";
+    /// The org, under habitat.
+    org: String = "";
+    /// Where agents register (`WAND_AGENTS_DIR`); "" is the default below.
+    agents_dir: String = "";
+    /// The hands the agent may hold, comma-separated; "" is every hand. A rail:
+    /// a hand outside it is never offered and refused before any policy.
+    allowed: String = "";
+    /// Whether the admin rows may be held at all.
+    admin: Bool = true;
+    /// The hub's port on loopback; 0 picks a free one.
+    port: Int = 0;
+}
+
+/// The spawn record `--config` names: settings and launch together.
+type Spawn {
+    settings: Settings = Settings { };
+    launch: Launch = Launch { };
+    /// Whether the record carried a settings object at all.
+    has_settings: Bool = false;
+}
+
+/// The three layers folded: the user's file, the record, the flags.
+fn load_layers() -> Spawn {
+    let mut out = Spawn { settings: load_settings() };
+    let config = flag_value("--config");
+    if len(config) > 0 {
+        let text = std::io::fs::read_file(config) or "";
+        let rec = Spawn::api_decode(text) or Spawn { };
+        let has = std::str::contains(text, "\"settings\"");
+        if has {
+            out.settings = rec.settings;
+            out.has_settings = true;
+        }
+        out.launch = rec.launch;
+    }
+    out = apply_flags(out);
+    return out;
+}
+
+/// The value after a flag on the command line, "" when absent. `--name=v`
+/// and `--name v` both read.
+fn flag_value(name: String) -> String {
+    let n = std::env::args_count();
+    let mut i = 1;
+    while i < n {
+        let a = std::env::arg(i);
+        if a == name && i + 1 < n {
+            return std::env::arg(i + 1);
+        }
+        if std::str::starts_with(a, name + "=") {
+            return std::str::trim_prefix(a, name + "=");
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn flag_present(name: String) -> Bool {
+    let n = std::env::args_count();
+    let mut i = 1;
+    while i < n {
+        let a = std::env::arg(i);
+        if a == name || std::str::starts_with(a, name + "=") {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+/// Flags over the record over the file: the last word.
+fn apply_flags(sp: Spawn) -> Spawn {
+    let mut s = sp.settings;
+    let mut l = sp.launch;
+    let v_backend = flag_value("--backend");
+    if len(v_backend) > 0 {
+        s = backend_defaults(v_backend, s);
+        s.backend = v_backend;
+    }
+    let v_base = flag_value("--base");
+    if len(v_base) > 0 {
+        s.base = v_base;
+    }
+    let v_slot = flag_value("--key-slot");
+    if len(v_slot) > 0 {
+        s.key_slot = v_slot;
+    }
+    let v_model = flag_value("--model");
+    if len(v_model) > 0 {
+        s.model = v_model;
+    }
+    let v_approve = flag_value("--approve");
+    if len(v_approve) > 0 {
+        s.approve = v_approve;
+    }
+    let v_roots = flag_value("--roots");
+    if flag_present("--roots") {
+        s.read_roots = v_roots;
+    }
+    let v_rounds = flag_value("--max-rounds");
+    if len(v_rounds) > 0 {
+        s.max_rounds = std::str::parse_int(v_rounds) or s.max_rounds;
+    }
+    let v_compact = flag_value("--compact-at");
+    if len(v_compact) > 0 {
+        s.compact_at = std::str::parse_int(v_compact) or s.compact_at;
+    }
+    // --role do.standard=coder, repeatable
+    let n = std::env::args_count();
+    let mut i = 1;
+    while i < n {
+        let a = std::env::arg(i);
+        let spec = if a == "--role" && i + 1 < n {
+            std::env::arg(i + 1)
+        } else if std::str::starts_with(a, "--role=") {
+            std::str::trim_prefix(a, "--role=")
+        } else {
+            ""
+        };
+        if len(spec) > 0 {
+            let (role, model) = std::str::cut(spec, "=") or { (spec, "") };
+            s = with_role(s, std::str::trim(role), std::str::trim(model));
+        }
+        i = i + 1;
+    }
+    let v_id = flag_value("--id");
+    if len(v_id) > 0 {
+        l.id = v_id;
+    }
+    let v_ws = flag_value("--workspace");
+    if len(v_ws) > 0 {
+        l.workspace = v_ws;
+    }
+    let v_brief = flag_value("--brief");
+    if len(v_brief) > 0 {
+        l.brief = v_brief;
+    }
+    let v_mode = flag_value("--mode");
+    if len(v_mode) > 0 {
+        l.mode = v_mode;
+    }
+    let v_who = flag_value("--identity");
+    if len(v_who) > 0 {
+        l.identity = v_who;
+    }
+    let v_lb = flag_value("--launch-backend");
+    if len(v_lb) > 0 {
+        l.backend = v_lb;
+    }
+    let v_nerves = flag_value("--nerves");
+    if len(v_nerves) > 0 {
+        l.nerves = v_nerves;
+    }
+    let v_nslot = flag_value("--nerves-slot");
+    if len(v_nslot) > 0 {
+        l.nerves_slot = v_nslot;
+    }
+    let v_org = flag_value("--org");
+    if len(v_org) > 0 {
+        l.org = v_org;
+    }
+    let v_dir = flag_value("--agents-dir");
+    if len(v_dir) > 0 {
+        l.agents_dir = v_dir;
+    }
+    if flag_present("--allow") {
+        l.allowed = flag_value("--allow");
+    }
+    if flag_present("--no-admin") {
+        l.admin = false;
+    }
+    let v_port = flag_value("--port");
+    if len(v_port) > 0 {
+        l.port = std::str::parse_int(v_port) or 0;
+    }
+    return Spawn { settings: s, launch: l, has_settings: sp.has_settings };
+}
+
+/// The hands an agent may be offered under its whitelist: every one when
+/// the list is empty, else the listed ones only.
+fn allowed_tools(allowed: String, denied: String) -> String {
+    let base = if len(std::str::trim(allowed)) == 0 {
+        hands::tools_json_except(denied)
+    } else {
+        hands::tools_json_only(allowed)
+    };
+    if len(std::str::trim(allowed)) == 0 || len(std::str::trim(denied)) == 0 {
+        return base;
+    }
+    // both a whitelist and denials: what is allowed, minus what is denied
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut it = std::json::array_first(base);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = hands::row_name(std::json::find_string_field(f, "name"));
+        if !hands::name_in(denied, name) {
+            b.raw_value(it.element);
+        }
+        it = std::json::array_next(it);
+    }
+    b.end_array();
+    return b.result();
+}
+
+/// The first argument that is not a flag or a flag's value: what the person
+/// named, an agent or a session.
+fn free_arg() -> String {
+    let n = std::env::args_count();
+    let mut i = 1;
+    while i < n {
+        let a = std::env::arg(i);
+        if std::str::starts_with(a, "--") {
+            if !std::str::contains(a, "=") && a != "--no-admin" {
+                i = i + 1; // the flag's value
+            }
+        } else {
+            return a;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+/// A word for the shell, whatever it holds.
+fn shell_quoted(s: String) -> String {
+    return "'" + std::str::replace(s, "'", "'\\''") + "'";
+}

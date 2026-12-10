@@ -1,0 +1,308 @@
+// wand-agent: one session, headless. It runs the loop with its threads and
+// hands, writes its record, registers itself, and opens a hub on loopback
+// that any number of screens follow: the session's rows, deltas and notices
+// as streams, and a screen's commands as calls on the same connection. The
+// bearer is a token in the agent's directory; the file's mode and loopback
+// are the gate. With no screen attached it writes only its record.
+
+import "../core" as core;
+import "../model" as model;
+import "../hands" as hands;
+
+role screen;
+
+/// A reply to a screen's command: taken.
+type Done {
+    ok: Bool = true;
+}
+
+/// What a screen may ask the agent over its hub.
+api Control {
+    /// A command for the session: a prompt, an answer, a `/` or `:` verb; `quit` ends the agent.
+    rpc Desk::command requires: [screen];
+}
+
+/// The one bearer the agent admits: the token in its directory.
+locus Bearer {
+    params {
+        token: String = "";
+    }
+
+    fn principal(token: String) -> std::api::Principal {
+        if len(self.token) > 0 && token == self.token {
+            return std::api::Principal { mode: "bearer", name: "screen" };
+        }
+        return std::api::Principal { mode: "bearer", name: "" };
+    }
+
+    fn refused() -> String {
+        return "the bearer is the token in the agent's directory";
+    }
+}
+
+locus Grants {
+    fn holds(p: std::api::Principal, r: String) -> Bool {
+        return r == "screen" && p.name == "screen";
+    }
+}
+
+/// The desk takes what screens ask and hands it to the session as a
+/// command; `quit` it keeps for itself.
+locus Desk {
+    params {
+        quit: Bool = false;
+    }
+
+    bus {
+        publish core::Command;
+    }
+
+    fn command(req: core::Ask) -> Done fallible(hands::HandError) {
+        if std::str::trim(req.text) == "quit" {
+            self.quit = true;
+            return Done { };
+        }
+        core::Command <- req;
+        return Done { };
+    }
+
+    /// The brief the spawn carried: a session, and the work in it.
+    fn start(brief: String, mode: String) {
+        core::Command <- core::Ask { text: "new" };
+        if len(std::str::trim(brief)) > 0 {
+            core::Command <- core::Ask {
+                text: (if mode == "goal" { "goal " } else { "prompt " }) + std::str::trim(brief),
+            };
+        }
+    }
+}
+
+/// The registry's record of this agent, rewritten when its session changes.
+locus Registrar {
+    params {
+        root: String = "";
+        record: core::AgentRecord = core::AgentRecord { };
+        /// Every session's latest row, so an open names its title at once.
+        known: core::Conversations = core::Conversations { };
+        /// The session the record on disk names.
+        written_for: String = "";
+    }
+
+    bus {
+        subscribe core::RowAppended as on_row;
+        subscribe core::Opened as on_opened;
+    }
+
+    fn on_opened(w: core::Where) {
+        self.record.session = w.conv;
+        self.take(self.conversation(w.conv));
+    }
+
+    // @unbounded: one per session the agent has
+    @unbounded
+    fn on_row(r: core::Row) {
+        if r.kind != "conversation" || !r.has_conversation {
+            return;
+        }
+        let c = r.conversation;
+        let n = self.known.len();
+        let mut i = 0;
+        let mut found = false;
+        while i < n && !found {
+            let k = self.known.get(i) or core::Conversation { };
+            if k.id == c.id {
+                self.known.set(i, c) or discard;
+                found = true;
+            }
+            i = i + 1;
+        }
+        if !found {
+            self.known.push(c);
+        }
+        if c.id == self.record.session {
+            self.take(c);
+        }
+    }
+
+    fn conversation(id: String) -> core::Conversation {
+        let n = self.known.len();
+        let mut i = 0;
+        while i < n {
+            let k = self.known.get(i) or core::Conversation { };
+            if k.id == id {
+                return k;
+            }
+            i = i + 1;
+        }
+        return core::Conversation { id: id };
+    }
+
+    /// The record follows the session's title, state and mode; a change is written.
+    fn take(c: core::Conversation) {
+        if c.title == self.record.title
+            && c.state == self.record.state
+            && c.mode == self.record.mode
+            && self.record.session == self.written_for {
+                return;
+            }
+        self.record.title = c.title;
+        self.record.state = c.state;
+        self.record.mode = c.mode;
+        self.write();
+    }
+
+    fn write() {
+        self.record.changed = core::clock();
+        self.written_for = self.record.session;
+        let why = core::write_record(self.root, self.record);
+        if len(why) > 0 {
+            println(why);
+        }
+    }
+
+    fn end() {
+        self.record.ended = core::clock();
+        self.write();
+    }
+}
+
+group session_g = { core::Session };
+group desk_g = { Desk, Registrar };
+group streamer_g = { core::Streamer, core::Sidecar };
+group admin_g = { core::Admin };
+group hands_g = { hands::* };
+group dial = { std::http::* };
+
+main locus Agent {
+    claims {
+        // the hands never dial in process and never hold a key; the web hands reach out
+        // through curl, a subprocess the walk cannot see, under the denylist in hands/web.hl
+        hands_never_dial: forbid reaches(hands_g, dial);
+        hands_hold_no_keys: forbid reaches(hands_g, effects(secret_use));
+        // one voice per topic
+        one_ask_voice: count publishers(topic core::StreamAsked) == 1;
+        one_side_voice: count publishers(topic core::SideAsked) == 1;
+        one_context_voice: count publishers(topic core::ContextKnown) == 1;
+        one_tool_voice: count publishers(topic core::ToolHappened) == 1;
+        one_admin_voice: count publishers(topic core::AdminActed) == 1;
+        one_setup_voice: count publishers(topic core::SetupAsked) == 1;
+        one_listing_voice: count publishers(topic core::ModelsListed) == 1;
+        one_row_voice: count publishers(topic core::RowAppended) == 1;
+        one_notice_voice: count publishers(topic core::Notice) == 1;
+        // the desk is the one way in, and it never calls the loop or the hands itself
+        one_command_voice: count publishers(topic core::Command) == 1;
+        desk_never_loops: forbid reaches(desk_g, session_g) via { calls };
+        desk_never_hands: forbid reaches(desk_g, hands_g) via { calls };
+        // the admin's rows are reached by the streamer alone, for the admin thread alone
+        hands_never_admin: forbid reaches(hands_g, admin_g);
+        // the session and the streamer never share a thread
+        session_apart: require separate_domains(all session_g, all streamer_g);
+    }
+    params {
+        addr: String = "127.0.0.1:0";
+        token: String = "";
+        brief: String = "";
+        mode: String = "chat";
+        allowed: String = "";
+        admin_allowed: Bool = true;
+        agents_root: String = "";
+        record: core::AgentRecord = core::AgentRecord { };
+        bearer: Bearer = Bearer { token: self.token };
+        grants: Grants = Grants { };
+        hub: ws::Hub = ws::Hub {
+            bind: self.addr,
+            principals: self.bearer,
+            roles: self.grants,
+            as: "agent",
+        };
+        desk: Desk = Desk { };
+        control: api::Exposure = api::serve(
+            Control,
+            self.hub,
+            as: "control",
+            receivers: { Desk: self.desk },
+            bound: 64,
+            on_full: refuse,
+        );
+        session: core::Session = core::Session {
+            allowed: self.allowed,
+            admin_allowed: self.admin_allowed,
+        };
+        streamer: core::Streamer = core::Streamer { };
+        side: core::Sidecar = core::Sidecar { };
+        registrar: Registrar = Registrar { root: self.agents_root, record: self.record };
+    }
+    bindings {
+        // what a screen follows; a slow screen sheds the oldest, and rereads the record
+        core::RowAppended: self.hub requires: [screen], bound: 1024, on_full: drop_old;
+        core::Notice: self.hub requires: [screen], bound: 64, on_full: drop_old;
+        core::Opened: self.hub requires: [screen], bound: 16, on_full: drop_old;
+        core::Removed: self.hub requires: [screen], bound: 16, on_full: drop_old;
+        model::DeltaArrived: self.hub requires: [screen], bound: 4096, on_full: drop_old;
+        core::ToolHappened: self.hub requires: [screen], bound: 256, on_full: drop_old;
+        core::ModelsListed: self.hub requires: [screen], bound: 8, on_full: drop_old;
+        core::AdminActed: self.hub requires: [screen], bound: 64, on_full: drop_old;
+    }
+    placement {
+        session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
+        streamer: cooperative(pool = net);
+        side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
+    }
+
+    run() {
+        self.desk.start(self.brief, self.mode);
+        while !self.draining && !self.desk.quit {
+            std::time::sleep(200ms);
+        }
+        self.registrar.end();
+        self.hub.stop();
+    }
+}
+
+fn main() {
+    let sp = core::load_layers();
+    let l = sp.launch;
+    let root = core::agents_dir(l.agents_dir);
+    let id = if len(l.id) > 0 { l.id } else { core::fresh_agent_id() };
+    let why = core::ensure_agent_dir(root, id);
+    if len(why) > 0 {
+        println(why);
+        std::process::exit(2);
+    }
+    let token = core::fresh_token();
+    let token_file = core::agent_dir(root, id) + "/token";
+    std::io::fs::write_file(token_file, token) or {
+        println("cannot write " + token_file + ": " + err.kind);
+        std::process::exit(2);
+    };
+    std::process::run("chmod\n600\n" + token_file) or discard;
+    let port = if l.port > 0 { l.port } else { core::free_port() };
+    let now = core::clock();
+    let record = core::AgentRecord {
+        id: id,
+        pid: std::process::pid(),
+        workspace: std::env::var("PWD"),
+        hub: "ws://127.0.0.1:" + to_string(port),
+        token_file: token_file,
+        mode: l.mode,
+        identity: l.identity,
+        backend: l.backend,
+        started: now,
+        changed: now,
+    };
+    let why2 = core::write_record(root, record);
+    if len(why2) > 0 {
+        println(why2);
+        std::process::exit(2);
+    }
+    Agent {
+        addr: "127.0.0.1:" + to_string(port),
+        token: token,
+        brief: l.brief,
+        mode: l.mode,
+        allowed: l.allowed,
+        admin_allowed: l.admin,
+        agents_root: root,
+        record: record,
+    };
+}
