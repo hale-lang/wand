@@ -322,7 +322,7 @@ locus Legs {
     run() {
         if len(self.spawn.legs.positions) == 0 {
             println("legs: no positions to claim as (--positions position:<name>,…)");
-            return;
+            std::process::exit(2);
         }
         self.say(
             "legs up: " + self.spawn.legs.positions + " in " + self.spawn.legs.tree + ", every "

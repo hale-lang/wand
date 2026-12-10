@@ -11,6 +11,11 @@ import "../link" as link;
 /// it would from a session in process. The legs hold no sayer: their frames
 /// go to the nerves tagged.
 locus Sayer {
+    params {
+        /// The agent already said to be gone, so it is said once.
+        gone_said: String = "";
+    }
+
     bus {
         subscribe link::Carried as on_frame;
         publish core::RowAppended;
@@ -53,6 +58,19 @@ locus Sayer {
         } else if f.subject == "wand.agents" {
             let v = core::AgentsListing::api_decode(payload) or { return; };
             core::AgentsListed <- v;
+        } else if f.subject == "agent" {
+            // presence over the nerves: the agent followed has ended, said once
+            let r = core::AgentRecord::api_decode(payload) or { return; };
+            if !r.live && self.gone_said != r.id {
+                self.gone_said = r.id;
+                core::Notice <- core::Said {
+                    text: "agent " + r.id + " is gone ("
+                        + (if core::is_set(r.ended) { "ended" } else { "lost" })
+                        + "); its record stays, commands go nowhere; :agents lists the live ones",
+                };
+            } else if r.live && self.gone_said == r.id {
+                self.gone_said = "";
+            }
         }
     }
 }
