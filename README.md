@@ -72,12 +72,12 @@ TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
 `hale run ./tui` starts a new session; `hale run ./tui c7` reopens one, as
-does `/resume [id]` from inside, the latest when no id is given.
+does `:resume <id>` from inside; `:resume` alone lists the sessions.
 
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
 is there, a listing from the gateway that proves both, the roles bound from
-that listing, then the approve mode, a theme and a layout. `/setup` opens
+that listing, then the approve mode, a theme and a layout. `:setup` opens
 the same walk again on a configured harness. Everything after that, down to
 defining a theme, the admin position can do in conversation.
 
@@ -86,10 +86,14 @@ it in, and ignores that directory from git itself.
 
 ## Using it
 
-The TUI is chat-first: type a prompt and press enter. `/` or `:` opens the
-command line, with tab completion; `?` is the help. The prompt line names
-the mode you are in: `>` is a chat, `goal >` a running goal, `admin >` the
-admin position.
+The TUI is chat-first: type a prompt and press enter. Two command lines,
+both with tab completion: `/` for the session you are in (`/goal`,
+`/admin`, `/compact`, `/title`, `/config`, `/workflow`, `/review`), and
+`:` for wand and the other sessions, k9s-style (`:conversations`, `:new`,
+`:open`, `:resume`, `:delete`, `:settings`, `:setup`, `:auto`, `:roots`,
+`:ui`, `:events`, `:quit`). A verb typed at the wrong one is named, not
+run. `?` is the help. The prompt line names the mode you are in: `>` is a
+chat, `goal >` a running goal, `admin >` the admin position.
 
 | key | in a session |
 |---|---|
@@ -103,9 +107,8 @@ admin position.
 | ctrl-z | suspend to the shell; `fg` returns |
 | ctrl-c | clear the line; twice on an empty line quits |
 
-Commands worth knowing: `/new [title]`, `/goal <objective>`, `/goal stop`,
-`/admin`, `/auto [ask|auto|all]`, `/roots add <path>`, `/ui …`,
-`/compact`, `/setup`, `/settings`, `/review`, `/delete`.
+`:resume` and `:open` with no id show the list; enter opens the one you
+pick.
 
 **The toolset pane** is a live scoreboard and a control: each hand shows
 this session's call count, a spinner while a call is in flight, and how
@@ -117,13 +120,13 @@ fetcher's denylist live. While a session is in admin the pane lists the
 admin's hands instead, scoreboard included.
 
 **Approval.** A hand under the `ask` policy pauses the turn and puts the
-call in the status bar for your yes or no. `/auto` sets how asks are
+call in the status bar for your yes or no. `:auto` sets how asks are
 answered: `ask` (always you), `auto` (policy asks answer themselves; the
 ops position's own asks still reach you), `all` (everything short of a
 refusal runs).
 
 **Read roots.** The file hands are confined to the tree you launched in.
-`/roots add <path>` grants another tree for reading; edits and writes stay
+`:roots add <path>` grants another tree for reading; edits and writes stay
 in the working tree whatever is granted.
 
 **Context.** The status bar shows the last call's prompt size against the
@@ -132,16 +135,16 @@ the history is summarized by a quick thread and the model reads the summary
 in place of those turns; the transcript keeps every word. `/compact` does
 it by hand.
 
-**The screen.** `/ui theme dark|light|mono`, `/ui layout side|stack`
-and `/ui side left|right` change the colors, where the events and toolset
+**The screen.** `:ui theme dark|light|mono`, `:ui layout side|stack`
+and `:ui side left|right` change the colors, where the events and toolset
 panes sit, and which side; the same three are rows of the admin surface,
 and a theme can be defined on the fly as `key=value;…` over the dark
-defaults (`Admin::theme_define`), then applied by name. `/ui save <name>` keeps the
-screen as it is, column width included, as a profile; `/ui load <name>`
-brings it back; `/ui profiles` lists them.
+defaults (`Admin::theme_define`), then applied by name. `:ui save <name>` keeps the
+screen as it is, column width included, as a profile; `:ui load <name>`
+brings it back; `:ui profiles` lists them.
 
 **Resume.** A turn interrupted by a quit is run again when the session is
-reopened, by `/resume` or by its id on the command line, within `resume
+reopened, by `:resume` or by its id on the command line, within `resume
 within min` of its start (15 by default; 0 never resumes by itself). A
 goal resumes its active step.
 

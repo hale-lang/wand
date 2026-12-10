@@ -20,33 +20,41 @@ const CONFIG_FIELDS: Int = 3;
 const DONE_FG: Int = 34;
 
 /// Every command, `name<TAB>what it does`, for the palette and the help.
-const COMMANDS: String = """
-    help	keys and commands
-    new	start a session; `new <title>` names it, else the planner names it after the first turn
-    list	the sessions
-    open	open a session: `open c3`
-    resume	reopen a session, the latest when no id is given: `resume`, `resume c3`; an interrupted turn runs again
-    config	this session's title, workflow and steps
-    settings	backend, models per role, default workflow, max tokens, approve mode
-    setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
-    auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
+/// `/` commands act on the session you are in.
+const SESSION_COMMANDS: String = """
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
+    admin	the admin position, which stays on until `admin off` (also ctrl-a)
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
-    admin	switch this session to the admin position, which stays on until `admin off`
-    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save <name>`, `ui load <name>`, `ui profiles`
-    roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
+    title	rename this session: `title <name>`
+    config	this session's title, workflow and steps (also ctrl-e)
     workflow	this session's workflow, with briefs
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
     review	amendments awaiting you
     step	settle the active step: `step done` or `step fail`
+    help	keys and commands
+    """;
+
+/// `:` commands leave the session or act on wand as a whole, k9s-style.
+const WAND_COMMANDS: String = """
+    conversations	the sessions (also `ls`)
+    new	start a session; `new <title>` names it, else the planner names it from the first prompt
+    open	open a session: `open c3`; alone it lists them
+    resume	reopen a session: `resume c3`; alone it lists them; an interrupted turn runs again
+    delete	delete a session: `delete c3`; alone, the one you are in
+    settings	backend, models per role, default workflow, max tokens, approve mode
+    setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
+    auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
+    roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
+    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
     events	the event log, every session
-    delete	delete a session: `delete c3`
+    help	keys and commands
     quit	leave wand
     """;
 
 const SESSION_KEYS: String = """
     type and enter        send a prompt; up and down recall earlier prompts
-    / or :                the command line (they are the same); tab completes a command
+    /                     a command for this session (goal, admin, compact, title, …); tab completes
+    :                     a command for wand: the sessions, new, open, resume, settings, setup, quit
     ctrl-a                admin on or off: the prompt line reads `admin >` while it is on
     tab                   accept the planner's suggestion (also →); after / it completes the command
     ctrl-w                cycle the panes: prompt, events, toolset, transcript; esc returns to the prompt
@@ -608,11 +616,14 @@ locus Wand {
                 self.selected = 0;
                 return false;
             }
-            return self.command(text);
+            return self.command(kind, text);
         }
         if e.key == "tab" && self.prompt != "filter:" {
             // complete the one command the typed prefix matches
-            let only = command_completion(std::str::trim(self.prompt_input.value));
+            let only = command_completion(
+                self.scope_commands(),
+                std::str::trim(self.prompt_input.value),
+            );
             if len(only) > 0 {
                 self.prompt_input.set_value(only + " ");
             }
@@ -626,9 +637,52 @@ locus Wand {
         return false;
     }
 
-    /// `:` commands, k9s-style: a resource name opens its view.
-    fn command(text: String) -> Bool {
+    /// The command list of the open prompt's scope.
+    fn scope_commands() -> String {
+        return if self.prompt == ":" { WAND_COMMANDS } else { SESSION_COMMANDS };
+    }
+
+    /// Rename the session you are in.
+    fn rename_current(name: String) {
+        let t = std::str::trim(name);
+        if len(t) == 0 {
+            self.say_flash("/title <name>");
+            return;
+        }
+        let i = self.index_of(self.current);
+        if i < 0 {
+            return;
+        }
+        let mut c = self.conversations.get(i) or Conversation { };
+        c.title = short_title(t);
+        self.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.say_flash("renamed: " + c.title);
+    }
+
+    /// A command typed after `/` (this session) or `:` (wand): a verb of the
+    /// other scope is named, not run, so the two never blur.
+    fn command(scope: String, text: String) -> Bool {
         let (verb, rest) = std::str::cut(text, " ") or { (text, "") };
+        let canon = canon_verb(verb);
+        if len(canon) > 0 && canon != "help" {
+            let session_verb = command_known(SESSION_COMMANDS, canon);
+            let wand_verb = command_known(WAND_COMMANDS, canon);
+            if scope == "/" && !session_verb && wand_verb {
+                self.say_flash(
+                    ":" + canon
+                        + " is a wand command, it leaves this session or acts on all of wand: type : then "
+                        + canon,
+                );
+                return false;
+            }
+            if scope == ":" && !wand_verb && session_verb {
+                self.say_flash(
+                    "/" + canon + " acts on the session you are in: type / then " + canon,
+                );
+                return false;
+            }
+        }
         return match verb {
             "" -> false,
             "q" | "quit" | "exit" -> true,
@@ -670,16 +724,24 @@ locus Wand {
                 false
             },
             "resume" -> {
-                let id = if len(rest) > 0 { rest } else { self.most_recent() };
-                if len(id) == 0 {
-                    self.say_flash("nothing to resume");
+                if len(rest) == 0 {
+                    self.view = "conversations";
+                    self.say_flash("pick the session to resume; enter opens it");
                 } else {
-                    self.open_conversation(id);
+                    self.open_conversation(rest);
                 }
                 false
             },
             "open" | "o" -> {
-                self.open_conversation(rest);
+                if len(rest) == 0 {
+                    self.view = "conversations";
+                } else {
+                    self.open_conversation(rest);
+                }
+                false
+            },
+            "title" -> {
+                self.rename_current(rest);
                 false
             },
             "events" | "ev" | "log" -> {
@@ -999,11 +1061,23 @@ locus Wand {
             row = row + 1;
         }
         row = row + 1;
-        s.put(2, row, "Commands   (type / then the command; tab completes)", -1, -1, BOLD);
+        s.put(2, row, "/ commands   this session   (tab completes)", -1, -1, BOLD);
         row = row + 1;
-        for line in std::str::lines(COMMANDS) {
+        for line in std::str::lines(SESSION_COMMANDS) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
             s.put(4, row, fit("/" + name, 22), self.pal.prompt, -1, 0);
+            s.put(26, row, fit(about, w - 27), -1, -1, 0);
+            row = row + 1;
+            if row >= y + h - 1 {
+                break;
+            }
+        }
+        row = row + 1;
+        s.put(2, row, ": commands   wand, and the other sessions", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(WAND_COMMANDS) {
+            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+            s.put(4, row, fit(":" + name, 22), self.pal.prompt, -1, 0);
             s.put(26, row, fit(about, w - 27), -1, -1, 0);
             row = row + 1;
             if row >= y + h - 1 {
@@ -5042,7 +5116,7 @@ locus Wand {
             s.put(
                 hints_x,
                 0,
-                "</ or :> commands   <?> help   <n> new   <ctrl-a> admin   <e> config",
+                "</> this session   <:> wand   <?> help   <ctrl-a> admin   <e> config",
                     -1,
                     -1,
                 DIM,
@@ -5630,19 +5704,19 @@ locus Wand {
         let typed = std::str::trim(self.prompt_input.value);
         let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
         let mut row = 0;
-        for line in std::str::lines(COMMANDS) {
+        for line in std::str::lines(self.scope_commands()) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
             if len(word) > 0 && !std::str::starts_with(name, word) {
                 continue;
             }
-            if row >= 8 {
+            if row >= 10 {
                 break;
             }
             s.fill(0, y + row, w, 1, -1);
             s.put(
                 3,
                 y + row,
-                fit("/" + name, 20),
+                fit(self.prompt + name, 20),
                 if row == 0 && len(word) > 0 { self.pal.prompt } else { -1 },
                     -1,
                 0,

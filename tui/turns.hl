@@ -313,14 +313,14 @@ fn pct(p: Float) -> String {
 }
 
 /// The one command a typed prefix completes to; "" when none or several.
-fn command_completion(typed: String) -> String {
+fn command_completion(commands: String, typed: String) -> String {
     let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
     if len(word) == 0 {
         return "";
     }
     let mut found = "";
     let mut hits = 0;
-    for line in std::str::lines(COMMANDS) {
+    for line in std::str::lines(commands) {
         let (name, _) = std::str::cut(line, "\t") or { (line, "") };
         if std::str::starts_with(name, word) {
             found = name;
@@ -520,4 +520,34 @@ fn admin_tool_list(out: Tools, hands_list: Tools) {
         }
         i = i + 1;
     }
+}
+
+/// Whether a command list names a verb.
+fn command_known(commands: String, verb: String) -> Bool {
+    for line in std::str::lines(commands) {
+        let (name, _) = std::str::cut(std::str::trim(line), "\t") or { (std::str::trim(line), "") };
+        if name == verb {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A verb's canonical spelling: the aliases the dispatcher accepts, folded.
+fn canon_verb(verb: String) -> String {
+    return match verb {
+        "q" | "exit" -> "quit",
+        "h" | "?" -> "help",
+        "conv" | "c" | "list" | "ls" -> "conversations",
+        "n" -> "new",
+        "o" -> "open",
+        "set" | "s" -> "settings",
+        "cfg" | "e" -> "config",
+        "wf" -> "workflow",
+        "rm" -> "delete",
+        "ev" | "log" -> "events",
+        "approve" -> "auto",
+        "onboard" -> "setup",
+        _ -> verb,
+    };
 }

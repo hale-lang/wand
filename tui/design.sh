@@ -76,7 +76,7 @@ entries.append(("laws", "the laws, as the compiler holds them", "```\n" + laws +
 def const_block(name):
     m = re.search(r'const ' + name + r': String = """\n(.*?)\n\s*""";', main, re.S)
     return "\n".join(l.strip() for l in m.group(1).splitlines()) if m else ""
-entries.append(("commands", "the commands (type / or : then the command)", const_block("COMMANDS")))
+entries.append(("commands", "the commands: / for this session, : for wand", "/ commands, for the session you are in:\n" + const_block("SESSION_COMMANDS") + "\n\n: commands, for wand and the other sessions:\n" + const_block("WAND_COMMANDS")))
 entries.append(("keys", "the keys in a session, and in the list", const_block("SESSION_KEYS") + "\n\nIn the list:\n" + const_block("LIST_KEYS")))
 
 for path in sorted(glob.glob("*/*.hl") + glob.glob("*.hl")):
