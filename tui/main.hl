@@ -9,6 +9,7 @@
 // its log, so the layout can be judged before the loop that answers.
 
 import "vendor/pond/tui" as tui;
+import "../core" as core;
 import "../model" as model;
 import "../hands" as hands;
 
@@ -102,37 +103,37 @@ locus Wand {
         /// The view to return to from config.
         back: String = "conversations";
         started: Time = `1970-01-01T00:00:00Z`;
-        settings: Settings = Settings { };
-        conversations: Conversations = Conversations { };
-        turns: Turns = Turns { };
+        settings: core::Settings = core::Settings { };
+        conversations: core::Conversations = core::Conversations { };
+        turns: core::Turns = core::Turns { };
         /// The one event log; the transcript and a turn's view are filters over it.
-        events: Events = Events { };
-        workflows: Workflows = Workflows { };
-        runs: Runs = Runs { };
-        amendments: Amendments = Amendments { };
+        events: core::Events = core::Events { };
+        workflows: core::Workflows = core::Workflows { };
+        runs: core::Runs = core::Runs { };
+        amendments: core::Amendments = core::Amendments { };
         amend_sel: Int = 0;
         /// The amendment open in the review view, by id; 0 when none.
         open_amendment: Int = 0;
-        tools: Tools = Tools { };
+        tools: core::Tools = core::Tools { };
         /// What the admin thread holds: its rows and the three readers.
-        admin_tools: Tools = Tools { };
+        admin_tools: core::Tools = core::Tools { };
         event_row: Int = 0;
         /// Which pane of the conversation view has the keys: ask | log | turns | tools
         focus: String = "ask";
         /// A call waiting for your yes or no; its mailbox path is "" when none is.
-        pending: ToolCalled = ToolCalled { };
+        pending: core::ToolCalled = core::ToolCalled { };
         /// Prompts sent while a turn was running, newline-separated, oldest first.
         queue: String = "";
         /// The colors of the theme in the settings.
-        pal: Palette = Palette { };
+        pal: core::Palette = core::Palette { };
         /// The setup walk, when the view is `setup`.
-        setup: Setup = Setup { };
+        setup: core::Setup = core::Setup { };
         /// The current session's events, as positions in the log: in log order,
         /// and in transcript order (per turn: entry, calls, exit). Rebuilt when
         /// the log grows or the session changes; never scanned per row.
-        evs: Ints = Ints { };
+        evs: core::Ints = core::Ints { };
         evs_n: Int = 0;
-        order: Ints = Ints { };
+        order: core::Ints = core::Ints { };
         order_n: Int = 0;
         index_len: Int = -1;
         index_conv: String = "";
@@ -183,22 +184,22 @@ locus Wand {
     }
 
     bus {
-        publish StreamAsked;
-        publish SideAsked;
+        publish core::StreamAsked;
+        publish core::SideAsked;
         subscribe model::DeltaArrived as on_delta;
-        subscribe ToolHappened as on_tool;
-        subscribe ContextKnown as on_context;
-        subscribe AdminActed as on_admin;
-        publish SetupAsked;
-        subscribe ModelsListed as on_models;
+        subscribe core::ToolHappened as on_tool;
+        subscribe core::ContextKnown as on_context;
+        subscribe core::AdminActed as on_admin;
+        publish core::SetupAsked;
+        subscribe core::ModelsListed as on_models;
     }
 
     fn init(s: tui::Screen) {
-        self.started = clock();
-        self.adopt(load_settings());
-        default_tools(self.tools);
-        admin_tool_list(self.admin_tools, self.tools);
-        let why = ensure_wand_dir();
+        self.started = core::clock();
+        self.adopt(core::load_settings());
+        core::default_tools(self.tools);
+        core::admin_tool_list(self.admin_tools, self.tools);
+        let why = core::ensure_wand_dir();
         if len(why) > 0 {
             self.say_flash(why);
         }
@@ -226,11 +227,11 @@ locus Wand {
     /// The conversation born last.
     fn most_recent() -> String {
         let n = self.conversations.len();
-        let mut best = Conversation { };
+        let mut best = core::Conversation { };
         let mut i = 0;
         while i < n {
-            let c = self.conversations.get(i) or Conversation { };
-            if !is_set(best.born) || c.born > best.born {
+            let c = self.conversations.get(i) or core::Conversation { };
+            if !core::is_set(best.born) || c.born > best.born {
                 best = c;
             }
             i = i + 1;
@@ -243,14 +244,14 @@ locus Wand {
     /// Fold every stored conversation back: a later row for the same thing
     /// replaces the earlier one.
     fn load() {
-        let ids = stored_conversation_ids();
+        let ids = core::stored_conversation_ids();
         for id in ids {
-            let n = id_number(id);
+            let n = core::id_number(id);
             if n > self.made {
                 self.made = n;
             }
-            for line in std::str::lines(read_conversation(id)) {
-                let r = Row::api_decode(line) or Row { kind: "bad" };
+            for line in std::str::lines(core::read_conversation(id)) {
+                let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
                 if r.kind == "conversation" && r.has_conversation {
                     let mut c = r.conversation;
                     if c.state == "thinking" {
@@ -305,7 +306,7 @@ locus Wand {
 
     // @unbounded: the log grows with the session, one row per thing that happened
     @unbounded
-    fn put_conversation(c: Conversation) {
+    fn put_conversation(c: core::Conversation) {
         let i = self.index_of(c.id);
         if i < 0 {
             self.conversations.push(c);
@@ -316,7 +317,7 @@ locus Wand {
 
     // @unbounded: the log grows with the session, one row per thing that happened
     @unbounded
-    fn put_turn(t: Turn) {
+    fn put_turn(t: core::Turn) {
         let i = self.turn_index(t.conv, t.n);
         if i < 0 {
             self.turns.push(t);
@@ -327,7 +328,7 @@ locus Wand {
 
     // @unbounded: the log grows with the session, one row per thing that happened
     @unbounded
-    fn put_event(e: TurnEvent) {
+    fn put_event(e: core::TurnEvent) {
         let i = self.event_index(e.conv, e.turn, e.seq);
         if i < 0 {
             self.events.push(e);
@@ -336,22 +337,28 @@ locus Wand {
         }
     }
 
-    fn save_conversation(c: Conversation) {
-        let why = append_row(c.id, Row { kind: "conversation", at: clock(), conversation: c });
+    fn save_conversation(c: core::Conversation) {
+        let why = core::append_row(
+            c.id,
+            core::Row { kind: "conversation", at: core::clock(), conversation: c },
+        );
         if len(why) > 0 {
             self.say_flash(why);
         }
     }
 
-    fn save_turn(t: Turn) {
-        let why = append_row(t.conv, Row { kind: "turn", at: clock(), turn: t });
+    fn save_turn(t: core::Turn) {
+        let why = core::append_row(t.conv, core::Row { kind: "turn", at: core::clock(), turn: t });
         if len(why) > 0 {
             self.say_flash(why);
         }
     }
 
-    fn save_event(e: TurnEvent) {
-        let why = append_row(e.conv, Row { kind: "event", at: clock(), event: e });
+    fn save_event(e: core::TurnEvent) {
+        let why = core::append_row(
+            e.conv,
+            core::Row { kind: "event", at: core::clock(), event: e },
+        );
         if len(why) > 0 {
             self.say_flash(why);
         }
@@ -361,7 +368,7 @@ locus Wand {
         let total = self.turns.len();
         let mut k = 0;
         while k < total {
-            let t = self.turns.get(k) or Turn { };
+            let t = self.turns.get(k) or core::Turn { };
             if t.conv == id && t.n == n {
                 return k;
             }
@@ -374,7 +381,7 @@ locus Wand {
         let total = self.events.len();
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.turn == turn && e.seq == seq {
                 return k;
             }
@@ -396,7 +403,7 @@ locus Wand {
     fn update(e: tui::Event, s: tui::Screen) -> Bool {
         if e.kind == "tick" {
             self.ticks = self.ticks + 1;
-            if len(self.flash) > 0 && clock() > self.flash_until {
+            if len(self.flash) > 0 && core::clock() > self.flash_until {
                 self.flash = "";
             }
             return false;
@@ -419,8 +426,8 @@ locus Wand {
                 self.hist_pos = -1;
                 return false;
             }
-            let now = clock();
-            if is_set(self.quit_armed) && now - self.quit_armed < 2s {
+            let now = core::clock();
+            if core::is_set(self.quit_armed) && now - self.quit_armed < 2s {
                 return true;
             }
             self.quit_armed = now;
@@ -621,7 +628,7 @@ locus Wand {
         }
         if e.key == "tab" && self.prompt != "filter:" {
             // complete the one command the typed prefix matches
-            let only = command_completion(
+            let only = core::command_completion(
                 self.scope_commands(),
                 std::str::trim(self.prompt_input.value),
             );
@@ -654,8 +661,8 @@ locus Wand {
         if i < 0 {
             return;
         }
-        let mut c = self.conversations.get(i) or Conversation { };
-        c.title = short_title(t);
+        let mut c = self.conversations.get(i) or core::Conversation { };
+        c.title = core::short_title(t);
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.say_flash("renamed: " + c.title);
@@ -665,10 +672,10 @@ locus Wand {
     /// other scope is named, not run, so the two never blur.
     fn command(scope: String, text: String) -> Bool {
         let (verb, rest) = std::str::cut(text, " ") or { (text, "") };
-        let canon = canon_verb(verb);
+        let canon = core::canon_verb(verb);
         if len(canon) > 0 && canon != "help" {
-            let session_verb = command_known(SESSION_COMMANDS, canon);
-            let wand_verb = command_known(WAND_COMMANDS, canon);
+            let session_verb = core::command_known(SESSION_COMMANDS, canon);
+            let wand_verb = core::command_known(WAND_COMMANDS, canon);
             if scope == "/" && !session_verb && wand_verb {
                 self.say_flash(
                     ":" + canon
@@ -873,13 +880,13 @@ locus Wand {
             return false;
         }
         if e.key == "char" && e.ctrl && e.ch == 97 {
-            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
             self.admin_command(self.current, if c.admin { "off" } else { "on" });
             return false;
         }
         if e.key == "tab" && self.focus == "ask" && len(self.ask.value) == 0 {
-            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
-            if c.confidence >= strong(self.settings) && len(c.suggestion) > 0 {
+            let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
+            if c.confidence >= core::strong(self.settings) && len(c.suggestion) > 0 {
                 self.ask.set_value(c.suggestion);
                 return false;
             }
@@ -924,8 +931,8 @@ locus Wand {
 
     fn ask_key(e: tui::Event, s: tui::Screen) -> Bool {
         if e.key == "right" && len(self.ask.value) == 0 {
-            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
-            if c.confidence >= strong(self.settings) && len(c.suggestion) > 0 {
+            let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
+            if c.confidence >= core::strong(self.settings) && len(c.suggestion) > 0 {
                 self.ask.set_value(c.suggestion);
             }
             return false;
@@ -952,7 +959,7 @@ locus Wand {
             self.hist_pos = -1;
             self.offset = -1;
             self.offer = "new prompt";
-            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
             if c.mode != "goal" && self.turn_running(self.current) {
                 self.enqueue(line);
                 return false;
@@ -967,7 +974,7 @@ locus Wand {
         return false;
     }
 
-    /// Step through this conversation's earlier prompts, newest first.
+    /// core::Step through this conversation's earlier prompts, newest first.
     fn recall(by: Int) {
         let n = self.entry_count(self.current);
         if n == 0 {
@@ -997,7 +1004,7 @@ locus Wand {
         let mut n = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.kind == "entry" {
                 n = n + 1;
             }
@@ -1006,12 +1013,12 @@ locus Wand {
         return n;
     }
 
-    fn entry_at(id: String, i: Int) -> TurnEvent {
+    fn entry_at(id: String, i: Int) -> core::TurnEvent {
         let total = self.events.len();
         let mut seen = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.kind == "entry" {
                 if seen == i {
                     return e;
@@ -1020,7 +1027,7 @@ locus Wand {
             }
             k = k + 1;
         }
-        return TurnEvent { };
+        return core::TurnEvent { };
     }
 
     /// The tokens this conversation has spent, every turn and thread.
@@ -1029,7 +1036,7 @@ locus Wand {
         let mut n = 0;
         let mut k = 0;
         while k < total {
-            let t = self.turns.get(k) or Turn { };
+            let t = self.turns.get(k) or core::Turn { };
             if t.conv == id {
                 n = n + t.tokens_in + t.tokens_out;
             }
@@ -1170,8 +1177,8 @@ locus Wand {
                 + e.kind
                 + (if e.turn > 0 { "   turn #" + to_string(e.turn) } else { "   the plan" }));
         let mut row = y + 2;
-        let fg = event_color(e, self.pal);
-        s.put(2, row, fit(event_summary(e), w - 3), fg, -1, BOLD);
+        let fg = core::event_color(e, self.pal);
+        s.put(2, row, fit(core::event_summary(e), w - 3), fg, -1, BOLD);
         row = row + 2;
         s.put(2, row, "at", -1, -1, DIM);
         s.put(12, row, std::time::iso8601(e.at), -1, -1, 0);
@@ -1214,7 +1221,7 @@ locus Wand {
                 let mut n = 0;
                 let mut k = 0;
                 while k < total {
-                    let e = self.events.get(k) or TurnEvent { };
+                    let e = self.events.get(k) or core::TurnEvent { };
                     if e.conv == id {
                         n = n + 1;
                     }
@@ -1227,19 +1234,19 @@ locus Wand {
         return self.evs_n;
     }
 
-    fn conv_event_at(id: String, i: Int) -> TurnEvent {
+    fn conv_event_at(id: String, i: Int) -> core::TurnEvent {
         if id == self.index_conv && self.index_len == self.events.len() {
             if i < 0 || i >= self.evs_n {
-                return TurnEvent { };
+                return core::TurnEvent { };
             }
             let at = self.evs.get(i) or 0;
-            return self.events.get(at) or TurnEvent { };
+            return self.events.get(at) or core::TurnEvent { };
         }
         let total = self.events.len();
         let mut seen = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id {
                 if seen == i {
                     return e;
@@ -1248,11 +1255,11 @@ locus Wand {
             }
             k = k + 1;
         }
-        return TurnEvent { };
+        return core::TurnEvent { };
     }
 
     /// An event's position among its turn's events, for the turn view's selection.
-    fn turn_event_position(ev: TurnEvent) -> Int {
+    fn turn_event_position(ev: core::TurnEvent) -> Int {
         let n = self.event_count(ev.conv, ev.turn);
         let mut i = 0;
         while i < n {
@@ -1326,7 +1333,7 @@ locus Wand {
                 self.say_flash(t.name + ": " + t.about);
                 return false;
             }
-            let t = self.tools.get(self.tool_sel) or Tool { };
+            let t = self.tools.get(self.tool_sel) or core::Tool { };
             self.open_tool = t.name;
             self.back = "conversation";
             self.open_form("tool");
@@ -1418,16 +1425,16 @@ locus Wand {
         let mut count = 0;
         let mut i = 0;
         while i < n {
-            let t = self.tools.get(i) or Tool { };
+            let t = self.tools.get(i) or core::Tool { };
             if (any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel) {
-                let mut row = tool_setting(next, t.name);
+                let mut row = core::tool_setting(next, t.name);
                 row.policy = word;
-                next = with_tool(next, row);
+                next = core::with_tool(next, row);
                 count = count + 1;
             }
             i = i + 1;
         }
-        let why = save_settings(next);
+        let why = core::save_settings(next);
         if len(why) > 0 {
             self.say_flash(why);
             return;
@@ -1437,7 +1444,7 @@ locus Wand {
         let mut unwired = 0;
         i = 0;
         while i < n {
-            let t = self.tools.get(i) or Tool { };
+            let t = self.tools.get(i) or core::Tool { };
             if ((any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel))
                 && !hands::wired(t.name)
             {
@@ -1478,12 +1485,12 @@ locus Wand {
     // ---- workflows -------------------------------------------------------------
 
     /// A session's workflow at its latest revision.
-    fn workflow_of(id: String) -> Workflow {
+    fn workflow_of(id: String) -> core::Workflow {
         let total = self.workflows.len();
-        let mut best = Workflow { conv: id };
+        let mut best = core::Workflow { conv: id };
         let mut k = 0;
         while k < total {
-            let w = self.workflows.get(k) or Workflow { };
+            let w = self.workflows.get(k) or core::Workflow { };
             if w.conv == id && w.revision >= best.revision && len(w.id) > 0 {
                 best = w;
             }
@@ -1496,7 +1503,7 @@ locus Wand {
         let total = self.runs.len();
         let mut k = 0;
         while k < total {
-            let r = self.runs.get(k) or Run { };
+            let r = self.runs.get(k) or core::Run { };
             if r.conv == id {
                 return k;
             }
@@ -1505,13 +1512,13 @@ locus Wand {
         return -1;
     }
 
-    fn run_of(id: String) -> Run {
-        return self.runs.get(self.run_index(id)) or Run { conv: id };
+    fn run_of(id: String) -> core::Run {
+        return self.runs.get(self.run_index(id)) or core::Run { conv: id };
     }
 
     // @unbounded: one row per session, or per proposal
     @unbounded
-    fn put_run(r: Run) {
+    fn put_run(r: core::Run) {
         let i = self.run_index(r.conv);
         if i < 0 {
             self.runs.push(r);
@@ -1522,11 +1529,11 @@ locus Wand {
 
     // @unbounded: one row per revision a session's workflow takes
     @unbounded
-    fn put_workflow(w: Workflow) {
+    fn put_workflow(w: core::Workflow) {
         let total = self.workflows.len();
         let mut k = 0;
         while k < total {
-            let x = self.workflows.get(k) or Workflow { };
+            let x = self.workflows.get(k) or core::Workflow { };
             if x.conv == w.conv && x.revision == w.revision {
                 self.workflows.set(k, w) or discard;
                 return;
@@ -1539,32 +1546,32 @@ locus Wand {
     /// Install `text` as the session's workflow `id`, as a new revision, and
     /// bring the run to it. False, with a flash, when the text does not parse.
     fn install_workflow(conv: String, id: String, text: String, by: String) -> Bool {
-        let parsed = parse_steps(text);
+        let parsed = core::parse_steps(text);
         if len(parsed.why) > 0 {
             self.say_flash(parsed.why);
             return false;
         }
         let prior = self.workflow_of(conv);
-        let mut w = Workflow {
+        let mut w = core::Workflow {
             conv: conv,
             id: id,
             revision: if len(prior.id) > 0 { prior.revision + 1 } else { 1 },
-            title: catalog_title(id),
+            title: core::catalog_title(id),
         };
         w.steps = parsed.steps;
         self.put_workflow(w);
-        self.save_row(Row { kind: "workflow", at: clock(), workflow: w });
+        self.save_row(core::Row { kind: "workflow", at: core::clock(), workflow: w });
         let r = if self.run_index(conv) < 0 {
-            fresh_run(conv, w)
+            core::fresh_run(conv, w)
         } else {
-            reconcile_run(self.run_of(conv), w)
+            core::reconcile_run(self.run_of(conv), w)
         };
         self.put_run(r);
-        self.save_row(Row { kind: "run", at: clock(), run: r });
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
         self.plan_event(
             conv,
             "workflow",
-            w.id + "@" + to_string(w.revision) + " set by " + by + ": " + steps_text(w.steps),
+            w.id + "@" + to_string(w.revision) + " set by " + by + ": " + core::steps_text(w.steps),
         );
         return true;
     }
@@ -1574,7 +1581,7 @@ locus Wand {
     @unbounded
     fn plan_event(conv: String, label: String, detail: String) {
         let seq = self.event_count(conv, 0) + 1;
-        let e = TurnEvent {
+        let e = core::TurnEvent {
             conv: conv,
             turn: 0,
             seq: seq,
@@ -1582,7 +1589,7 @@ locus Wand {
             label: label,
             status: "",
             detail: detail,
-            at: clock(),
+            at: core::clock(),
         };
         self.events.push(e);
         self.save_event(e);
@@ -1596,24 +1603,24 @@ locus Wand {
             self.say_flash("no session selected");
             return;
         }
-        let parsed = parse_steps(text);
+        let parsed = core::parse_steps(text);
         if len(parsed.why) > 0 {
             self.say_flash(parsed.why);
             return;
         }
         let w = self.workflow_of(conv);
-        let a = Amendment {
+        let a = core::Amendment {
             id: self.amendments.len() + 1,
             conv: conv,
             from: from,
             summary: to_string(parsed.steps.count()) + " steps, from " + w.id + "@"
                 + to_string(w.revision),
-            steps_text: steps_text(parsed.steps),
+            steps_text: core::steps_text(parsed.steps),
             base_revision: w.revision,
-            at: clock(),
+            at: core::clock(),
         };
         self.amendments.push(a);
-        self.save_row(Row { kind: "amendment", at: clock(), amendment: a });
+        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
         self.plan_event(
             conv,
             "amendment",
@@ -1626,7 +1633,7 @@ locus Wand {
         let total = self.amendments.len();
         let mut k = 0;
         while k < total {
-            let a = self.amendments.get(k) or Amendment { };
+            let a = self.amendments.get(k) or core::Amendment { };
             if a.id == id {
                 return k;
             }
@@ -1637,7 +1644,7 @@ locus Wand {
 
     // @unbounded: one row per session, or per proposal
     @unbounded
-    fn put_amendment(a: Amendment) {
+    fn put_amendment(a: core::Amendment) {
         let i = self.amendment_index(a.id);
         if i < 0 {
             self.amendments.push(a);
@@ -1651,7 +1658,7 @@ locus Wand {
         let mut n = 0;
         let mut k = 0;
         while k < total {
-            let a = self.amendments.get(k) or Amendment { };
+            let a = self.amendments.get(k) or core::Amendment { };
             if a.state == "pending" && (len(conv) == 0 || a.conv == conv) {
                 n = n + 1;
             }
@@ -1665,17 +1672,17 @@ locus Wand {
         if i < 0 {
             return;
         }
-        let mut a = self.amendments.get(i) or Amendment { };
+        let mut a = self.amendments.get(i) or core::Amendment { };
         if a.state != "pending" {
             self.say_flash("amendment #" + to_string(id) + " is already " + a.state);
             return;
         }
         a.state = if approve { "approved" } else { "rejected" };
         self.amendments.set(i, a) or discard;
-        self.save_row(Row { kind: "amendment", at: clock(), amendment: a });
+        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
         if approve {
             let w = self.workflow_of(a.conv);
-            let c = self.conversations.get(self.index_of(a.conv)) or Conversation { };
+            let c = self.conversations.get(self.index_of(a.conv)) or core::Conversation { };
             let wid = if c.mode == "goal" { "goal" } else { w.id };
             let _ = self.install_workflow(
                 a.conv,
@@ -1706,7 +1713,7 @@ locus Wand {
             self.say_flash("every step is settled");
             return;
         }
-        let st = w.steps.at(r.step) or Step { };
+        let st = w.steps.at(r.step) or core::Step { };
         if what == "done" {
             r.states.set(r.step, "done") or discard;
             r.step = r.step + 1;
@@ -1722,10 +1729,10 @@ locus Wand {
             return;
         }
         self.put_run(r);
-        self.save_row(Row { kind: "run", at: clock(), run: r });
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
     }
 
-    fn save_row(row: Row) {
+    fn save_row(row: core::Row) {
         let conv = if row.has_workflow {
             row.workflow.conv
         } else if row.has_run {
@@ -1733,7 +1740,7 @@ locus Wand {
         } else {
             row.amendment.conv
         };
-        let why = append_row(conv, row);
+        let why = core::append_row(conv, row);
         if len(why) > 0 {
             self.say_flash(why);
         }
@@ -1760,7 +1767,7 @@ locus Wand {
             y,
             w,
             "Workflow(" + self.current + ") " + wf.id + "@" + to_string(wf.revision) + "  "
-                + catalog_title(wf.id)
+                + core::catalog_title(wf.id)
                 + "   step " + to_string(if r.step < n { r.step + 1 } else { n }) + "/"
                 + to_string(n));
         let mut row = y + 2;
@@ -1772,7 +1779,8 @@ locus Wand {
             s.put(
                 2,
                 row,
-                state_sigil(state) + " " + fit(st.name, 14) + fit("@" + at_text(st.at), 14)
+                core::state_sigil(state) + " " + fit(st.name, 14)
+                    + fit("@" + core::at_text(st.at), 14)
                     + fit(st.kind, 9) + fit(state, 9),
                     -1,
                 bg,
@@ -1796,7 +1804,7 @@ locus Wand {
         s.put(
             2,
             row + 1,
-            "grammar: <Step> @assignee|@{position} work|verdict: brief; …   :amend <steps>   :step done|fail",
+            "grammar: <core::Step> @assignee|@{position} work|verdict: brief; …   :amend <steps>   :step done|fail",
                 -1,
                 -1,
             DIM,
@@ -1836,7 +1844,7 @@ locus Wand {
             }
         }
         if e.key == "enter" && n > 0 {
-            let a = self.amendments.get(self.amend_sel) or Amendment { };
+            let a = self.amendments.get(self.amend_sel) or core::Amendment { };
             self.open_amendment = a.id;
             self.current = a.conv;
         }
@@ -1846,7 +1854,9 @@ locus Wand {
     fn draw_review(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.amendments.len();
         if self.open_amendment > 0 {
-            let a = self.amendments.get(self.amendment_index(self.open_amendment)) or Amendment { };
+            let a = self.amendments.get(
+                self.amendment_index(self.open_amendment),
+            ) or core::Amendment { };
             let wf = self.workflow_of(a.conv);
             draw_title(
                 s,
@@ -1862,7 +1872,10 @@ locus Wand {
                 s.put(
                     3,
                     row,
-                    fit(st.name + " @" + at_text(st.at) + " " + st.kind + ": " + st.brief, w - 4),
+                    fit(
+                        st.name + " @" + core::at_text(st.at) + " " + st.kind + ": " + st.brief,
+                        w - 4,
+                    ),
                         -1,
                         -1,
                     DIM,
@@ -1912,7 +1925,7 @@ locus Wand {
         }
         let mut i = 0;
         while i < n && i < h - 2 {
-            let a = self.amendments.get(i) or Amendment { };
+            let a = self.amendments.get(i) or core::Amendment { };
             let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t" + a.from + "\t" + a.state
                 + "\t" + a.summary;
             let bg = if i == self.amend_sel { self.pal.selected_bg } else { -1 };
@@ -1950,7 +1963,7 @@ locus Wand {
             }
         }
         if e.key == "enter" && n > 0 {
-            let ev = self.events.get(self.event_row) or TurnEvent { };
+            let ev = self.events.get(self.event_row) or core::TurnEvent { };
             self.current = ev.conv;
             self.open_turn = ev.turn;
             self.event_sel = ev.seq - 1;
@@ -1974,7 +1987,7 @@ locus Wand {
         }
         let mut i = first;
         while i < n && i - first < rows {
-            let e = self.events.get(i) or TurnEvent { };
+            let e = self.events.get(i) or core::TurnEvent { };
             s.put(1, y + 1 + (i - first), fit(e.conv, 4), -1, -1, DIM);
             draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row, self.pal);
             i = i + 1;
@@ -1991,9 +2004,9 @@ locus Wand {
     fn make_turn(prompt: String) {
         let id = self.current;
         let n = self.turn_count(id) + 1;
-        let now = clock();
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
-        let entry = TurnEvent {
+        let now = core::clock();
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
+        let entry = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 1,
@@ -2007,7 +2020,7 @@ locus Wand {
         self.events.push(entry);
         self.save_event(entry);
         let turn_at = self.turns.len();
-        let t = Turn {
+        let t = core::Turn {
             conv: id,
             n: n,
             state: "running",
@@ -2020,7 +2033,7 @@ locus Wand {
         self.bump_turns(id);
 
         if self.settings.backend == "none" {
-            let skipped = TurnEvent {
+            let skipped = core::TurnEvent {
                 conv: id,
                 turn: n,
                 seq: 3,
@@ -2035,7 +2048,7 @@ locus Wand {
             self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
             return;
         }
-        if n == 1 && untitled(c.title) && !c.admin {
+        if n == 1 && core::untitled(c.title) && !c.admin {
             self.start_title(id, n, prompt);
         }
         if c.admin {
@@ -2063,12 +2076,12 @@ locus Wand {
         if len(what) == 0 {
             self.say_flash(
                 "ui: theme " + u.theme + " · layout " + u.layout + " · side " + u.orientation
-                    + "   (themes: " + SHIPPED_THEMES + self.defined_themes() + ")");
+                    + "   (themes: " + core::SHIPPED_THEMES + self.defined_themes() + ")");
             return;
         }
         let mut next = self.settings;
         if what == "profiles" {
-            let names = profile_names(self.settings);
+            let names = core::profile_names(self.settings);
             self.say_flash(
                 if len(names) == 0 {
                     "no saved profiles; `/ui save <name>` keeps the screen as it is"
@@ -2083,14 +2096,14 @@ locus Wand {
                 self.say_flash("a profile name is one word: /ui save <name>");
                 return;
             }
-            next = with_profile(self.settings, UiProfile {
+            next = core::with_profile(self.settings, core::UiProfile {
                 name: v,
                 layout: u.layout,
                 orientation: u.orientation,
                 theme: u.theme,
                 side_w: self.side_w,
             });
-            let why = save_settings(next);
+            let why = core::save_settings(next);
             if len(why) > 0 {
                 self.say_flash(why);
                 return;
@@ -2103,13 +2116,13 @@ locus Wand {
             return;
         }
         if what == "load" {
-            let pr = profile_named(self.settings, v);
+            let pr = core::profile_named(self.settings, v);
             if len(pr.name) == 0 {
                 self.say_flash(
                     "no profile named " + v
                         + (
-                            if len(profile_names(self.settings)) > 0 {
-                                "; profiles: " + profile_names(self.settings)
+                            if len(core::profile_names(self.settings)) > 0 {
+                                "; profiles: " + core::profile_names(self.settings)
                             } else {
                                 ""
                             }
@@ -2117,8 +2130,8 @@ locus Wand {
                 );
                 return;
             }
-            next = with_profile_applied(self.settings, pr);
-            let why = save_settings(next);
+            next = core::with_profile_applied(self.settings, pr);
+            let why = core::save_settings(next);
             if len(why) > 0 {
                 self.say_flash(why);
                 return;
@@ -2132,32 +2145,33 @@ locus Wand {
             return;
         }
         if what == "theme" {
-            if !theme_known(self.settings, v) {
+            if !core::theme_known(self.settings, v) {
                 self.say_flash(
-                    "no theme named " + v + "; themes: " + SHIPPED_THEMES + self.defined_themes(),
+                    "no theme named " + v + "; themes: " + core::SHIPPED_THEMES
+                        + self.defined_themes(),
                 );
                 return;
             }
-            next = with_ui(self.settings, "", "", v);
+            next = core::with_ui(self.settings, "", "", v);
         } else if what == "layout" {
             if v != "side" && v != "stack" {
                 self.say_flash("layout is side or stack");
                 return;
             }
-            next = with_ui(self.settings, v, "", "");
+            next = core::with_ui(self.settings, v, "", "");
         } else if what == "side" {
             if v != "left" && v != "right" {
                 self.say_flash("side is left or right");
                 return;
             }
-            next = with_ui(self.settings, "", v, "");
+            next = core::with_ui(self.settings, "", v, "");
         } else {
             self.say_flash(
                 "ui theme <name> · ui layout side|stack · ui side left|right · ui save|load <name> · ui profiles",
             );
             return;
         }
-        let why = save_settings(next);
+        let why = core::save_settings(next);
         if len(why) > 0 {
             self.say_flash(why);
             return;
@@ -2183,9 +2197,11 @@ locus Wand {
     /// Open the walk at its first step. `reconfigure` is true from `/setup`
     /// on a harness that already has a backend: esc then leaves instead of
     /// stepping back past the start.
+    // @unbounded: one walk per command the person types
+    @unbounded
     fn open_setup(reconfigure: Bool) {
-        self.setup = Setup { reconfigure: reconfigure };
-        self.setup.pick = word_index(SETUP_BACKENDS, self.settings.backend);
+        self.setup = core::Setup { reconfigure: reconfigure };
+        self.setup.pick = core::word_index(core::SETUP_BACKENDS, self.settings.backend);
         self.editing = false;
         self.edit.set_focus(false);
         self.back = if reconfigure { self.view } else { "conversations" };
@@ -2209,10 +2225,10 @@ locus Wand {
     /// The options of a step with a list, space-separated; "" when the step has none.
     fn setup_options() -> String {
         return match self.setup.step {
-            0 -> SETUP_BACKENDS,
-            4 -> ROLES,
+            0 -> core::SETUP_BACKENDS,
+            4 -> core::ROLES,
             5 -> "ask auto all",
-            6 -> std::str::trim(SHIPPED_THEMES + self.defined_themes()),
+            6 -> std::str::trim(core::SHIPPED_THEMES + self.defined_themes()),
             7 -> "side stack",
             _ -> "",
         };
@@ -2257,7 +2273,7 @@ locus Wand {
             return false;
         }
         let options = self.setup_options();
-        let n = word_count(options);
+        let n = core::word_count(options);
         if e.key == "down" || (e.key == "char" && e.ch == 106) {
             if n > 0 && self.setup.pick + 1 < n {
                 self.setup.pick = self.setup.pick + 1;
@@ -2272,19 +2288,20 @@ locus Wand {
         }
         if st == 4 && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left") {
             // the selected role takes the next (or previous) listed model; "" for the decision role means none
-            let role = word_at(ROLES, self.setup.pick);
-            let ids = listed_ids(self.setup.models) + (if role == "decision" { " -" } else { "" });
-            let cur = model_for(self.settings, role);
-            let at = word_index(ids, if len(cur) == 0 { "-" } else { cur });
-            let total = word_count(ids);
+            let role = core::word_at(core::ROLES, self.setup.pick);
+            let ids = core::listed_ids(self.setup.models)
+                + (if role == "decision" { " -" } else { "" });
+            let cur = core::model_for(self.settings, role);
+            let at = core::word_index(ids, if len(cur) == 0 { "-" } else { cur });
+            let total = core::word_count(ids);
             let next_at = if e.key == "left" {
                 (at + total - 1) - ((at + total - 1) / total) * total
             } else {
                 (at + 1) - ((at + 1) / total) * total
             };
-            let chosen = word_at(ids, next_at);
+            let chosen = core::word_at(ids, next_at);
             self.save_and_adopt(
-                with_role(self.settings, role, if chosen == "-" { "" } else { chosen }),
+                core::with_role(self.settings, role, if chosen == "-" { "" } else { chosen }),
             );
             return false;
         }
@@ -2298,8 +2315,8 @@ locus Wand {
         }
         if e.key == "enter" {
             if st == 0 {
-                let name = word_at(SETUP_BACKENDS, self.setup.pick);
-                let next = backend_defaults(name, self.settings);
+                let name = core::word_at(core::SETUP_BACKENDS, self.setup.pick);
+                let next = core::backend_defaults(name, self.settings);
                 self.save_and_adopt(next);
                 self.setup_advance();
             } else if st == 1 || st == 2 {
@@ -2326,17 +2343,27 @@ locus Wand {
                 self.setup_advance();
             } else if st == 5 {
                 let mut next = self.settings;
-                next.approve = word_at("ask auto all", self.setup.pick);
+                next.approve = core::word_at("ask auto all", self.setup.pick);
                 self.save_and_adopt(next);
                 self.setup_advance();
             } else if st == 6 {
                 self.save_and_adopt(
-                    with_ui(self.settings, "", "", word_at(self.setup_options(), self.setup.pick)),
+                    core::with_ui(
+                        self.settings,
+                        "",
+                        "",
+                        core::word_at(self.setup_options(), self.setup.pick),
+                    ),
                 );
                 self.setup_advance();
             } else if st == 7 {
                 self.save_and_adopt(
-                    with_ui(self.settings, word_at("side stack", self.setup.pick), "", ""),
+                    core::with_ui(
+                        self.settings,
+                        core::word_at("side stack", self.setup.pick),
+                        "",
+                        "",
+                    ),
                 );
                 self.setup_advance();
             } else {
@@ -2362,11 +2389,14 @@ locus Wand {
         }
         self.setup.test = "asking…";
         self.setup.models = "";
-        SetupAsked <- SetupAsk { base: self.settings.base, key_slot: self.settings.key_slot };
+        core::SetupAsked <- core::SetupAsk {
+            base: self.settings.base,
+            key_slot: self.settings.key_slot,
+        };
     }
 
     /// The listing came back: the roles bind from it, and the test step reads ok.
-    fn on_models(l: ModelsListing) {
+    fn on_models(l: core::ModelsListing) {
         if l.base != self.settings.base {
             return; // an older ask
         }
@@ -2376,12 +2406,12 @@ locus Wand {
         }
         self.setup.models = l.lines;
         self.setup.test = "ok";
-        self.save_and_adopt(bind_roles(self.settings, l.lines));
+        self.save_and_adopt(core::bind_roles(self.settings, l.lines));
     }
 
     /// Save, adopt, and say so only when the save failed.
-    fn save_and_adopt(next: Settings) {
-        let why = save_settings(next);
+    fn save_and_adopt(next: core::Settings) {
+        let why = core::save_settings(next);
         if len(why) > 0 {
             self.say_flash(why);
         }
@@ -2389,7 +2419,7 @@ locus Wand {
     }
 
     fn setup_advance() {
-        if self.setup.step + 1 < SETUP_STEPS {
+        if self.setup.step + 1 < core::SETUP_STEPS {
             self.setup.step = self.setup.step + 1;
             self.setup.pick = self.setup_pick_for(self.setup.step);
             if self.setup.step == 3 && self.setup.test != "ok" {
@@ -2401,13 +2431,13 @@ locus Wand {
     /// Where the highlight starts on a step: on what is set now.
     fn setup_pick_for(st: Int) -> Int {
         return match st {
-            0 -> word_index(SETUP_BACKENDS, self.settings.backend),
-            5 -> word_index("ask auto all", self.settings.approve),
-            6 -> word_index(
-                std::str::trim(SHIPPED_THEMES + self.defined_themes()),
+            0 -> core::word_index(core::SETUP_BACKENDS, self.settings.backend),
+            5 -> core::word_index("ask auto all", self.settings.approve),
+            6 -> core::word_index(
+                std::str::trim(core::SHIPPED_THEMES + self.defined_themes()),
                 self.settings.ui.theme,
             ),
-            7 -> word_index("side stack", self.settings.ui.layout),
+            7 -> core::word_index("side stack", self.settings.ui.layout),
             _ -> 0,
         };
     }
@@ -2419,8 +2449,8 @@ locus Wand {
             0,
             y,
             w,
-            "Setup   step " + to_string(st + 1) + " of " + to_string(SETUP_STEPS) + ": "
-                + setup_step_name(st)
+            "Setup   step " + to_string(st + 1) + " of " + to_string(core::SETUP_STEPS) + ": "
+                + core::setup_step_name(st)
                 + "   (" + self.settings.backend + ")");
         let mut row = y + 2;
         let text = match st {
@@ -2437,28 +2467,28 @@ locus Wand {
         row = row + draw_wrapped(s, 2, row, w - 4, text, 0, 6, -1, 0) + 1;
         let options = self.setup_options();
         if len(options) > 0 {
-            let n = word_count(options);
+            let n = core::word_count(options);
             let mut i = 0;
             while i < n {
-                let name = word_at(options, i);
+                let name = core::word_at(options, i);
                 let selected = i == self.setup.pick;
                 let bg = if selected { self.pal.selected_bg } else { -1 };
                 if selected {
                     s.fill(1, row, w - 2, 1, bg);
                 }
                 let line = match st {
-                    0 -> name + "   " + backend_blurb(name),
+                    0 -> name + "   " + core::backend_blurb(name),
                     4 -> name + "   "
                         + (
-                            if len(model_for(self.settings, name)) > 0 {
-                                model_for(self.settings, name)
+                            if len(core::model_for(self.settings, name)) > 0 {
+                                core::model_for(self.settings, name)
                             } else {
                                 "(none)"
                             }
                         ),
                     6 -> name
                         + (
-                            if len(shipped_theme(name)) == 0 && name != "dark" {
+                            if len(core::shipped_theme(name)) == 0 && name != "dark" {
                                 "   (defined)"
                             } else {
                                 ""
@@ -2483,7 +2513,7 @@ locus Wand {
             }
             row = row + 2;
             if st == 2 && len(self.settings.key_slot) > 0 {
-                let present = vault_slot_present(self.settings.key_slot);
+                let present = core::vault_slot_present(self.settings.key_slot);
                 s.put(
                     3,
                     row,
@@ -2492,18 +2522,25 @@ locus Wand {
                         -1,
                     BOLD,
                 );
-                s.put(12, row, fit(vault_slot_path(self.settings.key_slot), w - 14), -1, -1, 0);
+                s.put(
+                    12,
+                    row,
+                    fit(core::vault_slot_path(self.settings.key_slot), w - 14),
+                        -1,
+                        -1,
+                    0,
+                );
                 row = row + 1;
                 if !present {
                     row = row + draw_wrapped(s, 3, row, w - 5,
-                        if local_backend(self.settings.backend) {
+                        if core::local_backend(self.settings.backend) {
                             "a local server ignores the key, but the slot must exist: printf local > "
-                                + vault_slot_path(self.settings.key_slot) + " && chmod 600 "
-                                + vault_slot_path(self.settings.key_slot)
+                                + core::vault_slot_path(self.settings.key_slot) + " && chmod 600 "
+                                + core::vault_slot_path(self.settings.key_slot)
                         } else {
                             "write the key there: printf '%s' '<the key>' > "
-                                + vault_slot_path(self.settings.key_slot) + " && chmod 600 "
-                                + vault_slot_path(self.settings.key_slot)
+                                + core::vault_slot_path(self.settings.key_slot) + " && chmod 600 "
+                                + core::vault_slot_path(self.settings.key_slot)
                         }, 0, 4, -1, DIM);
                 }
             }
@@ -2561,7 +2598,7 @@ locus Wand {
             return;
         }
         let i = self.index_of(conv);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         let t = std::str::trim(text);
         if t != "off" && t != "on" && len(t) > 0 {
             self.say_flash("/admin, /admin on, /admin off");
@@ -2599,17 +2636,18 @@ locus Wand {
     }
 
     /// Your prompt goes to the admin thread, which knows the harness's design
-    /// and holds the Admin hands.
+    /// and holds the core::Admin hands.
     // @unbounded: two events per admin turn
     @unbounded
     fn start_admin(id: String, n: Int) {
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
-        let now = clock();
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
+        let now = core::clock();
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
             content: "You are the admin position of this coding harness, talking to the person who runs it. "
-                + "What follows is the harness's own design, generated from its tree.\n\n" + DESIGN
+                + "What follows is the harness's own design, generated from its tree.\n\n"
+                + core::DESIGN
                 + "\n\n"
                 + "## Right now\n\nYou are standing in session " + c.id + " (\"" + c.title
                 + "\", mode " + c.mode + "), whose history follows. "
@@ -2620,7 +2658,7 @@ locus Wand {
         for t in self.history(id, n) {
             history.push(t) or discard;
         }
-        let call = TurnEvent {
+        let call = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 3,
@@ -2634,7 +2672,7 @@ locus Wand {
         };
         self.events.push(call);
         self.save_event(call);
-        let exit = TurnEvent {
+        let exit = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 4,
@@ -2652,10 +2690,10 @@ locus Wand {
 
     /// An admin hand changed the harness: reload what the screen holds,
     /// record it in the session, and drive a goal when that is what it asked.
-    fn on_admin(act: AdminAction) {
-        self.adopt(load_settings());
+    fn on_admin(act: core::AdminAction) {
+        self.adopt(core::load_settings());
         if act.name == "Admin::profile_load" {
-            let pr = profile_named(self.settings, act.target);
+            let pr = core::profile_named(self.settings, act.target);
             if len(pr.name) > 0 {
                 self.side_w = pr.side_w;
             }
@@ -2676,14 +2714,14 @@ locus Wand {
     // @unbounded: one event per session
     @unbounded
     fn start_title(id: String, n: Int, prompt: String) {
-        let ev = TurnEvent {
+        let ev = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 6,
             kind: "planner",
             label: self.target("think.quick"),
             thread: "planner",
-            purpose: "title", status: "naming", detail: "", at: clock(),
+            purpose: "title", status: "naming", detail: "", at: core::clock(),
         };
         self.events.push(ev);
         self.save_event(ev);
@@ -2703,7 +2741,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut ev = self.events.get(at) or TurnEvent { };
+        let mut ev = self.events.get(at) or core::TurnEvent { };
         if len(d.text) > 0 {
             ev.detail = ev.detail + d.text;
         }
@@ -2711,7 +2749,7 @@ locus Wand {
             self.events.set(at, ev) or discard;
             return;
         }
-        let json = json_object_in(ev.detail);
+        let json = core::json_object_in(ev.detail);
         let mut title = std::str::trim(std::json::find_string_field(json, "title"));
         if len(title) == 0 {
             // a model that answered in prose: its first line, when short enough to be a name
@@ -2723,16 +2761,16 @@ locus Wand {
             }
         }
         let i = self.index_of(d.tag);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         if len(d.error) > 0 || len(title) == 0 {
             ev.status = "unnamed";
             ev.detail = if len(d.error) > 0 {
                 d.error
             } else {
-                "no title in: " + head_text(ev.detail, 120)
+                "no title in: " + core::head_text(ev.detail, 120)
             };
-        } else if untitled(c.title) {
-            c.title = short_title(title);
+        } else if core::untitled(c.title) {
+            c.title = core::short_title(title);
             self.conversations.set(i, c) or discard;
             self.save_conversation(c);
             ev.status = "named";
@@ -2757,7 +2795,7 @@ locus Wand {
             return;
         }
         let i = self.index_of(conv);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         let t = std::str::trim(text);
         if len(t) == 0 {
             if c.mode != "goal" {
@@ -2766,7 +2804,8 @@ locus Wand {
                 let r = self.run_of(conv);
                 let w = self.workflow_of(conv);
                 self.say_flash(
-                    "goal: " + head_text(c.goal, 80) + "  ·  step " + to_string(r.step + 1) + "/"
+                    "goal: " + core::head_text(c.goal, 80) + "  ·  step " + to_string(r.step + 1)
+                        + "/"
                         + to_string(w.steps.count())
                         + (if c.step_turn > 0 { " running" } else { "" }));
             }
@@ -2804,15 +2843,16 @@ locus Wand {
             return;
         }
         let at = self.turn_index(id, n);
-        let mut t = self.turns.get(at) or Turn { };
+        let mut t = self.turns.get(at) or core::Turn { };
         if t.state != "interrupted" {
             return;
         }
-        let age = clock() - t.started;
+        let age = core::clock() - t.started;
         let window = self.settings.resume_within * 1min;
         if age > window {
             self.say_flash(
-                "turn " + to_string(n) + " was interrupted " + dur_text(t.started, clock())
+                "turn " + to_string(n) + " was interrupted "
+                    + core::dur_text(t.started, core::clock())
                     + " ago; send it again to redo it",
             );
             return;
@@ -2821,11 +2861,11 @@ locus Wand {
         self.turns.set(at, t) or discard;
         self.save_turn(t);
         let i = self.index_of(id);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         self.plan_event(
             id,
             "resume",
-            "turn " + to_string(n) + " was interrupted " + dur_text(t.started, clock())
+            "turn " + to_string(n) + " was interrupted " + core::dur_text(t.started, core::clock())
                 + " ago; running it again",
         );
         if c.mode == "goal" && c.step_turn == n {
@@ -2836,7 +2876,7 @@ locus Wand {
             return;
         }
         let eat = self.event_index(id, n, 1);
-        let entry = self.events.get(eat) or TurnEvent { };
+        let entry = self.events.get(eat) or core::TurnEvent { };
         if len(std::str::trim(entry.detail)) > 0 && entry.thread == "you" {
             self.make_turn(entry.detail);
         }
@@ -2849,20 +2889,20 @@ locus Wand {
             return false;
         }
         let at = self.turn_index(id, n);
-        let t = self.turns.get(at) or Turn { };
+        let t = self.turns.get(at) or core::Turn { };
         return t.state == "running";
     }
 
     /// Stop the running turn: a file the loop and the stream look for.
     fn cancel_turn(id: String) {
         let n = self.turn_count(id);
-        let path = cancel_file(std::env::var("PWD"), id, n);
+        let path = core::cancel_file(std::env::var("PWD"), id, n);
         std::io::fs::write_file(path, "cancel") or {
             self.say_flash("cannot cancel: " + err.kind);
             return;
         };
         if len(self.pending.ask_path) > 0 {
-            self.pending = ToolCalled { };
+            self.pending = core::ToolCalled { };
         }
         self.say_flash("cancelling turn " + to_string(n) + "…");
     }
@@ -2906,9 +2946,9 @@ locus Wand {
     @unbounded
     fn begin_turn(id: String, label: String, thread: String, purpose: String, text: String) -> Int {
         let n = self.turn_count(id) + 1;
-        let now = clock();
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
-        let entry = TurnEvent {
+        let now = core::clock();
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
+        let entry = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 1,
@@ -2921,7 +2961,7 @@ locus Wand {
         };
         self.events.push(entry);
         self.save_event(entry);
-        let t = Turn {
+        let t = core::Turn {
             conv: id,
             n: n,
             state: "running",
@@ -2939,15 +2979,15 @@ locus Wand {
     // @unbounded: one planner event per goal
     @unbounded
     fn start_plan(id: String, n: Int) {
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
-        let ev = TurnEvent {
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
+        let ev = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 2,
             kind: "planner",
             label: self.target("think.deep"),
             thread: "planner",
-            purpose: "plan", status: "planning", detail: "", at: clock(),
+            purpose: "plan", status: "planning", detail: "", at: core::clock(),
         };
         self.events.push(ev);
         self.save_event(ev);
@@ -2972,10 +3012,10 @@ locus Wand {
     // @unbounded: one planner event per step boundary or note
     @unbounded
     fn start_replan(id: String, n: Int, why: String) {
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
         let w = self.workflow_of(id);
         let r = self.run_of(id);
-        let ev = TurnEvent {
+        let ev = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 2,
@@ -2986,7 +3026,7 @@ locus Wand {
                 "reading your note"
             } else {
                 "reviewing the step"
-            }, detail: "", at: clock(),
+            }, detail: "", at: core::clock(),
         };
         self.events.push(ev);
         self.save_event(ev);
@@ -2996,7 +3036,8 @@ locus Wand {
             role: "user",
             content: "You are the planner thread of a coding harness, running a plan toward this goal: "
                 + c.goal + "\n\n"
-                + "The plan (" + w.id + "@" + to_string(w.revision) + "): " + steps_text(w.steps)
+                + "The plan (" + w.id + "@" + to_string(w.revision) + "): "
+                + core::steps_text(w.steps)
                 + "\n"
                 + "Where it is: " + self.run_text(id) + "\n\n"
                 + (if why == "note" {
@@ -3027,7 +3068,7 @@ locus Wand {
     fn history_main(id: String, upto: Int) -> bounded[model::Turn; 256] {
         let mut out: bounded[model::Turn; 256] = [];
         let total = self.events.len();
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
         if c.compacted > 0 {
             let summary = self.compact_summary(id, c.compacted);
             if len(summary) > 0 {
@@ -3040,7 +3081,7 @@ locus Wand {
         }
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             k = k + 1;
             if e.conv != id || e.turn > upto || e.turn <= c.compacted {
                 continue;
@@ -3061,12 +3102,12 @@ locus Wand {
     /// Whether a turn was the admin's: its entry was sent in admin mode, or its reply came from the admin thread.
     fn turn_is_admin(id: String, n: Int) -> Bool {
         let eat = self.event_index(id, n, 1);
-        let entry = self.events.get(eat) or TurnEvent { };
+        let entry = self.events.get(eat) or core::TurnEvent { };
         if entry.purpose == "admin" || entry.thread == "admin" {
             return true;
         }
         let xat = self.event_index(id, n, 4);
-        let exit = self.events.get(xat) or TurnEvent { };
+        let exit = self.events.get(xat) or core::TurnEvent { };
         return exit.thread == "admin";
     }
 
@@ -3078,7 +3119,7 @@ locus Wand {
         if at < 0 {
             return "";
         }
-        let e = self.events.get(at) or TurnEvent { };
+        let e = self.events.get(at) or core::TurnEvent { };
         return if e.status == "done" { e.detail } else { "" };
     }
 
@@ -3092,7 +3133,7 @@ locus Wand {
             return;
         }
         let i = self.index_of(id);
-        let c = self.conversations.get(i) or Conversation { };
+        let c = self.conversations.get(i) or core::Conversation { };
         let n = self.turn_count(id);
         if n == 0 || c.compacted >= n {
             self.say_flash("nothing new to compact");
@@ -3101,14 +3142,14 @@ locus Wand {
         if self.event_index(id, n, 12) >= 0 {
             return; // one in flight for this turn already
         }
-        let ev = TurnEvent {
+        let ev = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 12,
             kind: "compact",
             label: self.target("think.quick"),
             thread: "planner",
-            purpose: "compact", status: "summarizing", detail: "", at: clock(),
+            purpose: "compact", status: "summarizing", detail: "", at: core::clock(),
         };
         self.events.push(ev);
         self.save_event(ev);
@@ -3129,7 +3170,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut ev = self.events.get(at) or TurnEvent { };
+        let mut ev = self.events.get(at) or core::TurnEvent { };
         if len(d.text) > 0 {
             ev.detail = ev.detail + d.text;
         }
@@ -3149,25 +3190,25 @@ locus Wand {
         self.events.set(at, ev) or discard;
         self.save_event(ev);
         let i = self.index_of(d.tag);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         c.compacted = d.turn;
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
         self.say_flash(
-            "compacted turns 1–" + to_string(d.turn) + " into " + size_text(len(ev.detail))
+            "compacted turns 1–" + to_string(d.turn) + " into " + core::size_text(len(ev.detail))
                 + " of summary",
         );
     }
 
     /// The gateway said how much a model holds.
-    fn on_context(f: ModelFact) {
+    fn on_context(f: core::ModelFact) {
         let total = self.conversations.len();
         let mut i = 0;
         while i < total {
-            let mut c = self.conversations.get(i) or Conversation { };
+            let mut c = self.conversations.get(i) or core::Conversation { };
             if self.target(c.role) == self.settings.backend + "/" + f.model
-                || model_for(self.settings, c.role) == f.model
+                || core::model_for(self.settings, c.role) == f.model
             {
                 c.context_length = f.context_length;
                 self.conversations.set(i, c) or discard;
@@ -3179,7 +3220,7 @@ locus Wand {
     /// After a turn: remember its prompt size, and compact when past the line.
     fn note_context(id: String, n: Int, input_tokens: Int) {
         let i = self.index_of(id);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         if input_tokens > 0 {
             c.context_used = input_tokens;
             self.conversations.set(i, c) or discard;
@@ -3191,7 +3232,7 @@ locus Wand {
         if input_tokens * 100 >= c.context_length * pct && c.compacted < n {
             self.start_compact(
                 id,
-                "auto, past " + to_string(pct) + "% of " + size_text(c.context_length),
+                "auto, past " + to_string(pct) + "% of " + core::size_text(c.context_length),
             );
         }
     }
@@ -3204,12 +3245,12 @@ locus Wand {
         let n = w.steps.count();
         let mut i = 0;
         while i < n {
-            let st = w.steps.at(i) or Step { };
+            let st = w.steps.at(i) or core::Step { };
             let state = r.states.at(i) or "pending";
             out = out + "\n  " + to_string(i + 1) + ". " + st.name + " [" + state + "]";
             let res = self.step_result(id, i);
             if len(res) > 0 {
-                out = out + ": " + head_text(res, 400);
+                out = out + ": " + core::head_text(res, 400);
             }
             i = i + 1;
         }
@@ -3222,7 +3263,7 @@ locus Wand {
         let mut found = "";
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id
                 && e.kind == "plan"
                 && e.label == "step"
@@ -3241,7 +3282,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut ev = self.events.get(at) or TurnEvent { };
+        let mut ev = self.events.get(at) or core::TurnEvent { };
         if len(d.text) > 0 {
             ev.detail = ev.detail + d.text;
         }
@@ -3270,11 +3311,11 @@ locus Wand {
             );
             return;
         }
-        let json = json_object_in(ev.detail);
+        let json = core::json_object_in(ev.detail);
         if d.purpose == "plan" {
-            let steps = steps_from_json(std::json::find_field_raw(json, "steps"));
+            let steps = core::steps_from_json(std::json::find_field_raw(json, "steps"));
             let title = std::json::find_string_field(json, "title");
-            let parsed = parse_steps(steps);
+            let parsed = core::parse_steps(steps);
             if len(json) == 0 || len(parsed.why) > 0 {
                 ev.status = "unparsed";
                 ev.detail = "the planner gave no plan I could read"
@@ -3293,11 +3334,11 @@ locus Wand {
                 return;
             }
             ev.status = "planned " + to_string(parsed.steps.count()) + " steps";
-            ev.detail = title + ": " + steps_text(parsed.steps);
+            ev.detail = title + ": " + core::steps_text(parsed.steps);
             let ci = self.index_of(d.tag);
-            let mut named = self.conversations.get(ci) or Conversation { };
-            if untitled(named.title) && len(std::str::trim(title)) > 0 {
-                named.title = short_title(title);
+            let mut named = self.conversations.get(ci) or core::Conversation { };
+            if core::untitled(named.title) && len(std::str::trim(title)) > 0 {
+                named.title = core::short_title(title);
                 self.conversations.set(ci, named) or discard;
                 self.save_conversation(named);
             }
@@ -3307,12 +3348,12 @@ locus Wand {
                 turn_at,
                 d.turn,
                 "done",
-                "Plan: " + title + "\n" + numbered_steps(parsed.steps),
+                "Plan: " + title + "\n" + core::numbered_steps(parsed.steps),
                 0,
                 0,
             );
             if self.settings.approve == "ask" {
-                self.propose_amendment(d.tag, "planner", steps_text(parsed.steps));
+                self.propose_amendment(d.tag, "planner", core::steps_text(parsed.steps));
                 self.say_flash(
                     "the plan awaits your review (/review); the goal starts when you approve it",
                 );
@@ -3321,7 +3362,7 @@ locus Wand {
             let _ = self.install_workflow(
                 d.tag,
                 "goal",
-                steps_text(parsed.steps),
+                core::steps_text(parsed.steps),
                 "planner, for the goal",
             );
             self.start_step(d.tag);
@@ -3330,7 +3371,7 @@ locus Wand {
         // replan
         let action = std::json::find_string_field(json, "action");
         let reply = std::json::find_string_field(json, "reply");
-        let steps = steps_from_json(std::json::find_field_raw(json, "steps"));
+        let steps = core::steps_from_json(std::json::find_field_raw(json, "steps"));
         ev.status = if len(action) > 0 { action } else { "unparsed" };
         ev.detail = if len(reply) > 0 { reply } else { ev.detail };
         self.events.set(at, ev) or discard;
@@ -3344,18 +3385,18 @@ locus Wand {
             0,
         );
         let i = self.index_of(d.tag);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         if action == "amend" && len(steps) > 0 {
             let w = self.workflow_of(d.tag);
             let r = self.run_of(d.tag);
             // settled steps stay; the planner's steps replace the rest
-            let mut kept: bounded[Step; 32] = [];
+            let mut kept: bounded[core::Step; 32] = [];
             let mut k = 0;
             while k < r.step && k < w.steps.count() {
-                kept.push(w.steps.at(k) or Step { }) or discard;
+                kept.push(w.steps.at(k) or core::Step { }) or discard;
                 k = k + 1;
             }
-            let parsed = parse_steps(steps);
+            let parsed = core::parse_steps(steps);
             for st in parsed.steps {
                 kept.push(st) or discard;
             }
@@ -3366,10 +3407,15 @@ locus Wand {
                     "the planner's amendment did not parse: " + parsed.why,
                 );
             } else if self.settings.approve == "ask" {
-                self.propose_amendment(d.tag, "planner", steps_text(kept));
+                self.propose_amendment(d.tag, "planner", core::steps_text(kept));
                 return;
             } else {
-                let _ = self.install_workflow(d.tag, "goal", steps_text(kept), "planner, amending");
+                let _ = self.install_workflow(
+                    d.tag,
+                    "goal",
+                    core::steps_text(kept),
+                    "planner, amending",
+                );
             }
         }
         if action == "finish" {
@@ -3399,10 +3445,10 @@ locus Wand {
             self.start_replan(id, m, "boundary");
             return;
         }
-        let st = w.steps.at(r.step) or Step { };
+        let st = w.steps.at(r.step) or core::Step { };
         r.states.set(r.step, "active") or discard;
         self.put_run(r);
-        self.save_row(Row { kind: "run", at: clock(), run: r });
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
         let turn = self.begin_turn(
             id,
             "step " + to_string(r.step + 1),
@@ -3411,17 +3457,17 @@ locus Wand {
             st.name + ": " + st.brief,
         );
         let i = self.index_of(id);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         c.step_turn = turn;
         c.state = "thinking";
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
-        let now = clock();
+        let now = core::clock();
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
             content: "You are the main thread of a coding harness, performing one step of a plan toward a goal.\n"
-                + "Goal: " + c.goal + "\nPlan: " + steps_text(w.steps)
+                + "Goal: " + c.goal + "\nPlan: " + core::steps_text(w.steps)
                 + "\nYou are performing step " + to_string(r.step + 1) + ", " + st.name + ".\n"
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
@@ -3430,7 +3476,7 @@ locus Wand {
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
         }
-        let call = TurnEvent {
+        let call = core::TurnEvent {
             conv: id,
             turn: turn,
             seq: 3,
@@ -3445,7 +3491,7 @@ locus Wand {
         };
         self.events.push(call);
         self.save_event(call);
-        let exit = TurnEvent {
+        let exit = core::TurnEvent {
             conv: id,
             turn: turn,
             seq: 4,
@@ -3467,14 +3513,14 @@ locus Wand {
         let mut r = self.run_of(id);
         let n = w.steps.count();
         let i = self.index_of(id);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         c.step_turn = 0;
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
         if r.step >= n {
             return;
         }
-        let st = w.steps.at(r.step) or Step { };
+        let st = w.steps.at(r.step) or core::Step { };
         let failed = finish == "work_failed" || finish == "failed";
         let state = if failed { "failed" } else { "done" };
         let how = match finish {
@@ -3493,7 +3539,7 @@ locus Wand {
             r.step = r.step + 1;
         }
         self.put_run(r);
-        self.save_row(Row { kind: "run", at: clock(), run: r });
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
         let m = self.begin_turn(
             id,
             "plan",
@@ -3506,7 +3552,7 @@ locus Wand {
 
     /// `backend/model` for a role, as the labels spell the target.
     fn target(role: String) -> String {
-        return self.settings.backend + "/" + model_for(self.settings, role);
+        return self.settings.backend + "/" + core::model_for(self.settings, role);
     }
 
     /// Under the dynamic workflow, the Plan step is still open: the planner
@@ -3517,20 +3563,20 @@ locus Wand {
         return wf.id == "dynamic" && r.step == 0;
     }
 
-    /// Run 1 under dynamic: the planner analyzes the ask and picks a workflow
+    /// core::Run 1 under dynamic: the planner analyzes the ask and picks a workflow
     /// from the catalog. Its pick is the Plan step's output and installs at
     /// once; later changes it wants are amendments for review.
     // @unbounded: one event per turn
     @unbounded
     fn start_analyze(id: String, n: Int) {
-        let ev = TurnEvent {
+        let ev = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 2,
             kind: "planner",
             label: self.analyze_label(),
             thread: "planner",
-            purpose: "analyze", status: "asking", detail: "", at: clock(),
+            purpose: "analyze", status: "asking", detail: "", at: core::clock(),
         };
         self.events.push(ev);
         self.save_event(ev);
@@ -3538,7 +3584,7 @@ locus Wand {
         history.push(model::Turn {
             role: "user",
             content: "You are the planner thread of a coding harness. The conversation above is a person's ask. "
-                + "Decide what kind of ask it is and which workflow delivers it. Workflows: "
+                + "Decide what kind of ask it is and which workflow delivers it. core::Workflows: "
                 + "answer (a question to answer right here in the conversation), "
                 + "one-off (one small task), change-request (a code change: implement, review, merge), "
                 + "spike (investigate and write up), bug (triage, fix, verify). "
@@ -3557,14 +3603,14 @@ locus Wand {
         return "think.deep → " + self.target("think.deep");
     }
 
-    /// Run 2: the main thread answers inside the active step.
+    /// core::Run 2: the main thread answers inside the active step.
     // @unbounded: two events per turn
     @unbounded
     fn start_answer(id: String, n: Int) {
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
-        let now = clock();
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
+        let now = core::clock();
         let history = self.history_main(id, n);
-        let call = TurnEvent {
+        let call = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 3,
@@ -3577,7 +3623,7 @@ locus Wand {
         };
         self.events.push(call);
         self.save_event(call);
-        let exit = TurnEvent {
+        let exit = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 4,
@@ -3602,44 +3648,47 @@ locus Wand {
         role: String,
         history: bounded[model::Turn; 256]
     ) {
-        let ask = StreamAsk {
+        let ask = core::StreamAsk {
             conv: id,
             turn: n,
-            model: model_for(self.settings, role),
+            model: core::model_for(self.settings, role),
             base: self.settings.base,
             key_slot: self.settings.key_slot,
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
             tools: if purpose == "admin" {
-                hands::tools_json_merge(ADMIN_TOOLS_JSON, hands::tools_json_only(ADMIN_READS))
+                hands::tools_json_merge(
+                    core::ADMIN_TOOLS_JSON,
+                    hands::tools_json_only(core::ADMIN_READS),
+                )
             } else if std::str::starts_with(role, "do.") {
-                hands::tools_json_except(denied_tools(self.settings))
+                hands::tools_json_except(core::denied_tools(self.settings))
             } else {
                 ""
             },
-            denied: denied_tools(self.settings),
+            denied: core::denied_tools(self.settings),
             asked: self.asked_tools(),
-            ops_model: model_for(self.settings, "think.deep"),
+            ops_model: core::model_for(self.settings, "think.deep"),
             auto: self.settings.approve,
             read_roots: self.settings.read_roots,
-            web_deny: tool_option(self.settings, "Web::fetch", "deny"),
+            web_deny: core::tool_option(self.settings, "Web::fetch", "deny"),
             root: std::env::var("PWD"),
             guard_model: if self.settings.backend == "voice" {
-                model_for(self.settings, "decision")
+                core::model_for(self.settings, "decision")
             } else {
                 ""
             },
-            cache_key: thread_cache_key(self.cache_key(id), thread),
+            cache_key: core::thread_cache_key(self.cache_key(id), thread),
             thread: thread,
             purpose: purpose,
         };
         if purpose == "suggest" || purpose == "plan" || purpose == "replan" || purpose == "compact"
             || purpose == "title"
         {
-            SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
+            core::SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
         } else {
-            StreamAsked <- ask;
+            core::StreamAsked <- ask;
         }
     }
 
@@ -3647,33 +3696,33 @@ locus Wand {
     /// `guard` event beside it when the guard found the result suspect.
     // @unbounded: one or two events per tool call
     @unbounded
-    fn on_tool(t: ToolCalled) {
+    fn on_tool(t: core::ToolCalled) {
         // room for 20 calls a round: call, result, precheck or ops verdict, inspect, ask at +0 … +4
         let seq = 1000 + t.round * 100 + t.index * 5;
         let at = self.event_index(t.conv, t.turn, seq);
-        let mut ev = if at >= 0 { self.events.get(at) or TurnEvent { } } else {
-            TurnEvent {
+        let mut ev = if at >= 0 { self.events.get(at) or core::TurnEvent { } } else {
+            core::TurnEvent {
                 conv: t.conv,
                 turn: t.turn,
                 seq: seq,
                 kind: "call",
                 thread: "main",
                 purpose: t.name,
-                at: clock(),
+                at: core::clock(),
             }
         };
-        ev.label = t.name + " " + short_args(t.args);
+        ev.label = t.name + " " + core::short_args(t.args);
         ev.detail = t.args;
         if t.status == "running" || t.status == "asking" {
             ev.status = if t.status == "asking" { "waiting for you" } else { "running" };
         } else {
             ev.status = t.status;
             let turn_at = self.turn_index(t.conv, t.turn);
-            let mut tr = self.turns.get(turn_at) or Turn { };
+            let mut tr = self.turns.get(turn_at) or core::Turn { };
             tr.tools = tr.tools + 1;
             self.turns.set(turn_at, tr) or discard;
             // what came back, as a row of its own
-            let r = TurnEvent {
+            let r = core::TurnEvent {
                 conv: t.conv,
                 turn: t.turn,
                 seq: seq + 1,
@@ -3681,8 +3730,8 @@ locus Wand {
                 thread: "main",
                 purpose: t.name,
                 label: t.name,
-                status: t.status + "  " + size_text(t.bytes) + " · " + to_string(t.ms) + "ms",
-                detail: t.head, at: clock(),
+                status: t.status + "  " + core::size_text(t.bytes) + " · " + to_string(t.ms) + "ms",
+                detail: t.head, at: core::clock(),
             };
             self.events.push(r);
             self.save_event(r);
@@ -3694,7 +3743,7 @@ locus Wand {
         }
         if t.status == "running" || t.status == "asking" {
             if len(t.verdict) > 0 {
-                let o = TurnEvent {
+                let o = core::TurnEvent {
                     conv: t.conv,
                     turn: t.turn,
                     seq: seq + 2,
@@ -3703,18 +3752,19 @@ locus Wand {
                     purpose: "verdict",
                     label: t.command,
                     status: if t.verdict == "redirect" {
-                        "redirect  " + head_text(t.reason, 72)
+                        "redirect  " + core::head_text(t.reason, 72)
                     } else {
-                        t.verdict + (if t.safe > 0.0 { "  p(safe) " + pct(t.safe) } else { "" })
+                        t.verdict
+                            + (if t.safe > 0.0 { "  p(safe) " + core::pct(t.safe) } else { "" })
                     },
                     detail: t.reason + "\n\ncommand: " + t.command,
-                    at: clock(),
+                    at: core::clock(),
                 };
                 self.events.push(o);
                 self.save_event(o);
             }
             if t.status == "asking" || t.answer == "auto" {
-                let q = TurnEvent {
+                let q = core::TurnEvent {
                     conv: t.conv,
                     turn: t.turn,
                     seq: seq + 4,
@@ -3722,10 +3772,10 @@ locus Wand {
                     thread: "you",
                     purpose: "approve",
                     label: t.name + " "
-                        + (if len(t.command) > 0 { t.command } else { short_args(t.args) }),
+                        + (if len(t.command) > 0 { t.command } else { core::short_args(t.args) }),
                     status: if t.answer == "auto" { "auto-approved" } else { "waiting…" },
                     detail: (if len(t.reason) > 0 { t.reason + "\n\n" } else { "" }) + t.args,
-                    at: clock(),
+                    at: core::clock(),
                 };
                 self.events.push(q);
                 self.save_event(q);
@@ -3736,20 +3786,20 @@ locus Wand {
                 }
             }
             if t.allow != "off" && len(t.verdict) == 0 {
-                let g = TurnEvent {
+                let g = core::TurnEvent {
                     conv: t.conv,
                     turn: t.turn,
                     seq: seq + 2,
                     kind: "guard",
                     thread: "guard",
                     purpose: "precheck",
-                    label: t.name, status: t.allow + "  p(safe) " + pct(t.safe),
+                    label: t.name, status: t.allow + "  p(safe) " + core::pct(t.safe),
                     detail: if t.allow == "deny" {
                         "the guard judged this call unsafe or not allowed and refused it before it ran"
                     } else {
                         "the guard judged this call safe and allowed"
                     },
-                    at: clock(),
+                    at: core::clock(),
                 };
                 self.events.push(g);
                 self.save_event(g);
@@ -3761,7 +3811,7 @@ locus Wand {
             // the ask is answered, one way or another
             let qat = self.event_index(t.conv, t.turn, seq + 4);
             if qat >= 0 {
-                let mut q = self.events.get(qat) or TurnEvent { };
+                let mut q = self.events.get(qat) or core::TurnEvent { };
                 q.status = if t.answer == "yes" {
                     "yes"
                 } else if t.answer == "no" {
@@ -3773,25 +3823,25 @@ locus Wand {
                 self.save_event(q);
             }
             if self.pending.ask_path == t.ask_path {
-                self.pending = ToolCalled { };
+                self.pending = core::ToolCalled { };
             }
         }
         if t.guard != "off" {
-            let g = TurnEvent {
+            let g = core::TurnEvent {
                 conv: t.conv,
                 turn: t.turn,
                 seq: seq + 3,
                 kind: "guard",
                 thread: "guard",
                 purpose: "inspect",
-                label: t.name, status: t.guard + "  p(injection) " + pct(t.injection),
+                label: t.name, status: t.guard + "  p(injection) " + core::pct(t.injection),
                 detail: if t.guard == "suspect" {
                     "the guard read this result and found text that reads as instructions aimed at the assistant; "
                         + "the main thread was told to treat it as data"
                 } else {
                     "the guard read this result and found ordinary data"
                 },
-                at: clock(),
+                at: core::clock(),
             };
             self.events.push(g);
             self.save_event(g);
@@ -3804,7 +3854,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut ev = self.events.get(at) or TurnEvent { };
+        let mut ev = self.events.get(at) or core::TurnEvent { };
         if len(d.text) > 0 {
             ev.detail = ev.detail + d.text;
         }
@@ -3818,11 +3868,11 @@ locus Wand {
             ev.status = "failed → answer";
             why = "the planner failed (" + d.error + "); answering directly";
         } else {
-            let json = json_object_in(ev.detail);
+            let json = core::json_object_in(ev.detail);
             let wf = std::json::find_string_field(json, "workflow");
             let kind = std::json::find_string_field(json, "kind");
             why = std::json::find_string_field(json, "why");
-            if len(json) > 0 && len(catalog_steps(wf)) > 0 && wf != "dynamic" {
+            if len(json) > 0 && len(core::catalog_steps(wf)) > 0 && wf != "dynamic" {
                 pick = wf;
                 ev.status = "picked " + wf + " (" + kind + ")";
             } else {
@@ -3835,7 +3885,12 @@ locus Wand {
         self.events.set(at, ev) or discard;
         self.save_event(ev);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
-        self.install_workflow(d.tag, pick, catalog_steps(pick), "planner, closing the Plan step");
+        self.install_workflow(
+            d.tag,
+            pick,
+            core::catalog_steps(pick),
+            "planner, closing the Plan step",
+        );
         self.start_answer(d.tag, d.turn);
     }
 
@@ -3847,11 +3902,11 @@ locus Wand {
     fn on_round(d: model::StreamDelta) {
         let seq = 1000 + d.round * 100 + 90;
         let at = self.event_index(d.tag, d.turn, seq);
-        let c = self.conversations.get(self.index_of(d.tag)) or Conversation { };
+        let c = self.conversations.get(self.index_of(d.tag)) or core::Conversation { };
         if len(d.finish) == 0 {
             // the round starts
             if at < 0 {
-                let e = TurnEvent {
+                let e = core::TurnEvent {
                     conv: d.tag,
                     turn: d.turn,
                     seq: seq,
@@ -3865,7 +3920,7 @@ locus Wand {
                         "the model reads the tool results of round " + to_string(d.round - 1)
                             + " and decides what comes next"
                     },
-                    at: clock(),
+                    at: core::clock(),
                 };
                 self.events.push(e);
                 self.save_event(e);
@@ -3873,7 +3928,7 @@ locus Wand {
             // reasoning from here on belongs to this round
             let rat = self.event_index(d.tag, d.turn, 7);
             if rat >= 0 && d.round > 1 {
-                let mut r = self.events.get(rat) or TurnEvent { };
+                let mut r = self.events.get(rat) or core::TurnEvent { };
                 r.detail = r.detail + "\n\n— round " + to_string(d.round) + " —\n";
                 self.events.set(rat, r) or discard;
             }
@@ -3883,7 +3938,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut e = self.events.get(at) or TurnEvent { };
+        let mut e = self.events.get(at) or core::TurnEvent { };
         e.status = "tool_calls (" + d.text + ")  in=" + to_string(d.input_tokens) + " out="
             + to_string(d.output_tokens);
         self.events.set(at, e) or discard;
@@ -3896,7 +3951,7 @@ locus Wand {
         let total = self.events.len();
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id
                 && e.turn == n
                 && e.kind == "model"
@@ -3953,7 +4008,7 @@ locus Wand {
             self.say_flash("roots add <path>  ·  roots clear  ·  roots");
             return;
         }
-        let why = save_settings(s);
+        let why = core::save_settings(s);
         if len(why) > 0 {
             self.say_flash(why);
             return;
@@ -3986,7 +4041,7 @@ locus Wand {
         };
         let mut s = self.settings;
         s.approve = next;
-        let why = save_settings(s);
+        let why = core::save_settings(s);
         if len(why) > 0 {
             self.say_flash(why);
             return;
@@ -4026,7 +4081,7 @@ locus Wand {
             return;
         };
         let t = self.pending;
-        self.pending = ToolCalled { };
+        self.pending = core::ToolCalled { };
         self.say_flash((if answer == "yes" { "allowed " } else { "declined " }) + t.name);
     }
 
@@ -4036,7 +4091,7 @@ locus Wand {
         if turn_at < 0 {
             return;
         }
-        let mut t = self.turns.get(turn_at) or Turn { };
+        let mut t = self.turns.get(turn_at) or core::Turn { };
         t.tokens_in = t.tokens_in + tin;
         t.tokens_out = t.tokens_out + tout;
         self.turns.set(turn_at, t) or discard;
@@ -4048,7 +4103,7 @@ locus Wand {
         if turn_at < 0 {
             return;
         }
-        let mut t = self.turns.get(turn_at) or Turn { };
+        let mut t = self.turns.get(turn_at) or core::Turn { };
         t.calls = t.calls + 1;
         t.tokens_in = t.tokens_in + tin;
         t.tokens_out = t.tokens_out + tout;
@@ -4087,8 +4142,8 @@ locus Wand {
         if exit_at < 0 || call_at < 0 {
             return;
         }
-        let mut exit = self.events.get(exit_at) or TurnEvent { };
-        let mut call = self.events.get(call_at) or TurnEvent { };
+        let mut exit = self.events.get(exit_at) or core::TurnEvent { };
+        let mut call = self.events.get(call_at) or core::TurnEvent { };
         if len(d.text) > 0 {
             exit.detail = exit.detail + d.text;
             if std::str::starts_with(exit.status, "thinking") {
@@ -4110,9 +4165,9 @@ locus Wand {
             return;
         }
         self.close_reasoning(d.tag, d.turn, 7);
-        let now = clock();
+        let now = core::clock();
         let turn_at = self.turn_index(d.tag, d.turn);
-        let mut t = self.turns.get(turn_at) or Turn { };
+        let mut t = self.turns.get(turn_at) or core::Turn { };
         let failed = len(d.error) > 0;
         let cancelled = !failed && d.finish == "cancelled";
         let cut_off = !failed && d.finish == "length";
@@ -4124,11 +4179,11 @@ locus Wand {
         call.status = if failed {
             "failed"
         } else if cancelled {
-            "cancelled  " + dur_text(t.started, now)
+            "cancelled  " + core::dur_text(t.started, now)
         } else if cut_off {
-            "cut off  " + dur_text(t.started, now)
+            "cut off  " + core::dur_text(t.started, now)
         } else {
-            "ok  " + dur_text(t.started, now)
+            "ok  " + core::dur_text(t.started, now)
         };
         call.detail = if failed {
             d.error
@@ -4178,7 +4233,7 @@ locus Wand {
         self.turns.set(turn_at, t) or discard;
         self.save_turn(t);
         let i = self.index_of(d.tag);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         c.state = if failed { "failed" } else { "idle" };
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
@@ -4213,7 +4268,7 @@ locus Wand {
     @unbounded
     fn ask_planner_for_next(id: String, turn: Int) {
         let target = self.target("think.quick");
-        let ev = TurnEvent {
+        let ev = core::TurnEvent {
             conv: id,
             turn: turn,
             seq: 5,
@@ -4222,7 +4277,7 @@ locus Wand {
             thread: "planner",
             purpose: "suggest",
             status: "asking",
-            detail: "", at: clock(),
+            detail: "", at: core::clock(),
         };
         self.events.push(ev);
         let mut history = self.history(id, turn);
@@ -4243,7 +4298,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut ev = self.events.get(at) or TurnEvent { };
+        let mut ev = self.events.get(at) or core::TurnEvent { };
         if len(d.text) > 0 {
             ev.detail = ev.detail + d.text;
         }
@@ -4256,7 +4311,7 @@ locus Wand {
         }
         self.close_reasoning(d.tag, d.turn, 9);
         let i = self.index_of(d.tag);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         if len(d.error) > 0 {
             ev.status = "failed";
             ev.detail = d.error;
@@ -4264,7 +4319,7 @@ locus Wand {
             let raw = ev.detail;
             let usage = "  finish=" + d.finish + " in=" + to_string(d.input_tokens) + " out="
                 + to_string(d.output_tokens);
-            let json = json_object_in(raw);
+            let json = core::json_object_in(raw);
             let suggestion = std::json::find_string_field(json, "suggestion");
             let conf = std::str::parse_float(
                 std::str::trim(std::json::find_field_raw(json, "confidence")),
@@ -4277,14 +4332,16 @@ locus Wand {
                 c.suggestion = "";
                 c.confidence = 0.0;
             } else {
-                c.suggestion = short_suggestion(suggestion);
+                c.suggestion = core::short_suggestion(suggestion);
                 c.confidence = conf;
                 let title = std::str::trim(std::json::find_string_field(json, "title"));
-                if untitled(c.title) && len(title) > 0 {
-                    c.title = short_title(title);
+                if core::untitled(c.title) && len(title) > 0 {
+                    c.title = core::short_title(title);
                     self.plan_event(d.tag, "title", "named by the planner: " + c.title);
                 }
-                ev.status = (if conf >= strong(self.settings) { "suggested " } else { "weak " })
+                ev.status = (
+                    if conf >= core::strong(self.settings) { "suggested " } else { "weak " }
+                )
                     + to_string(conf)
                     + "  in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens);
                 ev.detail = suggestion;
@@ -4304,8 +4361,8 @@ locus Wand {
     // @unbounded: one short string per planner suggestion, one per turn
     @unbounded
     fn refresh_offer() {
-        let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
-        if c.confidence >= strong(self.settings) && len(c.suggestion) > 0 {
+        let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
+        if c.confidence >= core::strong(self.settings) && len(c.suggestion) > 0 {
             self.offer = c.suggestion + "   (tab to accept)";
         } else {
             self.offer = "new prompt";
@@ -4319,7 +4376,7 @@ locus Wand {
     fn add_reasoning(id: String, turn: Int, seq: Int, thread: String, piece: String) -> Int {
         let at = self.event_index(id, turn, seq);
         if at < 0 {
-            let e = TurnEvent {
+            let e = core::TurnEvent {
                 conv: id,
                 turn: turn,
                 seq: seq,
@@ -4329,12 +4386,12 @@ locus Wand {
                 label: thread + " thinks",
                 status: to_string(len(piece)) + " chars…",
                 detail: piece,
-                at: clock(),
+                at: core::clock(),
             };
             self.events.push(e);
             return len(piece);
         }
-        let mut e = self.events.get(at) or TurnEvent { };
+        let mut e = self.events.get(at) or core::TurnEvent { };
         e.detail = e.detail + piece;
         e.status = to_string(len(e.detail)) + " chars…";
         self.events.set(at, e) or discard;
@@ -4347,7 +4404,7 @@ locus Wand {
         if at < 0 {
             return;
         }
-        let mut e = self.events.get(at) or TurnEvent { };
+        let mut e = self.events.get(at) or core::TurnEvent { };
         e.status = to_string(len(e.detail)) + " chars";
         self.events.set(at, e) or discard;
         self.save_event(e);
@@ -4357,8 +4414,8 @@ locus Wand {
     // @unbounded: the log grows with the session, one row per thing that happened
     @unbounded
     fn end_turn(turn_at: Int, n: Int, state: String, answer: String, tin: Int, tout: Int) {
-        let now = clock();
-        let mut t = self.turns.get(turn_at) or Turn { };
+        let now = core::clock();
+        let mut t = self.turns.get(turn_at) or core::Turn { };
         t.state = state;
         t.calls = 0;
         t.tokens_in = tin;
@@ -4366,7 +4423,7 @@ locus Wand {
         t.ended = now;
         self.turns.set(turn_at, t) or discard;
         self.save_turn(t);
-        let exit = TurnEvent {
+        let exit = core::TurnEvent {
             conv: t.conv,
             turn: n,
             seq: 4,
@@ -4381,7 +4438,7 @@ locus Wand {
         self.events.push(exit);
         self.save_event(exit);
         let i = self.index_of(t.conv);
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         c.state = state;
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
@@ -4392,7 +4449,7 @@ locus Wand {
     /// entry of turn `upto`.
     fn history(id: String, upto: Int) -> bounded[model::Turn; 256] {
         let mut out: bounded[model::Turn; 256] = [];
-        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        let c = self.conversations.get(self.index_of(id)) or core::Conversation { };
         if c.compacted > 0 {
             let summary = self.compact_summary(id, c.compacted);
             if len(summary) > 0 {
@@ -4406,7 +4463,7 @@ locus Wand {
         let total = self.events.len();
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             k = k + 1;
             if e.conv != id || e.turn > upto || e.turn <= c.compacted {
                 continue;
@@ -4426,7 +4483,7 @@ locus Wand {
         let mut n = 0;
         let mut k = 0;
         while k < total {
-            let t = self.turns.get(k) or Turn { };
+            let t = self.turns.get(k) or core::Turn { };
             if t.conv == id {
                 n = n + 1;
             }
@@ -4436,17 +4493,17 @@ locus Wand {
     }
 
     /// The `n`th turn of a conversation (1-based).
-    fn turn_of(id: String, n: Int) -> Turn {
+    fn turn_of(id: String, n: Int) -> core::Turn {
         let total = self.turns.len();
         let mut k = 0;
         while k < total {
-            let t = self.turns.get(k) or Turn { };
+            let t = self.turns.get(k) or core::Turn { };
             if t.conv == id && t.n == n {
                 return t;
             }
             k = k + 1;
         }
-        return Turn { conv: id, n: n };
+        return core::Turn { conv: id, n: n };
     }
 
     fn event_count(id: String, turn: Int) -> Int {
@@ -4454,7 +4511,7 @@ locus Wand {
         let mut n = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.turn == turn {
                 n = n + 1;
             }
@@ -4464,12 +4521,12 @@ locus Wand {
     }
 
     /// The `i`th event (0-based) of a turn.
-    fn event_at(id: String, turn: Int, i: Int) -> TurnEvent {
+    fn event_at(id: String, turn: Int, i: Int) -> core::TurnEvent {
         let total = self.events.len();
         let mut seen = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.turn == turn {
                 if seen == i {
                     return e;
@@ -4478,13 +4535,13 @@ locus Wand {
             }
             k = k + 1;
         }
-        return TurnEvent { };
+        return core::TurnEvent { };
     }
 
     /// Remove a conversation and everything of it, then fold the rest back
     /// from disk (the one way to take rows out of the vecs).
     fn delete_conversation(id: String) {
-        let why = remove_conversation(id);
+        let why = core::remove_conversation(id);
         if len(why) > 0 {
             self.say_flash(why);
             return;
@@ -4632,7 +4689,7 @@ locus Wand {
 
     fn field_value(i: Int) -> String {
         if self.view == "tool" {
-            let row = tool_setting(self.settings, self.open_tool);
+            let row = core::tool_setting(self.settings, self.open_tool);
             return match i {
                 0 -> if len(row.policy) > 0 {
                     row.policy
@@ -4648,17 +4705,17 @@ locus Wand {
                 0 -> self.settings.backend,
                 1 -> self.settings.base,
                 2 -> self.settings.key_slot,
-                3 -> default_model(self.settings),
+                3 -> core::default_model(self.settings),
                 4 -> self.settings.default_workflow,
                 5 -> if self.settings.max_tokens > 0 {
                     to_string(self.settings.max_tokens)
                 } else {
                     "0  (the model's own maximum)"
                 },
-                6 -> model_for(self.settings, "do.standard"),
-                7 -> model_for(self.settings, "think.deep"),
-                8 -> model_for(self.settings, "think.quick"),
-                9 -> model_for(self.settings, "decision"),
+                6 -> core::model_for(self.settings, "do.standard"),
+                7 -> core::model_for(self.settings, "think.deep"),
+                8 -> core::model_for(self.settings, "think.quick"),
+                9 -> core::model_for(self.settings, "decision"),
                 10 -> to_string(self.settings.max_rounds),
                 11 -> to_string(self.settings.suggest_strength),
                 12 -> self.settings.approve,
@@ -4668,12 +4725,12 @@ locus Wand {
                 _ -> "",
             };
         }
-        let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+        let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
         let w = self.workflow_of(self.current);
         return match i {
             0 -> c.title,
             1 -> w.id + "@" + to_string(w.revision),
-            2 -> steps_text(w.steps),
+            2 -> core::steps_text(w.steps),
             _ -> "",
         };
     }
@@ -4691,7 +4748,7 @@ locus Wand {
         if i < 0 {
             return;
         }
-        let mut c = self.conversations.get(i) or Conversation { };
+        let mut c = self.conversations.get(i) or core::Conversation { };
         if self.config_field == 0 {
             if len(value) == 0 {
                 self.say_flash("a title cannot be empty");
@@ -4703,9 +4760,9 @@ locus Wand {
         }
         if self.config_field == 1 {
             let (name, _) = std::str::cut(value, "@") or { (value, "") };
-            let text = catalog_steps(name);
+            let text = core::catalog_steps(name);
             if len(text) == 0 {
-                self.say_flash("workflows: " + WORKFLOWS);
+                self.say_flash("workflows: " + core::WORKFLOWS);
                 return;
             }
             self.install_workflow(c.id, name, text, "you");
@@ -4719,17 +4776,17 @@ locus Wand {
         self.say_flash("saved " + self.field_name(self.config_field));
     }
 
-    fn tool_named(name: String) -> Tool {
+    fn tool_named(name: String) -> core::Tool {
         let n = self.tools.len();
         let mut i = 0;
         while i < n {
-            let t = self.tools.get(i) or Tool { };
+            let t = self.tools.get(i) or core::Tool { };
             if t.name == name {
                 return t;
             }
             i = i + 1;
         }
-        return Tool { name: name };
+        return core::Tool { name: name };
     }
 
     /// A hand's default policy, as the toolset lists it.
@@ -4738,9 +4795,9 @@ locus Wand {
     }
 
     /// New settings take effect everywhere at once: the palette follows.
-    fn adopt(s: Settings) {
+    fn adopt(s: core::Settings) {
         self.settings = s;
-        self.pal = palette_of(s);
+        self.pal = core::palette_of(s);
     }
 
     /// The hands under the `ask` policy, comma-separated, as the loop wants them.
@@ -4749,7 +4806,7 @@ locus Wand {
         let n = self.tools.len();
         let mut i = 0;
         while i < n {
-            let t = self.tools.get(i) or Tool { };
+            let t = self.tools.get(i) or core::Tool { };
             if hands::wired(t.name) && self.policy_of(t.name) == "ask" {
                 out = if len(out) == 0 { t.name } else { out + "," + t.name };
             }
@@ -4760,7 +4817,7 @@ locus Wand {
 
     /// The hand's effective policy: the person's row, else its default.
     fn policy_of(name: String) -> String {
-        let row = tool_setting(self.settings, name);
+        let row = core::tool_setting(self.settings, name);
         if len(row.policy) > 0 {
             return row.policy;
         }
@@ -4768,14 +4825,14 @@ locus Wand {
     }
 
     fn save_tool_setting(value: String) {
-        let mut row = tool_setting(self.settings, self.open_tool);
+        let mut row = core::tool_setting(self.settings, self.open_tool);
         let v = std::str::trim(value);
         if self.config_field == 0 {
             let (word, _) = std::str::cut(v, " ") or { (v, "") };
             if len(word) == 0 || word == "default" {
                 row.policy = "";
-            } else if !hands::name_in(std::str::replace(POLICIES, " ", ","), word) {
-                self.say_flash("a policy is one of: " + POLICIES + ", or `default`");
+            } else if !hands::name_in(std::str::replace(core::POLICIES, " ", ","), word) {
+                self.say_flash("a policy is one of: " + core::POLICIES + ", or `default`");
                 return;
             } else {
                 row.policy = word;
@@ -4784,8 +4841,8 @@ locus Wand {
         if self.config_field == 1 {
             row.options = v;
         }
-        let next = with_tool(self.settings, row);
-        let why = save_settings(next);
+        let next = core::with_tool(self.settings, row);
+        let why = core::save_settings(next);
         if len(why) > 0 {
             self.say_flash(why);
             return;
@@ -4797,11 +4854,11 @@ locus Wand {
     fn save_setting(value: String) {
         let mut next = self.settings;
         if self.config_field == 0 {
-            if !backend_known(value) {
-                self.say_flash("backend is one of: " + BACKENDS);
+            if !core::backend_known(value) {
+                self.say_flash("backend is one of: " + core::BACKENDS);
                 return;
             }
-            next = backend_defaults(value, next);
+            next = core::backend_defaults(value, next);
         }
         if self.config_field == 1 {
             next.base = value;
@@ -4813,8 +4870,8 @@ locus Wand {
             next.model = value;
         }
         if self.config_field == 4 {
-            if len(catalog_steps(value)) == 0 {
-                self.say_flash("workflows: " + WORKFLOWS);
+            if len(core::catalog_steps(value)) == 0 {
+                self.say_flash("workflows: " + core::WORKFLOWS);
                 return;
             }
             next.default_workflow = value;
@@ -4869,30 +4926,31 @@ locus Wand {
                 8 -> "think.quick",
                 _ -> "decision",
             };
-            next = with_role(next, role, std::str::trim(value));
+            next = core::with_role(next, role, std::str::trim(value));
         }
-        let why = save_settings(next);
+        let why = core::save_settings(next);
         if len(why) > 0 {
             self.say_flash(why);
             return;
         }
         self.adopt(next);
-        self.say_flash("saved to " + settings_path());
+        self.say_flash("saved to " + core::settings_path());
     }
 
     fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
         if self.view == "settings" {
-            draw_title(s, 0, y, w, "Settings  " + settings_path());
+            draw_title(s, 0, y, w, "Settings  " + core::settings_path());
         } else if self.view == "tool" {
             draw_title(
                 s,
                 0,
                 y,
                 w,
-                "Tool(" + self.open_tool + ")   policy and options, kept in " + settings_path(),
+                "Tool(" + self.open_tool + ")   policy and options, kept in "
+                    + core::settings_path(),
             );
         } else {
-            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
             draw_title(s, 0, y, w, "Config(" + c.id + ") " + c.title);
         }
         let fields = self.form_fields();
@@ -4923,14 +4981,14 @@ locus Wand {
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
         if self.view == "settings" && self.config_field == 0 {
-            s.put(2, y + 4 + fields, "backends: " + BACKENDS, -1, -1, DIM);
+            s.put(2, y + 4 + fields, "backends: " + core::BACKENDS, -1, -1, DIM);
         }
         if self.view == "tool" {
             let t = self.tool_named(self.open_tool);
             s.put(
                 2,
                 y + 4 + fields,
-                "policies: " + POLICIES
+                "policies: " + core::POLICIES
                     + ", or `default` to clear   ·   options: key = value; key = value",
                     -1,
                     -1,
@@ -4957,18 +5015,18 @@ locus Wand {
     // @unbounded: the log grows with the session, one row per thing that happened
     @unbounded
     fn new_conversation(title: String) {
-        let id = next_id(self.made);
+        let id = core::next_id(self.made);
         self.made = self.made + 1;
         let t = if len(title) > 0 { title } else { "untitled" };
-        let c = Conversation { id: id, title: t, born: clock() };
+        let c = core::Conversation { id: id, title: t, born: core::clock() };
         self.conversations.push(c);
         self.save_conversation(c);
         let wf = self.settings.default_workflow;
-        let text = catalog_steps(wf);
+        let text = core::catalog_steps(wf);
         self.install_workflow(
             id,
             if len(text) > 0 { wf } else { "dynamic" },
-            if len(text) > 0 { text } else { catalog_steps("dynamic") },
+            if len(text) > 0 { text } else { core::catalog_steps("dynamic") },
             "you",
         );
         self.current = id;
@@ -4994,7 +5052,7 @@ locus Wand {
         let n = self.conversations.len();
         let mut i = 0;
         while i < n {
-            let c = self.conversations.get(i) or Conversation { id: "" };
+            let c = self.conversations.get(i) or core::Conversation { id: "" };
             if c.id == id {
                 return i;
             }
@@ -5008,14 +5066,14 @@ locus Wand {
         if i < 0 {
             return;
         }
-        let mut c = self.conversations.get(i) or Conversation { id: id };
+        let mut c = self.conversations.get(i) or core::Conversation { id: id };
         c.turns = c.turns + 1;
         c.state = "thinking";
         self.conversations.set(i, c) or discard;
         self.save_conversation(c);
     }
 
-    fn matches(c: Conversation) -> Bool {
+    fn matches(c: core::Conversation) -> Bool {
         if len(self.filter) == 0 {
             return true;
         }
@@ -5027,7 +5085,7 @@ locus Wand {
         let mut count = 0;
         let mut i = 0;
         while i < n {
-            let c = self.conversations.get(i) or Conversation { id: "" };
+            let c = self.conversations.get(i) or core::Conversation { id: "" };
             if self.matches(c) {
                 count = count + 1;
             }
@@ -5042,7 +5100,7 @@ locus Wand {
         let mut seen = 0;
         let mut i = 0;
         while i < n {
-            let c = self.conversations.get(i) or Conversation { id: "" };
+            let c = self.conversations.get(i) or core::Conversation { id: "" };
             if self.matches(c) {
                 if seen == k {
                     return c.id;
@@ -5056,7 +5114,7 @@ locus Wand {
 
     fn say_flash(text: String) {
         self.flash = text;
-        self.flash_until = clock() + 3s;
+        self.flash_until = core::clock() + 3s;
     }
 
     // ---- view ----------------------------------------------------------------
@@ -5157,20 +5215,20 @@ locus Wand {
             s.put(1, y + 3, "no conversations yet — press n, or :new <title>", -1, -1, DIM);
             return;
         }
-        let now = clock();
+        let now = core::clock();
         let rows = h - 2;
         let total = self.conversations.len();
         let mut row = 0;
         let mut shown = 0;
         let mut i = 0;
         while i < total && shown < rows {
-            let c = self.conversations.get(i) or Conversation { id: "" };
+            let c = self.conversations.get(i) or core::Conversation { id: "" };
             i = i + 1;
             if !self.matches(c) {
                 continue;
             }
             let cells = c.id + "\t" + c.title + "\t" + c.state + "\t" + c.role + "\t"
-                + to_string(c.turns) + "\t" + age_text(c.born, now);
+                + to_string(c.turns) + "\t" + core::age_text(c.born, now);
             if row == self.selected {
                 draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
             } else {
@@ -5190,7 +5248,7 @@ locus Wand {
     /// dropped; tab still reaches it.
     fn draw_conversation(s: tui::Screen, y: Int, w: Int, h: Int) {
         let i = self.index_of(self.current);
-        let c = self.conversations.get(i) or Conversation { id: self.current, title: "?" };
+        let c = self.conversations.get(i) or core::Conversation { id: self.current, title: "?" };
         let nturns = self.turn_count(c.id);
         let pending = self.pending_amendments(c.id);
         draw_title(s, 0, y, w, "Conversation(" + c.id + ") " + c.title + "   " + to_string(nturns)
@@ -5300,8 +5358,8 @@ locus Wand {
         let mut k = 0;
         for st in wf.steps {
             let state = r.states.at(k) or "pending";
-            let label = " " + state_sigil(state) + " " + st.name + " ";
-            let under = at_text(st.at);
+            let label = " " + core::state_sigil(state) + " " + st.name + " ";
+            let under = core::at_text(st.at);
             let seg = tui::str_width(label);
             let seg_w = if seg > tui::str_width(under) + 2 {
                 seg
@@ -5445,9 +5503,9 @@ locus Wand {
         let total = self.events.len();
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.turn == n && e.kind == "model" && e.status == "calling…" {
-                return e.purpose + " thinking " + dur_text(e.at, clock());
+                return e.purpose + " thinking " + core::dur_text(e.at, core::clock());
             }
             k = k + 1;
         }
@@ -5460,7 +5518,7 @@ locus Wand {
         let mut count = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id && e.turn == n && e.kind == "call" {
                 count = count + 1;
             }
@@ -5470,7 +5528,7 @@ locus Wand {
     }
 
     /// What a reply line says before any text has arrived.
-    fn waiting_text(e: TurnEvent) -> String {
+    fn waiting_text(e: core::TurnEvent) -> String {
         if std::str::starts_with(e.status, "thinking") {
             let (_, chars) = std::str::cut(e.status, " ") or { ("", "0") };
             let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
@@ -5554,13 +5612,13 @@ locus Wand {
         while i < n {
             counts.push(0) or discard;
             busy.push(false) or discard;
-            last.push(EPOCH) or discard;
+            last.push(core::EPOCH) or discard;
             i = i + 1;
         }
         let total = self.events.len();
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == self.current && e.kind == "call" {
                 let at = self.tool_index(e.purpose);
                 if at >= 0 {
@@ -5568,14 +5626,14 @@ locus Wand {
                     if e.status == "running" || e.status == "waiting for you" {
                         busy.set(at, true) or discard;
                     }
-                    if e.at > (last.at(at) or EPOCH) {
+                    if e.at > (last.at(at) or core::EPOCH) {
                         last.set(at, e.at) or discard;
                     }
                 }
             }
             k = k + 1;
         }
-        let now = clock();
+        let now = core::clock();
         let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
         let mut widths: bounded[Int; 8] = [];
         widths.push(2) or discard;
@@ -5610,7 +5668,7 @@ locus Wand {
             } else {
                     -1
             };
-            let heat = heat_color(last.at(i) or EPOCH, now, self.pal);
+            let heat = core::heat_color(last.at(i) or core::EPOCH, now, self.pal);
             let fg = if is_marked { self.pal.prompt } else if in_flight { 226 } else { heat };
             let attrs = if is_marked || in_flight {
                 BOLD
@@ -5624,12 +5682,12 @@ locus Wand {
                 x,
                 y + 1 + (i - first),
                 w,
-                tool_cells(
+                core::tool_cells(
                     t,
                     is_marked,
                     counts.at(i) or 0,
                     if in_flight { spin } else { "" },
-                    if in_flight { "now" } else { ago_text(last.at(i) or EPOCH, now) },
+                    if in_flight { "now" } else { core::ago_text(last.at(i) or core::EPOCH, now) },
                 ),
                 widths,
                 fg,
@@ -5642,7 +5700,7 @@ locus Wand {
 
     /// Whether the toolset pane shows the admin's hands: the session is in admin.
     fn showing_admin() -> Bool {
-        let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+        let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
         return c.admin;
     }
 
@@ -5650,11 +5708,11 @@ locus Wand {
         return if self.showing_admin() { self.admin_tools.len() } else { self.tools.len() };
     }
 
-    fn shown_tool(i: Int) -> Tool {
+    fn shown_tool(i: Int) -> core::Tool {
         return if self.showing_admin() {
-            self.admin_tools.get(i) or Tool { }
+            self.admin_tools.get(i) or core::Tool { }
         } else {
-            self.tools.get(i) or Tool { }
+            self.tools.get(i) or core::Tool { }
         };
     }
 
@@ -5697,7 +5755,7 @@ locus Wand {
         while i < n && i < table_h {
             let e = self.event_at(t.conv, t.n, i);
             let bg = if i == self.event_sel { self.pal.selected_bg } else { -1 };
-            draw_cells(s, 1, y + 2 + i, w - 1, event_cells(e, t.started), widths, -1, bg, 0);
+            draw_cells(s, 1, y + 2 + i, w - 1, core::event_cells(e, t.started), widths, -1, bg, 0);
             i = i + 1;
         }
         let detail_y = y + 3 + table_h;
@@ -5750,7 +5808,7 @@ locus Wand {
             let what = if len(self.pending.command) > 0 {
                 self.pending.command
             } else {
-                short_args(self.pending.args)
+                core::short_args(self.pending.args)
             };
             let why = if len(self.pending.reason) > 0 { "  —  " + self.pending.reason } else { "" };
             let typing = self.view == "conversation"
@@ -5776,11 +5834,15 @@ locus Wand {
         }
         if self.view == "conversation" && len(self.flash) == 0 {
             // the status bar: the model, where the workflow is, what the session has spent
-            let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+            let c = self.conversations.get(self.index_of(self.current)) or core::Conversation { };
             let wf = self.workflow_of(self.current);
             let r = self.run_of(self.current);
             let n = wf.steps.count();
-            let here = if r.step < n { (wf.steps.at(r.step) or Step { }).name } else { "settled" };
+            let here = if r.step < n {
+                (wf.steps.at(r.step) or core::Step { }).name
+            } else {
+                "settled"
+            };
             let queued = self.queued_count();
             let status = (if c.admin { "ADMIN  ·  " } else { "" })
                 + (if queued > 0 { "queued:" + to_string(queued) + "  ·  " } else { "" }) + (
@@ -5790,8 +5852,8 @@ locus Wand {
                         ""
                     }
                 )
-                + self.target(c.role) + "  ·  ctx " + size_text(c.context_used) + "/"
-                + (if c.context_length > 0 { size_text(c.context_length) } else { "?" })
+                + self.target(c.role) + "  ·  ctx " + core::size_text(c.context_used) + "/"
+                + (if c.context_length > 0 { core::size_text(c.context_length) } else { "?" })
                 + (
                     if c.compacted > 0 {
                         " (compacted to " + to_string(c.compacted) + ")"
@@ -5801,7 +5863,7 @@ locus Wand {
                 )
                 + "  ·  " + wf.id + "@" + to_string(wf.revision) + " "
                 + here + "  ·  "
-                + size_text(self.session_tokens(self.current)) + " tok  ·  /help";
+                + core::size_text(self.session_tokens(self.current)) + " tok  ·  /help";
             s.put(w - tui::str_width(status) - 1, y, status, -1, -1, DIM);
         }
         let mut x = 1;
@@ -5885,7 +5947,7 @@ locus Wand {
 
     /// The blank lines after a transcript item: one after a prompt or a reply,
     /// none between tool calls, which read as one compact block.
-    fn gap_after(e: TurnEvent) -> Int {
+    fn gap_after(e: core::TurnEvent) -> Int {
         if e.kind == "call" {
             return 0;
         }
@@ -5893,7 +5955,7 @@ locus Wand {
     }
 
     /// One entry's visual lines: a status line while nothing is said yet.
-    fn entry_lines(e: TurnEvent, width: Int) -> Int {
+    fn entry_lines(e: core::TurnEvent, width: Int) -> Int {
         if e.kind == "call" || (e.kind == "exit" && len(e.detail) == 0) {
             return 1;
         }
@@ -5915,7 +5977,7 @@ locus Wand {
         let mut n = 0;
         let mut k = 0;
         while k < total {
-            let e = self.events.get(k) or TurnEvent { };
+            let e = self.events.get(k) or core::TurnEvent { };
             if e.conv == id {
                 self.put_int(self.evs, n, k);
                 n = n + 1;
@@ -5933,7 +5995,7 @@ locus Wand {
             let mut i = 0;
             while i < n {
                 let at = self.evs.get(i) or 0;
-                let e = self.events.get(at) or TurnEvent { };
+                let e = self.events.get(at) or core::TurnEvent { };
                 if e.turn == t {
                     if e.kind == "entry" {
                         entry = at;
@@ -5950,7 +6012,7 @@ locus Wand {
             i = 0;
             while i < n {
                 let at = self.evs.get(i) or 0;
-                let e = self.events.get(at) or TurnEvent { };
+                let e = self.events.get(at) or core::TurnEvent { };
                 if e.turn == t && e.kind == "call" {
                     self.put_int(self.order, m, at);
                     m = m + 1;
@@ -5968,7 +6030,7 @@ locus Wand {
 
     // @unbounded: the index holds one Int per event of the session
     @unbounded
-    fn put_int(list: Ints, i: Int, v: Int) {
+    fn put_int(list: core::Ints, i: Int, v: Int) {
         if i < list.len() {
             list.set(i, v) or discard;
         } else {
@@ -5986,12 +6048,12 @@ locus Wand {
         return self.order_n;
     }
 
-    fn transcript_at(id: String, i: Int) -> TurnEvent {
+    fn transcript_at(id: String, i: Int) -> core::TurnEvent {
         if i < 0 || i >= self.order_n {
-            return TurnEvent { };
+            return core::TurnEvent { };
         }
         let at = self.order.get(i) or 0;
-        return self.events.get(at) or TurnEvent { };
+        return self.events.get(at) or core::TurnEvent { };
     }
 
     fn log_rows(s: tui::Screen) -> Int {
@@ -6025,8 +6087,8 @@ locus Wand {
 // dial. Each topic has one voice.
 
 group screen = { Wand, WandProgram };
-group streamer_g = { Streamer, Sidecar };
-group admin_g = { Admin };
+group streamer_g = { core::Streamer, core::Sidecar };
+group admin_g = { core::Admin };
 group hands_g = { hands::* };
 group dial = { std::http::* };
 
@@ -6040,23 +6102,23 @@ main locus App {
         hands_never_dial: forbid reaches(hands_g, dial);
         hands_hold_no_keys: forbid reaches(hands_g, effects(secret_use));
         // one voice per topic, and the screen hears every tool call
-        one_ask_voice: count publishers(topic StreamAsked) == 1;
-        one_side_voice: count publishers(topic SideAsked) == 1;
-        one_context_voice: count publishers(topic ContextKnown) == 1;
-        one_tool_voice: count publishers(topic ToolHappened) == 1;
-        screen_hears_tools: require subscribes(some screen, topic ToolHappened);
+        one_ask_voice: count publishers(topic core::StreamAsked) == 1;
+        one_side_voice: count publishers(topic core::SideAsked) == 1;
+        one_context_voice: count publishers(topic core::ContextKnown) == 1;
+        one_tool_voice: count publishers(topic core::ToolHappened) == 1;
+        screen_hears_tools: require subscribes(some screen, topic core::ToolHappened);
         // the admin's rows are reached by the streamer alone, for the admin thread alone
         hands_never_admin: forbid reaches(hands_g, admin_g);
         screen_never_admin: forbid reaches(screen, admin_g) via { calls };
-        one_admin_voice: count publishers(topic AdminActed) == 1;
-        one_setup_voice: count publishers(topic SetupAsked) == 1;
-        one_listing_voice: count publishers(topic ModelsListed) == 1;
+        one_admin_voice: count publishers(topic core::AdminActed) == 1;
+        one_setup_voice: count publishers(topic core::SetupAsked) == 1;
+        one_listing_voice: count publishers(topic core::ModelsListed) == 1;
         // the screen and the streamer never share a thread: a model call cannot stall a frame
         screen_apart: require separate_domains(all screen, all streamer_g);
     }
     params {
-        streamer: Streamer = Streamer { };
-        side: Sidecar = Sidecar { };
+        streamer: core::Streamer = core::Streamer { };
+        side: core::Sidecar = core::Sidecar { };
         ui: WandProgram = WandProgram { app: Wand { }, mouse: true };
     }
     placement {

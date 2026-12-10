@@ -6,6 +6,7 @@
 // alternate screen, mouse and paste modes on in birth, restored at the end.
 
 import "vendor/pond/tui" as tui;
+import "../core" as core;
 
 locus WandProgram {
     params {
