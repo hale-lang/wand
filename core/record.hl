@@ -1,0 +1,383 @@
+// The record of sessions in memory: conversations, turns, events, workflows,
+// runs and amendments, folded from their rows. The session holds the one
+// that is the truth and writes every change as a row; a screen holds a
+// mirror fed by the same rows. Both read it the same way, so a lookup is
+// written once, here.
+
+/// A row the session appended to its record: the screens mirror it.
+topic RowAppended {
+    payload: Row;
+    subject: "wand.row";
+}
+
+/// A line for the person, from the session: a screen shows it as a flash.
+type Said {
+    conv: String = "";
+    text: String = "";
+}
+
+topic Notice {
+    payload: Said;
+    subject: "wand.notice";
+}
+
+/// What a screen asks the session to do: a `/` or `:` command, a prompt
+/// (`prompt <text>`), an answer to an ask (`answer yes|no`), a cancel, or
+/// `settings reload` after the screen wrote the settings file.
+type Ask {
+    conv: String = "";
+    scope: String = "/";
+    text: String = "";
+}
+
+topic Command {
+    payload: Ask;
+    subject: "wand.command";
+}
+
+/// A session the person asked for is open, or gone: the screen follows.
+type Where {
+    conv: String = "";
+}
+
+topic Opened {
+    payload: Where;
+    subject: "wand.opened";
+}
+
+topic Removed {
+    payload: Where;
+    subject: "wand.removed";
+}
+
+locus Record {
+    params {
+        conversations: Conversations = Conversations { };
+        turns: Turns = Turns { };
+        events: Events = Events { };
+        workflows: Workflows = Workflows { };
+        runs: Runs = Runs { };
+        amendments: Amendments = Amendments { };
+        /// The highest conversation number seen, for the next id.
+        made: Int = 0;
+    }
+
+    /// Fold one row in: a later row for the same thing replaces the earlier.
+    /// `settle` marks what was in flight as interrupted, which is what a
+    /// process that loads a record from disk knows to be true.
+    fn apply(r: Row, settle: Bool) {
+        if r.kind == "conversation" && r.has_conversation {
+            let mut c = r.conversation;
+            if settle && c.state == "thinking" {
+                c.state = "interrupted";
+            }
+            self.put_conversation(c);
+        }
+        if r.kind == "turn" && r.has_turn {
+            let mut t = r.turn;
+            if settle && t.state == "running" {
+                t.state = "interrupted";
+            }
+            self.put_turn(t);
+        }
+        if r.kind == "event" && r.has_event {
+            let mut e = r.event;
+            if settle {
+                let open = e.status == "streaming" || std::str::starts_with(e.status, "thinking")
+                    || e.status == "calling…"
+                    || e.status == "running"
+                    || e.status == "waiting for you"
+                    || e.status == "asking" || e.status == "waiting…" || e.status == "summarizing"
+                    || e.status == "planning" || e.status == "reviewing the step"
+                    || e.status == "reading your note";
+                if open
+                    && (
+                        e.kind == "exit" || e.kind == "model" || e.kind == "call" || e.kind == "ask"
+                            || e.kind == "planner" || e.kind == "compact"
+                    ) {
+                        e.status = "interrupted";
+                    }
+            }
+            self.put_event(e);
+        }
+        if r.kind == "workflow" && r.has_workflow {
+            self.put_workflow(r.workflow);
+        }
+        if r.kind == "run" && r.has_run {
+            self.put_run(r.run);
+        }
+        if r.kind == "amendment" && r.has_amendment {
+            self.put_amendment(r.amendment);
+        }
+    }
+
+    /// Every stored conversation, folded back from disk.
+    fn load() {
+        for id in stored_conversation_ids() {
+            let n = id_number(id);
+            if n > self.made {
+                self.made = n;
+            }
+            for line in std::str::lines(read_conversation(id)) {
+                let r = Row::api_decode(line) or Row { kind: "bad" };
+                self.apply(r, true);
+            }
+        }
+    }
+
+    /// Forget everything and fold it back: after a delete.
+    fn reload() {
+        self.conversations.clear();
+        self.turns.clear();
+        self.events.clear();
+        self.workflows.clear();
+        self.runs.clear();
+        self.amendments.clear();
+        self.load();
+    }
+
+    // ---- puts -----------------------------------------------------------------
+
+    // @unbounded: the record grows with the session, one row per thing that happened
+    @unbounded
+    fn put_conversation(c: Conversation) {
+        let i = self.index_of(c.id);
+        if i < 0 {
+            self.conversations.push(c);
+        } else {
+            self.conversations.set(i, c) or discard;
+        }
+    }
+
+    // @unbounded: the record grows with the session, one row per thing that happened
+    @unbounded
+    fn put_turn(t: Turn) {
+        let i = self.turn_index(t.conv, t.n);
+        if i < 0 {
+            self.turns.push(t);
+        } else {
+            self.turns.set(i, t) or discard;
+        }
+    }
+
+    // @unbounded: the record grows with the session, one row per thing that happened
+    @unbounded
+    fn put_event(e: TurnEvent) {
+        let i = self.event_index(e.conv, e.turn, e.seq);
+        if i < 0 {
+            self.events.push(e);
+        } else {
+            self.events.set(i, e) or discard;
+        }
+    }
+
+    // @unbounded: one per revision of a session's workflow
+    @unbounded
+    fn put_workflow(w: Workflow) {
+        let n = self.workflows.len();
+        let mut i = 0;
+        while i < n {
+            let x = self.workflows.get(i) or Workflow { };
+            if x.conv == w.conv && x.revision == w.revision {
+                self.workflows.set(i, w) or discard;
+                return;
+            }
+            i = i + 1;
+        }
+        self.workflows.push(w);
+    }
+
+    // @unbounded: one per session
+    @unbounded
+    fn put_run(r: Run) {
+        let i = self.run_index(r.conv);
+        if i < 0 {
+            self.runs.push(r);
+        } else {
+            self.runs.set(i, r) or discard;
+        }
+    }
+
+    // @unbounded: one per amendment proposed
+    @unbounded
+    fn put_amendment(a: Amendment) {
+        let i = self.amendment_index(a.id);
+        if i < 0 {
+            self.amendments.push(a);
+        } else {
+            self.amendments.set(i, a) or discard;
+        }
+    }
+
+    // ---- lookups ---------------------------------------------------------------
+
+    fn index_of(id: String) -> Int {
+        let n = self.conversations.len();
+        let mut i = 0;
+        while i < n {
+            let c = self.conversations.get(i) or Conversation { id: "" };
+            if c.id == id {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    fn conversation(id: String) -> Conversation {
+        return self.conversations.get(self.index_of(id)) or Conversation { };
+    }
+
+    /// The conversation born last; "" when there is none.
+    fn most_recent() -> String {
+        let n = self.conversations.len();
+        let mut best = Conversation { };
+        let mut i = 0;
+        while i < n {
+            let c = self.conversations.get(i) or Conversation { };
+            if !is_set(best.born) || c.born > best.born {
+                best = c;
+            }
+            i = i + 1;
+        }
+        return best.id;
+    }
+
+    fn turn_index(id: String, n: Int) -> Int {
+        let total = self.turns.len();
+        let mut k = 0;
+        while k < total {
+            let t = self.turns.get(k) or Turn { };
+            if t.conv == id && t.n == n {
+                return k;
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    fn turn_count(id: String) -> Int {
+        let total = self.turns.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let t = self.turns.get(k) or Turn { };
+            if t.conv == id {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    /// The `n`th turn of a conversation (1-based).
+    fn turn_of(id: String, n: Int) -> Turn {
+        return self.turns.get(self.turn_index(id, n)) or Turn { conv: id, n: n };
+    }
+
+    fn event_index(id: String, turn: Int, seq: Int) -> Int {
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == turn && e.seq == seq {
+                return k;
+            }
+            k = k + 1;
+        }
+        return -1;
+    }
+
+    /// How many events a turn has (turn 0 is the session's plan rows).
+    fn event_count(id: String, turn: Int) -> Int {
+        let total = self.events.len();
+        let mut n = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == turn {
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+        return n;
+    }
+
+    /// The `i`th event of a turn, in log order.
+    fn event_at(id: String, turn: Int, i: Int) -> TurnEvent {
+        let total = self.events.len();
+        let mut seen = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv == id && e.turn == turn {
+                if seen == i {
+                    return e;
+                }
+                seen = seen + 1;
+            }
+            k = k + 1;
+        }
+        return TurnEvent { };
+    }
+
+    /// A session's workflow at its latest revision.
+    fn workflow_of(id: String) -> Workflow {
+        let n = self.workflows.len();
+        let mut best = Workflow { conv: id };
+        let mut i = 0;
+        while i < n {
+            let w = self.workflows.get(i) or Workflow { };
+            if w.conv == id && w.revision >= best.revision && len(w.id) > 0 {
+                best = w;
+            }
+            i = i + 1;
+        }
+        return best;
+    }
+
+    fn run_index(id: String) -> Int {
+        let n = self.runs.len();
+        let mut i = 0;
+        while i < n {
+            let r = self.runs.get(i) or Run { };
+            if r.conv == id {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    fn run_of(id: String) -> Run {
+        return self.runs.get(self.run_index(id)) or Run { conv: id };
+    }
+
+    fn amendment_index(id: Int) -> Int {
+        let n = self.amendments.len();
+        let mut i = 0;
+        while i < n {
+            let a = self.amendments.get(i) or Amendment { };
+            if a.id == id {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// Amendments awaiting the person, of one session or ("") of all.
+    fn pending_amendments(id: String) -> Int {
+        let n = self.amendments.len();
+        let mut count = 0;
+        let mut i = 0;
+        while i < n {
+            let a = self.amendments.get(i) or Amendment { };
+            if a.state == "pending" && (len(id) == 0 || a.conv == id) {
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        return count;
+    }
+}

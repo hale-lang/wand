@@ -285,6 +285,76 @@ fn json_object_in(text: String) -> String {
     return text[open..(close + 1)];
 }
 
+/// What a call is about, for its row: the one argument a person wants to
+/// see, the path, the URL, the command, the query, with the rest implied.
+fn call_label(name: String, args: String) -> String {
+    let field = match name {
+        "Files::read"
+            | "Files::edit"
+            | "Files::write"
+            | "Files::list"
+            | "Git::status"
+            | "Git::diff" -> "path",
+        "Files::search" -> "pattern",
+        "Toolchain::check" | "Toolchain::test" | "Toolchain::build" | "Toolchain::fmt" -> "target",
+        "Web::fetch" -> "url",
+        "Sources::search" -> "query",
+        "Ops::exec" -> "command",
+        "Git::commit" -> "message",
+        "Work::done" -> "summary",
+        "Work::fail" -> "reason",
+        "Admin::events" | "Admin::goal" -> "conv",
+        "Admin::settings_set" | "Admin::role_bind" | "Admin::policy_set" -> "field",
+        "Admin::kb" -> "topic",
+        "Admin::kb_search" -> "query",
+        "Admin::ui_set" -> "theme",
+        "Admin::theme_define" | "Admin::profile_save" | "Admin::profile_load" -> "name",
+        "Admin::vault_check" -> "slot",
+        _ -> "",
+    };
+    let mut main = if len(field) > 0 { std::json::find_string_field(args, field) } else { "" };
+    if len(main) == 0 && name == "Admin::role_bind" {
+        main = std::json::find_string_field(args, "role");
+    }
+    if len(main) == 0 && name == "Admin::policy_set" {
+        main = std::json::find_string_field(args, "tool");
+    }
+    if len(main) == 0 && name == "Admin::ui_set" {
+        main = std::json::find_string_field(args, "layout") + " "
+            + std::json::find_string_field(args, "orientation");
+    }
+    let extra = match name {
+        "Files::read" -> {
+            let off = std::str::trim(std::json::find_field_raw(args, "offset"));
+            let lim = std::str::trim(std::json::find_field_raw(args, "limit"));
+            if len(off) > 0 || len(lim) > 0 {
+                "  @" + (if len(off) > 0 { off } else { "1" })
+                    + (if len(lim) > 0 { "+" + lim } else { "" })
+            } else {
+                ""
+            }
+        },
+        "Files::search" -> {
+            let p = std::json::find_string_field(args, "path");
+            if len(p) > 0 && p != "." { "  in " + p } else { "" }
+        },
+        "Sources::search" -> {
+            let s = std::json::find_string_field(args, "source");
+            if len(s) > 0 { "  on " + s } else { "" }
+        },
+        "Git::diff" -> if std::str::trim(std::json::find_field_raw(args, "staged")) == "true" {
+            "  (staged)"
+        } else {
+            ""
+        },
+        _ -> "",
+    };
+    if len(std::str::trim(main)) == 0 {
+        return name + " " + short_args(args);
+    }
+    return name + "  " + head_text(std::str::replace(main, "\n", " "), 100) + extra;
+}
+
 /// The arguments of a call, short enough for a label.
 fn short_args(args: String) -> String {
     let a = std::str::replace(std::str::trim(args), "\n", " ");
