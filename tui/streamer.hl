@@ -138,6 +138,30 @@ topic AdminActed {
     subject: "wand.admin";
 }
 
+/// Setup asks the streamer to prove a gateway answers: its listing comes
+/// back as `ModelsListed`, since the screen itself never dials.
+type SetupAsk {
+    base: String = "";
+    key_slot: String = "";
+}
+
+topic SetupAsked {
+    payload: SetupAsk;
+    subject: "wand.setup.ask";
+}
+
+type ModelsListing {
+    base: String = "";
+    /// `id<TAB>contract<TAB>context`, one per line.
+    lines: String = "";
+    error: String = "";
+}
+
+topic ModelsListed {
+    payload: ModelsListing;
+    subject: "wand.setup.models";
+}
+
 /// What the gateway says a model can hold, learned once per model per run.
 type ModelFact {
     model: String = "";
@@ -181,10 +205,44 @@ locus Streamer {
 
     bus {
         subscribe StreamAsked as on_ask;
+        subscribe SetupAsked as on_setup;
         publish ToolHappened;
         publish ContextKnown;
         publish AdminActed;
+        publish ModelsListed;
         publish model::DeltaArrived; // the loop's own end, when the round budget runs out
+    }
+
+    /// The listing a setup asked for, with each model's contract and window.
+    // @unbounded: one line per model the gateway lists
+    @unbounded
+    fn on_setup(a: SetupAsk) {
+        let m = model::Model { base: a.base, key_slot: a.key_slot };
+        let ids = m.models();
+        if std::str::starts_with(ids, "error")
+            || std::str::starts_with(ids, "refused")
+            || std::str::starts_with(ids, "lost")
+        {
+            ModelsListed <- ModelsListing { base: a.base, error: ids };
+            return;
+        }
+        let mut out = "";
+        for id in std::str::lines(ids) {
+            if len(std::str::trim(id)) == 0 {
+                continue;
+            }
+            let n = m.context_of(id);
+            out = out + id + "\t" + m.contract(id) + "\t" + (if n > 0 { to_string(n) } else { "?" })
+                + "\n";
+        }
+        if len(out) == 0 {
+            ModelsListed <- ModelsListing {
+                base: a.base,
+                error: "the gateway answered with no models",
+            };
+            return;
+        }
+        ModelsListed <- ModelsListing { base: a.base, lines: out };
     }
 
     /// Once per model: what the gateway's listing says it holds.

@@ -27,6 +27,7 @@ const COMMANDS: String = """
     open	open a session: `open c3`
     config	this session's title, workflow and steps
     settings	backend, models per role, default workflow, max tokens, approve mode
+    setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
     auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
@@ -114,6 +115,8 @@ locus Wand {
         queue: String = "";
         /// The colors of the theme in the settings.
         pal: Palette = Palette { };
+        /// The setup walk, when the view is `setup`.
+        setup: Setup = Setup { };
         /// The pane rectangles as last drawn, so a click can find its pane.
         log_x: Int = 1;
         events_x0: Int = 0;
@@ -167,6 +170,8 @@ locus Wand {
         subscribe ToolHappened as on_tool;
         subscribe ContextKnown as on_context;
         subscribe AdminActed as on_admin;
+        publish SetupAsked;
+        subscribe ModelsListed as on_models;
     }
 
     fn init(s: tui::Screen) {
@@ -179,6 +184,11 @@ locus Wand {
             self.say_flash(why);
         }
         self.load();
+        // first run: nothing to talk to yet, so the setup walk comes first
+        if self.settings.backend == "none" {
+            self.open_setup(false);
+            return;
+        }
         // chat-first: land in the most recent session, or make the first one
         if self.conversations.len() > 0 {
             self.open_conversation(self.most_recent());
@@ -428,6 +438,7 @@ locus Wand {
             "help" -> self.help_key(e),
             "event" -> self.event_view_key(e),
             "config" | "settings" | "tool" -> self.config_key(e),
+            "setup" -> self.setup_key(e),
             _ -> self.list_key(e, s),
         };
     }
@@ -675,6 +686,10 @@ locus Wand {
             },
             "settings" | "set" | "s" -> {
                 self.open_form("settings");
+                false
+            },
+            "setup" | "onboard" -> {
+                self.open_setup(true);
                 false
             },
             "delete" | "rm" -> {
@@ -2036,6 +2051,379 @@ locus Wand {
             out = out + " " + t.name;
         }
         return out;
+    }
+
+    // ---- setup ----------------------------------------------------------------
+
+    /// Open the walk at its first step. `reconfigure` is true from `/setup`
+    /// on a harness that already has a backend: esc then leaves instead of
+    /// stepping back past the start.
+    fn open_setup(reconfigure: Bool) {
+        self.setup = Setup { reconfigure: reconfigure };
+        self.setup.pick = word_index(SETUP_BACKENDS, self.settings.backend);
+        self.editing = false;
+        self.edit.set_focus(false);
+        self.back = if reconfigure { self.view } else { "conversations" };
+        self.view = "setup";
+        self.ask.set_focus(false);
+    }
+
+    /// Leave the walk: to a session when there is one, else make the first.
+    fn close_setup() {
+        self.editing = false;
+        self.edit.set_focus(false);
+        if self.conversations.len() > 0 {
+            self.open_conversation(
+                if len(self.current) > 0 { self.current } else { self.most_recent() },
+            );
+        } else {
+            self.new_conversation("");
+        }
+    }
+
+    /// The options of a step with a list, space-separated; "" when the step has none.
+    fn setup_options() -> String {
+        return match self.setup.step {
+            0 -> SETUP_BACKENDS,
+            4 -> ROLES,
+            5 -> "ask auto all",
+            6 -> std::str::trim(SHIPPED_THEMES + self.defined_themes()),
+            7 -> "side stack",
+            _ -> "",
+        };
+    }
+
+    fn setup_key(e: tui::Event) -> Bool {
+        let st = self.setup.step;
+        if self.editing {
+            if e.key == "esc" {
+                self.editing = false;
+                self.edit.set_focus(false);
+                return false;
+            }
+            if e.key == "enter" {
+                let v = std::str::trim(self.edit.value);
+                self.editing = false;
+                self.edit.set_focus(false);
+                let mut next = self.settings;
+                if st == 1 {
+                    next.base = std::str::trim_suffix(v, "/");
+                } else if st == 2 {
+                    next.key_slot = v;
+                }
+                self.save_and_adopt(next);
+                self.setup_advance();
+                return false;
+            }
+            self.edit.handle(e);
+            return false;
+        }
+        if e.key == "esc" {
+            if st == 0 || (self.setup.reconfigure && st <= 1) {
+                if self.settings.backend == "none" {
+                    self.say_flash("wand needs a backend before it can do anything; pick one");
+                    return false;
+                }
+                self.close_setup();
+                return false;
+            }
+            self.setup.step = st - 1;
+            self.setup.pick = self.setup_pick_for(self.setup.step);
+            return false;
+        }
+        let options = self.setup_options();
+        let n = word_count(options);
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            if n > 0 && self.setup.pick + 1 < n {
+                self.setup.pick = self.setup.pick + 1;
+            }
+            return false;
+        }
+        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            if self.setup.pick > 0 {
+                self.setup.pick = self.setup.pick - 1;
+            }
+            return false;
+        }
+        if st == 4 && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left") {
+            // the selected role takes the next (or previous) listed model; "" for the decision role means none
+            let role = word_at(ROLES, self.setup.pick);
+            let ids = listed_ids(self.setup.models) + (if role == "decision" { " -" } else { "" });
+            let cur = model_for(self.settings, role);
+            let at = word_index(ids, if len(cur) == 0 { "-" } else { cur });
+            let total = word_count(ids);
+            let next_at = if e.key == "left" {
+                (at + total - 1) - ((at + total - 1) / total) * total
+            } else {
+                (at + 1) - ((at + 1) / total) * total
+            };
+            let chosen = word_at(ids, next_at);
+            self.save_and_adopt(
+                with_role(self.settings, role, if chosen == "-" { "" } else { chosen }),
+            );
+            return false;
+        }
+        if e.key == "char" && e.ch == 101 && (st == 1 || st == 2) {
+            self.setup_edit(st);
+            return false;
+        }
+        if e.key == "char" && e.ch == 114 && st == 3 {
+            self.setup_test();
+            return false;
+        }
+        if e.key == "enter" {
+            if st == 0 {
+                let name = word_at(SETUP_BACKENDS, self.setup.pick);
+                let next = backend_defaults(name, self.settings);
+                self.save_and_adopt(next);
+                self.setup_advance();
+            } else if st == 1 || st == 2 {
+                // enter keeps what is there when it is filled, else edits it
+                let filled = if st == 1 {
+                    len(self.settings.base) > 0
+                } else {
+                    len(self.settings.key_slot) > 0
+                };
+                if filled {
+                    self.setup_advance();
+                } else {
+                    self.setup_edit(st);
+                }
+            } else if st == 3 {
+                if self.setup.test == "ok" {
+                    self.setup_advance();
+                } else if self.setup.test == "asking…" {
+                    self.say_flash("still asking the gateway");
+                } else {
+                    self.setup_test();
+                }
+            } else if st == 4 {
+                self.setup_advance();
+            } else if st == 5 {
+                let mut next = self.settings;
+                next.approve = word_at("ask auto all", self.setup.pick);
+                self.save_and_adopt(next);
+                self.setup_advance();
+            } else if st == 6 {
+                self.save_and_adopt(
+                    with_ui(self.settings, "", "", word_at(self.setup_options(), self.setup.pick)),
+                );
+                self.setup_advance();
+            } else if st == 7 {
+                self.save_and_adopt(
+                    with_ui(self.settings, word_at("side stack", self.setup.pick), "", ""),
+                );
+                self.setup_advance();
+            } else {
+                self.close_setup();
+            }
+            return false;
+        }
+        return false;
+    }
+
+    /// Start editing the address or the key slot.
+    fn setup_edit(st: Int) {
+        self.edit.set_value(if st == 1 { self.settings.base } else { self.settings.key_slot });
+        self.edit.set_focus(true);
+        self.editing = true;
+    }
+
+    /// Ask the streamer for the gateway's listing.
+    fn setup_test() {
+        if len(self.settings.base) == 0 {
+            self.say_flash("no address yet");
+            return;
+        }
+        self.setup.test = "asking…";
+        self.setup.models = "";
+        SetupAsked <- SetupAsk { base: self.settings.base, key_slot: self.settings.key_slot };
+    }
+
+    /// The listing came back: the roles bind from it, and the test step reads ok.
+    fn on_models(l: ModelsListing) {
+        if l.base != self.settings.base {
+            return; // an older ask
+        }
+        if len(l.error) > 0 {
+            self.setup.test = l.error;
+            return;
+        }
+        self.setup.models = l.lines;
+        self.setup.test = "ok";
+        self.save_and_adopt(bind_roles(self.settings, l.lines));
+    }
+
+    /// Save, adopt, and say so only when the save failed.
+    fn save_and_adopt(next: Settings) {
+        let why = save_settings(next);
+        if len(why) > 0 {
+            self.say_flash(why);
+        }
+        self.adopt(next);
+    }
+
+    fn setup_advance() {
+        if self.setup.step + 1 < SETUP_STEPS {
+            self.setup.step = self.setup.step + 1;
+            self.setup.pick = self.setup_pick_for(self.setup.step);
+            if self.setup.step == 3 && self.setup.test != "ok" {
+                self.setup_test();
+            }
+        }
+    }
+
+    /// Where the highlight starts on a step: on what is set now.
+    fn setup_pick_for(st: Int) -> Int {
+        return match st {
+            0 -> word_index(SETUP_BACKENDS, self.settings.backend),
+            5 -> word_index("ask auto all", self.settings.approve),
+            6 -> word_index(
+                std::str::trim(SHIPPED_THEMES + self.defined_themes()),
+                self.settings.ui.theme,
+            ),
+            7 -> word_index("side stack", self.settings.ui.layout),
+            _ -> 0,
+        };
+    }
+
+    fn draw_setup(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let st = self.setup.step;
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Setup   step " + to_string(st + 1) + " of " + to_string(SETUP_STEPS) + ": "
+                + setup_step_name(st)
+                + "   (" + self.settings.backend + ")");
+        let mut row = y + 2;
+        let text = match st {
+            0 -> "Which gateway should wand talk to? Every one of these speaks the same wire; voice also offers a decision model for the guard and the ops position.",
+            1 -> "The address of the gateway: its base URL, up to and including /v1 where the API wants it.",
+            2 -> "The key lives in a Hale vault slot, a file wand never reads as text. Name the slot; then put the raw key in it, with no trailing newline, mode 600.",
+            3 -> "wand asks the gateway for its models. The listing proves the address and the key, and the roles bind from it.",
+            4 -> "The roles, bound from the listing. Space or the arrows change the selected role's model; the decision role may be none.",
+            5 -> "How asks are answered: ask (always you), auto (policy asks answer themselves; the ops position's own asks still reach you), all (everything short of a refusal runs).",
+            6 -> "The colors. More can be defined on the fly later, by the admin position.",
+            7 -> "Where the events and toolset panes sit: beside the transcript, or under it.",
+            _ -> "That is everything a model needs. Press enter to start; ctrl-a in any session switches it to the admin position, which can tune the rest in conversation.",
+        };
+        row = row + draw_wrapped(s, 2, row, w - 4, text, 0, 6, -1, 0) + 1;
+        let options = self.setup_options();
+        if len(options) > 0 {
+            let n = word_count(options);
+            let mut i = 0;
+            while i < n {
+                let name = word_at(options, i);
+                let selected = i == self.setup.pick;
+                let bg = if selected { self.pal.selected_bg } else { -1 };
+                if selected {
+                    s.fill(1, row, w - 2, 1, bg);
+                }
+                let line = match st {
+                    0 -> name + "   " + backend_blurb(name),
+                    4 -> name + "   "
+                        + (
+                            if len(model_for(self.settings, name)) > 0 {
+                                model_for(self.settings, name)
+                            } else {
+                                "(none)"
+                            }
+                        ),
+                    6 -> name
+                        + (
+                            if len(shipped_theme(name)) == 0 && name != "dark" {
+                                "   (defined)"
+                            } else {
+                                ""
+                            }
+                        ),
+                    _ -> name,
+                };
+                s.put(3, row, fit(line, w - 5), -1, bg, if selected { BOLD } else { 0 });
+                row = row + 1;
+                i = i + 1;
+            }
+            row = row + 1;
+        }
+        if st == 1 || st == 2 {
+            let label = if st == 1 { "address  " } else { "key slot " };
+            s.put(3, row, label, -1, -1, DIM);
+            if self.editing {
+                self.edit.draw(s, 13, row, w - 15);
+            } else {
+                let v = if st == 1 { self.settings.base } else { self.settings.key_slot };
+                s.put(13, row, if len(v) > 0 { v } else { "(empty)" }, -1, -1, 0);
+            }
+            row = row + 2;
+            if st == 2 && len(self.settings.key_slot) > 0 {
+                let present = vault_slot_present(self.settings.key_slot);
+                s.put(
+                    3,
+                    row,
+                    if present { "present: " } else { "missing: " },
+                    if present { self.pal.ok } else { self.pal.bad },
+                        -1,
+                    BOLD,
+                );
+                s.put(12, row, fit(vault_slot_path(self.settings.key_slot), w - 14), -1, -1, 0);
+                row = row + 1;
+                if !present {
+                    row = row + draw_wrapped(s, 3, row, w - 5,
+                        if local_backend(self.settings.backend) {
+                            "a local server ignores the key, but the slot must exist: printf local > "
+                                + vault_slot_path(self.settings.key_slot) + " && chmod 600 "
+                                + vault_slot_path(self.settings.key_slot)
+                        } else {
+                            "write the key there: printf '%s' '<the key>' > "
+                                + vault_slot_path(self.settings.key_slot) + " && chmod 600 "
+                                + vault_slot_path(self.settings.key_slot)
+                        }, 0, 4, -1, DIM);
+                }
+            }
+        }
+        if st == 3 {
+            let t = self.setup.test;
+            if t == "ok" {
+                s.put(3, row, "ok: the gateway answered", self.pal.ok, -1, BOLD);
+                row = row + 1;
+                for line in std::str::lines(self.setup.models) {
+                    if row >= y + h - 3 {
+                        break;
+                    }
+                    s.put(5, row, fit(std::str::replace(line, "\t", "   "), w - 7), -1, -1, 0);
+                    row = row + 1;
+                }
+            } else if t == "asking…" {
+                s.put(3, row, "asking " + self.settings.base + " …", -1, -1, DIM);
+            } else if len(t) > 0 {
+                s.put(3, row, "failed: ", self.pal.bad, -1, BOLD);
+                row = row + draw_wrapped(s, 11, row, w - 13, t, 0, 4, -1, 0);
+                row = row + 1;
+                s.put(
+                    3,
+                    row,
+                    "check the address and the key, esc to go back, r to try again",
+                        -1,
+                        -1,
+                    DIM,
+                );
+            }
+        }
+        let hint = match st {
+            0 -> "up/down pick   enter next",
+            1 | 2 -> if self.editing {
+                "enter keep   esc cancel"
+            } else {
+                "e edit   enter next   esc back"
+            },
+            3 -> "r test again   enter next when ok   esc back",
+            4 -> "up/down select a role   space/arrows change its model   enter next   esc back",
+            8 -> "enter start",
+            _ -> "up/down pick   enter next   esc back",
+        };
+        s.put(2, y + h - 2, hint, -1, -1, DIM);
     }
 
     // ---- admin ----------------------------------------------------------------
@@ -4474,6 +4862,8 @@ locus Wand {
             self.draw_help(s, body_y, w, body_h);
         } else if self.view == "event" {
             self.draw_event_view(s, body_y, w, body_h);
+        } else if self.view == "setup" {
+            self.draw_setup(s, body_y, w, body_h);
         } else if self.view == "config" || self.view == "settings" || self.view == "tool" {
             self.draw_config(s, body_y, w, body_h);
         } else {
@@ -5210,6 +5600,10 @@ locus Wand {
             s.put(x, y, crumb, -1, -1, REVERSE);
             x = x + len(crumb) + 1;
         }
+        if self.view == "setup" {
+            s.put(x, y, " setup ", -1, -1, REVERSE);
+            x = x + 8;
+        }
         if self.view == "config" {
             s.put(x, y, " config ", -1, -1, REVERSE);
             x = x + 9;
@@ -5420,6 +5814,8 @@ main locus App {
         hands_never_admin: forbid reaches(hands_g, admin_g);
         screen_never_admin: forbid reaches(screen, admin_g) via { calls };
         one_admin_voice: count publishers(topic AdminActed) == 1;
+        one_setup_voice: count publishers(topic SetupAsked) == 1;
+        one_listing_voice: count publishers(topic ModelsListed) == 1;
         // the screen and the streamer never share a thread: a model call cannot stall a frame
         screen_apart: require separate_domains(all screen, all streamer_g);
     }

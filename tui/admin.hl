@@ -94,6 +94,11 @@ type SearchReq {
     query: String;
 }
 
+/// A vault slot by name; only whether a file is there is ever said.
+type SlotReq {
+    slot: String;
+}
+
 /// A saved screen profile by name.
 type ProfileReq {
     name: String;
@@ -114,7 +119,7 @@ api Admin {
     rpc Admin::events;
     /// The settings file as it is.
     rpc Admin::settings_get;
-    /// Set one scalar setting: `field` (backend, base, model, default_workflow, max_tokens, max_rounds,
+    /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
     /// suggest_strength, approve, read_roots, compact_at) and `value`.
     rpc Admin::settings_set;
     /// Bind a role to a model: `role` (do.standard, think.deep, think.quick, decision), `model` (a gateway model id).
@@ -144,6 +149,8 @@ api Admin {
     rpc Admin::kb;
     /// The topics whose text mentions `query` (case-insensitive), each with the line that matched.
     rpc Admin::kb_search;
+    /// Whether a vault slot has a file on this machine, and where it would be: `slot`. Never its contents.
+    rpc Admin::vault_check;
 }
 
 /// The admin rows that change something; the rest only read.
@@ -239,6 +246,8 @@ locus Admin {
             s.backend = v;
         } else if f == "base" {
             s.base = v;
+        } else if f == "key_slot" {
+            s.key_slot = v;
         } else if f == "model" {
             s.model = v;
         } else if f == "default_workflow" {
@@ -280,7 +289,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are backend, base, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
+                    + "; the settings are backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
             };
         }
         let why = save_settings(s);
@@ -565,6 +574,22 @@ locus Admin {
         return TextOut { text: std::str::builder_finish(out) };
     }
 
+    fn vault_check(req: SlotReq) -> TextOut fallible(hands::HandError) {
+        let slot = std::str::trim(req.slot);
+        if len(slot) == 0 {
+            fail hands::HandError { kind: "refused", reason: "a slot name" };
+        }
+        let path = vault_slot_path(slot);
+        return TextOut {
+            text: if vault_slot_present(slot) {
+                "present: a file is at " + path + " (its contents are never read by this hand)"
+            } else {
+                "missing: nothing at " + path
+                    + ". The person writes the raw key there, no trailing newline, mode 600; a local server takes any placeholder."
+            },
+        };
+    }
+
     /// One call by name with its JSON arguments; the shape every hand shares.
     fn dispatch(name: String, args: String) -> hands::Receipt {
         let t0 = std::time::monotonic();
@@ -664,6 +689,11 @@ locus Admin {
                 let out = self.kb_search(req) or { return failed_admin(err, t0); };
                 TextOut::api_encode(out)
             },
+            "Admin::vault_check" -> {
+                let req = SlotReq::api_decode(a) or { return bad(name, err.kind, err.field, t0); };
+                let out = self.vault_check(req) or { return failed_admin(err, t0); };
+                TextOut::api_encode(out)
+            },
             _ -> {
                 return hands::Receipt {
                     ok: false,
@@ -704,6 +734,7 @@ fn setting_text(s: Settings, f: String) -> String {
     return match f {
         "backend" -> s.backend,
         "base" -> s.base,
+        "key_slot" -> s.key_slot,
         "model" -> s.model,
         "default_workflow" -> s.default_workflow,
         "max_tokens" -> to_string(s.max_tokens),

@@ -232,7 +232,7 @@ fn default_model(s: Settings) -> String {
     };
 }
 
-const BACKENDS: String = "none voice openrouter openai";
+const BACKENDS: String = "none voice openrouter openai ollama lmstudio vllm llamacpp";
 
 fn backend_known(name: String) -> Bool {
     for b in std::str::words(BACKENDS) {
@@ -266,6 +266,22 @@ fn backend_defaults(name: String, s: Settings) -> Settings {
             || out.key_slot == "openrouter-key"
         {
             out.key_slot = "openai-key";
+        }
+    }
+    if name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp" {
+        // local servers on the same wire; the key is a placeholder they ignore
+        out.base = match name {
+            "ollama" -> "http://127.0.0.1:11434/v1",
+            "lmstudio" -> "http://127.0.0.1:1234/v1",
+            "vllm" -> "http://127.0.0.1:8000/v1",
+            _ -> "http://127.0.0.1:8080/v1",
+        };
+        if len(out.key_slot) == 0
+            || out.key_slot == "voice-key"
+            || out.key_slot == "openrouter-key"
+            || out.key_slot == "openai-key"
+        {
+            out.key_slot = "local-key";
         }
     }
     if name == "none" {

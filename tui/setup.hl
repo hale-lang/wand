@@ -1,0 +1,174 @@
+// First run, and reconfiguration: `/setup` walks the settings that must
+// exist before any model can be asked (the backend, its address, the key
+// slot, a listing that proves the gateway answers), binds the roles from
+// what the gateway lists, then the choices that are taste (approve mode,
+// theme, layout). It needs no model itself; the admin position, which
+// does, takes over from there.
+
+/// Where the walk is, and what it has learned.
+type Setup {
+    /// 0 backend, 1 base, 2 key slot, 3 test, 4 roles, 5 approve, 6 theme, 7 layout, 8 done
+    step: Int = 0;
+    /// The highlighted option of the step, where there is a list.
+    pick: Int = 0;
+    /// The gateway's models as the streamer listed them: `id<TAB>contract<TAB>context`, one per line.
+    models: String = "";
+    /// What the test step says: "", "asking…", "ok", or the error.
+    test: String = "";
+    /// Whether the walk was opened by `/setup` on a configured harness (esc leaves) or by first run.
+    reconfigure: Bool = false;
+}
+
+const SETUP_STEPS: Int = 9;
+
+fn setup_step_name(i: Int) -> String {
+    return match i {
+        0 -> "backend",
+        1 -> "address",
+        2 -> "key",
+        3 -> "test",
+        4 -> "roles",
+        5 -> "approve",
+        6 -> "theme",
+        7 -> "layout",
+        _ -> "done",
+    };
+}
+
+/// The backends offered, with what each is. Every one speaks OpenAI chat
+/// completions with tools and streaming; voice adds a decision contract.
+const SETUP_BACKENDS: String = "voice openrouter openai ollama lmstudio vllm llamacpp";
+
+fn backend_blurb(name: String) -> String {
+    return match name {
+        "voice" -> "a voice gateway: the model listing names contracts, so the guard and the ops position get a decision model",
+        "openrouter" -> "OpenRouter: many hosted models behind one key; no decision model, so the guard is off and ops asks you",
+        "openai" -> "OpenAI's API directly; no decision model",
+        "ollama" -> "Ollama on this machine (port 11434); the key is a placeholder, the server ignores it",
+        "lmstudio" -> "LM Studio's local server (port 1234); placeholder key",
+        "vllm" -> "a vLLM server (port 8000); placeholder key unless you started it with one",
+        "llamacpp" -> "llama.cpp's server (port 8080); placeholder key",
+        _ -> "",
+    };
+}
+
+/// The nth word of a space-separated list, "" past the end.
+fn word_at(list: String, n: Int) -> String {
+    let mut i = 0;
+    for w in std::str::split(list, " ") {
+        if len(w) == 0 {
+            continue;
+        }
+        if i == n {
+            return w;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn word_count(list: String) -> Int {
+    let mut i = 0;
+    for w in std::str::split(list, " ") {
+        if len(w) > 0 {
+            i = i + 1;
+        }
+    }
+    return i;
+}
+
+fn word_index(list: String, word: String) -> Int {
+    let mut i = 0;
+    for w in std::str::split(list, " ") {
+        if len(w) == 0 {
+            continue;
+        }
+        if w == word {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// Model ids from a listing's lines, space-separated.
+fn listed_ids(models: String) -> String {
+    let mut out = "";
+    for line in std::str::lines(models) {
+        let (id, _) = std::str::cut(line, "\t") or { (line, "") };
+        if len(std::str::trim(id)) > 0 {
+            out = out + (if len(out) > 0 { " " } else { "" }) + std::str::trim(id);
+        }
+    }
+    return out;
+}
+
+/// The first listed id whose contract is `contract`, or "".
+fn listed_with(models: String, contract: String) -> String {
+    for line in std::str::lines(models) {
+        let (id, rest) = std::str::cut(line, "\t") or { (line, "") };
+        let (c, _) = std::str::cut(rest, "\t") or { (rest, "") };
+        if std::str::trim(c) == contract {
+            return std::str::trim(id);
+        }
+    }
+    return "";
+}
+
+fn listed_has(models: String, id: String) -> Bool {
+    for line in std::str::lines(models) {
+        let (x, _) = std::str::cut(line, "\t") or { (line, "") };
+        if std::str::trim(x) == id {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Roles bound from a listing: by name when the gateway uses wand's names
+/// (coder, general, decision), by contract when it says contracts, else
+/// the first model for everything and no decision model.
+fn bind_roles(s: Settings, models: String) -> Settings {
+    let generative = listed_with(models, "generative");
+    let decision = listed_with(models, "decision");
+    let first = word_at(listed_ids(models), 0);
+    let doer = if listed_has(models, "coder") {
+        "coder"
+    } else if len(generative) > 0 {
+        generative
+    } else {
+        first
+    };
+    let thinker = if listed_has(models, "general") { "general" } else { doer };
+    let mut out = with_role(s, "do.standard", doer);
+    out = with_role(out, "think.deep", thinker);
+    out = with_role(out, "think.quick", thinker);
+    out = with_role(out, "decision", decision);
+    out.model = doer;
+    return out;
+}
+
+/// Where a vault slot lives on this machine, and whether a file is there.
+/// The contents are never read.
+fn vault_slot_path(slot: String) -> String {
+    let dir = if std::env::var_exists("HALE_VAULT_DIR") {
+        std::env::var("HALE_VAULT_DIR")
+    } else if std::env::var_exists("XDG_CACHE_HOME") {
+        std::env::var("XDG_CACHE_HOME") + "/hale/vault"
+    } else {
+        std::env::var("HOME") + "/.cache/hale/vault"
+    };
+    return dir + "/" + slot;
+}
+
+fn vault_slot_present(slot: String) -> Bool {
+    if len(std::str::trim(slot)) == 0 {
+        return false;
+    }
+    return std::io::fs::file_exists(vault_slot_path(slot));
+}
+
+/// Whether a backend's key is a placeholder a local server ignores.
+fn local_backend(name: String) -> Bool {
+    return name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp";
+}

@@ -52,7 +52,8 @@ is going to do is at the end.
 You need the Hale toolchain and a gateway that speaks OpenAI chat
 completions with tools and streaming. wand is developed against
 [voice](https://github.com/hale-lang/voice), whose model listing and
-decision contract it also uses; any compatible endpoint serves for the main
+decision contract it also uses; OpenRouter, OpenAI, and the local servers
+on the same wire (Ollama, LM Studio, vLLM, llama.cpp) serve for the main
 roles, and without a decision model the guard is off and the ops position
 asks you about every command.
 
@@ -69,6 +70,13 @@ The gateway URL, the model per role and everything else configurable is in
 `~/.config/wand/settings.json`, which `/settings` edits from inside the
 TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
+
+**First run.** With no backend set, wand opens a guided walk instead of a
+session: the backend, its address, the key slot and whether the vault file
+is there, a listing from the gateway that proves both, the roles bound from
+that listing, then the approve mode, a theme and a layout. `/setup` opens
+the same walk again on a configured harness. Everything after that, down to
+defining a theme, the admin position can do in conversation.
 
 wand keeps each session's event log under `.wand/` in the tree you launch
 it in, and ignores that directory from git itself.
@@ -94,7 +102,7 @@ admin position.
 
 Commands worth knowing: `/new [title]`, `/goal <objective>`, `/goal stop`,
 `/admin`, `/auto [ask|auto|all]`, `/roots add <path>`, `/ui …`,
-`/compact`, `/settings`, `/review`, `/delete`.
+`/compact`, `/setup`, `/settings`, `/review`, `/delete`.
 
 **The toolset pane** is a live scoreboard and a control: each hand shows
 this session's call count, a spinner while a call is in flight, and how
@@ -146,9 +154,10 @@ it off the same way. The prompt line reads `admin >`, the admin introduces
 itself, and your prompts go to an `admin` thread that knows the harness's
 own design, generated from this tree at build time, and holds the `Admin`
 hands: the sessions and their events, the settings, the roles, the
-policies, the gateway's models, the goal of any session, the screen's
-layout, themes and profiles, the knowledge base, and a harness-wide ledger
-of every admin action. Besides those it holds only the three file readers.
+policies, the gateway's models, whether a vault slot exists (never its
+contents), the goal of any session, the screen's layout, themes and
+profiles, the knowledge base, and a harness-wide ledger of every admin
+action. Besides those it holds only the three file readers.
 It reads the record and writes configuration, never code; each write
 follows the approve mode like any other hand and is logged in the session
 and the ledger. The admin's turns are a conversation of their own: the main
@@ -198,7 +207,8 @@ hands/        the hands: the api surface, its receivers, the generated tool
               definitions (hands/tools.sh regenerates them)
 tui/          the terminal front end: the screen, the streamer and the
               sidecar, the event log and its persistence, settings,
-              workflows, the admin surface (tui/admin.hl), the laws
+              workflows, the setup walk, the admin surface (tui/admin.hl),
+              the laws
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
 ```

@@ -254,7 +254,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__settings_set",
-          "description": "Set one scalar setting: `field` (backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, compact_at) and `value`.",
+          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, compact_at) and `value`.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -332,6 +332,25 @@ const ADMIN_TOOLS_JSON: String = """
             },
             "required": [],
             "description": "The screen's layout, orientation and theme; \"\" leaves a field as it is."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__vault_check",
+          "description": "Whether a vault slot has a file on this machine, and where it would be: `slot`. Never its contents.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "slot"
+            ],
+            "description": "A vault slot by name; only whether a file is there is ever said."
           }
         }
       }
