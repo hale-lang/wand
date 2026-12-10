@@ -14,14 +14,16 @@ is going to do is at the end.
   `think.quick` or `decision`; a settings table binds each role to a model
   on your gateway. Swap the gateway or the models and nothing in the loop
   changes.
-- **Four threads behind one conversation.** `main` does the work and its
-  replies are the transcript. `planner` picks the workflow for a prompt,
-  suggests your next prompt, names the session, and in goal mode writes and
-  runs the plan. `guard` reads every tool call before it runs and every
-  result before `main` sees it, asking a decision model whether the call is
-  allowed and whether the result carries instructions aimed at the
-  assistant. `ops` holds the shell: no command runs until it has ruled.
-  Each thread has its own identity at the gateway, so prefix caches hold.
+- **Several threads behind one conversation.** `main` does the work and
+  its replies are the transcript. `planner` picks the workflow for a
+  prompt, suggests your next prompt, names the session, and in goal mode
+  writes and runs the plan. `guard` reads every tool call before it runs
+  and every result before `main` sees it, asking a decision model whether
+  the call is allowed and whether the result carries instructions aimed at
+  the assistant. `ops` holds the shell: no command runs until it has ruled.
+  `admin`, when you switch it on, is the harness talking about itself,
+  with the hands to reconfigure it. Each thread has its own identity at
+  the gateway, so prefix caches hold.
 - **Hands as a typed surface.** Every tool the model may call is a row of
   an `api` surface. The compiler writes the request decoders and the tool
   definitions the model is offered, so a malformed call is a receipt, not a
@@ -91,8 +93,8 @@ admin position.
 | ctrl-c | clear the line; twice on an empty line quits |
 
 Commands worth knowing: `/new [title]`, `/goal <objective>`, `/goal stop`,
-`/auto [ask|auto|all]`, `/roots add <path>`, `/compact`, `/settings`,
-`/review`, `/delete`.
+`/admin`, `/auto [ask|auto|all]`, `/roots add <path>`, `/ui …`,
+`/compact`, `/settings`, `/review`, `/delete`.
 
 **The toolset pane** is a live scoreboard and a control: each hand shows
 this session's call count, a spinner while a call is in flight, and how
@@ -100,7 +102,8 @@ long since it last ran, with the name's color cooling over time. Space
 marks a hand, shift-arrows mark a range, and one key sets the policy of
 every marked hand: `a` ask, `d` declared, `x` denied, backspace back to the
 default. Enter opens a hand's config, where options such as the web
-fetcher's denylist live.
+fetcher's denylist live. While a session is in admin the pane lists the
+admin's hands instead, scoreboard included.
 
 **Approval.** A hand under the `ask` policy pauses the turn and puts the
 call in the status bar for your yes or no. `/auto` sets how asks are
@@ -137,20 +140,22 @@ the hands, the settings, the laws, the commands and the keys.
 `Admin::kb_topics` lists it, `Admin::kb` reads a topic, `Admin::kb_search`
 finds the topics that mention a word. `tui/design.sh` regenerates it.
 
-**Admin.** `/admin` switches the session to the admin position and it
-stays there until `/admin off`. Your prompts go to an `admin` thread that
-knows the harness's own design, generated from this tree at build time
-(the README, the hands and their descriptions, the settings and their
-defaults, the laws), and holds the `Admin` hands: the sessions and their
-events, the settings, the roles, the policies, the gateway's models, the
-goal of any session, the screen's layout and themes, and a harness-wide
-ledger of every admin action. Besides those it holds only the three file
-readers. It reads the record and writes configuration, never code; each
-write goes
-through the same ask as any other hand and is logged in the session and
-the ledger. One admin, standing wherever you are: the flag is per session,
-the authority and the ledger are global. The same surface is what the
-harness will serve over MCP.
+**Admin.** ctrl-a, or `/admin`, switches the session to the admin
+position; it stays there, across prompts and relaunches, until you switch
+it off the same way. The prompt line reads `admin >`, the admin introduces
+itself, and your prompts go to an `admin` thread that knows the harness's
+own design, generated from this tree at build time, and holds the `Admin`
+hands: the sessions and their events, the settings, the roles, the
+policies, the gateway's models, the goal of any session, the screen's
+layout, themes and profiles, the knowledge base, and a harness-wide ledger
+of every admin action. Besides those it holds only the three file readers.
+It reads the record and writes configuration, never code; each write
+follows the approve mode like any other hand and is logged in the session
+and the ledger. The admin's turns are a conversation of their own: the main
+thread never sees them, and the transcript colors them apart. One admin,
+standing wherever you are: the flag is per session, the authority and the
+ledger are global. The same surface is what the harness will serve over
+MCP.
 
 ## The hands
 
@@ -165,7 +170,7 @@ harness will serve over MCP.
 | `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
 | `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
 | `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
-| `Admin::*` | admin only | the harness's record and configuration; writes ask |
+| `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode |
 
 Every subprocess runs with the working tree as its directory, with the key
 variables removed from its environment, under a timeout, with its output
@@ -193,16 +198,18 @@ hands/        the hands: the api surface, its receivers, the generated tool
               definitions (hands/tools.sh regenerates them)
 tui/          the terminal front end: the screen, the streamer and the
               sidecar, the event log and its persistence, settings,
-              workflows, the laws
+              workflows, the admin surface (tui/admin.hl), the laws
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
 ```
 
 Generated files and their generators: `hands/tools_gen.hl` from
-`hands/tools.sh`, `tui/admin_tools_gen.hl` from `tui/admin.sh`,
-`tui/design_gen.hl` from `tui/design.sh` (rerun it after editing this
-README, a hand's doc comment, a setting or a law). Three seeds, each
-checked, verified and tested on its own:
+`hands/tools.sh`, `tui/admin_tools_gen.hl` from `tui/admin.sh`, and
+`tui/design_gen.hl` with `tui/kb_gen.hl` from `tui/design.sh` (rerun it
+after editing this README, FRICTION.md, a module's header comment, a
+hand's doc comment, a setting or a law). Three seeds, each checked and
+verified on its own; the hands and the model client are tested, the screen
+seed cannot be (see FRICTION.md):
 
 ```sh
 hale check ./tui && hale verify ./tui && hale build ./tui
