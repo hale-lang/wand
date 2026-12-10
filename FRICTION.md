@@ -116,3 +116,15 @@ status 143 the moment it is "probed". A liveness check therefore costs a
 spawn (`kill -0` through `std::process::run`), which a screen under
 `forbid reaches(screen, effects(spawn))` cannot do; wand's agent lists the
 registry with liveness and streams the listing to its screens.
+
+## A linked vocabulary must be heard in full
+
+`hale verify` fails a program for every topic it links and does not
+subscribe to ("published but has no subscriber"), publisher or not. A seed
+that declares a shared vocabulary (wand's `core`: the rows, notices and
+tool reports the loop says and a screen hears) is linked by the legs for
+its records and two of its topics; the other six are neither said nor
+heard there, and the legs carry their agents' frames tagged instead. The
+gate wants a handler for each, so the legs declare six that do nothing. A
+way to say "this topic is not this program's" would keep that out of the
+source.

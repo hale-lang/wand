@@ -181,12 +181,12 @@ main locus Agent {
         hands_never_dial: forbid reaches(hands_g, dial);
         hands_hold_no_keys: forbid reaches(hands_g, effects(secret_use));
         // one voice per topic
-        one_ask_voice: count publishers(topic core::StreamAsked) == 1;
-        one_side_voice: count publishers(topic core::SideAsked) == 1;
-        one_context_voice: count publishers(topic core::ContextKnown) == 1;
+        one_ask_voice: count publishers(topic loop::StreamAsked) == 1;
+        one_side_voice: count publishers(topic loop::SideAsked) == 1;
+        one_context_voice: count publishers(topic loop::ContextKnown) == 1;
         one_tool_voice: count publishers(topic core::ToolHappened) == 1;
         one_admin_voice: count publishers(topic core::AdminActed) == 1;
-        one_setup_voice: count publishers(topic core::SetupAsked) == 1;
+        one_setup_voice: count publishers(topic loop::SetupAsked) == 1;
         one_listing_voice: count publishers(topic core::ModelsListed) == 1;
         one_row_voice: count publishers(topic core::RowAppended) == 1;
         one_notice_voice: count publishers(topic core::Notice) == 1;

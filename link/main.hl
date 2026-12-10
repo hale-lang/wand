@@ -10,7 +10,6 @@
 
 import "vendor/pond/websocket" as ws;
 import "../core" as core;
-import "../model" as model;
 
 /// The subjects the screen follows, as their topics declare them.
 const SUBJECTS: String = "wand.row,wand.notice,wand.opened,wand.removed,wand.model.delta,wand.tool,wand.setup.models,wand.admin,wand.agents";
@@ -39,7 +38,7 @@ topic Followed {
     subject: "wand.followed";
 }
 
-/// A frame of one agent's, tagged, for a bridge that carries many agents.
+/// A frame of one agent's, with the agent's id when a bridge carries many.
 type Frame {
     agent: String = "";
     subject: String = "";
@@ -72,7 +71,7 @@ locus Ear {
         token: String = "";
         /// Set by the link when another agent is named: the next frame ends the run.
         stopped: Bool = false;
-        /// The agent's id when frames are carried tagged instead of said as topics.
+        /// The agent's id on the frames carried; "" for a screen's own agent.
         carry: String = "";
         streams: Streams = Streams { };
         /// Whether the ear has been on before: a later `Followed` says `again`.
@@ -80,15 +79,7 @@ locus Ear {
     }
 
     bus {
-        publish core::RowAppended;
         publish core::Notice;
-        publish core::Opened;
-        publish core::Removed;
-        publish model::DeltaArrived;
-        publish core::ToolHappened;
-        publish core::ModelsListed;
-        publish core::AdminActed;
-        publish core::AgentsListed;
         publish Followed;
         publish Carried;
     }
@@ -198,39 +189,11 @@ locus Ear {
             return;
         }
         let subject = self.subject_of(std::json::find_string_field(text, "topic"));
-        let payload = std::json::find_field_raw(text, "payload");
-        if len(self.carry) > 0 {
-            Carried <- Frame { agent: self.carry, subject: subject, payload: payload };
-            return;
-        }
-        if subject == "wand.row" {
-            let v = core::Row::api_decode(payload) or { return; };
-            core::RowAppended <- v;
-        } else if subject == "wand.notice" {
-            let v = core::Said::api_decode(payload) or { return; };
-            core::Notice <- v;
-        } else if subject == "wand.opened" {
-            let v = core::Where::api_decode(payload) or { return; };
-            core::Opened <- v;
-        } else if subject == "wand.removed" {
-            let v = core::Where::api_decode(payload) or { return; };
-            core::Removed <- v;
-        } else if subject == "wand.model.delta" {
-            let v = model::StreamDelta::api_decode(payload) or { return; };
-            model::DeltaArrived <- v;
-        } else if subject == "wand.tool" {
-            let v = core::ToolCalled::api_decode(payload) or { return; };
-            core::ToolHappened <- v;
-        } else if subject == "wand.setup.models" {
-            let v = core::ModelsListing::api_decode(payload) or { return; };
-            core::ModelsListed <- v;
-        } else if subject == "wand.admin" {
-            let v = core::AdminAction::api_decode(payload) or { return; };
-            core::AdminActed <- v;
-        } else if subject == "wand.agents" {
-            let v = core::AgentsListing::api_decode(payload) or { return; };
-            core::AgentsListed <- v;
-        }
+        Carried <- Frame {
+            agent: self.carry,
+            subject: subject,
+            payload: std::json::find_field_raw(text, "payload"),
+        };
     }
 }
 
@@ -303,6 +266,8 @@ locus Caller {
 
     /// Another agent: a last word to the old one so its ear hears a frame and
     /// ends, then a connection of its own to the new one.
+    // @unbounded: one connection per agent followed; the old one is retired with it
+    @unbounded
     fn on_retarget(t: Target) {
         if self.conn.connected {
             self.sent = self.sent + 1;
@@ -323,6 +288,8 @@ locus Caller {
     }
 
     /// A command up as a call; its reply read before the next.
+    // @unbounded: one frame per command sent, a few hundred bytes each
+    @unbounded
     fn on_command(a: core::Ask) {
         if len(self.url) == 0 || (len(self.agent) > 0 && a.agent != self.agent) {
             return;

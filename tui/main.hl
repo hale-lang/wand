@@ -240,6 +240,8 @@ locus Wand {
 
     /// The agents on this host: the agent lists them, live or not; a screen
     /// with no agent reads the records itself and knows only who ended.
+    // @unbounded: one row per agent registered, read again on each ask
+    @unbounded
     fn load_agents() {
         if self.offline {
             self.agents.clear();
@@ -4095,7 +4097,7 @@ locus Wand {
 // dial. Each topic has one voice.
 
 group screen = { Wand, WandProgram };
-group link_g = { link::Link, link::Caller, link::NervesEar }; // the hub ear is born under the link and shares its domain
+group link_g = { link::Link, link::Caller, link::NervesEar, Sayer }; // the hub ear is born under the link and shares its domain
 group dial = { std::http::* };
 
 main locus App {
@@ -4123,6 +4125,7 @@ main locus App {
         nerves_host: String = "";
         nerves_agent: String = "";
         link: link::Link = link::Link { url: self.hub_url, token: self.hub_token };
+        sayer: Sayer = Sayer { };
         ear: link::NervesEar = link::NervesEar {
             url: self.nerves_url,
             slot: self.nerves_slot,
@@ -4146,6 +4149,7 @@ main locus App {
         link: cooperative(pool = link) where async_io; // its own pool: the ear's read parks on the socket
         caller: cooperative(pool = call) where async_io; // its own: a call parks until its reply
         ear: pinned; // its reads block, briefly
+        sayer: cooperative(pool = say); // decodes frames off the screen's thread
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
 }

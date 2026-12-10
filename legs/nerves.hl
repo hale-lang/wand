@@ -73,8 +73,46 @@ locus Nerves {
     bus {
         subscribe link::Carried as on_carried;
         subscribe core::AgentsListed as on_agents;
+        subscribe nats::NatsInbound as on_untyped;
+        // what the ears say besides frames: worth a line in the log
+        subscribe core::Notice as on_notice;
+        subscribe link::Followed as on_followed;
+        // the typed vocabulary the legs link but never say or hear: their
+        // agents' frames travel carried (verify asks for every topic to be heard)
+        subscribe core::RowAppended as on_unsaid_row;
+        subscribe core::Opened as on_unsaid_opened;
+        subscribe core::Removed as on_unsaid_removed;
+        subscribe core::ToolHappened as on_unsaid_tool;
+        subscribe core::AdminActed as on_unsaid_admin;
+        subscribe core::ModelsListed as on_unsaid_models;
         publish core::Command;
     }
+
+    fn on_notice(n: core::Said) {
+        if len(n.text) > 0 {
+            println(std::time::iso8601(core::clock()), "  an ear says: ", n.text);
+        }
+    }
+
+    fn on_followed(a: link::Attached) {
+        println(
+            std::time::iso8601(core::clock()),
+            "  an ear is on an agent's hub",
+            if a.again { " again" } else { "" },
+        );
+    }
+
+    fn on_unsaid_row(r: core::Row) { }
+
+    fn on_unsaid_opened(w: core::Where) { }
+
+    fn on_unsaid_removed(w: core::Where) { }
+
+    fn on_unsaid_tool(t: core::ToolCalled) { }
+
+    fn on_unsaid_admin(a: core::AdminAction) { }
+
+    fn on_unsaid_models(l: core::ModelsListing) { }
 
     fn subject(agent: String, s: String) -> String {
         return "wand." + self.host + "." + agent + "." + s;
@@ -125,7 +163,27 @@ locus Nerves {
         }
     }
 
-    /// Commands from the nerves, each said here naming its agent.
+    /// Nothing arrives untyped: the bridge declares every subject it reads.
+    fn on_untyped(m: nats::Inbound) { }
+
+    /// A command from the nerves, said here naming its agent.
+    // @unbounded: one per command a screen sends
+    @unbounded
+    fn heard(m: nats::NatsMsg) {
+        let agent = segment(m.subject, 2);
+        let mut a = core::Ask::api_decode(std::str::from_bytes(m.data)) or { return; };
+        a.agent = agent;
+        println(
+            std::time::iso8601(core::clock()),
+            "  ",
+            agent,
+            ": a screen on the nerves asks: ",
+            a.text,
+        );
+        core::Command <- a;
+    }
+
+    // Commands from the nerves, each said here naming its agent.
     run() {
         if len(self.url) == 0 {
             return;
@@ -136,21 +194,7 @@ locus Nerves {
                 continue;
             }
             if self.client.read_msg(50ms) {
-                let m = self.client.last;
-                let agent = segment(m.subject, 2);
-                let mut a = core::Ask::api_decode(std::str::from_bytes(m.data)) or {
-                    std::time::sleep(1ms);
-                    continue;
-                };
-                a.agent = agent;
-                println(
-                    std::time::iso8601(core::clock()),
-                    "  ",
-                    agent,
-                    ": a screen on the nerves asks: ",
-                    a.text,
-                );
-                core::Command <- a;
+                self.heard(self.client.last);
             }
             if !self.client.connected {
                 self.subscribed = false;

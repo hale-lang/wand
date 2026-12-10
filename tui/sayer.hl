@@ -1,0 +1,58 @@
+// The sayer: every frame the link carries for this screen's agent, said on
+// the bus as the topic it is, so the screen hears rows, deltas and notices
+// as it would from a session in process.
+
+import "../core" as core;
+import "../model" as model;
+import "../link" as link;
+
+/// The sayer: every frame carried for this process's own agent, said on the
+/// bus as the topic it is, so the screen hears rows, deltas and notices as
+/// it would from a session in process. The legs hold no sayer: their frames
+/// go to the nerves tagged.
+locus Sayer {
+    bus {
+        subscribe link::Carried as on_frame;
+        publish core::RowAppended;
+        publish core::Notice;
+        publish core::Opened;
+        publish core::Removed;
+        publish model::DeltaArrived;
+        publish core::ToolHappened;
+        publish core::ModelsListed;
+        publish core::AdminActed;
+        publish core::AgentsListed;
+    }
+
+    fn on_frame(f: link::Frame) {
+        let payload = f.payload;
+        if f.subject == "wand.row" {
+            let v = core::Row::api_decode(payload) or { return; };
+            core::RowAppended <- v;
+        } else if f.subject == "wand.notice" {
+            let v = core::Said::api_decode(payload) or { return; };
+            core::Notice <- v;
+        } else if f.subject == "wand.opened" {
+            let v = core::Where::api_decode(payload) or { return; };
+            core::Opened <- v;
+        } else if f.subject == "wand.removed" {
+            let v = core::Where::api_decode(payload) or { return; };
+            core::Removed <- v;
+        } else if f.subject == "wand.model.delta" {
+            let v = model::StreamDelta::api_decode(payload) or { return; };
+            model::DeltaArrived <- v;
+        } else if f.subject == "wand.tool" {
+            let v = core::ToolCalled::api_decode(payload) or { return; };
+            core::ToolHappened <- v;
+        } else if f.subject == "wand.setup.models" {
+            let v = core::ModelsListing::api_decode(payload) or { return; };
+            core::ModelsListed <- v;
+        } else if f.subject == "wand.admin" {
+            let v = core::AdminAction::api_decode(payload) or { return; };
+            core::AdminActed <- v;
+        } else if f.subject == "wand.agents" {
+            let v = core::AgentsListing::api_decode(payload) or { return; };
+            core::AgentsListed <- v;
+        }
+    }
+}

@@ -16,10 +16,10 @@ import "../hands" as hands;
 /// seed publishes the deltas, so the screen hears them as it hears any.
 locus Sidecar {
     bus {
-        subscribe core::SideAsked as on_ask;
+        subscribe SideAsked as on_ask;
     }
 
-    fn on_ask(a: core::StreamAsk) {
+    fn on_ask(a: StreamAsk) {
         let m = model::Model { base: a.base, key_slot: a.key_slot };
         let _ = m.stream_to_bus(
             a.model,
@@ -67,10 +67,10 @@ locus Streamer {
     }
 
     bus {
-        subscribe core::StreamAsked as on_ask;
-        subscribe core::SetupAsked as on_setup;
+        subscribe StreamAsked as on_ask;
+        subscribe SetupAsked as on_setup;
         publish core::ToolHappened;
-        publish core::ContextKnown;
+        publish ContextKnown;
         publish core::AdminActed;
         publish core::ModelsListed;
         publish model::DeltaArrived; // the loop's own end, when the round budget runs out
@@ -79,7 +79,7 @@ locus Streamer {
     /// The listing a setup asked for, with each model's contract and window.
     // @unbounded: one line per model the gateway lists
     @unbounded
-    fn on_setup(a: core::SetupAsk) {
+    fn on_setup(a: SetupAsk) {
         let m = model::Model { base: a.base, key_slot: a.key_slot };
         let ids = m.models();
         if std::str::starts_with(ids, "error")
@@ -118,13 +118,13 @@ locus Streamer {
         self.told = if len(self.told) == 0 { name } else { self.told + "," + name };
         let n = m.context_of(name);
         if n > 0 {
-            core::ContextKnown <- core::ModelFact { model: name, context_length: n };
+            ContextKnown <- ModelFact { model: name, context_length: n };
         }
     }
 
     // @unbounded: one turn's tool loop, bounded by MAX_ROUNDS and the calls the model makes
     @unbounded
-    fn on_ask(a: core::StreamAsk) {
+    fn on_ask(a: StreamAsk) {
         let cancel = cancel_file(a.root, a.conv, a.turn);
         if std::io::fs::file_exists(cancel) {
             std::io::fs::unlink(cancel) or discard; // a stale one from before this turn
@@ -405,7 +405,7 @@ locus Streamer {
     /// The planner's pick by the decision model: which workflow fits the ask,
     /// as a choice among the catalog, with its probabilities kept as the
     /// reason. Published in the shape the analyze handler reads.
-    fn classify(m: model::Model, a: core::StreamAsk) {
+    fn classify(m: model::Model, a: StreamAsk) {
         let ask = last_user_content(a.messages);
         let mut turns: bounded[model::Turn; 256] = [];
         turns.push(model::Turn {
@@ -529,7 +529,7 @@ locus Streamer {
     /// succeeds lands in the ledger and reaches the screen.
     fn admin_dispatch(
         m: model::Model,
-        a: core::StreamAsk,
+        a: StreamAsk,
         name: String,
         args: String
     ) -> hands::Receipt {
@@ -579,7 +579,7 @@ locus Streamer {
     /// and any script in the tree it would run, and rules: run, rewrite,
     /// ask the person, or refuse. Commands with effects beyond this tree go
     /// to the person whatever a model thinks.
-    fn ops_judge(m: model::Model, a: core::StreamAsk, args: String) -> OpsVerdict {
+    fn ops_judge(m: model::Model, a: StreamAsk, args: String) -> OpsVerdict {
         let intent = std::json::find_string_field(args, "intent");
         let command = std::str::trim(std::json::find_string_field(args, "command"));
         if len(command) == 0 {

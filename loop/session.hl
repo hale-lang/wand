@@ -31,9 +31,9 @@ locus Session {
     }
 
     bus {
-        publish core::StreamAsked;
-        publish core::SideAsked;
-        publish core::SetupAsked;
+        publish StreamAsked;
+        publish SideAsked;
+        publish SetupAsked;
         publish core::RowAppended;
         publish core::Notice;
         publish core::Opened;
@@ -41,7 +41,7 @@ locus Session {
         publish core::AgentsListed;
         subscribe model::DeltaArrived as on_delta;
         subscribe core::ToolHappened as on_tool;
-        subscribe core::ContextKnown as on_context;
+        subscribe ContextKnown as on_context;
         subscribe core::AdminActed as on_admin;
         subscribe core::Command as on_command;
     }
@@ -103,7 +103,7 @@ locus Session {
             let (base, slot) = std::str::cut(std::str::trim(rest), " ") or {
                 (std::str::trim(rest), "")
             };
-            core::SetupAsked <- core::SetupAsk { base: base, key_slot: std::str::trim(slot) };
+            SetupAsked <- SetupAsk { base: base, key_slot: std::str::trim(slot) };
         } else if verb == "new" {
             self.new_conversation(rest);
         } else if verb == "open" || verb == "resume" {
@@ -1052,7 +1052,7 @@ locus Session {
 
     /// The gateway said how much a model holds.
 
-    fn on_context(f: core::ModelFact) {
+    fn on_context(f: ModelFact) {
         let total = self.record.conversations.len();
         let mut i = 0;
         while i < total {
@@ -1510,7 +1510,7 @@ locus Session {
         role: String,
         history: bounded[model::Turn; 256]
     ) {
-        let ask = core::StreamAsk {
+        let ask = StreamAsk {
             conv: id,
             turn: n,
             model: core::model_for(self.settings, role),
@@ -1555,9 +1555,9 @@ locus Session {
         if purpose == "suggest" || purpose == "plan" || purpose == "replan" || purpose == "compact"
             || purpose == "title"
         {
-            core::SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
+            SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
         } else {
-            core::StreamAsked <- ask;
+            StreamAsked <- ask;
         }
     }
 

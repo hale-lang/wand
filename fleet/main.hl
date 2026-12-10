@@ -1,10 +1,11 @@
 // The fleet on one host: an agent, the screens that follow it, and the legs
-// that start agents for an organism. Each
-// binary is checked on its own; this names them together so what crosses
-// the process line is checked too: only the agent runs a loop and holds
-// hands, and each process has one voice for commands and one for tools. The hub between them
-// is not a route the fleet sees (FRICTION.md), so what a screen hears is
-// each binary's own claim.
+// that start agents for an organism. Each binary is checked on its own; this
+// names them together so what crosses the process line is counted too: one
+// voice for commands in each process. That only the agent runs a loop and
+// tells of tools is each binary's own claim: the ears a screen or the legs
+// accept dynamically leave an exact fleet count of those topics
+// uncertifiable, and the hub between them is not a route the fleet sees
+// (FRICTION.md).
 
 import "../agent" as agent;
 import "../tui" as tui;
@@ -23,9 +24,7 @@ fleet locus Host {
         legs: replicas(1);
     }
     claims {
-        one_loop: count publishers(topic core::StreamAsked) == 1;
-        // the tools are told by the streamer, and said again by each screen's link
-        tools_told_per_process: count publishers(topic core::ToolHappened) == 3;
-        a_voice_per_process: count publishers(topic core::Command) == 3;
+        // one voice for commands in each process: the desk, each screen, the legs' nerves
+        a_voice_per_process: count publishers(topic core::Command) == 4;
     }
 }
