@@ -3649,6 +3649,8 @@ locus Wand {
                 self.save_event(q);
                 if t.status == "asking" {
                     self.pending = t;
+                    // the mode as it is now rules, not the mode the turn started under
+                    self.answer_by_mode();
                 }
             }
             if t.allow != "off" && len(t.verdict) == 0 {
@@ -3908,11 +3910,29 @@ locus Wand {
             return;
         }
         self.adopt(s);
+        self.answer_by_mode();
         self.say_flash("approve: " + next + match next {
             "auto" -> "  (policy asks answer themselves; the ops position's asks still reach you)",
             "all" -> "  (everything short of a refusal runs)",
             _ -> "  (every ask reaches you)",
         });
+    }
+
+    /// The approve mode answers a waiting ask itself when it can: `all`
+    /// answers everything, `auto` everything but the ops position's own asks.
+    /// Called when an ask arrives and when the mode changes, so a change made
+    /// while a turn runs reaches the ask that is waiting and every later one.
+    fn answer_by_mode() {
+        if len(self.pending.ask_path) == 0 {
+            return;
+        }
+        let mode = self.settings.approve;
+        let ops_ask = self.pending.verdict == "ask";
+        if mode == "all" || (mode == "auto" && !ops_ask) {
+            let name = self.pending.name;
+            self.answer_ask("yes");
+            self.say_flash("allowed " + name + " (approve: " + mode + ")");
+        }
     }
 
     /// Your yes or no to the call that waits: written beside its mailbox
