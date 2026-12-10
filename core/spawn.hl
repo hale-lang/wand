@@ -37,10 +37,28 @@ type Launch {
     port: Int = 0;
 }
 
-/// The spawn record `--config` names: settings and launch together.
+/// What a host's legs need beyond an agent's launch: who it claims as, where
+/// the organism's tree and toolchain are, and how often it asks.
+type LegsConfig {
+    /// The positions the legs claim work for, comma-separated (`position:<name>`).
+    positions: String = "";
+    /// The organism's tree on this host: where `hale dna work` runs.
+    tree: String = "";
+    /// The toolchain's `hale`, the one that grafted the tree.
+    hale: String = "hale";
+    /// The head's API, when not the toolchain's default.
+    api: String = "";
+    /// Seconds between asks for work, and a claim's lease in seconds.
+    poll_s: Int = 15;
+    ttl_s: Int = 600;
+}
+
+/// The spawn record `--config` names: settings and launch together, and for
+/// the legs their own section.
 type Spawn {
     settings: Settings = Settings { };
     launch: Launch = Launch { };
+    legs: LegsConfig = LegsConfig { };
     /// Whether the record carried a settings object at all.
     has_settings: Bool = false;
 }
@@ -58,6 +76,7 @@ fn load_layers() -> Spawn {
             out.has_settings = true;
         }
         out.launch = rec.launch;
+        out.legs = rec.legs;
     }
     out = apply_flags(out);
     return out;
@@ -199,7 +218,32 @@ fn apply_flags(sp: Spawn) -> Spawn {
     if len(v_port) > 0 {
         l.port = std::str::parse_int(v_port) or 0;
     }
-    return Spawn { settings: s, launch: l, has_settings: sp.has_settings };
+    let mut g = sp.legs;
+    let v_pos = flag_value("--positions");
+    if len(v_pos) > 0 {
+        g.positions = v_pos;
+    }
+    let v_tree = flag_value("--tree");
+    if len(v_tree) > 0 {
+        g.tree = v_tree;
+    }
+    let v_hale = flag_value("--hale");
+    if len(v_hale) > 0 {
+        g.hale = v_hale;
+    }
+    let v_api = flag_value("--api");
+    if len(v_api) > 0 {
+        g.api = v_api;
+    }
+    let v_poll = flag_value("--poll");
+    if len(v_poll) > 0 {
+        g.poll_s = std::str::parse_int(v_poll) or g.poll_s;
+    }
+    let v_ttl = flag_value("--ttl");
+    if len(v_ttl) > 0 {
+        g.ttl_s = std::str::parse_int(v_ttl) or g.ttl_s;
+    }
+    return Spawn { settings: s, launch: l, legs: g, has_settings: sp.has_settings };
 }
 
 /// The hands an agent may be offered under its whitelist: every one when

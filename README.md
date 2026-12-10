@@ -92,10 +92,27 @@ TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
 A bare screen starts a new session; `./tui/tui c7` reopens one, as does
-`:resume <id>` from inside; `:resume` alone lists the sessions. Opening an
+`:resume <id>` from inside; `:resume` alone lists the sessions. `:agents`
+lists every agent registered on the host, live or gone, with its session,
+title and tree: enter on a live one follows it from this screen (the agent
+this screen started keeps running), enter on a gone one opens its record
+read-only, and `:attach <id>` does the same by name. Opening an
 event in the log (`:events`, then enter) shows it in full; for a model call
 that is the whole exchange, every message sent and what came back, kept
 under `.wand/calls/`.
+
+**Legs.** `wand-legs` is the host's end of an organism: one per host, it
+asks the head for work as the positions it holds (`--positions
+position:<name>,…`), running the toolchain's leg verbs (`hale dna work
+next|brief|allowance|renew|submit|settle|release`) in the organism's tree
+(`--tree`, with that tree's toolchain, `--hale`). For each claim it starts
+one `wand-agent` on the brief in goal mode, with the hands the work allows
+(`--allow`) and approve set to all, so nothing waits on a person; it renews
+the lease while the agent works, and settles when the agent has: the
+agent's last reply as the result, its model calls as evidence, or the lease
+handed back when a step failed. The agents it starts are ordinary agents:
+`:agents` lists them, a screen attaches to them, and their records stay
+after they end.
 
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
@@ -242,6 +259,7 @@ core/         what the agent and the screen share: the record and its rows,
 loop/         the loop: the session, the streamer and the sidecar, the admin
               position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration
+legs/         wand-legs: a host's claims against an organism's head, one agent per claim
 tui/          wand-tui: the screen, and its link to an agent's hub
 fleet/        the two binaries named together, for `hale fleet check`
 FRICTION.md   what the language or toolchain made awkward, and the shape
@@ -257,8 +275,8 @@ on its own; the hands and the model client are tested, the two programs
 cannot be (see FRICTION.md):
 
 ```sh
-hale check ./core ./loop ./agent ./tui && hale verify ./core ./loop ./agent ./tui
-hale build ./agent && hale build ./tui
+hale check ./core ./loop ./agent ./tui ./legs && hale verify ./core ./loop ./agent ./tui ./legs
+hale build ./agent && hale build ./tui && hale build ./legs
 hale test ./hands && hale test ./model
 hale fmt --check .
 ```

@@ -1,0 +1,447 @@
+// wand-legs: one per host, the host's hands and feet for an organism. It
+// asks the head for work as the positions it holds, and for each claim it
+// starts one wand-agent on the brief, with the hands the work grants and
+// nothing to ask a person, keeps the claim's lease alive while the agent
+// works, and settles: the agent's result and its model calls as evidence
+// when the work is done, the lease handed back when it is not. The leg
+// verbs are the toolchain's (`hale dna work …`), run in the organism's tree
+// with the toolchain that grafted it; the agents are the same binary a
+// screen starts, and a screen attaches to them like any other.
+
+import "../core" as core;
+
+/// A claim the legs hold: the attempt, its lease, and the agent on it.
+type Claim {
+    position: String = "";
+    attempt: String = "";
+    work: String = "";
+    task: String = "";
+    token: String = "";
+    /// Lease renewals so far, for `--renewal`.
+    renewals: Int = 0;
+    /// The agent's id in the registry, and the tree it works in.
+    agent: String = "";
+    workdir: String = "";
+    /// When the lease was last taken or renewed, as unix seconds.
+    leased_at: Int = 0;
+    /// Whether the agent's session has been seen in goal mode yet.
+    working: Bool = false;
+}
+
+@form(vec)
+locus Claims {
+    capacity { heap items of Claim; }
+}
+
+/// A verb's answer: the JSON object every leg verb prints, or why it did not.
+type Said {
+    ok: Bool = false;
+    state: String = "";
+    reason: String = "";
+    json: String = "";
+}
+
+locus Legs {
+    params {
+        spawn: core::Spawn = core::Spawn { };
+        agents_root: String = "";
+        agent_binary: String = "";
+        claims: Claims = Claims { };
+        /// A line per thing that happened, for the log.
+        quiet: Bool = false;
+    }
+
+    /// One leg verb, run in the organism's tree with its toolchain.
+    fn verb(args: String) -> Said {
+        let g = self.spawn.legs;
+        let argv = g.hale + "\ndna\nwork\n" + args
+            + (if len(g.api) > 0 { "\n--api\n" + g.api } else { "" });
+        let out = std::process::run_with(
+            argv,
+            std::process::SpawnOptions { cwd: g.tree, timeout: 120s },
+        ) or {
+            return Said { reason: "cannot run " + g.hale + ": " + err.kind };
+        };
+        let text = std::str::trim(out.stdout);
+        let line = last_json_line(text);
+        let state = std::json::find_string_field(line, "state");
+        let reason = std::json::find_string_field(line, "reason");
+        if out.code != 0 {
+            let why = if len(reason) > 0 { reason } else { std::str::trim(out.stderr) };
+            return Said { state: state, reason: why, json: line };
+        }
+        return Said { ok: true, state: state, reason: reason, json: line };
+    }
+
+    fn say(text: String) {
+        if !self.quiet {
+            println(std::time::iso8601(core::clock()), "  ", text);
+        }
+    }
+
+    // ---- claiming ------------------------------------------------------------------
+
+    /// Ask once for each position that has no agent working for it.
+    fn ask_for_work() {
+        for position in std::str::split(self.spawn.legs.positions, ",") {
+            let p = std::str::trim(position);
+            if len(p) == 0 || self.claim_index(p) >= 0 {
+                continue;
+            }
+            let a = self.verb("next\n--as\n" + p + "\n--ttl\n" + to_string(self.spawn.legs.ttl_s));
+            if !a.ok || len(std::json::find_string_field(a.json, "attempt")) == 0 {
+                if len(a.reason) > 0 && !std::str::contains(a.reason, "no admitted attempt") {
+                    self.say(p + ": " + a.reason);
+                }
+                continue;
+            }
+            self.take(p, a.json);
+        }
+    }
+
+    fn claim_index(position: String) -> Int {
+        let n = self.claims.len();
+        let mut i = 0;
+        while i < n {
+            let c = self.claims.get(i) or Claim { };
+            if c.position == position {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// A claim taken: its brief read, its allowance asked, an agent started on it.
+    // @unbounded: one per claim taken; a settled claim is removed
+    @unbounded
+    fn take(position: String, claim: String) {
+        let mut c = Claim {
+            position: position,
+            attempt: std::json::find_string_field(claim, "attempt"),
+            work: std::json::find_string_field(claim, "work"),
+            task: std::json::find_string_field(claim, "task"),
+            token: std::json::find_string_field(claim, "token"),
+            leased_at: std::time::unix(core::clock()),
+        };
+        self.say(position + " claimed " + c.attempt + " (work " + c.work + ")");
+        let b = self.verb("brief\n--attempt\n" + c.attempt + "\n--render\nagent\n--plain");
+        let text = if b.ok { brief_text(b) } else { "" };
+        if len(std::str::trim(text)) == 0 {
+            self.say(c.attempt + ": no brief (" + b.reason + "); released");
+            let _ = self.verb(
+                "release\n--as\n" + position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token
+                    + "\n--why\nno brief",
+            );
+            return;
+        }
+        let al = self.verb(
+            "allowance\n--as\n" + position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token
+                + "\n--wait\n60",
+        );
+        if !al.ok {
+            self.say(c.attempt + ": no allowance (" + al.reason + "); released");
+            let _ = self.verb(
+                "release\n--as\n" + position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token
+                    + "\n--why\nno allowance",
+            );
+            return;
+        }
+        // the agent works in the organism's tree; a kept worktree, when the hat makes one, is under it
+        c.workdir = self.spawn.legs.tree;
+        c.agent = "leg-" + short(c.attempt);
+        let why = self.start_agent(c, text);
+        if len(why) > 0 {
+            self.say(c.attempt + ": " + why + "; released");
+            let _ = self.verb(
+                "release\n--as\n" + position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token
+                    + "\n--why\n" + why,
+            );
+            return;
+        }
+        self.claims.push(c);
+    }
+
+    /// One wand-agent on the brief: the spawn record is this host's settings and
+    /// launch, the brief and the rails pinned as flags.
+    fn start_agent(c: Claim, brief: String) -> String {
+        let dir = core::agent_dir(self.agents_root, c.agent);
+        let why = core::ensure_agent_dir(self.agents_root, c.agent);
+        if len(why) > 0 {
+            return why;
+        }
+        let mut sp = self.spawn;
+        sp.launch.id = c.agent;
+        sp.launch.workspace = c.workdir;
+        sp.launch.brief = brief;
+        sp.launch.mode = "goal";
+        sp.launch.identity = c.position;
+        sp.launch.backend = "habitat";
+        sp.launch.agents_dir = self.agents_root;
+        sp.settings.approve = "all";
+        std::io::fs::write_file(dir + "/spawn.json", core::Spawn::api_encode(sp)) or {
+            return "cannot write " + dir + "/spawn.json: " + err.kind;
+        };
+        std::io::fs::write_file(dir + "/brief.txt", brief) or discard;
+        let cmd = "nohup " + core::shell_quoted(self.agent_binary) + " --config "
+            + core::shell_quoted(dir + "/spawn.json")
+            + " --id " + core::shell_quoted(c.agent) + " --agents-dir "
+            + core::shell_quoted(self.agents_root)
+            + " --allow " + core::shell_quoted(self.spawn.launch.allowed)
+            + " --approve all --no-admin"
+            + " </dev/null >" + core::shell_quoted(dir + "/agent.log") + " 2>&1 &";
+        std::io::fs::write_file(dir + "/spawn.sh", cmd + "\n") or discard;
+        std::process::run_with("sh\n-c\n" + cmd, std::process::SpawnOptions { cwd: c.workdir }) or {
+            return "cannot start the agent: " + err.kind;
+        };
+        self.say(c.attempt + ": agent " + c.agent + " started in " + c.workdir);
+        return "";
+    }
+
+    // ---- keeping and settling --------------------------------------------------------
+
+    /// Every claim looked at: the lease renewed when half spent, the agent's
+    /// record read, and the claim settled when the agent has.
+    fn tend() {
+        let now = std::time::unix(core::clock());
+        let mut i = 0;
+        while i < self.claims.len() {
+            let mut c = self.claims.get(i) or Claim { };
+            if now - c.leased_at > self.spawn.legs.ttl_s / 2 {
+                c.renewals = c.renewals + 1;
+                let r = self.verb(
+                    "renew\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
+                        + c.token + "\n--ttl\n"
+                        + to_string(self.spawn.legs.ttl_s) + "\n--renewal\n"
+                        + to_string(c.renewals),
+                );
+                if r.ok {
+                    c.leased_at = now;
+                } else {
+                    self.say(c.attempt + ": renew refused (" + r.reason + ")");
+                }
+                self.claims.set(i, c) or discard;
+            }
+            let rec = core::read_record(self.agents_root, c.agent);
+            if rec.mode == "goal" && !c.working {
+                c.working = true;
+                self.claims.set(i, c) or discard;
+            }
+            let gone = len(rec.id) > 0 && !core::alive(rec);
+            let settled = c.working && rec.mode == "chat" && rec.state != "thinking";
+            if gone || settled {
+                self.settle(c, rec, gone);
+                // the last claim takes this one's place; the list keeps no order
+                let last = self.claims.pop() or Claim { };
+                if i < self.claims.len() {
+                    self.claims.set(i, last) or discard;
+                }
+                continue;
+            }
+            i = i + 1;
+        }
+    }
+
+    /// The agent has stopped working: what it said is the result, its model
+    /// calls the evidence; a failed step hands the lease back.
+    fn settle(c: Claim, rec: core::AgentRecord, gone: Bool) {
+        let base = c.workdir + "/.wand";
+        let record = core::read_conversation(base, rec.session);
+        let outcome = goal_outcome(record);
+        let result = last_reply(record);
+        if gone && !std::str::starts_with(outcome, "done") {
+            self.say(c.attempt + ": agent " + c.agent + " is gone before settling; released");
+            let _ = self.verb(
+                "release\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
+                    + c.token + "\n--why\nthe agent ended",
+            );
+            return;
+        }
+        if std::str::starts_with(outcome, "failed") {
+            self.say(c.attempt + ": " + outcome + "; released");
+            let _ = self.verb(
+                "release\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
+                    + c.token + "\n--why\n" + outcome,
+            );
+            self.stop_agent(rec);
+            return;
+        }
+        let dir = core::agent_dir(self.agents_root, c.agent);
+        std::io::fs::write_file(dir + "/result.txt", result) or discard;
+        std::io::fs::write_file(
+            dir + "/calls.json",
+            evidence(base + "/calls/" + rec.session),
+        ) or discard;
+        let s = self.verb(
+            "submit\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token
+                + "\n--disposition\ndone\n--result-file\n"
+                + dir + "/result.txt" + "\n--evidence-file\n" + dir + "/calls.json"
+                + "\n--narrative\n"
+                + "done by wand-agent " + c.agent + "; its record is " + base + "/conversations/"
+                + rec.session + ".jsonl",
+        );
+        if !s.ok {
+            self.say(c.attempt + ": submit refused (" + s.reason + ")");
+            self.stop_agent(rec);
+            return;
+        }
+        let st = self.verb(
+            "settle\n--attempt\n" + c.attempt + "\n--token\n" + c.token + "\n--wait\n30",
+        );
+        self.say(
+            c.attempt + ": submitted; settle says " + st.state
+                + (if len(st.reason) > 0 { " (" + st.reason + ")" } else { "" }),
+        );
+        self.stop_agent(rec);
+    }
+
+    /// The agent has nothing more to do: it ends, its record stays for a screen to open.
+    fn stop_agent(rec: core::AgentRecord) {
+        if rec.pid > 0 && core::alive(rec) {
+            std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+        }
+    }
+
+    run() {
+        if len(self.spawn.legs.positions) == 0 {
+            println("legs: no positions to claim as (--positions position:<name>,…)");
+            return;
+        }
+        self.say(
+            "legs up: " + self.spawn.legs.positions + " in " + self.spawn.legs.tree + ", every "
+                + to_string(self.spawn.legs.poll_s) + "s",
+        );
+        while !self.draining {
+            self.ask_for_work();
+            self.tend();
+            let mut waited = 0;
+            while waited < self.spawn.legs.poll_s && !self.draining {
+                std::time::sleep(1s);
+                waited = waited + 1;
+            }
+        }
+    }
+}
+
+/// The last line of a verb's output that is a JSON object; "" when none.
+fn last_json_line(text: String) -> String {
+    let mut found = "";
+    for line in std::str::lines(text) {
+        let t = std::str::trim(line);
+        if std::str::starts_with(t, "{") {
+            found = t;
+        }
+    }
+    return found;
+}
+
+/// The brief as text: the verb prints the rendering, or a JSON object with it.
+fn brief_text(b: Said) -> String {
+    if len(b.json) > 0 {
+        let inner = std::json::find_string_field(b.json, "brief");
+        if len(inner) > 0 {
+            return inner;
+        }
+        let rendered = std::json::find_string_field(b.json, "rendered");
+        if len(rendered) > 0 {
+            return rendered;
+        }
+    }
+    return b.reason;
+}
+
+fn short(id: String) -> String {
+    let s = std::str::trim_prefix(id, "attempt:");
+    return if len(s) > 12 { s[0..12] } else { s };
+}
+
+/// What the agent's record says of its goal: "done", "failed: <step>", or "" while open.
+fn goal_outcome(record: String) -> String {
+    let mut out = "";
+    for line in std::str::lines(record) {
+        let r = core::Row::api_decode(line) or { continue; };
+        if r.kind == "run" && r.has_run {
+            let mut failed = "";
+            let mut all_done = true;
+            for st in r.run.states {
+                if st == "failed" {
+                    failed = "failed";
+                } else if st != "done" {
+                    all_done = false;
+                }
+            }
+            out = if len(failed) > 0 {
+                "failed: a step failed"
+            } else if all_done {
+                "done"
+            } else {
+                ""
+            };
+        }
+    }
+    return out;
+}
+
+/// The agent's last reply: the newest exit row's text.
+fn last_reply(record: String) -> String {
+    let mut out = "";
+    for line in std::str::lines(record) {
+        let r = core::Row::api_decode(line) or { continue; };
+        if r.kind == "event"
+            && r.has_event
+            && r.event.kind == "exit"
+            && len(std::str::trim(r.event.detail)) > 0
+        {
+            out = r.event.detail;
+        }
+    }
+    return out;
+}
+
+/// The model calls the agent made, as `model.called` rows: one per exchange kept.
+fn evidence(calls_dir: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let n = std::io::fs::list_dir_count(calls_dir) or 0;
+    let mut i = 0;
+    while i < n {
+        let name = std::io::fs::list_dir_at(calls_dir, i) or "";
+        i = i + 1;
+        if !std::str::ends_with(name, ".json") {
+            continue;
+        }
+        let text = std::io::fs::read_file(calls_dir + "/" + name) or "";
+        if !std::json::find_bool_field(text, "answered") {
+            continue;
+        }
+        let req = std::json::find_field_raw(text, "request");
+        let rsp = std::json::find_field_raw(text, "response");
+        b.begin_object();
+        b.string_field("adapter", "wand");
+        b.string_field("model", std::json::find_string_field(req, "model"));
+        b.int_field("input_tokens", std::json::find_int_field(rsp, "input_tokens"));
+        b.int_field("output_tokens", std::json::find_int_field(rsp, "output_tokens"));
+        b.string_field("finish", std::json::find_string_field(rsp, "finish"));
+        b.string_field("call", name);
+        b.end_object();
+    }
+    b.end_array();
+    return b.result();
+}
+
+main locus Host {
+    params {
+        legs: Legs = Legs { };
+    }
+}
+
+fn main() {
+    let sp = core::load_layers();
+    let root = core::agents_dir(sp.launch.agents_dir);
+    let agent = if std::env::var_exists("WAND_AGENT") {
+        std::env::var("WAND_AGENT")
+    } else {
+        "wand-agent"
+    };
+    Host { legs: Legs { spawn: sp, agents_root: root, agent_binary: agent } };
+}

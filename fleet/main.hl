@@ -1,4 +1,5 @@
-// The fleet on one host: an agent and the screens that follow it. Each
+// The fleet on one host: an agent, the screens that follow it, and the legs
+// that start agents for an organism. Each
 // binary is checked on its own; this names them together so what crosses
 // the process line is checked too: only the agent runs a loop and holds
 // hands, and each process has one voice for commands and one for tools. The hub between them
@@ -7,16 +8,19 @@
 
 import "../agent" as agent;
 import "../tui" as tui;
+import "../legs" as legs;
 import "../core" as core;
 
 fleet locus Host {
     params {
         agent: agent::Agent;
         screen: tui::App;
+        legs: legs::Host;
     }
     placement {
         agent: replicas(1);
         screen: replicas(2);
+        legs: replicas(1);
     }
     claims {
         one_loop: count publishers(topic core::StreamAsked) == 1;
