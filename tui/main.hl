@@ -58,6 +58,7 @@ const SESSION_KEYS: String = """
     ctrl-a                admin on or off: the prompt line reads `admin >` while it is on
     tab                   accept the planner's suggestion (also →); after / it completes the command
     ctrl-w                cycle the panes: prompt, events, toolset, transcript; esc returns to the prompt
+    events pane           selecting a row pins it (the title says so); end, or esc, follows the tail again
     esc                   while a turn runs and the line is empty: cancel it
     enter while running   queue the prompt; it goes when the turn settles
     pgup pgdn wheel       scroll the transcript
@@ -898,6 +899,9 @@ locus Wand {
         }
         if e.key == "esc" {
             if self.focus != "ask" {
+                if self.focus == "events" {
+                    self.ev_sel = -1; // leaving the pane lets it follow the tail again
+                }
                 self.focus = "ask";
                 self.ask.set_focus(true);
                 return false;
@@ -1098,6 +1102,10 @@ locus Wand {
 
     fn events_pane_key(e: tui::Event) -> Bool {
         let n = self.conv_event_count(self.current);
+        if e.key == "end" || (e.key == "char" && e.ch == 71) {
+            self.ev_sel = -1; // follow the tail again
+            return false;
+        }
         if e.key == "down" || (e.key == "char" && e.ch == 106) {
             if self.ev_sel >= 0 && self.ev_sel + 1 < n {
                 self.ev_sel = self.ev_sel + 1;
@@ -5489,7 +5497,17 @@ locus Wand {
     /// colored line each. Follows the tail until a row is selected.
     fn draw_events_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
         let n = self.conv_event_count(self.current);
-        self.draw_pane_title(s, x, y, w, "Events[" + to_string(n) + "]", self.focus == "events");
+        let rows_here = h - 1;
+        let pinned = self.ev_sel >= 0 && self.ev_sel < n - 1;
+        let newer = if pinned { n - 1 - self.ev_sel } else { 0 };
+        let title = if pinned {
+            "Events[" + to_string(n) + "]  pinned on #" + to_string(self.ev_sel + 1) + " · "
+                + to_string(newer)
+                + " newer below · end follows"
+        } else {
+            "Events[" + to_string(n) + "]"
+        };
+        self.draw_pane_title(s, x, y, w, title, self.focus == "events" || pinned);
         if n == 0 {
             s.put(x, y + 1, "nothing yet", -1, -1, DIM);
             return;
