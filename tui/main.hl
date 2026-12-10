@@ -4643,9 +4643,24 @@ locus Wand {
 
         self.ask_row = ask_y;
         self.ask.placeholder = self.offer;
-        let prefix = if c.admin { "admin >" } else if c.mode == "goal" { "goal >" } else { ">" };
-        s.put(1, ask_y, prefix, if self.focus == "ask" { self.pal.prompt } else { -1 }, -1, BOLD);
-        let px = 2 + tui::str_width(prefix);
+        // the prompt line says which thread is listening; admin is unmistakable: a
+        // reversed band in the bad color across the whole line, whatever the theme
+        let prefix = if c.admin { " ADMIN " } else if c.mode == "goal" { "goal >" } else { ">" };
+        if c.admin {
+            s.fill(0, ask_y, w, 1, self.pal.bad);
+            s.put(1, ask_y, prefix, 231, self.pal.bad, BOLD);
+            s.put(1 + tui::str_width(prefix) + 1, ask_y, ">", 231, self.pal.bad, BOLD);
+        } else {
+            s.put(
+                1,
+                ask_y,
+                prefix,
+                if self.focus == "ask" { self.pal.prompt } else { -1 },
+                    -1,
+                BOLD,
+            );
+        }
+        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
         self.ask.draw(s, px, ask_y, w - px - 1);
     }
 
