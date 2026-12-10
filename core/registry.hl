@@ -8,6 +8,8 @@
 /// What the registry says about one agent.
 type AgentRecord {
     id: String = "";
+    /// The host's short name: where the pid and the hub are.
+    host: String = "";
     pid: Int = 0;
     /// The working tree, absolute: its `.wand/` holds the session's record.
     workspace: String = "";
@@ -153,14 +155,16 @@ fn listing(root: String) -> AgentsListing {
     return out;
 }
 
+/// This host's short name; "local" when it has none.
+fn host_short() -> String {
+    let out = std::process::run("hostname\n-s") or { return "local"; };
+    let h = std::str::trim(out.stdout);
+    return if len(h) > 0 { h } else { "local" };
+}
+
 /// An id for an agent nobody named: the host's short name, the pid and the time.
 fn fresh_agent_id() -> String {
-    let host = std::process::run("hostname\n-s") or {
-        return "local-" + to_string(std::process::pid());
-    };
-    let h = std::str::trim(host.stdout);
-    let short = if len(h) > 0 { h } else { "local" };
-    return short + "-" + to_string(std::process::pid()) + "-"
+    return host_short() + "-" + to_string(std::process::pid()) + "-"
         + to_string(std::time::unix(std::time::current()));
 }
 

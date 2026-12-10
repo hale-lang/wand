@@ -28,6 +28,8 @@ type Ask {
     conv: String = "";
     scope: String = "/";
     text: String = "";
+    /// The agent the command is for, where one voice speaks for many; "" is the only one.
+    agent: String = "";
 }
 
 topic Command {

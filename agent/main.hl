@@ -283,6 +283,7 @@ fn main() {
     let now = core::clock();
     let record = core::AgentRecord {
         id: id,
+        host: core::host_short(),
         pid: std::process::pid(),
         workspace: std::env::var("PWD"),
         hub: "ws://127.0.0.1:" + to_string(port),

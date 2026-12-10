@@ -12,6 +12,7 @@ import "vendor/pond/tui" as tui;
 import "../core" as core;
 import "../model" as model;
 import "../hands" as hands;
+import "../link" as link;
 
 const HEADER_ROWS: Int = 3; // two lines of context and hints, one blank
 const DIM: Int = 2;
@@ -157,6 +158,8 @@ locus Wand {
         agent_sel: Int = 0;
         /// No agent behind this screen: a gone agent's record, read-only.
         offline: Bool = false;
+        /// Following over an organism's nerves: records come as rows, not from files.
+        nerves: Bool = false;
         /// Wrapped lines of the open event's detail scrolled off the top.
         event_scroll: Int = 0;
         /// The hand open in the tool view.
@@ -205,8 +208,8 @@ locus Wand {
         subscribe core::ModelsListed as on_models;
         subscribe core::AdminActed as on_admin;
         subscribe core::AgentsListed as on_agents;
-        subscribe Followed as on_followed;
-        publish Retarget;
+        subscribe link::Followed as on_followed;
+        publish link::Retarget;
     }
 
     fn init(s: tui::Screen) {
@@ -323,17 +326,39 @@ locus Wand {
         );
     }
 
+    /// An agent of the last listing, by id; an empty record when none.
+    fn listed(id: String) -> core::AgentRecord {
+        let n = self.agents.len();
+        let mut i = 0;
+        while i < n {
+            let r = self.agents.get(i) or core::AgentRecord { };
+            if r.id == id {
+                return r;
+            }
+            i = i + 1;
+        }
+        return core::AgentRecord { };
+    }
+
     /// Follow another live agent: the link is retargeted, and when it hears,
     /// the screen reads that agent's record and opens its session.
     fn attach(r: core::AgentRecord) {
-        let token = std::str::trim(std::io::fs::read_file(r.token_file) or "");
+        let token = if self.nerves {
+            ""
+        } else {
+            std::str::trim(std::io::fs::read_file(r.token_file) or "")
+        };
         self.wanted = r.session;
         self.workspace = r.workspace;
         self.offline = false;
         self.owns_agent = false; // the agent this screen started keeps running; :agents lists it
         self.pending = core::ToolCalled { };
         self.queued = 0;
-        Retarget <- Target { url: r.hub, token: token };
+        if self.nerves {
+            link::Retarget <- link::Target { nerves: true, host: r.host, agent: r.id };
+        } else {
+            link::Retarget <- link::Target { url: r.hub, token: token };
+        }
         self.say_flash("attaching to " + r.id + "…");
     }
 
@@ -374,9 +399,11 @@ locus Wand {
 
     /// The link hears the agent: ask for the record, then for the session
     /// named, or a new one. Heard again after a reconnect, only the record.
-    fn on_followed(a: Attached) {
+    fn on_followed(a: link::Attached) {
         self.record.clear();
-        self.record.load_at(self.workspace + "/.wand");
+        if !self.nerves {
+            self.record.load_at(self.workspace + "/.wand");
+        }
         if a.again || self.settings.backend == "none" {
             return;
         }
@@ -384,7 +411,9 @@ locus Wand {
             self.send("", "open " + self.wanted);
             return;
         }
-        self.send("", "new");
+        if !self.nerves {
+            self.send("", "new");
+        }
     }
 
     /// New settings take effect everywhere at once: the palette follows, and
@@ -864,7 +893,16 @@ locus Wand {
             },
             "attach" -> {
                 let id = std::str::trim(rest);
-                if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
+                if self.nerves {
+                    let r = self.listed(id);
+                    if len(r.id) == 0 {
+                        self.say_flash(
+                            "no agent " + id + " in the last listing; :agents lists them",
+                        );
+                    } else {
+                        self.attach(r);
+                    }
+                } else if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
                     self.say_flash("no agent " + id + " here; :agents lists them");
                 } else {
                     let r = core::read_record(self.agents_root, id);
@@ -4057,7 +4095,7 @@ locus Wand {
 // dial. Each topic has one voice.
 
 group screen = { Wand, WandProgram };
-group link_g = { Link, Caller }; // the ear is born under the link and shares its domain
+group link_g = { link::Link, link::Caller, link::NervesEar }; // the hub ear is born under the link and shares its domain
 group dial = { std::http::* };
 
 main locus App {
@@ -4080,8 +4118,18 @@ main locus App {
         workspace: String = ".";
         agents_root: String = "";
         offline: Bool = false;
-        link: Link = Link { url: self.hub_url, token: self.hub_token };
-        caller: Caller = Caller { url: self.hub_url, token: self.hub_token };
+        nerves_url: String = "";
+        nerves_slot: String = "";
+        nerves_host: String = "";
+        nerves_agent: String = "";
+        link: link::Link = link::Link { url: self.hub_url, token: self.hub_token };
+        ear: link::NervesEar = link::NervesEar {
+            url: self.nerves_url,
+            slot: self.nerves_slot,
+            host: self.nerves_host,
+            agent: self.nerves_agent,
+        };
+        caller: link::Caller = link::Caller { url: self.hub_url, token: self.hub_token };
         ui: WandProgram = WandProgram {
             app: Wand {
                 wanted: self.wanted,
@@ -4089,6 +4137,7 @@ main locus App {
                 workspace: self.workspace,
                 agents_root: self.agents_root,
                 offline: self.offline,
+                nerves: len(self.nerves_url) > 0,
             },
             mouse: true,
         };
@@ -4096,6 +4145,7 @@ main locus App {
     placement {
         link: cooperative(pool = link) where async_io; // its own pool: the ear's read parks on the socket
         caller: cooperative(pool = call) where async_io; // its own: a call parks until its reply
+        ear: pinned; // its reads block, briefly
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
 }
@@ -4177,6 +4227,18 @@ fn main() {
     let sp = core::load_layers();
     let root = core::agents_dir(sp.launch.agents_dir);
     let named = core::free_arg();
+    if len(sp.launch.nerves) > 0 {
+        // over an organism's nerves: `host/agent` names the one to follow first
+        let (host, agent) = std::str::cut(named, "/") or { ("", "") };
+        App {
+            nerves_url: sp.launch.nerves,
+            nerves_slot: sp.launch.nerves_slot,
+            nerves_host: host,
+            nerves_agent: agent,
+            agents_root: root,
+        };
+        return;
+    }
     let mut rec = core::AgentRecord { };
     let mut open = "";
     let mut owns = false;

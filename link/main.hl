@@ -1,10 +1,12 @@
-// The link: a screen's end of an agent's hub, in two parts on two
+// The link: this process's end of an agent's hub, in two parts on two
 // connections. `Link` holds the ear, an `Ear` that subscribes to the agent's
-// streams and says each frame again on this process's bus, so the screen
-// hears rows, deltas and notices as it would from a session in process; its
-// read parks, so a retarget stops it and starts another. `Caller` is the
-// voice: each command the screen publishes goes up as a call and is answered
-// at once.
+// streams and says each frame again on this process's bus, so a screen hears
+// rows, deltas and notices as it would from a session in process; its read
+// parks, so a retarget stops it and starts another. `Caller` is the voice:
+// each command published here goes up as a call and is answered at once. The
+// legs hold many of each, one pair per agent: their ears carry frames
+// tagged with the agent instead of saying them as topics, and their callers
+// take only the commands naming their agent.
 
 import "vendor/pond/websocket" as ws;
 import "../core" as core;
@@ -37,10 +39,26 @@ topic Followed {
     subject: "wand.followed";
 }
 
-/// The screen names another agent: the link follows it from now on.
+/// A frame of one agent's, tagged, for a bridge that carries many agents.
+type Frame {
+    agent: String = "";
+    subject: String = "";
+    payload: String = "";
+}
+
+topic Carried {
+    payload: Frame;
+    subject: "wand.carried";
+}
+
+/// The screen names another agent: the link follows it from now on. On a
+/// hub, by its address and bearer; on the nerves, by its host and id.
 type Target {
     url: String = "";
     token: String = "";
+    nerves: Bool = false;
+    host: String = "";
+    agent: String = "";
 }
 
 topic Retarget {
@@ -54,6 +72,8 @@ locus Ear {
         token: String = "";
         /// Set by the link when another agent is named: the next frame ends the run.
         stopped: Bool = false;
+        /// The agent's id when frames are carried tagged instead of said as topics.
+        carry: String = "";
         streams: Streams = Streams { };
         /// Whether the ear has been on before: a later `Followed` says `again`.
         followed: Bool = false;
@@ -70,6 +90,7 @@ locus Ear {
         publish core::AdminActed;
         publish core::AgentsListed;
         publish Followed;
+        publish Carried;
     }
 
     fn stop() {
@@ -178,6 +199,10 @@ locus Ear {
         }
         let subject = self.subject_of(std::json::find_string_field(text, "topic"));
         let payload = std::json::find_field_raw(text, "payload");
+        if len(self.carry) > 0 {
+            Carried <- Frame { agent: self.carry, subject: subject, payload: payload };
+            return;
+        }
         if subject == "wand.row" {
             let v = core::Row::api_decode(payload) or { return; };
             core::RowAppended <- v;
@@ -231,9 +256,9 @@ locus Link {
         for e in self.children {
             e.stop();
         }
-        self.url = t.url;
+        self.url = if t.nerves { "" } else { t.url };
         self.token = t.token;
-        if len(t.url) > 0 {
+        if !t.nerves && len(t.url) > 0 {
             Ear { url: t.url, token: t.token };
         }
     }
@@ -259,6 +284,8 @@ locus Caller {
     params {
         url: String = "";
         token: String = "";
+        /// The agent this caller speaks to, when commands name one; "" takes every command.
+        agent: String = "";
         sent: Int = 0;
         conn: ws::WsClient = ws::WsClient {
             url: self.url,
@@ -285,7 +312,7 @@ locus Caller {
             ) or discard;
             self.conn.close() or discard;
         }
-        self.url = t.url;
+        self.url = if t.nerves { "" } else { t.url };
         self.token = t.token;
         self.conn = ws::WsClient {
             url: t.url,
@@ -297,7 +324,7 @@ locus Caller {
 
     /// A command up as a call; its reply read before the next.
     fn on_command(a: core::Ask) {
-        if len(self.url) == 0 {
+        if len(self.url) == 0 || (len(self.agent) > 0 && a.agent != self.agent) {
             return;
         }
         let mut tries = 0;

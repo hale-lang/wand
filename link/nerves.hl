@@ -1,0 +1,244 @@
+// A screen's ear on an organism's nerves. Where the legs of each host put
+// their agents' frames and presence, this ear reads: the agents on every
+// host from the stream's last records, an agent's record rows from the
+// stream when the screen attaches, then its live frames, and it says each
+// on this process's bus as the hub ear would. The screen's commands go the
+// other way, to the host's legs, which hand them to the agent.
+
+import "../core" as core;
+import "../model" as model;
+import "vendor/pond/realtime/nats" as nats;
+
+/// The stream the legs keep rows and presence in.
+const STREAM: String = "WAND";
+
+locus NervesEar {
+    params {
+        url: String = "";
+        slot: String = "";
+        /// The agent followed, by its host and id; "" follows none yet.
+        host: String = "";
+        agent: String = "";
+        client: nats::NatsClient = nats::NatsClient {
+            url: self.url,
+            credential: std::secret::Credential { vault: self.slot },
+            name: "wand-tui",
+            echo: false,
+        };
+        /// The live subscription on the agent's subjects; 0 when none.
+        sid: Int = 0;
+        /// Consumers made so far, so each has a name of its own.
+        made: Int = 0;
+        followed: Bool = false;
+    }
+
+    bus {
+        subscribe core::Command as on_command;
+        subscribe Retarget as on_retarget;
+        publish core::RowAppended;
+        publish core::Notice;
+        publish core::Opened;
+        publish core::Removed;
+        publish model::DeltaArrived;
+        publish core::ToolHappened;
+        publish core::ModelsListed;
+        publish core::AdminActed;
+        publish core::AgentsListed;
+        publish Followed;
+    }
+
+    fn prefix() -> String {
+        return "wand." + self.host + "." + self.agent + ".";
+    }
+
+    fn ensure() -> Bool {
+        if len(self.url) == 0 {
+            return false;
+        }
+        if self.client.connected {
+            return true;
+        }
+        return self.client.open();
+    }
+
+    fn tell(text: String) {
+        core::Notice <- core::Said { text: text };
+    }
+
+    /// The screen asks: `agents` is answered from the stream; the rest goes
+    /// to the agent followed, through its host's legs.
+    fn on_command(a: core::Ask) {
+        if len(self.url) == 0 {
+            return;
+        }
+        if !self.ensure() {
+            self.tell("the nerves are not answering at " + self.url);
+            return;
+        }
+        if std::str::trim(a.text) == "agents" {
+            self.list();
+            return;
+        }
+        if len(self.agent) == 0 {
+            self.tell("no agent followed; :agents lists them, enter attaches");
+            return;
+        }
+        let mut why = "";
+        self.client.pub_msg(
+            self.prefix() + "wand.command",
+            "",
+            std::bytes::from_string(core::Ask::api_encode(a)),
+        ) or {
+            why = err.detail;
+        };
+        if len(why) > 0 {
+            self.tell("the nerves did not take a command: " + why);
+        }
+    }
+
+    /// A consumer of the stream, named for this process; "" when refused.
+    fn consumer(filter: String, deliver: String) -> String {
+        self.made = self.made + 1;
+        let name = "wand-tui-" + to_string(std::process::pid()) + "-" + to_string(self.made);
+        let mut why = "";
+        nats::js_consumer_create(
+            self.client,
+            STREAM,
+            nats::ConsumerSpec { durable: name, filter: filter, deliver: deliver },
+        ) or {
+            why = err.detail;
+        };
+        if len(why) > 0 {
+            self.tell("the stream " + STREAM + " refused a consumer: " + why);
+            return "";
+        }
+        return name;
+    }
+
+    /// Every agent's latest record on the stream, as one listing.
+    fn list() {
+        let name = self.consumer("wand.*.*.agent", "last_per_subject");
+        if len(name) == 0 {
+            return;
+        }
+        let mut l = core::AgentsListing { root: "nerves " + self.url };
+        let mut more = true;
+        while more {
+            let m = nats::js_next(self.client, STREAM, name, 300) or {
+                more = false;
+                continue;
+            };
+            nats::js_ack(self.client, m) or discard;
+            let r = core::AgentRecord::api_decode(std::str::from_bytes(m.data)) or { continue; };
+            l.records.push(r) or {
+                more = false;
+            };
+        }
+        core::AgentsListed <- l;
+    }
+
+    /// The agent's rows from the stream, then its live frames.
+    fn attach() {
+        if len(self.agent) == 0 || !self.ensure() {
+            return;
+        }
+        Followed <- Attached { again: false };
+        let name = self.consumer(self.prefix() + "wand.row", "all");
+        if len(name) > 0 {
+            let mut more = true;
+            while more {
+                let m = nats::js_next(self.client, STREAM, name, 300) or {
+                    more = false;
+                    continue;
+                };
+                nats::js_ack(self.client, m) or discard;
+                let r = core::Row::api_decode(std::str::from_bytes(m.data)) or { continue; };
+                core::RowAppended <- r;
+            }
+        }
+        let mut why = "";
+        self.sid = self.client.sub_to(self.prefix() + ">", "") or {
+            why = err.detail;
+            0
+        };
+        if len(why) > 0 {
+            self.tell("cannot follow " + self.agent + ": " + why);
+            return;
+        }
+        self.followed = true;
+    }
+
+    fn on_retarget(t: Target) {
+        if !t.nerves {
+            return;
+        }
+        if self.sid > 0 && self.client.connected {
+            self.client.unsub(self.sid) or discard;
+        }
+        self.sid = 0;
+        self.host = t.host;
+        self.agent = t.agent;
+        self.followed = false;
+        self.attach();
+    }
+
+    run() {
+        if len(self.url) == 0 {
+            return;
+        }
+        while !self.ensure() && !self.draining {
+            std::time::sleep(1s);
+        }
+        if len(self.agent) > 0 {
+            self.attach();
+        }
+        while !self.draining {
+            if self.client.connected {
+                if self.client.read_msg(50ms) {
+                    self.on_msg(self.client.last);
+                }
+            } else {
+                std::time::sleep(500ms);
+                if self.ensure() && self.followed {
+                    self.sid = self.client.sub_to(self.prefix() + ">", "") or 0;
+                }
+            }
+            std::time::sleep(1ms); // the screen's commands land here
+        }
+    }
+
+    /// A frame of the agent followed, said on the bus by its subject.
+    fn on_msg(m: nats::NatsMsg) {
+        let p = self.prefix();
+        if !std::str::starts_with(m.subject, p) {
+            return;
+        }
+        let subject = m.subject[len(p)..len(m.subject)];
+        let payload = std::str::from_bytes(m.data);
+        if subject == "wand.row" {
+            let v = core::Row::api_decode(payload) or { return; };
+            core::RowAppended <- v;
+        } else if subject == "wand.notice" {
+            let v = core::Said::api_decode(payload) or { return; };
+            core::Notice <- v;
+        } else if subject == "wand.opened" {
+            let v = core::Where::api_decode(payload) or { return; };
+            core::Opened <- v;
+        } else if subject == "wand.removed" {
+            let v = core::Where::api_decode(payload) or { return; };
+            core::Removed <- v;
+        } else if subject == "wand.model.delta" {
+            let v = model::StreamDelta::api_decode(payload) or { return; };
+            model::DeltaArrived <- v;
+        } else if subject == "wand.tool" {
+            let v = core::ToolCalled::api_decode(payload) or { return; };
+            core::ToolHappened <- v;
+        } else if subject == "wand.setup.models" {
+            let v = core::ModelsListing::api_decode(payload) or { return; };
+            core::ModelsListed <- v;
+        } else if subject == "wand.admin" {
+            let v = core::AdminAction::api_decode(payload) or { return; };
+            core::AdminActed <- v;
+        }
+    }
+}

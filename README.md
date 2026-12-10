@@ -114,6 +114,18 @@ handed back when a step failed. The agents it starts are ordinary agents:
 `:agents` lists them, a screen attaches to them, and their records stay
 after they end.
 
+**Nerves.** Under an organism, the legs are also the host's bridge to its
+nerves (NATS with JetStream): started with `--nerves <url>` (and
+`--nerves-slot <vault slot>` for the credential), they follow every agent
+they start and put its frames on the nerves under the host's and the
+agent's name, the record rows and the agents' presence durably in the
+stream `WAND`, the deltas as they pass; and they carry a screen's commands
+back to the agent. The agents themselves link no broker. A screen started
+with `wand-tui --nerves <url> [host/agent]` lists the agents of every host
+from the stream (`:agents`), attaches to one across hosts (its record
+replays from the stream, then it follows live), and commands it as if it
+were local.
+
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
 is there, a listing from the gateway that proves both, the roles bound from
@@ -260,7 +272,8 @@ loop/         the loop: the session, the streamer and the sidecar, the admin
               position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration
 legs/         wand-legs: a host's claims against an organism's head, one agent per claim
-tui/          wand-tui: the screen, and its link to an agent's hub
+tui/          wand-tui: the screen
+link/         the link to an agent: the hub ear and caller, and the ear on the nerves
 fleet/        the two binaries named together, for `hale fleet check`
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
@@ -275,7 +288,7 @@ on its own; the hands and the model client are tested, the two programs
 cannot be (see FRICTION.md):
 
 ```sh
-hale check ./core ./loop ./agent ./tui ./legs && hale verify ./core ./loop ./agent ./tui ./legs
+hale check ./core ./loop ./link ./agent ./tui ./legs && hale verify ./core ./loop ./link ./agent ./tui ./legs
 hale build ./agent && hale build ./tui && hale build ./legs
 hale test ./hands && hale test ./model
 hale fmt --check .

@@ -9,6 +9,7 @@
 // screen starts, and a screen attaches to them like any other.
 
 import "../core" as core;
+import "../link" as link;
 
 /// A claim the legs hold: the attempt, its lease, and the agent on it.
 type Claim {
@@ -26,6 +27,8 @@ type Claim {
     leased_at: Int = 0;
     /// Whether the agent's session has been seen in goal mode yet.
     working: Bool = false;
+    /// Whether an ear and a caller of the legs' are on the agent's hub yet.
+    linked: Bool = false;
 }
 
 @form(vec)
@@ -49,6 +52,13 @@ locus Legs {
         claims: Claims = Claims { };
         /// A line per thing that happened, for the log.
         quiet: Bool = false;
+        /// This host's short name: the agents' subjects on the nerves carry it.
+        host: String = "";
+    }
+
+    bus {
+        publish core::AgentsListed;
+        publish Linked;
     }
 
     /// One leg verb, run in the organism's tree with its toolchain.
@@ -204,6 +214,7 @@ locus Legs {
     /// record read, and the claim settled when the agent has.
     fn tend() {
         let now = std::time::unix(core::clock());
+        core::AgentsListed <- core::listing(self.agents_root);
         let mut i = 0;
         while i < self.claims.len() {
             let mut c = self.claims.get(i) or Claim { };
@@ -223,6 +234,12 @@ locus Legs {
                 self.claims.set(i, c) or discard;
             }
             let rec = core::read_record(self.agents_root, c.agent);
+            if !c.linked && len(rec.hub) > 0 && len(self.spawn.launch.nerves) > 0 {
+                let token = std::str::trim(std::io::fs::read_file(rec.token_file) or "");
+                Linked <- Hub { agent: c.agent, url: rec.hub, token: token };
+                c.linked = true;
+                self.claims.set(i, c) or discard;
+            }
             if rec.mode == "goal" && !c.working {
                 c.working = true;
                 self.claims.set(i, c) or discard;
@@ -430,8 +447,32 @@ fn evidence(calls_dir: String) -> String {
 }
 
 main locus Host {
+    claims {
+        // the nerves are the one way a command comes in; the legs never call an agent's loop
+        one_command_voice: count publishers(topic core::Command) == 1;
+    }
     params {
-        legs: Legs = Legs { };
+        nerves_url: String = "";
+        nerves_slot: String = "";
+        host: String = "";
+        legs: Legs = Legs { host: self.host };
+        nerves: Nerves = Nerves { url: self.nerves_url, slot: self.nerves_slot, host: self.host };
+        ears: Ears = Ears { };
+        callers: Callers = Callers { };
+    }
+    placement {
+        legs: pinned; // its loop runs the leg verbs, which block
+        nerves: pinned; // its reads block, briefly
+        ears: cooperative(pool = ears) where async_io; // each ear's read parks on its socket
+        callers: cooperative(pool = call) where async_io; // a call parks until its reply
+    }
+
+    run() {
+        // the host lives while its legs do: with both children on threads of
+        // their own, this is what keeps the process here
+        while !self.draining {
+            std::time::sleep(1s);
+        }
     }
 }
 
@@ -443,5 +484,11 @@ fn main() {
     } else {
         "wand-agent"
     };
-    Host { legs: Legs { spawn: sp, agents_root: root, agent_binary: agent } };
+    let host = core::host_short();
+    Host {
+        nerves_url: sp.launch.nerves,
+        nerves_slot: sp.launch.nerves_slot,
+        host: host,
+        legs: Legs { spawn: sp, agents_root: root, agent_binary: agent, host: host },
+    };
 }

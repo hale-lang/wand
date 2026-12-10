@@ -1,0 +1,173 @@
+// The legs' bridge to the organism's nerves. Every agent the legs start is
+// followed by an ear of its own, whose frames arrive here tagged with the
+// agent; this locus puts them on the nerves under the host's and the agent's
+// name, the record rows and the agents' presence durably (JetStream), the
+// deltas as they pass (core NATS), and it brings a screen's commands back:
+// a command for an agent is said on this process's bus naming the agent, and
+// that agent's caller takes it up to its hub. The agents themselves link no
+// broker; the legs are the host's nerves.
+
+import "../core" as core;
+import "../link" as link;
+import "vendor/pond/realtime/nats" as nats;
+
+/// An agent's hub the legs know: an ear and a caller are put on it.
+type Hub {
+    agent: String = "";
+    url: String = "";
+    token: String = "";
+}
+
+topic Linked {
+    payload: Hub;
+    subject: "wand.legs.linked";
+}
+
+/// The ears the legs hold, one per agent followed, each parking on its own
+/// socket. An ear ends when its agent's hub closes, and is released here.
+locus Ears {
+    bus {
+        subscribe Linked as on_linked;
+    }
+
+    accept(e: link::Ear) { }
+
+    release(e: link::Ear) { }
+
+    fn on_linked(h: Hub) {
+        link::Ear { url: h.url, token: h.token, carry: h.agent };
+    }
+}
+
+/// The callers the legs hold, one per agent, each taking the commands that name its agent.
+locus Callers {
+    bus {
+        subscribe Linked as on_linked;
+    }
+
+    accept(c: link::Caller) { }
+
+    fn on_linked(h: Hub) {
+        link::Caller { url: h.url, token: h.token, agent: h.agent };
+    }
+}
+
+/// The stream on the nerves that keeps rows and presence; deltas pass outside it.
+const STREAM: String = "WAND";
+const STREAM_SUBJECTS: String = "wand.*.*.wand.row,wand.*.*.agent";
+
+locus Nerves {
+    params {
+        url: String = "";
+        slot: String = "";
+        host: String = "";
+        client: nats::NatsClient = nats::NatsClient {
+            url: self.url,
+            credential: std::secret::Credential { vault: self.slot },
+            name: "wand-legs",
+            echo: false,
+        };
+        subscribed: Bool = false;
+    }
+
+    bus {
+        subscribe link::Carried as on_carried;
+        subscribe core::AgentsListed as on_agents;
+        publish core::Command;
+    }
+
+    fn subject(agent: String, s: String) -> String {
+        return "wand." + self.host + "." + agent + "." + s;
+    }
+
+    /// Connected, with the stream in place and the commands subscribed.
+    fn ensure() -> Bool {
+        if len(self.url) == 0 {
+            return false;
+        }
+        if self.client.connected && self.subscribed {
+            return true;
+        }
+        if !self.client.connected && !self.client.open() {
+            return false;
+        }
+        // the stream may exist already; then this says so and nothing changes
+        nats::js_stream_create(self.client, STREAM, STREAM_SUBJECTS) or discard;
+        // a screen's command: wand.<host>.<agent>.wand.command
+        self.client.sub_to("wand." + self.host + ".*.wand.command", "") or { return false; };
+        self.subscribed = true;
+        return true;
+    }
+
+    fn on_carried(f: link::Frame) {
+        if !self.ensure() {
+            return;
+        }
+        let data = std::bytes::from_string(f.payload);
+        if f.subject == "wand.row" {
+            nats::js_publish(self.client, self.subject(f.agent, f.subject), data) or discard;
+        } else {
+            self.client.pub_msg(self.subject(f.agent, f.subject), "", data) or discard;
+        }
+    }
+
+    /// Every agent's record, durably: what a screen on another host lists.
+    fn on_agents(l: core::AgentsListing) {
+        if !self.ensure() {
+            return;
+        }
+        for r in l.records {
+            nats::js_publish(
+                self.client,
+                self.subject(r.id, "agent"),
+                std::bytes::from_string(core::AgentRecord::api_encode(r)),
+            ) or discard;
+        }
+    }
+
+    /// Commands from the nerves, each said here naming its agent.
+    run() {
+        if len(self.url) == 0 {
+            return;
+        }
+        while !self.draining {
+            if !self.ensure() {
+                std::time::sleep(2s);
+                continue;
+            }
+            if self.client.read_msg(50ms) {
+                let m = self.client.last;
+                let agent = segment(m.subject, 2);
+                let mut a = core::Ask::api_decode(std::str::from_bytes(m.data)) or {
+                    std::time::sleep(1ms);
+                    continue;
+                };
+                a.agent = agent;
+                println(
+                    std::time::iso8601(core::clock()),
+                    "  ",
+                    agent,
+                    ": a screen on the nerves asks: ",
+                    a.text,
+                );
+                core::Command <- a;
+            }
+            if !self.client.connected {
+                self.subscribed = false;
+            }
+            std::time::sleep(1ms); // handlers land here: frames to carry, listings to say
+        }
+    }
+}
+
+/// The `n`th dot-separated segment of a subject, "" when there is none.
+fn segment(subject: String, n: Int) -> String {
+    let mut i = 0;
+    for part in std::str::split(subject, ".") {
+        if i == n {
+            return part;
+        }
+        i = i + 1;
+    }
+    return "";
+}
