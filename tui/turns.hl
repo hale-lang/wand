@@ -56,6 +56,13 @@ locus Events {
     capacity { heap items of TurnEvent; }
 }
 
+/// Positions into the event log: an index the screen rebuilds only when
+/// the log grows, so a frame never scans the log per row.
+@form(vec)
+locus Ints {
+    capacity { heap items of Int; }
+}
+
 @form(vec)
 locus Tools {
     capacity { heap items of Tool; }

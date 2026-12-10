@@ -25,6 +25,7 @@ const COMMANDS: String = """
     new	start a session; `new <title>` names it, else the planner names it after the first turn
     list	the sessions
     open	open a session: `open c3`
+    resume	reopen a session, the latest when no id is given: `resume`, `resume c3`; an interrupted turn runs again
     config	this session's title, workflow and steps
     settings	backend, models per role, default workflow, max tokens, approve mode
     setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
@@ -117,6 +118,15 @@ locus Wand {
         pal: Palette = Palette { };
         /// The setup walk, when the view is `setup`.
         setup: Setup = Setup { };
+        /// The current session's events, as positions in the log: in log order,
+        /// and in transcript order (per turn: entry, calls, exit). Rebuilt when
+        /// the log grows or the session changes; never scanned per row.
+        evs: Ints = Ints { };
+        evs_n: Int = 0;
+        order: Ints = Ints { };
+        order_n: Int = 0;
+        index_len: Int = -1;
+        index_conv: String = "";
         /// The pane rectangles as last drawn, so a click can find its pane.
         log_x: Int = 1;
         events_x0: Int = 0;
@@ -189,12 +199,19 @@ locus Wand {
             self.open_setup(false);
             return;
         }
-        // chat-first: land in the most recent session, or make the first one
-        if self.conversations.len() > 0 {
-            self.open_conversation(self.most_recent());
-        } else {
-            self.new_conversation("");
+        // a new session by default, like the rest of the ecosystem; an id on the
+        // command line (`hale run ./tui c7`) or `/resume` reopens one
+        let wanted = std::env::arg_or(1, "");
+        if len(wanted) > 0 {
+            if self.index_of(wanted) >= 0 {
+                self.open_conversation(wanted);
+            } else {
+                self.new_conversation("");
+                self.say_flash("no session " + wanted + "; started a new one");
+            }
+            return;
         }
+        self.new_conversation("");
     }
 
     /// The conversation born last.
@@ -652,6 +669,15 @@ locus Wand {
                 self.new_conversation(rest);
                 false
             },
+            "resume" -> {
+                let id = if len(rest) > 0 { rest } else { self.most_recent() };
+                if len(id) == 0 {
+                    self.say_flash("nothing to resume");
+                } else {
+                    self.open_conversation(id);
+                }
+                false
+            },
             "open" | "o" -> {
                 self.open_conversation(rest);
                 false
@@ -1099,20 +1125,34 @@ locus Wand {
 
     /// How many events a session has, every turn and the plan.
     fn conv_event_count(id: String) -> Int {
-        let total = self.events.len();
-        let mut n = 0;
-        let mut k = 0;
-        while k < total {
-            let e = self.events.get(k) or TurnEvent { };
-            if e.conv == id {
-                n = n + 1;
+        if id != self.index_conv || self.index_len != self.events.len() {
+            if id != self.current {
+                // another session than the current one: the slow way, rarely
+                let total = self.events.len();
+                let mut n = 0;
+                let mut k = 0;
+                while k < total {
+                    let e = self.events.get(k) or TurnEvent { };
+                    if e.conv == id {
+                        n = n + 1;
+                    }
+                    k = k + 1;
+                }
+                return n;
             }
-            k = k + 1;
+            self.refresh_index();
         }
-        return n;
+        return self.evs_n;
     }
 
     fn conv_event_at(id: String, i: Int) -> TurnEvent {
+        if id == self.index_conv && self.index_len == self.events.len() {
+            if i < 0 || i >= self.evs_n {
+                return TurnEvent { };
+            }
+            let at = self.evs.get(i) or 0;
+            return self.events.get(at) or TurnEvent { };
+        }
         let total = self.events.len();
         let mut seen = 0;
         let mut k = 0;
@@ -4838,6 +4878,7 @@ locus Wand {
     // ---- view ----------------------------------------------------------------
 
     fn view(s: tui::Screen) {
+        self.refresh_index();
         s.clear();
         let w = s.w;
         let h = s.h;
@@ -5665,98 +5706,98 @@ locus Wand {
         return wrapped_count(e.detail, width);
     }
 
-    /// The transcript is the log in reading order: for each turn, the prompt,
-    /// then the tool calls as they were made, then the reply. (The reply row
-    /// is created before the calls so the stream can fill it, so the log's
-    /// own order would put it first.)
-    fn transcript_count(id: String) -> Int {
-        let turns = self.turn_count(id);
-        let mut n = 0;
-        let mut t = 1;
-        while t <= turns {
-            n = n + self.turn_items(id, t);
-            t = t + 1;
-        }
-        return n;
-    }
-
-    /// How many transcript items a turn has: its entry, its calls, its reply.
-    fn turn_items(id: String, t: Int) -> Int {
-        let mut n = 0;
+    /// Rebuild the two indexes when the log grew or the session changed.
+    // @unbounded: one Int per event of the session, reused across rebuilds
+    @unbounded
+    fn refresh_index() {
         let total = self.events.len();
+        if total == self.index_len && self.current == self.index_conv {
+            return;
+        }
+        self.index_len = total;
+        self.index_conv = self.current;
+        let id = self.current;
+        // log order
+        let mut n = 0;
         let mut k = 0;
         while k < total {
             let e = self.events.get(k) or TurnEvent { };
-            if e.conv == id
-                && e.turn == t
-                && (e.kind == "entry" || e.kind == "call" || e.kind == "exit")
-            {
+            if e.conv == id {
+                self.put_int(self.evs, n, k);
                 n = n + 1;
             }
             k = k + 1;
         }
-        return n;
+        self.evs_n = n;
+        // transcript order: per turn, the entry, the calls as made, the exit
+        let turns = self.turn_count(id);
+        let mut m = 0;
+        let mut t = 1;
+        while t <= turns {
+            let mut entry = -1;
+            let mut exit = -1;
+            let mut i = 0;
+            while i < n {
+                let at = self.evs.get(i) or 0;
+                let e = self.events.get(at) or TurnEvent { };
+                if e.turn == t {
+                    if e.kind == "entry" {
+                        entry = at;
+                    } else if e.kind == "exit" {
+                        exit = at;
+                    }
+                }
+                i = i + 1;
+            }
+            if entry >= 0 {
+                self.put_int(self.order, m, entry);
+                m = m + 1;
+            }
+            i = 0;
+            while i < n {
+                let at = self.evs.get(i) or 0;
+                let e = self.events.get(at) or TurnEvent { };
+                if e.turn == t && e.kind == "call" {
+                    self.put_int(self.order, m, at);
+                    m = m + 1;
+                }
+                i = i + 1;
+            }
+            if exit >= 0 {
+                self.put_int(self.order, m, exit);
+                m = m + 1;
+            }
+            t = t + 1;
+        }
+        self.order_n = m;
+    }
+
+    // @unbounded: the index holds one Int per event of the session
+    @unbounded
+    fn put_int(list: Ints, i: Int, v: Int) {
+        if i < list.len() {
+            list.set(i, v) or discard;
+        } else {
+            list.push(v);
+        }
+    }
+
+    /// The transcript is the log in reading order: for each turn, the prompt,
+    /// then the tool calls as they were made, then the reply.
+    fn transcript_count(id: String) -> Int {
+        if id == self.index_conv && self.index_len == self.events.len() {
+            return self.order_n;
+        }
+        self.refresh_index();
+        return self.order_n;
     }
 
     fn transcript_at(id: String, i: Int) -> TurnEvent {
-        let turns = self.turn_count(id);
-        let mut skip = i;
-        let mut t = 1;
-        while t <= turns {
-            let items = self.turn_items(id, t);
-            if skip < items {
-                return self.turn_item(id, t, skip);
-            }
-            skip = skip - items;
-            t = t + 1;
+        if i < 0 || i >= self.order_n {
+            return TurnEvent { };
         }
-        return TurnEvent { };
-    }
-
-    /// The `j`th item of a turn in reading order: entry, calls in order, exit.
-    fn turn_item(id: String, t: Int, j: Int) -> TurnEvent {
-        let total = self.events.len();
-        let mut entry = TurnEvent { };
-        let mut exit = TurnEvent { };
-        let mut calls = 0;
-        let mut k = 0;
-        while k < total {
-            let e = self.events.get(k) or TurnEvent { };
-            if e.conv == id && e.turn == t {
-                if e.kind == "entry" {
-                    entry = e;
-                } else if e.kind == "exit" {
-                    exit = e;
-                } else if e.kind == "call" {
-                    calls = calls + 1;
-                }
-            }
-            k = k + 1;
-        }
-        let has_entry = len(entry.kind) > 0;
-        let has_exit = len(exit.kind) > 0;
-        if j == 0 && has_entry {
-            return entry;
-        }
-        let call_index = j - (if has_entry { 1 } else { 0 });
-        if call_index < calls {
-            let mut seen = 0;
-            k = 0;
-            while k < total {
-                let e = self.events.get(k) or TurnEvent { };
-                if e.conv == id && e.turn == t && e.kind == "call" {
-                    if seen == call_index {
-                        return e;
-                    }
-                    seen = seen + 1;
-                }
-                k = k + 1;
-            }
-        }
-        if has_exit {
-            return exit;
-        }
-        return TurnEvent { };
+        let at = self.order.get(i) or 0;
+        return self.events.get(at) or TurnEvent { };
     }
 
     fn log_rows(s: tui::Screen) -> Int {

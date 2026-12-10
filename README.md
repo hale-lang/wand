@@ -71,6 +71,9 @@ The gateway URL, the model per role and everything else configurable is in
 TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
+`hale run ./tui` starts a new session; `hale run ./tui c7` reopens one, as
+does `/resume [id]` from inside, the latest when no id is given.
+
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
 is there, a listing from the gateway that proves both, the roles bound from
@@ -138,8 +141,9 @@ screen as it is, column width included, as a profile; `/ui load <name>`
 brings it back; `/ui profiles` lists them.
 
 **Resume.** A turn interrupted by a quit is run again when the session is
-reopened within `resume within min` of its start (15 by default; 0 never
-resumes by itself). A goal resumes its active step.
+reopened, by `/resume` or by its id on the command line, within `resume
+within min` of its start (15 by default; 0 never resumes by itself). A
+goal resumes its active step.
 
 **The knowledge base.** The admin thread can look the harness up: a
 knowledge base generated from this tree at build time, one topic per
