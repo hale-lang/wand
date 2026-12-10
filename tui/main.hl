@@ -1953,6 +1953,9 @@ locus Wand {
             self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
             return;
         }
+        if n == 1 && untitled(c.title) && !c.admin {
+            self.start_title(id, n, prompt);
+        }
         if c.admin {
             self.start_admin(id, n);
             return;
@@ -2583,6 +2586,83 @@ locus Wand {
                 self.goal_command(act.target, "stop");
             }
         }
+    }
+
+    /// The session is named from its first prompt by a quick thread on the
+    /// sidecar, so the name lands seconds after the prompt, not after the
+    /// reply. The suggestion call still names it if this one fails.
+    // @unbounded: one event per session
+    @unbounded
+    fn start_title(id: String, n: Int, prompt: String) {
+        let ev = TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 6,
+            kind: "planner",
+            label: self.target("think.quick"),
+            thread: "planner",
+            purpose: "title", status: "naming", detail: "", at: clock(),
+        };
+        self.events.push(ev);
+        self.save_event(ev);
+        let mut history: bounded[model::Turn; 256] = [];
+        history.push(model::Turn {
+            role: "user",
+            content: "A person opened a coding session with this first message:\n\n" + prompt
+                + "\n\n"
+                + "Name the session: a title of two to five words that says what it is about. "
+                + "Answer with only a JSON object: {\"title\": \"<the title>\"}. No prose, no code fence.",
+        }) or discard;
+        self.ask_thread(id, n, "planner", "title", "think.quick", history);
+    }
+
+    fn on_title_delta(d: model::StreamDelta) {
+        let at = self.event_index(d.tag, d.turn, 6);
+        if at < 0 {
+            return;
+        }
+        let mut ev = self.events.get(at) or TurnEvent { };
+        if len(d.text) > 0 {
+            ev.detail = ev.detail + d.text;
+        }
+        if !d.done {
+            self.events.set(at, ev) or discard;
+            return;
+        }
+        let json = json_object_in(ev.detail);
+        let mut title = std::str::trim(std::json::find_string_field(json, "title"));
+        if len(title) == 0 {
+            // a model that answered in prose: its first line, when short enough to be a name
+            let (first, _) = std::str::cut(std::str::trim(ev.detail), "\n") or {
+                (std::str::trim(ev.detail), "")
+            };
+            if len(first) > 0 && len(first) <= 48 && !std::str::contains(first, "{") {
+                title = first;
+            }
+        }
+        let i = self.index_of(d.tag);
+        let mut c = self.conversations.get(i) or Conversation { };
+        if len(d.error) > 0 || len(title) == 0 {
+            ev.status = "unnamed";
+            ev.detail = if len(d.error) > 0 {
+                d.error
+            } else {
+                "no title in: " + head_text(ev.detail, 120)
+            };
+        } else if untitled(c.title) {
+            c.title = short_title(title);
+            self.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+            ev.status = "named";
+            ev.detail = c.title;
+            self.plan_event(d.tag, "title", "named by the planner: " + c.title);
+        } else {
+            ev.status = "named already";
+            ev.detail = c.title;
+        }
+        self.events.set(at, ev) or discard;
+        self.save_event(ev);
+        self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
     }
 
     // ---- goal mode ------------------------------------------------------------
@@ -3472,10 +3552,8 @@ locus Wand {
             thread: thread,
             purpose: purpose,
         };
-        if purpose == "suggest"
-            || purpose == "plan"
-            || purpose == "replan"
-            || purpose == "compact"
+        if purpose == "suggest" || purpose == "plan" || purpose == "replan" || purpose == "compact"
+            || purpose == "title"
         {
             SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
         } else {
@@ -3896,6 +3974,10 @@ locus Wand {
         }
         if d.purpose == "compact" {
             self.on_compact_delta(d);
+            return;
+        }
+        if d.purpose == "title" {
+            self.on_title_delta(d);
             return;
         }
         let exit_at = self.event_index(d.tag, d.turn, 4);
