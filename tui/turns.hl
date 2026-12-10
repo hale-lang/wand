@@ -215,7 +215,7 @@ fn tool_cells(t: Tool, marked: Bool, count: Int, spin: String, ago: String) -> S
         "▸"
     } else {
         match t.policy {
-            "declared" -> "✓",
+            "declared" | "read" | "auto" -> "✓",
             "ask" -> "?",
             "later" -> "·",
             _ -> "✗",
@@ -484,4 +484,33 @@ fn steps_from_json(array: String) -> String {
         it = std::json::array_next(it);
     }
     return out;
+}
+
+/// The admin thread's hands as the pane lists them: every row of the Admin
+/// surface, writes under `ask`, reads as `read`, then the three readers.
+// @unbounded: one Tool per admin row plus three, built once at startup
+@unbounded
+fn admin_tool_list(out: Tools, hands_list: Tools) {
+    let mut it = std::json::array_first(ADMIN_TOOLS_JSON);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = hands::row_name(std::json::find_string_field(f, "name"));
+        let about = head_text(std::json::find_string_field(f, "description"), 80);
+        out.push(Tool {
+            name: name,
+            family: "admin",
+            policy: if admin_write(name) { "ask" } else { "read" },
+            about: about,
+        });
+        it = std::json::array_next(it);
+    }
+    let n = hands_list.len();
+    let mut i = 0;
+    while i < n {
+        let t = hands_list.get(i) or Tool { };
+        if hands::name_in(ADMIN_READS, t.name) {
+            out.push(Tool { name: t.name, family: t.family, policy: "read", about: t.about });
+        }
+        i = i + 1;
+    }
 }

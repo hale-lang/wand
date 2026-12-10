@@ -103,6 +103,8 @@ locus Wand {
         /// The amendment open in the review view, by id; 0 when none.
         open_amendment: Int = 0;
         tools: Tools = Tools { };
+        /// What the admin thread holds: its rows and the three readers.
+        admin_tools: Tools = Tools { };
         event_row: Int = 0;
         /// Which pane of the conversation view has the keys: ask | log | turns | tools
         focus: String = "ask";
@@ -171,6 +173,7 @@ locus Wand {
         self.started = clock();
         self.adopt(load_settings());
         default_tools(self.tools);
+        admin_tool_list(self.admin_tools, self.tools);
         let why = ensure_wand_dir();
         if len(why) > 0 {
             self.say_flash(why);
@@ -486,7 +489,7 @@ locus Wand {
         let tool_row = y0 - (self.tools_y + 1);
         if in_tools && tool_row >= 0 && tool_row < self.tools_rows {
             let idx = self.tools_first + tool_row;
-            if idx >= self.tools.len() {
+            if idx >= self.shown_len() {
                 return;
             }
             let was = self.focus;
@@ -1130,7 +1133,7 @@ locus Wand {
     /// policy of every marked hand (or the selected one): `a` ask,
     /// `d` declared, `x` denied, backspace back to the hand's default.
     fn tools_pane_key(e: tui::Event) -> Bool {
-        let n = self.tools.len();
+        let n = self.shown_len();
         if n == 0 {
             return false;
         }
@@ -1181,6 +1184,11 @@ locus Wand {
             return false;
         }
         if e.key == "enter" {
+            if self.showing_admin() {
+                let t = self.shown_tool(self.tool_sel);
+                self.say_flash(t.name + ": " + t.about);
+                return false;
+            }
             let t = self.tools.get(self.tool_sel) or Tool { };
             self.open_tool = t.name;
             self.back = "conversation";
@@ -1229,7 +1237,7 @@ locus Wand {
         let hi = if a < b { b } else { a };
         let mut i = lo;
         while i <= hi {
-            let t = self.tools.get(i) or Tool { };
+            let t = self.shown_tool(i);
             if !self.is_marked(t.name) {
                 self.tool_marks = if len(self.tool_marks) == 0 {
                     t.name
@@ -1244,7 +1252,7 @@ locus Wand {
     // @unbounded: the mark list is a few dozen names at most, one per hand
     @unbounded
     fn toggle_mark(i: Int) {
-        let t = self.tools.get(i) or Tool { };
+        let t = self.shown_tool(i);
         if !self.is_marked(t.name) {
             self.mark_range(i, i);
             return;
@@ -1261,6 +1269,12 @@ locus Wand {
     /// The policy of every marked hand, or of the selected hand when none is
     /// marked, set and saved in one write. "" clears the override.
     fn set_policy_here(word: String) {
+        if self.showing_admin() {
+            self.say_flash(
+                "the admin's hands have no policy of their own: writes follow the approve mode (/auto)",
+            );
+            return;
+        }
         let n = self.tools.len();
         let any_marked = len(self.tool_marks) > 0;
         let mut next = self.settings;
@@ -4822,9 +4836,12 @@ locus Wand {
     }
 
     fn draw_tools_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let n = self.tools.len();
+        let admin = self.showing_admin();
+        let n = self.shown_len();
         let marked = self.marked_count();
-        let title = if marked > 0 {
+        let title = if admin {
+            "Admin hands[" + to_string(n) + "]  writes follow approve:" + self.settings.approve
+        } else if marked > 0 {
             "Toolset[" + to_string(n) + "]  " + to_string(marked)
                 + " marked · a/d/x policy · ⌫ default · u"
         } else if self.focus == "tools" {
@@ -4882,8 +4899,14 @@ locus Wand {
         self.tools_x1 = x + w;
         i = first;
         while i < n && i - first < rows {
-            let mut t = self.tools.get(i) or Tool { };
-            t.policy = if hands::wired(t.name) { self.policy_of(t.name) } else { "later" };
+            let mut t = self.shown_tool(i);
+            t.policy = if admin {
+                if t.policy == "ask" && self.settings.approve != "ask" { "auto" } else { t.policy }
+            } else if hands::wired(t.name) {
+                self.policy_of(t.name)
+            } else {
+                "later"
+            };
             let is_marked = self.is_marked(t.name);
             let in_flight = busy.at(i) or false;
             let bg = if i == self.tool_sel && self.focus == "tools" {
@@ -4921,12 +4944,30 @@ locus Wand {
         }
     }
 
+    /// Whether the toolset pane shows the admin's hands: the session is in admin.
+    fn showing_admin() -> Bool {
+        let c = self.conversations.get(self.index_of(self.current)) or Conversation { };
+        return c.admin;
+    }
+
+    fn shown_len() -> Int {
+        return if self.showing_admin() { self.admin_tools.len() } else { self.tools.len() };
+    }
+
+    fn shown_tool(i: Int) -> Tool {
+        return if self.showing_admin() {
+            self.admin_tools.get(i) or Tool { }
+        } else {
+            self.tools.get(i) or Tool { }
+        };
+    }
+
     /// A hand's position in the toolset, by name; -1 when it is not listed.
     fn tool_index(name: String) -> Int {
-        let n = self.tools.len();
+        let n = self.shown_len();
         let mut i = 0;
         while i < n {
-            let t = self.tools.get(i) or Tool { };
+            let t = self.shown_tool(i);
             if t.name == name {
                 return i;
             }
