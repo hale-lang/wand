@@ -1863,7 +1863,7 @@ locus Wand {
             kind: "entry",
             label: "you",
             thread: "you",
-            purpose: "ask",
+            purpose: if c.admin { "admin" } else { "ask" },
             detail: prompt,
             at: now,
         };
@@ -2432,6 +2432,54 @@ locus Wand {
         self.ask_thread(id, n, "planner", "replan", "think.deep", history);
     }
 
+    /// The history as the main thread reads it: every turn but the admin's,
+    /// which were a different conversation held in the same session.
+    fn history_main(id: String, upto: Int) -> bounded[model::Turn; 256] {
+        let mut out: bounded[model::Turn; 256] = [];
+        let total = self.events.len();
+        let c = self.conversations.get(self.index_of(id)) or Conversation { };
+        if c.compacted > 0 {
+            let summary = self.compact_summary(id, c.compacted);
+            if len(summary) > 0 {
+                out.push(model::Turn {
+                    role: "system",
+                    content: "The conversation so far (turns 1 to " + to_string(c.compacted)
+                        + "), summarized to save context:\n\n" + summary,
+                }) or discard;
+            }
+        }
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            k = k + 1;
+            if e.conv != id || e.turn > upto || e.turn <= c.compacted {
+                continue;
+            }
+            if self.turn_is_admin(id, e.turn) {
+                continue;
+            }
+            if e.kind == "entry" {
+                out.push(model::Turn { role: "user", content: e.detail }) or { break; };
+            }
+            if e.kind == "exit" && e.status == "done" {
+                out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+            }
+        }
+        return out;
+    }
+
+    /// Whether a turn was the admin's: its entry was sent in admin mode, or its reply came from the admin thread.
+    fn turn_is_admin(id: String, n: Int) -> Bool {
+        let eat = self.event_index(id, n, 1);
+        let entry = self.events.get(eat) or TurnEvent { };
+        if entry.purpose == "admin" || entry.thread == "admin" {
+            return true;
+        }
+        let xat = self.event_index(id, n, 4);
+        let exit = self.events.get(xat) or TurnEvent { };
+        return exit.thread == "admin";
+    }
+
     // ---- compaction ------------------------------------------------------------
 
     /// The summary that stands in for turns up to `n`, from its `compact` row.
@@ -2789,7 +2837,7 @@ locus Wand {
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
                 + "The turn ends with that call; do not stop without one.",
         }) or discard;
-        for t in self.history(id, turn) {
+        for t in self.history_main(id, turn) {
             history.push(t) or discard;
         }
         let call = TurnEvent {
@@ -2925,7 +2973,7 @@ locus Wand {
     fn start_answer(id: String, n: Int) {
         let c = self.conversations.get(self.index_of(id)) or Conversation { };
         let now = clock();
-        let history = self.history(id, n);
+        let history = self.history_main(id, n);
         let call = TurnEvent {
             conv: id,
             turn: n,
@@ -4706,7 +4754,15 @@ locus Wand {
                     self.log_x,
                     y + drawn,
                     e.label,
-                    if mine { self.pal.prompt } else { -1 },
+                    if mine && (e.purpose == "admin" || e.thread == "admin") {
+                        self.pal.ops
+                    } else if mine {
+                        self.pal.prompt
+                    } else if e.thread == "admin" {
+                        self.pal.ops
+                    } else {
+                            -1
+                    },
                     if mine { self.pal.entry_bg } else { -1 },
                     if mine { BOLD } else { DIM },
                 );
