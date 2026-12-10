@@ -25,6 +25,13 @@ type AgentRecord {
     changed: Time = `1970-01-01T00:00:00Z`;
     /// Set when the agent exits in order; a missing process says the rest.
     ended: Time = `1970-01-01T00:00:00Z`;
+    /// Set by a listing, never by the agent: whether the process answers.
+    live: Bool = false;
+}
+
+@form(vec)
+locus Agents {
+    capacity { heap items of AgentRecord; }
 }
 
 /// Where agents register: `WAND_AGENTS_DIR`, else the launch's, else
@@ -113,13 +120,37 @@ fn registered(root: String) -> bounded[String; 256] {
     return out;
 }
 
-/// Whether the process behind a record is still running.
+/// Whether the process behind a record is still running. `kill -0` is a
+/// spawn: the agent and a program's `main` may ask, a screen hears the
+/// answer in a listing (`std::process::signal(child, 0)` sends SIGTERM:
+/// FRICTION.md).
 fn alive(r: AgentRecord) -> Bool {
     if r.pid <= 0 || is_set(r.ended) {
         return false;
     }
     let out = std::process::run("kill\n-0\n" + to_string(r.pid)) or { return false; };
     return out.code == 0;
+}
+
+/// Every agent registered here, each marked live or not: what `:agents` shows.
+type AgentsListing {
+    root: String = "";
+    records: bounded[AgentRecord; 64];
+}
+
+topic AgentsListed {
+    payload: AgentsListing;
+    subject: "wand.agents";
+}
+
+fn listing(root: String) -> AgentsListing {
+    let mut out = AgentsListing { root: root };
+    for id in registered(root) {
+        let mut r = read_record(root, id);
+        r.live = alive(r);
+        out.records.push(r) or { break; };
+    }
+    return out;
 }
 
 /// An id for an agent nobody named: the host's short name, the pid and the time.

@@ -11,7 +11,10 @@
 //   ops      think.deep    holds the shell: main asks it to run a command, and
 //            + decision    it runs, rewrites, refuses, or hands it to the person
 
+import "../core" as core;
+
 /// One thread of a session.
+
 type Thread {
     conv: String = "";
     name: String = "";

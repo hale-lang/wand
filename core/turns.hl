@@ -609,6 +609,7 @@ fn canon_verb(verb: String) -> String {
         "q" | "exit" -> "quit",
         "h" | "?" -> "help",
         "conv" | "c" | "list" | "ls" -> "conversations",
+        "ag" -> "agents",
         "n" -> "new",
         "o" -> "open",
         "set" | "s" -> "settings",

@@ -235,10 +235,12 @@ model/        the model client: chat completions, streaming, decisions, the
               `hale api drift`)
 hands/        the hands: the api surface, its receivers, the generated tool
               definitions (hands/tools.sh regenerates them)
-core/         what the agent and the screen share: the session (the loop),
-              the record and its rows, the streamer and the sidecar,
-              settings and their layers, workflows, the setup walk, the
-              admin surface (core/admin.hl), the registry
+core/         what the agent and the screen share: the record and its rows,
+              the topics between the loop and a screen, settings and their
+              layers, workflows, the setup walk, the admin surface's records,
+              the registry
+loop/         the loop: the session, the streamer and the sidecar, the admin
+              position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration
 tui/          wand-tui: the screen, and its link to an agent's hub
 fleet/        the two binaries named together, for `hale fleet check`
@@ -247,7 +249,7 @@ FRICTION.md   what the language or toolchain made awkward, and the shape
 ```
 
 Generated files and their generators: `hands/tools_gen.hl` from
-`hands/tools.sh`, `core/admin_tools_gen.hl` from `core/admin.sh`, and
+`hands/tools.sh`, `core/admin_tools_gen.hl` from `core/admin.sh` (the surface is in `loop/admin.hl`), and
 `core/design_gen.hl` with `core/kb_gen.hl` from `core/design.sh` (rerun it
 after editing this README, FRICTION.md, a module's header comment, a
 hand's doc comment, a setting or a law). Each seed is checked and verified
@@ -255,7 +257,7 @@ on its own; the hands and the model client are tested, the two programs
 cannot be (see FRICTION.md):
 
 ```sh
-hale check ./core ./agent ./tui && hale verify ./core ./agent ./tui
+hale check ./core ./loop ./agent ./tui && hale verify ./core ./loop ./agent ./tui
 hale build ./agent && hale build ./tui
 hale test ./hands && hale test ./model
 hale fmt --check .

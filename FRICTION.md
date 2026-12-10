@@ -107,3 +107,12 @@ topic core::RowAppended)` fails with "no route in this plan carries it",
 although every screen does hear the rows. The counting claims still hold
 across the fleet, so wand's fleet states cardinalities and leaves what a
 screen hears to the screen's own claims.
+
+## `std::process::signal(child, 0)` terminates the child
+
+A `Child` built by hand (`std::process::Child { pid: p }`) and signalled
+with 0, the classic liveness probe, is sent SIGTERM: `sleep` dies with
+status 143 the moment it is "probed". A liveness check therefore costs a
+spawn (`kill -0` through `std::process::run`), which a screen under
+`forbid reaches(screen, effects(spawn))` cannot do; wand's agent lists the
+registry with liveness and streams the listing to its screens.

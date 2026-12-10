@@ -1,7 +1,7 @@
 // The fleet on one host: an agent and the screens that follow it. Each
 // binary is checked on its own; this names them together so what crosses
 // the process line is checked too: only the agent runs a loop and holds
-// hands, and each process has one voice for commands. The hub between them
+// hands, and each process has one voice for commands and one for tools. The hub between them
 // is not a route the fleet sees (FRICTION.md), so what a screen hears is
 // each binary's own claim.
 
@@ -20,7 +20,8 @@ fleet locus Host {
     }
     claims {
         one_loop: count publishers(topic core::StreamAsked) == 1;
-        hands_in_the_agent_alone: count publishers(topic core::ToolHappened) == 1;
+        // the tools are told by the streamer, and said again by each screen's link
+        tools_told_per_process: count publishers(topic core::ToolHappened) == 3;
         a_voice_per_process: count publishers(topic core::Command) == 3;
     }
 }

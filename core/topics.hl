@@ -1,0 +1,142 @@
+// The vocabulary the loop and the screens share: what a session asks of
+// the streamer and the sidecar, what the streamer tells, and the facts a
+// model call reveals. Payloads here, loci in the loop.
+
+/// One streamed call: which conversation turn, which thread, what for.
+type StreamAsk {
+    conv: String = "";
+    turn: Int = 0;
+    model: String = "";
+    base: String = "";
+    key_slot: String = "";
+    /// The `messages` array, as JSON.
+    messages: String = "";
+    /// The tools the model may call, as JSON; "" offers none.
+    tools: String = "";
+    /// The working tree the hands act on.
+    root: String = ".";
+    /// The decision model the guard asks; "" turns the guard off.
+    guard_model: String = "";
+    /// Hands the person denied, comma-separated: never offered, refused if called.
+    denied: String = "";
+    /// Hands under the person's `ask` policy, comma-separated: the person is asked before each call.
+    asked: String = "";
+    /// The reasoning model the ops position thinks with for a command in the grey zone; "" asks the person instead.
+    ops_model: String = "";
+    /// How asks are answered: ask (the person, always), auto (policy asks answer themselves; the ops
+    /// position's own asks still reach the person), all (everything short of a refusal runs).
+    auto: String = "ask";
+    /// The person's extra deny patterns for web fetches (Tool(Web::fetch) options: `deny = …`).
+    web_deny: String = "";
+    /// Other trees the person granted for reading, `;`-separated (/roots).
+    read_roots: String = "";
+    /// 0 sends no cap: the model's own maximum applies.
+    max_tokens: Int = 0;
+    /// Rounds of tool calls this turn may run before it is asked to conclude.
+    max_rounds: Int = 40;
+    /// The gateway's `prompt_cache_key` for this thread of the conversation.
+    cache_key: String = "";
+    /// Which thread asks: main | planner | guard
+    thread: String = "main";
+    /// What for: answer | analyze | suggest
+    purpose: String = "answer";
+}
+
+topic StreamAsked {
+    payload: StreamAsk;
+    subject: "wand.stream.ask";
+}
+
+/// A side call that must never hold the main thread's turn: the planner's
+/// suggestion. Same payload, its own topic, its own locus on its own pool.
+topic SideAsked {
+    payload: StreamAsk;
+    subject: "wand.stream.side";
+}
+
+/// One tool call of a turn, as it starts and as it ends.
+type ToolCalled {
+    conv: String = "";
+    turn: Int = 0;
+    round: Int = 0;
+    index: Int = 0;
+    id: String = "";
+    /// The row's name, `Files::read`.
+    name: String = "";
+    args: String = "";
+    status: String = ""; // running | ok | failed | refused
+    /// The first part of what came back, for the screen.
+    head: String = "";
+    bytes: Int = 0;
+    ms: Int = 0;
+    /// The guard before the call: allow | deny | off, with its probability that the call is safe.
+    allow: String = "off";
+    safe: Float = 0.0;
+    /// The guard after the call: clean | suspect | off, with its probability of injection.
+    guard: String = "off";
+    injection: Float = 0.0;
+    /// The ops position's ruling on a command: run | rewrite | ask | refuse; "" for other hands.
+    verdict: String = "";
+    /// Why, in the ops position's words; and the command as it actually ran after a rewrite.
+    reason: String = "";
+    command: String = "";
+    /// When the person is asked: the mailbox file the screen answers, and their answer once given.
+    ask_path: String = "";
+    answer: String = "";
+}
+
+topic ToolHappened {
+    payload: ToolCalled;
+    subject: "wand.tool";
+}
+
+/// An admin hand changed something: the screen reloads and records it.
+type AdminAction {
+    conv: String = "";
+    name: String = "";
+    changed: String = "";
+    /// For Admin::goal: the session driven, the action, the objective.
+    target: String = "";
+    action: String = "";
+    objective: String = "";
+}
+
+topic AdminActed {
+    payload: AdminAction;
+    subject: "wand.admin";
+}
+
+/// Setup asks the streamer to prove a gateway answers: its listing comes
+/// back as `ModelsListed`, since the screen itself never dials.
+type SetupAsk {
+    base: String = "";
+    key_slot: String = "";
+}
+
+topic SetupAsked {
+    payload: SetupAsk;
+    subject: "wand.setup.ask";
+}
+
+type ModelsListing {
+    base: String = "";
+    /// `id<TAB>contract<TAB>context`, one per line.
+    lines: String = "";
+    error: String = "";
+}
+
+topic ModelsListed {
+    payload: ModelsListing;
+    subject: "wand.setup.models";
+}
+
+/// What the gateway says a model can hold, learned once per model per run.
+type ModelFact {
+    model: String = "";
+    context_length: Int = 0;
+}
+
+topic ContextKnown {
+    payload: ModelFact;
+    subject: "wand.model.context";
+}

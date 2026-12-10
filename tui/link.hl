@@ -1,16 +1,17 @@
 // The link: a screen's end of an agent's hub, in two parts on two
-// connections. `Follow` is the ear: it subscribes to the agent's streams
-// and says each frame again on this process's bus, so the screen hears
-// rows, deltas and notices as it would from a session in process; its read
-// blocks, so it has a thread of its own. `Caller` is the voice: each
-// command the screen publishes goes up as a call and is answered at once.
+// connections. `Link` holds the ear, an `Ear` that subscribes to the agent's
+// streams and says each frame again on this process's bus, so the screen
+// hears rows, deltas and notices as it would from a session in process; its
+// read parks, so a retarget stops it and starts another. `Caller` is the
+// voice: each command the screen publishes goes up as a call and is answered
+// at once.
 
 import "vendor/pond/websocket" as ws;
 import "../core" as core;
 import "../model" as model;
 
 /// The subjects the screen follows, as their topics declare them.
-const SUBJECTS: String = "wand.row,wand.notice,wand.opened,wand.removed,wand.model.delta,wand.tool,wand.setup.models,wand.admin";
+const SUBJECTS: String = "wand.row,wand.notice,wand.opened,wand.removed,wand.model.delta,wand.tool,wand.setup.models,wand.admin,wand.agents";
 
 /// A stream as the hub names it, and the subject it carries. The hub names
 /// an imported topic by its merged symbol (FRICTION.md), so the names come
@@ -36,10 +37,23 @@ topic Followed {
     subject: "wand.followed";
 }
 
-locus Follow {
+/// The screen names another agent: the link follows it from now on.
+type Target {
+    url: String = "";
+    token: String = "";
+}
+
+topic Retarget {
+    payload: Target;
+    subject: "wand.retarget";
+}
+
+locus Ear {
     params {
         url: String = "";
         token: String = "";
+        /// Set by the link when another agent is named: the next frame ends the run.
+        stopped: Bool = false;
         streams: Streams = Streams { };
         /// Whether the ear has been on before: a later `Followed` says `again`.
         followed: Bool = false;
@@ -54,7 +68,12 @@ locus Follow {
         publish core::ToolHappened;
         publish core::ModelsListed;
         publish core::AdminActed;
+        publish core::AgentsListed;
         publish Followed;
+    }
+
+    fn stop() {
+        self.stopped = true;
     }
 
     run() {
@@ -67,7 +86,7 @@ locus Follow {
             auto_reconnect: false,
             logger: ws::NoopWsLogger { }, // its trace would land on the screen
         };
-        while !self.draining {
+        while !self.draining && !self.stopped {
             if !conn.connected {
                 // the agent may still be binding its hub, or be gone for a moment
                 if !conn.open() {
@@ -91,7 +110,7 @@ locus Follow {
                     self.followed = true;
                 }
             }
-            if conn.read_msg() {
+            if conn.read_msg() && !self.stopped {
                 self.on_frame(std::str::clone(conn.last_message.text));
             }
         }
@@ -183,6 +202,45 @@ locus Follow {
         } else if subject == "wand.admin" {
             let v = core::AdminAction::api_decode(payload) or { return; };
             core::AdminActed <- v;
+        } else if subject == "wand.agents" {
+            let v = core::AgentsListing::api_decode(payload) or { return; };
+            core::AgentsListed <- v;
+        }
+    }
+}
+
+/// The link holds one ear at a time. Its own loop never parks, so it hears
+/// the screen name another agent while the ear is parked on the socket: it
+/// stops that ear and starts one on the new hub. A stopped ear ends on the
+/// next frame it reads; the caller sends its agent a nudge so one comes.
+locus Link {
+    params {
+        url: String = "";
+        token: String = "";
+    }
+
+    bus {
+        subscribe Retarget as on_retarget;
+    }
+
+    accept(e: Ear) { }
+
+    release(e: Ear) { }
+
+    fn on_retarget(t: Target) {
+        for e in self.children {
+            e.stop();
+        }
+        self.url = t.url;
+        self.token = t.token;
+        if len(t.url) > 0 {
+            Ear { url: t.url, token: t.token };
+        }
+    }
+
+    run() {
+        if len(self.url) > 0 {
+            Ear { url: self.url, token: self.token };
         }
     }
 }
@@ -212,7 +270,29 @@ locus Caller {
 
     bus {
         subscribe core::Command as on_command;
+        subscribe Retarget as on_retarget;
         publish core::Notice;
+    }
+
+    /// Another agent: a last word to the old one so its ear hears a frame and
+    /// ends, then a connection of its own to the new one.
+    fn on_retarget(t: Target) {
+        if self.conn.connected {
+            self.sent = self.sent + 1;
+            self.conn.send_text(
+                "{\"type\":\"call\",\"id\":\"c" + to_string(self.sent)
+                    + "\",\"call\":\"Desk::command\",\"payload\":{\"text\":\"nudge\"}}",
+            ) or discard;
+            self.conn.close() or discard;
+        }
+        self.url = t.url;
+        self.token = t.token;
+        self.conn = ws::WsClient {
+            url: t.url,
+            extra_headers: "Authorization: Bearer " + t.token,
+            auto_reconnect: false,
+            logger: ws::NoopWsLogger { },
+        };
     }
 
     /// A command up as a call; its reply read before the next.

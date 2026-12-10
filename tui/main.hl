@@ -48,6 +48,8 @@ const WAND_COMMANDS: String = """
     roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
     ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
     events	the event log, every session
+    agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
+    attach	follow another agent: `attach <id>`; the agent this screen started keeps running
     help	keys and commands
     quit	leave wand
     """;
@@ -55,7 +57,7 @@ const WAND_COMMANDS: String = """
 const SESSION_KEYS: String = """
     type and enter        send a prompt; up and down recall earlier prompts
     /                     a command for this session (goal, admin, compact, title, …); tab completes
-    :                     a command for wand: the sessions, new, open, resume, settings, setup, quit
+    :                     a command for wand: the sessions, new, open, resume, agents, attach, settings, setup, quit
     ctrl-a                admin on or off: the prompt line reads `admin >` while it is on
     tab                   accept the planner's suggestion (also →); after / it completes the command
     ctrl-w                cycle the panes: prompt, events, toolset, transcript; esc returns to the prompt
@@ -148,6 +150,13 @@ locus Wand {
         owns_agent: Bool = false;
         /// The agent's working tree: its record is read from there.
         workspace: String = ".";
+        /// Where agents register, for `:agents`.
+        agents_root: String = "";
+        /// The agents listed, and the one under the cursor.
+        agents: core::Agents = core::Agents { };
+        agent_sel: Int = 0;
+        /// No agent behind this screen: a gone agent's record, read-only.
+        offline: Bool = false;
         /// Wrapped lines of the open event's detail scrolled off the top.
         event_scroll: Int = 0;
         /// The hand open in the tool view.
@@ -195,7 +204,9 @@ locus Wand {
         subscribe core::ToolHappened as on_tool;
         subscribe core::ModelsListed as on_models;
         subscribe core::AdminActed as on_admin;
+        subscribe core::AgentsListed as on_agents;
         subscribe Followed as on_followed;
+        publish Retarget;
     }
 
     fn init(s: tui::Screen) {
@@ -203,9 +214,162 @@ locus Wand {
         self.adopt(core::load_settings());
         core::default_tools(self.tools);
         core::admin_tool_list(self.admin_tools, self.tools);
+        if self.offline {
+            // a gone agent: its record as it was left, nothing to ask
+            self.record.load_at(self.workspace + "/.wand");
+            self.current = if len(self.wanted) > 0 {
+                self.wanted
+            } else {
+                self.record.most_recent()
+            };
+            self.view = if len(self.current) > 0 { "conversation" } else { "conversations" };
+            self.say_flash(
+                "this agent is gone; its record is read-only (:agents lists the live ones)",
+            );
+            return;
+        }
         if self.settings.backend == "none" {
             self.open_setup(false);
         }
+    }
+
+    // ---- the agents on this host ----------------------------------------------------
+
+    /// The agents on this host: the agent lists them, live or not; a screen
+    /// with no agent reads the records itself and knows only who ended.
+    fn load_agents() {
+        if self.offline {
+            self.agents.clear();
+            for id in core::registered(self.agents_root) {
+                self.agents.push(core::read_record(self.agents_root, id));
+            }
+            return;
+        }
+        self.send("", "agents");
+    }
+
+    // @unbounded: one per listing the agent sends
+    @unbounded
+    fn on_agents(l: core::AgentsListing) {
+        self.agents.clear();
+        for r in l.records {
+            self.agents.push(r);
+        }
+        if self.agent_sel >= self.agents.len() {
+            self.agent_sel = 0;
+        }
+    }
+
+    fn draw_agents(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.agents.len();
+        draw_title(s, 0, y, w, "Agents(" + self.agents_root + ")[" + to_string(n) + "]");
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(26) or discard;
+        widths.push(6) or discard;
+        widths.push(8) or discard;
+        widths.push(w - 26 - 6 - 8 - 10 - 30 - 8) or discard;
+        widths.push(10) or discard;
+        widths.push(30) or discard;
+        widths.push(0) or discard;
+        draw_cells(
+            s,
+            1,
+            y + 1,
+            w - 1,
+            "AGENT\tLIVE\tSESSION\tTITLE\tSTATE\tTREE\tAGE",
+            widths,
+                -1,
+                -1,
+            BOLD,
+        );
+        if n == 0 {
+            s.put(1, y + 3, "no agents registered here", -1, -1, DIM);
+            return;
+        }
+        let now = core::clock();
+        let mut i = 0;
+        while i < n && i < h - 3 {
+            let r = self.agents.get(i) or core::AgentRecord { };
+            let live = r.live;
+            let cells = r.id + "\t" + (if live { "yes" } else { "gone" }) + "\t" + r.session + "\t"
+                + r.title + "\t"
+                + (if live { r.state } else if core::is_set(r.ended) { "ended" } else { "lost" })
+                + "\t"
+                + r.workspace + "\t"
+                + core::age_text(
+                    if live {
+                        r.changed
+                    } else if core::is_set(r.ended) {
+                        r.ended
+                    } else {
+                        r.changed
+                    },
+                    now,
+                );
+            if i == self.agent_sel {
+                draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
+            } else {
+                draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, live_fg(live), -1, 0);
+            }
+            i = i + 1;
+        }
+        s.put(
+            1,
+            y + h - 1,
+            "enter attaches to a live agent, or opens a gone one's record   r asks again   esc back",
+                -1,
+                -1,
+            DIM,
+        );
+    }
+
+    /// Follow another live agent: the link is retargeted, and when it hears,
+    /// the screen reads that agent's record and opens its session.
+    fn attach(r: core::AgentRecord) {
+        let token = std::str::trim(std::io::fs::read_file(r.token_file) or "");
+        self.wanted = r.session;
+        self.workspace = r.workspace;
+        self.offline = false;
+        self.owns_agent = false; // the agent this screen started keeps running; :agents lists it
+        self.pending = core::ToolCalled { };
+        self.queued = 0;
+        Retarget <- Target { url: r.hub, token: token };
+        self.say_flash("attaching to " + r.id + "…");
+    }
+
+    /// Enter follows a live agent, or opens a gone one's record in place.
+    fn agents_key(e: tui::Event) -> Bool {
+        let n = self.agents.len();
+        if e.key == "esc" {
+            self.view = self.back;
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.agent_sel + 1 < n {
+            self.agent_sel = self.agent_sel + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.agent_sel > 0 {
+            self.agent_sel = self.agent_sel - 1;
+        }
+        if e.key == "char" && e.ch == 114 {
+            self.load_agents();
+        }
+        if e.key == "enter" && n > 0 {
+            let r = self.agents.get(self.agent_sel) or core::AgentRecord { };
+            if r.live {
+                self.attach(r);
+                return false;
+            }
+            // a gone agent: its record as it was left, read-only, in this screen
+            self.offline = true;
+            self.workspace = r.workspace;
+            self.record.clear();
+            self.record.load_at(r.workspace + "/.wand");
+            self.current = if len(r.session) > 0 { r.session } else { self.record.most_recent() };
+            self.view = if len(self.current) > 0 { "conversation" } else { "conversations" };
+            self.say_flash("agent " + r.id + " is gone; its record is read-only");
+            return false;
+        }
+        return false;
     }
 
     /// The link hears the agent: ask for the record, then for the session
@@ -269,6 +433,10 @@ locus Wand {
 
     /// What the screen asks the session to do.
     fn send(conv: String, text: String) {
+        if self.offline {
+            self.say_flash("this record is read-only; :agents lists the live agents");
+            return;
+        }
         core::Command <- core::Ask {
             conv: if len(conv) > 0 { conv } else { self.current },
             scope: "/",
@@ -461,6 +629,7 @@ locus Wand {
             "workflow" -> self.workflow_key(e),
             "review" -> self.review_key(e),
             "help" -> self.help_key(e),
+            "agents" -> self.agents_key(e),
             "event" -> self.event_view_key(e),
             "config" | "settings" | "tool" -> self.config_key(e),
             "setup" -> self.setup_key(e),
@@ -684,6 +853,27 @@ locus Wand {
             },
             "conversations" | "conv" | "c" | "list" | "ls" -> {
                 self.view = "conversations";
+                false
+            },
+            "agents" | "ag" -> {
+                self.load_agents();
+                self.agent_sel = 0;
+                self.back = self.view;
+                self.view = "agents";
+                false
+            },
+            "attach" -> {
+                let id = std::str::trim(rest);
+                if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
+                    self.say_flash("no agent " + id + " here; :agents lists them");
+                } else {
+                    let r = core::read_record(self.agents_root, id);
+                    if core::is_set(r.ended) {
+                        self.say_flash("agent " + id + " has ended; open its record from :agents");
+                    } else {
+                        self.attach(r); // whether it answers, the link will say
+                    }
+                }
                 false
             },
             "auto" | "approve" -> {
@@ -2895,6 +3085,8 @@ locus Wand {
             self.draw_review(s, body_y, w, body_h);
         } else if self.view == "help" {
             self.draw_help(s, body_y, w, body_h);
+        } else if self.view == "agents" {
+            self.draw_agents(s, body_y, w, body_h);
         } else if self.view == "event" {
             self.draw_event_view(s, body_y, w, body_h);
         } else if self.view == "setup" {
@@ -3865,7 +4057,7 @@ locus Wand {
 // dial. Each topic has one voice.
 
 group screen = { Wand, WandProgram };
-group link_g = { Follow, Caller };
+group link_g = { Link, Caller }; // the ear is born under the link and shares its domain
 group dial = { std::http::* };
 
 main locus App {
@@ -3886,22 +4078,31 @@ main locus App {
         wanted: String = "";
         owns_agent: Bool = false;
         workspace: String = ".";
-        follow: Follow = Follow { url: self.hub_url, token: self.hub_token };
+        agents_root: String = "";
+        offline: Bool = false;
+        link: Link = Link { url: self.hub_url, token: self.hub_token };
         caller: Caller = Caller { url: self.hub_url, token: self.hub_token };
         ui: WandProgram = WandProgram {
             app: Wand {
                 wanted: self.wanted,
                 owns_agent: self.owns_agent,
                 workspace: self.workspace,
+                agents_root: self.agents_root,
+                offline: self.offline,
             },
             mouse: true,
         };
     }
     placement {
-        follow: pinned; // its own thread: its read blocks on the socket
-        caller: pinned; // its own: a call blocks until its reply
+        link: cooperative(pool = link) where async_io; // its own pool: the ear's read parks on the socket
+        caller: cooperative(pool = call) where async_io; // its own: a call parks until its reply
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
+}
+
+/// A live agent's row in the plain color; a gone one dimmed.
+fn live_fg(live: Bool) -> Int {
+    return if live { -1 } else { 8 };
 }
 
 /// The directory of a path, with its slash; "" for a bare name.
@@ -3934,8 +4135,8 @@ fn agent_binary() -> String {
 }
 
 /// A local agent for this directory, with this screen's settings and launch
-/// as its record. A shell backgrounds it, so it outlives the screen and its
-/// output goes to its own log.
+/// as its record. A shell backgrounds it under nohup, so it outlives the
+/// screen and the terminal, and its output goes to its own log.
 fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
     let id = core::fresh_agent_id();
     let why = core::ensure_agent_dir(root, id);
@@ -3948,9 +4149,11 @@ fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
         println("cannot write " + dir + "/spawn.json: " + err.kind);
         std::process::exit(2);
     };
-    let cmd = core::shell_quoted(agent_binary()) + " --config "
-        + core::shell_quoted(dir + "/spawn.json") + " --id "
-        + core::shell_quoted(id) + " --agents-dir " + core::shell_quoted(root) + " </dev/null >"
+    // nohup: the agent outlives this screen and the terminal it was started from
+    let cmd = "nohup " + core::shell_quoted(agent_binary()) + " --config "
+        + core::shell_quoted(dir + "/spawn.json")
+        + " --id " + core::shell_quoted(id) + " --agents-dir " + core::shell_quoted(root)
+        + " </dev/null >"
         + core::shell_quoted(dir + "/agent.log") + " 2>&1 &";
     std::process::run("sh\n-c\n" + cmd) or {
         println("cannot start the agent: " + err.kind);
@@ -3972,32 +4175,33 @@ fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
 
 fn main() {
     let sp = core::load_layers();
-    let named = core::free_arg();
     let root = core::agents_dir(sp.launch.agents_dir);
+    let named = core::free_arg();
     let mut rec = core::AgentRecord { };
     let mut open = "";
     let mut owns = false;
+    let mut offline = false;
     if len(named) > 0 && std::io::fs::file_exists(core::record_path(root, named)) {
         rec = core::read_record(root, named);
-        if !core::alive(rec) {
-            println(
-                "agent " + named + " is not running; its record is "
-                    + core::record_path(root, named),
-            );
-            std::process::exit(1);
-        }
         open = rec.session;
+        offline = !core::alive(rec);
     } else {
         open = named;
         rec = spawn_agent(sp, root);
         owns = true;
     }
-    let token = std::str::trim(std::io::fs::read_file(rec.token_file) or "");
+    let token = if offline {
+        ""
+    } else {
+        std::str::trim(std::io::fs::read_file(rec.token_file) or "")
+    };
     App {
-        hub_url: rec.hub,
+        hub_url: if offline { "" } else { rec.hub },
         hub_token: token,
         wanted: open,
         owns_agent: owns,
         workspace: rec.workspace,
+        agents_root: root,
+        offline: offline,
     };
 }

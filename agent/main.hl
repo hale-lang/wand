@@ -6,6 +6,7 @@
 // are the gate. With no screen attached it writes only its record.
 
 import "../core" as core;
+import "../loop" as loop;
 import "../model" as model;
 import "../hands" as hands;
 
@@ -166,10 +167,10 @@ locus Registrar {
     }
 }
 
-group session_g = { core::Session };
+group session_g = { loop::Session };
 group desk_g = { Desk, Registrar };
-group streamer_g = { core::Streamer, core::Sidecar };
-group admin_g = { core::Admin };
+group streamer_g = { loop::Streamer, loop::Sidecar };
+group admin_g = { loop::Admin };
 group hands_g = { hands::* };
 group dial = { std::http::* };
 
@@ -224,12 +225,13 @@ main locus Agent {
             bound: 64,
             on_full: refuse,
         );
-        session: core::Session = core::Session {
+        session: loop::Session = loop::Session {
             allowed: self.allowed,
             admin_allowed: self.admin_allowed,
+            agents_root: self.agents_root,
         };
-        streamer: core::Streamer = core::Streamer { };
-        side: core::Sidecar = core::Sidecar { };
+        streamer: loop::Streamer = loop::Streamer { };
+        side: loop::Sidecar = loop::Sidecar { };
         registrar: Registrar = Registrar { root: self.agents_root, record: self.record };
     }
     bindings {
@@ -242,6 +244,7 @@ main locus Agent {
         core::ToolHappened: self.hub requires: [screen], bound: 256, on_full: drop_old;
         core::ModelsListed: self.hub requires: [screen], bound: 8, on_full: drop_old;
         core::AdminActed: self.hub requires: [screen], bound: 64, on_full: drop_old;
+        core::AgentsListed: self.hub requires: [screen], bound: 4, on_full: drop_old;
     }
     placement {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
