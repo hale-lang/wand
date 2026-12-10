@@ -175,7 +175,7 @@ locus Admin {
     fn sessions(req: SessionsReq) -> SessionsOut fallible(hands::HandError) {
         let mut out = std::str::builder_new();
         let mut n = 0;
-        for id in sorted_ids(stored_conversation_ids()) {
+        for id in sorted_ids(stored_conversation_ids(wand_dir())) {
             let f = fold_session(id);
             if len(f.id) == 0 {
                 continue;
@@ -191,7 +191,7 @@ locus Admin {
     }
 
     fn events(req: EventsReq) -> EventsOut fallible(hands::HandError) {
-        let text = read_conversation(req.conv);
+        let text = read_conversation(wand_dir(), req.conv);
         if len(text) == 0 {
             fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
         }
@@ -374,7 +374,7 @@ locus Admin {
         if action == "start" && len(std::str::trim(req.objective)) == 0 {
             fail hands::HandError { kind: "refused", reason: "start needs an objective" };
         }
-        if len(read_conversation(req.conv)) == 0 {
+        if len(read_conversation(wand_dir(), req.conv)) == 0 {
             fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
         }
         return ChangeOut {
@@ -762,7 +762,7 @@ type FoldedSession {
 fn fold_session(id: String) -> FoldedSession {
     let mut f = FoldedSession { };
     let mut tokens: bounded[Int; 1024] = [];
-    for line in std::str::lines(read_conversation(id)) {
+    for line in std::str::lines(read_conversation(wand_dir(), id)) {
         let r = Row::api_decode(line) or Row { kind: "bad" };
         if r.kind == "conversation" && r.has_conversation {
             let c = r.conversation;

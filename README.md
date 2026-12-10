@@ -60,8 +60,28 @@ asks you about every command.
 ```sh
 curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain
 hale fetch                                         # vendors the pinned deps
-hale run ./tui                                     # the terminal front end
+hale build ./agent && hale build ./tui             # the two binaries
+./tui/tui                                          # a screen, and the agent it starts
 ```
+
+wand is two processes. `wand-agent` runs one session headless: the loop,
+its threads and hands, its record, and a small hub on loopback. `wand-tui`
+is a screen: started bare it spawns an agent for the directory it is in and
+follows it; started with an agent's id it attaches to that agent, and any
+number of screens can follow one agent at once. The screen finds the agent
+binary as `WAND_AGENT`, else beside itself as `wand-agent`, else at
+`../agent/agent` in this tree. Quitting a screen ends the agent it started;
+an agent another screen started, or one started by hand, keeps running.
+
+Agents register under `$WAND_AGENTS_DIR`, else `/opt/hale/agents` when it
+exists, else `~/.local/share/wand/agents`: one directory per agent with its
+record (`agent.json`: pid, hub address, session, title, state), the token a
+screen presents, and the agent's log. An agent run by hand takes the same
+settings as a screen plus a launch: `wand-agent --brief "…" --mode goal
+--allow Files::read,Files::list --approve all` starts on a brief with only
+those hands and settles on its own. Configuration is three layers, each
+overriding the one below: the settings file, `--config <file>` (a spawn
+record with the same field names), then individual flags.
 
 The gateway key lives in a Hale vault slot, never in a file wand reads as
 text: write the raw key, with no trailing newline, to
@@ -71,8 +91,11 @@ The gateway URL, the model per role and everything else configurable is in
 TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
-`hale run ./tui` starts a new session; `hale run ./tui c7` reopens one, as
-does `:resume <id>` from inside; `:resume` alone lists the sessions.
+A bare screen starts a new session; `./tui/tui c7` reopens one, as does
+`:resume <id>` from inside; `:resume` alone lists the sessions. Opening an
+event in the log (`:events`, then enter) shows it in full; for a model call
+that is the whole exchange, every message sent and what came back, kept
+under `.wand/calls/`.
 
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
@@ -153,7 +176,7 @@ knowledge base generated from this tree at build time, one topic per
 README and FRICTION section, per module's header comment and exports, plus
 the hands, the settings, the laws, the commands and the keys.
 `Admin::kb_topics` lists it, `Admin::kb` reads a topic, `Admin::kb_search`
-finds the topics that mention a word. `tui/design.sh` regenerates it.
+finds the topics that mention a word. `core/design.sh` regenerates it.
 
 **Admin.** ctrl-a, or `/admin`, switches the session to the admin
 position; it stays there, across prompts and relaunches, until you switch
@@ -212,24 +235,28 @@ model/        the model client: chat completions, streaming, decisions, the
               `hale api drift`)
 hands/        the hands: the api surface, its receivers, the generated tool
               definitions (hands/tools.sh regenerates them)
-tui/          the terminal front end: the screen, the streamer and the
-              sidecar, the event log and its persistence, settings,
-              workflows, the setup walk, the admin surface (tui/admin.hl),
-              the laws
+core/         what the agent and the screen share: the session (the loop),
+              the record and its rows, the streamer and the sidecar,
+              settings and their layers, workflows, the setup walk, the
+              admin surface (core/admin.hl), the registry
+agent/        wand-agent: one session, its hub, its registration
+tui/          wand-tui: the screen, and its link to an agent's hub
+fleet/        the two binaries named together, for `hale fleet check`
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
 ```
 
 Generated files and their generators: `hands/tools_gen.hl` from
-`hands/tools.sh`, `tui/admin_tools_gen.hl` from `tui/admin.sh`, and
-`tui/design_gen.hl` with `tui/kb_gen.hl` from `tui/design.sh` (rerun it
+`hands/tools.sh`, `core/admin_tools_gen.hl` from `core/admin.sh`, and
+`core/design_gen.hl` with `core/kb_gen.hl` from `core/design.sh` (rerun it
 after editing this README, FRICTION.md, a module's header comment, a
-hand's doc comment, a setting or a law). Three seeds, each checked and
-verified on its own; the hands and the model client are tested, the screen
-seed cannot be (see FRICTION.md):
+hand's doc comment, a setting or a law). Each seed is checked and verified
+on its own; the hands and the model client are tested, the two programs
+cannot be (see FRICTION.md):
 
 ```sh
-hale check ./tui && hale verify ./tui && hale build ./tui
+hale check ./core ./agent ./tui && hale verify ./core ./agent ./tui
+hale build ./agent && hale build ./tui
 hale test ./hands && hale test ./model
 hale fmt --check .
 ```

@@ -111,14 +111,19 @@ locus Record {
         }
     }
 
-    /// Every stored conversation, folded back from disk.
+    /// Every stored conversation, folded back from this tree's `.wand`.
     fn load() {
-        for id in stored_conversation_ids() {
+        self.load_at(wand_dir());
+    }
+
+    /// The same, from a `.wand` directory named: a screen reading an agent's tree.
+    fn load_at(base: String) {
+        for id in stored_conversation_ids(base) {
             let n = id_number(id);
             if n > self.made {
                 self.made = n;
             }
-            for line in std::str::lines(read_conversation(id)) {
+            for line in std::str::lines(read_conversation(base, id)) {
                 let r = Row::api_decode(line) or Row { kind: "bad" };
                 self.apply(r, true);
             }

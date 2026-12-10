@@ -25,11 +25,24 @@ locus Streams {
     capacity { heap items of Stream; }
 }
 
+/// The ear is on: what the screen knew may be stale, and what it asks now
+/// will be answered where it can hear.
+type Attached {
+    again: Bool = false;
+}
+
+topic Followed {
+    payload: Attached;
+    subject: "wand.followed";
+}
+
 locus Follow {
     params {
         url: String = "";
         token: String = "";
         streams: Streams = Streams { };
+        /// Whether the ear has been on before: a later `Followed` says `again`.
+        followed: Bool = false;
     }
 
     bus {
@@ -41,6 +54,7 @@ locus Follow {
         publish core::ToolHappened;
         publish core::ModelsListed;
         publish core::AdminActed;
+        publish Followed;
     }
 
     run() {
@@ -51,6 +65,7 @@ locus Follow {
             url: self.url,
             extra_headers: "Authorization: Bearer " + self.token,
             auto_reconnect: false,
+            logger: ws::NoopWsLogger { }, // its trace would land on the screen
         };
         while !self.draining {
             if !conn.connected {
@@ -70,6 +85,10 @@ locus Follow {
                         "{\"type\":\"subscribe\",\"topic\":\"" + s.topic + "\"}",
                     ) or discard;
                     i = i + 1;
+                }
+                if n > 0 {
+                    Followed <- Attached { again: self.followed };
+                    self.followed = true;
                 }
             }
             if conn.read_msg() {
@@ -187,6 +206,7 @@ locus Caller {
             url: self.url,
             extra_headers: "Authorization: Bearer " + self.token,
             auto_reconnect: false,
+            logger: ws::NoopWsLogger { }, // its trace would land on the screen
         };
     }
 

@@ -71,9 +71,7 @@ locus Session {
             (std::str::trim(a.text), "")
         };
         let conv = self.current;
-        if verb == "replay" {
-            self.replay();
-        } else if verb == "prompt" {
+        if verb == "prompt" {
             self.make_turn(rest);
         } else if verb == "answer" {
             self.answer_ask(std::str::trim(rest));
@@ -127,71 +125,6 @@ locus Session {
     }
 
     // ---- the record, written and told ---------------------------------------
-
-    /// The whole record again, as rows: what a screen that just attached
-    /// mirrors. Rows are keyed, so a screen that already had them is unmoved.
-    fn replay() {
-        let now = clock();
-        let nc = self.record.conversations.len();
-        let mut i = 0;
-        while i < nc {
-            RowAppended <- Row {
-                kind: "conversation",
-                at: now,
-                conversation: self.record.conversations.get(i) or Conversation { },
-            };
-            i = i + 1;
-        }
-        let nt = self.record.turns.len();
-        i = 0;
-        while i < nt {
-            RowAppended <- Row {
-                kind: "turn",
-                at: now,
-                turn: self.record.turns.get(i) or Turn { },
-            };
-            i = i + 1;
-        }
-        let ne = self.record.events.len();
-        i = 0;
-        while i < ne {
-            RowAppended <- Row {
-                kind: "event",
-                at: now,
-                event: self.record.events.get(i) or TurnEvent { },
-            };
-            i = i + 1;
-        }
-        let nw = self.record.workflows.len();
-        i = 0;
-        while i < nw {
-            RowAppended <- Row {
-                kind: "workflow",
-                at: now,
-                workflow: self.record.workflows.get(i) or Workflow { },
-            };
-            i = i + 1;
-        }
-        let nr = self.record.runs.len();
-        i = 0;
-        while i < nr {
-            RowAppended <- Row { kind: "run", at: now, run: self.record.runs.get(i) or Run { } };
-            i = i + 1;
-        }
-        let na = self.record.amendments.len();
-        i = 0;
-        while i < na {
-            RowAppended <- Row {
-                kind: "amendment",
-                at: now,
-                amendment: self.record.amendments.get(i) or Amendment { },
-            };
-            i = i + 1;
-        }
-        if len(self.current) > 0 {
-            Opened <- Where { conv: self.current };
-        }
-    }
 
     fn save_conversation(c: Conversation) {
         let row = Row { kind: "conversation", at: clock(), conversation: c };

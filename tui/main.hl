@@ -146,6 +146,8 @@ locus Wand {
         wanted: String = "";
         /// Whether this screen started its agent: then quitting ends the agent too.
         owns_agent: Bool = false;
+        /// The agent's working tree: its record is read from there.
+        workspace: String = ".";
         /// Wrapped lines of the open event's detail scrolled off the top.
         event_scroll: Int = 0;
         /// The hand open in the tool view.
@@ -193,6 +195,7 @@ locus Wand {
         subscribe core::ToolHappened as on_tool;
         subscribe core::ModelsListed as on_models;
         subscribe core::AdminActed as on_admin;
+        subscribe Followed as on_followed;
     }
 
     fn init(s: tui::Screen) {
@@ -200,9 +203,17 @@ locus Wand {
         self.adopt(core::load_settings());
         core::default_tools(self.tools);
         core::admin_tool_list(self.admin_tools, self.tools);
-        self.send("", "replay");
         if self.settings.backend == "none" {
             self.open_setup(false);
+        }
+    }
+
+    /// The link hears the agent: ask for the record, then for the session
+    /// named, or a new one. Heard again after a reconnect, only the record.
+    fn on_followed(a: Attached) {
+        self.record.clear();
+        self.record.load_at(self.workspace + "/.wand");
+        if a.again || self.settings.backend == "none" {
             return;
         }
         if len(self.wanted) > 0 {
@@ -305,7 +316,7 @@ locus Wand {
 
     fn on_removed(w: core::Where) {
         self.record.clear();
-        self.send("", "replay");
+        self.record.load_at(self.workspace + "/.wand");
         if self.current == w.conv {
             self.current = "";
         }
@@ -1202,12 +1213,18 @@ locus Wand {
         let rows = y + h - row - 1;
         let label = core::exchange_label(e);
         let kept = if len(label) > 0 {
-            std::io::fs::read_file(core::call_path(e.conv, e.turn, label)) or ""
+            std::io::fs::read_file(
+                self.workspace + "/" + core::call_path(e.conv, e.turn, label),
+            ) or ""
         } else {
             ""
         };
         let text = if len(kept) > 0 {
-            e.detail + "\n\n" + core::exchange_text(kept, core::call_path(e.conv, e.turn, label))
+            e.detail + "\n\n"
+                + core::exchange_text(
+                    kept,
+                    self.workspace + "/" + core::call_path(e.conv, e.turn, label),
+                )
         } else {
             e.detail
         };
@@ -3868,16 +3885,21 @@ main locus App {
         hub_token: String = "";
         wanted: String = "";
         owns_agent: Bool = false;
+        workspace: String = ".";
         follow: Follow = Follow { url: self.hub_url, token: self.hub_token };
         caller: Caller = Caller { url: self.hub_url, token: self.hub_token };
         ui: WandProgram = WandProgram {
-            app: Wand { wanted: self.wanted, owns_agent: self.owns_agent },
+            app: Wand {
+                wanted: self.wanted,
+                owns_agent: self.owns_agent,
+                workspace: self.workspace,
+            },
             mouse: true,
         };
     }
     placement {
-        follow: cooperative(pool = follow); // its own thread: its read waits on the socket
-        caller: cooperative(pool = call); // its own: a call waits for its reply
+        follow: pinned; // its own thread: its read blocks on the socket
+        caller: pinned; // its own: a call blocks until its reply
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
 }
@@ -3971,5 +3993,11 @@ fn main() {
         owns = true;
     }
     let token = std::str::trim(std::io::fs::read_file(rec.token_file) or "");
-    App { hub_url: rec.hub, hub_token: token, wanted: open, owns_agent: owns };
+    App {
+        hub_url: rec.hub,
+        hub_token: token,
+        wanted: open,
+        owns_agent: owns,
+        workspace: rec.workspace,
+    };
 }

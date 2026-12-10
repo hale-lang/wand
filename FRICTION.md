@@ -97,3 +97,13 @@ alias and the file stem in it. A client written against the topic's own name
 that name says the stream does not exist. The subject (`wand.row`) stays
 clean, so a client can map through `GET /.description`, which is what wand's
 screen does; the hub should name the stream as the source does.
+
+## A hub is not a route a fleet sees
+
+`hale fleet check` derives routes from `bindings` transports (`unix`,
+`shm_ring`, adapters). A `ws::Hub` stream on one binary and the client that
+follows it in another are invisible to it: `require subscribes(some screen,
+topic core::RowAppended)` fails with "no route in this plan carries it",
+although every screen does hear the rows. The counting claims still hold
+across the fleet, so wand's fleet states cardinalities and leaves what a
+screen hears to the screen's own claims.
