@@ -32,13 +32,105 @@ fn first_word(argv: String) -> String {
     return head;
 }
 
-/// Output cut to the cap, with a note saying how much is missing.
+/// Output cut to the cap, with a note saying how much is missing, and made
+/// valid UTF-8 whatever the tool produced: a byte that is not part of a
+/// well-formed sequence becomes U+FFFD, so what reaches the wire is always
+/// JSON a gateway accepts.
 fn clipped(s: String) -> String {
-    if len(s) <= OUTPUT_MAX {
+    let clean = valid_utf8(s);
+    if len(clean) <= OUTPUT_MAX {
+        return clean;
+    }
+    return cut_utf8(clean, OUTPUT_MAX) + "\n… (" + to_string(len(clean) - OUTPUT_MAX)
+        + " more bytes not shown)";
+}
+
+/// `s` with every ill-formed UTF-8 sequence replaced by U+FFFD. Well-formed
+/// input comes back unchanged, so the common case copies nothing.
+fn valid_utf8(s: String) -> String {
+    let view = std::str::bytes_view(s);
+    let n = len(s);
+    let mut i = 0;
+    let mut ok = true;
+    while i < n {
+        let w = utf8_width(view, i, n);
+        if w == 0 {
+            ok = false;
+            break;
+        }
+        i = i + w;
+    }
+    if ok {
         return s;
     }
-    return cut_utf8(s, OUTPUT_MAX) + "\n… (" + to_string(len(s) - OUTPUT_MAX)
-        + " more bytes not shown)";
+    let mut out = std::str::builder_new();
+    i = 0;
+    let mut good_from = 0;
+    while i < n {
+        let w = utf8_width(view, i, n);
+        if w == 0 {
+            if i > good_from {
+                out = std::str::builder_append(out, s[good_from..i]);
+            }
+            out = std::str::builder_append(out, "�");
+            i = i + 1;
+            good_from = i;
+        } else {
+            i = i + w;
+        }
+    }
+    if n > good_from {
+        out = std::str::builder_append(out, s[good_from..n]);
+    }
+    return std::str::builder_finish(out);
+}
+
+/// The width of the well-formed UTF-8 sequence at `i`, or 0 when the bytes
+/// there are not one (an unexpected continuation byte, a truncated or
+/// overlong sequence, a surrogate, a code point past U+10FFFF).
+fn utf8_width(view: std::str::ByteView, i: Int, n: Int) -> Int {
+    let b0 = std::str::byte_at(view, i);
+    if b0 < 128 {
+        return 1;
+    }
+    if b0 < 194 {
+        return 0; // a continuation byte, or an overlong two-byte lead
+    }
+    if b0 < 224 {
+        return if i + 1 < n && cont(view, i + 1) { 2 } else { 0 };
+    }
+    if b0 < 240 {
+        if i + 2 >= n || !cont(view, i + 1) || !cont(view, i + 2) {
+            return 0;
+        }
+        let b1 = std::str::byte_at(view, i + 1);
+        if b0 == 224 && b1 < 160 {
+            return 0; // overlong
+        }
+        if b0 == 237 && b1 >= 160 {
+            return 0; // a surrogate
+        }
+        return 3;
+    }
+    if b0 < 245 {
+        if i + 3 >= n || !cont(view, i + 1) || !cont(view, i + 2) || !cont(view, i + 3) {
+            return 0;
+        }
+        let b1 = std::str::byte_at(view, i + 1);
+        if b0 == 240 && b1 < 144 {
+            return 0; // overlong
+        }
+        if b0 == 244 && b1 >= 144 {
+            return 0; // past U+10FFFF
+        }
+        return 4;
+    }
+    return 0;
+}
+
+fn cont(view: std::str::ByteView, i: Int) -> Bool {
+    let b = std::str::byte_at(view, i);
+    return b >= 128 && b < 192;
 }
 
 /// The first `n` bytes of `s`, never splitting a UTF-8 sequence: the cut

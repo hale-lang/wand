@@ -58,7 +58,9 @@ locus Web {
         let body = std::io::fs::mktemp("/tmp/wand-fetch-", ".body") or {
             fail HandError { kind: "failed", reason: "cannot make a temp file: " + err.kind };
         };
-        let argv = "curl\n-sSL\n--max-time\n20\n--max-filesize\n2000000\n--max-redirs\n5\n-A\n"
+        // --compressed: a server that gzips whatever the client asked for (swift.org does)
+        // otherwise hands back bytes that are not text, and the model's next request fails
+        let argv = "curl\n-sSL\n--compressed\n--max-time\n20\n--max-filesize\n2000000\n--max-redirs\n5\n-A\n"
             + USER_AGENT
             + "\n-H\nAccept: text/html, text/plain, application/json, */*;q=0.5\n-o\n" + body
             + "\n-w\n%{http_code} %{content_type}\n" + url;

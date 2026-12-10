@@ -211,7 +211,8 @@ locus Model {
         };
         if up.body.status != 200 {
             return Answer {
-                error: "voice answered " + to_string(up.body.status) + " to the stream",
+                error: "voice answered " + to_string(up.body.status) + " to the stream"
+                    + error_body(up),
             };
         }
         let mut text = std::str::builder_new();
@@ -335,6 +336,7 @@ locus Model {
         if up.body.status != 200 {
             let why = if up.body.status == 0 { "no answer from " + self.base } else {
                 "voice answered " + to_string(up.body.status) + " to the stream"
+                    + error_body(up)
             };
             DeltaArrived <- StreamDelta {
                 tag: tag,
@@ -765,4 +767,29 @@ fn question_schema(question: String, options: bounded[String; 255]) -> String {
     b.end_array();
     b.end_object();
     return b.result();
+}
+
+/// What a gateway said with a bad status: the first chunk of its body, so the
+/// reason (an invalid message, a too-long request) reaches the log.
+fn error_body(up: std::http::SseReader) -> String {
+    let c = up.body.chunk() or { return ""; };
+    let text = std::str::trim(std::str::from_bytes(c));
+    if len(text) == 0 {
+        return "";
+    }
+    return ": " + head_of(text, 400);
+}
+
+/// The first `n` bytes of a text, on a character boundary, one line.
+fn head_of(s: String, n: Int) -> String {
+    let one = std::str::replace(std::str::trim(s), "\n", " ");
+    if len(one) <= n {
+        return one;
+    }
+    let view = std::str::bytes_view(one);
+    let mut at = n;
+    while at > 0 && std::str::byte_at(view, at) >= 128 && std::str::byte_at(view, at) < 192 {
+        at = at - 1;
+    }
+    return one[0..at] + "…";
 }
