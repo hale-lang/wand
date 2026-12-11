@@ -3130,10 +3130,13 @@ locus Session {
                 self.say(why);
                 continue;
             }
-            core::Removed <- core::Where { conv: c.id };
             gone = gone + 1;
         }
         self.record.reload();
+        // one word to the screens for the whole batch: each removal would make them reload the record
+        if gone > 0 {
+            core::Removed <- core::Where { conv: "" };
+        }
         self.say(
             "pruned " + to_string(gone) + " session" + (if gone == 1 { "" } else { "s" })
                 + (if all { "; the open one stays" } else { ": the untitled and the empty" }),
