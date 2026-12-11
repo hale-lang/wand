@@ -463,7 +463,13 @@ main locus Host {
         nerves_slot: String = "";
         host: String = "";
         legs: Legs = Legs { host: self.host };
-        nerves: Nerves = Nerves { url: self.nerves_url, slot: self.nerves_slot, host: self.host };
+        nerves_root: String = "wand";
+        nerves: Nerves = Nerves {
+            url: self.nerves_url,
+            slot: self.nerves_slot,
+            host: self.host,
+            root: self.nerves_root,
+        };
         ears: Ears = Ears { };
         callers: Callers = Callers { };
     }
@@ -495,6 +501,7 @@ fn main() {
     Host {
         nerves_url: sp.launch.nerves,
         nerves_slot: sp.launch.nerves_slot,
+        nerves_root: sp.launch.nerves_root,
         host: host,
         legs: Legs { spawn: sp, agents_root: root, agent_binary: agent, host: host },
     };

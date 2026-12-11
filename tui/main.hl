@@ -4288,6 +4288,7 @@ main locus App {
         offline: Bool = false;
         nerves_url: String = "";
         nerves_slot: String = "";
+        nerves_root: String = "wand";
         nerves_host: String = "";
         nerves_agent: String = "";
         link: link::Link = link::Link { url: self.hub_url, token: self.hub_token };
@@ -4295,6 +4296,7 @@ main locus App {
         ear: link::NervesEar = link::NervesEar {
             url: self.nerves_url,
             slot: self.nerves_slot,
+            root: self.nerves_root,
             host: self.nerves_host,
             agent: self.nerves_agent,
         };
@@ -4414,6 +4416,7 @@ fn main() {
         App {
             nerves_url: sp.launch.nerves,
             nerves_slot: sp.launch.nerves_slot,
+            nerves_root: sp.launch.nerves_root,
             nerves_host: host,
             nerves_agent: agent,
             agents_root: root,

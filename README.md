@@ -155,7 +155,9 @@ after they end.
 
 **Nerves.** Under an organism, the legs are also the host's bridge to its
 nerves (NATS with JetStream): started with `--nerves <url>` (and
-`--nerves-slot <vault slot>` for the credential), they follow every agent
+`--nerves-slot <vault slot>` for the credential, and `--nerves-root` for
+the subjects' root, `wand` unless the nerves confine wand to a heart's
+space such as `heart.<id>.wand`), they follow every agent
 they start and put its frames on the nerves under the host's and the
 agent's name, the record rows and the agents' presence durably in the
 stream `WAND`, the deltas as they pass; and they carry a screen's commands

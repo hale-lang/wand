@@ -15,6 +15,8 @@ locus NervesEar {
     params {
         url: String = "";
         slot: String = "";
+        /// The root of every subject: `wand`, or a heart's confined space.
+        root: String = "wand";
         /// The agent followed, by its host and id; "" follows none yet.
         host: String = "";
         agent: String = "";
@@ -46,7 +48,7 @@ locus NervesEar {
     // @unbounded: once per agent followed
     @unbounded
     fn prefix() -> String {
-        return "wand." + self.host + "." + self.agent + ".";
+        return self.root + "." + self.host + "." + self.agent + ".";
     }
 
     fn ensure() -> Bool {
@@ -120,7 +122,7 @@ locus NervesEar {
 
     /// Every agent's latest record on the stream, as one listing.
     fn list() {
-        let name = self.consumer("wand.*.*.agent", "last_per_subject");
+        let name = self.consumer(self.root + ".*.*.agent", "last_per_subject");
         if len(name) == 0 {
             return;
         }
