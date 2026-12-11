@@ -95,6 +95,7 @@ locus Nerves {
         subscribe core::ToolHappened as on_unsaid_tool;
         subscribe core::AdminActed as on_unsaid_admin;
         subscribe core::ModelsListed as on_unsaid_models;
+        subscribe core::HandsOffered as on_unsaid_offer;
         publish core::Command;
     }
 
@@ -123,6 +124,8 @@ locus Nerves {
     fn on_unsaid_admin(a: core::AdminAction) { }
 
     fn on_unsaid_models(l: core::ModelsListing) { }
+
+    fn on_unsaid_offer(o: core::Offered) { }
 
     fn subject(agent: String, s: String) -> String {
         return self.root + "." + self.host + "." + agent + "." + s;

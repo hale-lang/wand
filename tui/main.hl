@@ -46,7 +46,7 @@ const WAND_COMMANDS: String = """
     open	open a session: `open c3`; alone it lists them
     resume	reopen a session: `resume c3`; alone it lists them; an interrupted turn runs again
     delete	delete a session: `delete c3`; alone, the one you are in
-    prune	deletes the sessions nobody used, the untitled and the empty; the open one stays
+    prune	deletes the sessions nobody used, the untitled and the empty; `prune all` deletes every session; the open one stays
     settings	backend, models per role, default workflow, max tokens, approve mode
     setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
     auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
@@ -1119,7 +1119,7 @@ locus Wand {
                 false
             },
             "prune" -> {
-                self.send("", "prune");
+                self.send("", "prune " + rest);
                 false
             },
             "delete" | "rm" -> {
