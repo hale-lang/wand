@@ -36,6 +36,8 @@ type TurnEvent {
     status: String = "";
     detail: String = "";
     at: Time = `1970-01-01T00:00:00Z`;
+    /// An ask's mailbox, so a screen that attaches while it waits can answer it.
+    path: String = "";
 }
 
 /// One hand as the toolset lists it.
@@ -727,4 +729,42 @@ fn status_open(status: String) -> Bool {
         || status == "asking" || status == "waiting…" || status == "summarizing"
         || status == "planning" || status == "reviewing the step" || status == "reading your note"
         || std::str::starts_with(status, "waiting for the model");
+}
+
+/// The ask a session is waiting on, as the record says: the newest ask event
+/// still waiting whose turn still runs; an empty one when none.
+fn waiting_ask(events: Events, turns: Turns, conv: String) -> ToolCalled {
+    let total = events.len();
+    let mut k = total;
+    let mut looked = 0;
+    while k > 0 && looked < 2000 {
+        k = k - 1;
+        looked = looked + 1;
+        let e = events.get(k) or TurnEvent { };
+        if e.conv != conv || e.kind != "ask" || e.status != "waiting…" || len(e.path) == 0 {
+            continue;
+        }
+        let tn = turns.len();
+        let mut j = 0;
+        while j < tn {
+            let t = turns.get(j) or Turn { };
+            if t.conv == conv && t.n == e.turn {
+                if t.state != "running" {
+                    return ToolCalled { };
+                }
+                let (name, _) = std::str::cut(e.label, " ") or { (e.label, "") };
+                return ToolCalled {
+                    conv: conv,
+                    turn: e.turn,
+                    name: name,
+                    args: e.detail,
+                    status: "asking",
+                    ask_path: e.path,
+                };
+            }
+            j = j + 1;
+        }
+        return ToolCalled { };
+    }
+    return ToolCalled { };
 }

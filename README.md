@@ -93,7 +93,10 @@ follows it; started with an agent's id it attaches to that agent, and any
 number of screens can follow one agent at once. The screen finds the agent
 binary as `WAND_AGENT`, else beside itself as `wand-agent`, else at
 `../agent/agent` in this tree. Quitting a screen ends the agent it started;
-an agent another screen started, or one started by hand, keeps running.
+`:detach` leaves instead and keeps it running, as a job: `:agents` lists it,
+a screen attaches to it again and finds any ask it is waiting on back in
+the status bar, and `:stop <id>` ends it. An agent another screen started,
+or one started by hand, keeps running whatever the screen does.
 
 Agents register under `$WAND_AGENTS_DIR`, else `/opt/hale/agents` when it
 exists, else `~/.local/share/wand/agents`: one directory per agent with its
@@ -226,7 +229,7 @@ both with tab completion: `/` for the session you are in (`/goal`,
 `/admin`, `/compact`, `/title`, `/config`, `/workflow`, `/review`), and
 `:` for wand and the other sessions, k9s-style (`:conversations`, `:new`,
 `:open`, `:resume`, `:delete`, `:settings`, `:setup`, `:auto`, `:roots`,
-`:ui`, `:events`, `:quit`). A verb typed at the wrong one is named, not
+`:ui`, `:events`, `:detach`, `:stop`, `:quit`). A verb typed at the wrong one is named, not
 run. `?` is the help. The prompt line names the mode you are in: `>` is a
 chat, `goal >` a running goal, `admin >` the admin position.
 
@@ -416,8 +419,6 @@ verified, with the pinned dependencies and wand's patches over them.
   interest for the ones it will need.
 - **Attached mode.** A person's session as a card on the board of the
   organism whose tree it runs in, its trace in the record.
-- **Background jobs.** A session that keeps running when the screen is
-  closed, with the event log as the join point.
 - A second gateway kind (OpenRouter) end to end.
 
 ## License

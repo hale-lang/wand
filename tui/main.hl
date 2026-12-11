@@ -56,6 +56,8 @@ const WAND_COMMANDS: String = """
     agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
     attach	follow another agent: `attach <id>`; the agent this screen started keeps running
     help	keys and commands
+    detach	leave: the screen goes, the agent it started keeps running (:agents lists it, a screen attaches again)
+    stop	end an agent: `stop <id>`; alone, the one followed
     quit	leave wand
     """;
 
@@ -160,6 +162,8 @@ locus Wand {
         wanted: String = "";
         /// Whether this screen started its agent: then quitting ends the agent too.
         owns_agent: Bool = false;
+        /// A `:stop <id>` on an agent not yet followed: sent once the link hears it.
+        stop_when_attached: Bool = false;
         /// The agent's working tree: its record is read from there.
         workspace: String = ".";
         /// Where agents register, for `:agents`.
@@ -230,7 +234,7 @@ locus Wand {
         core::admin_tool_list(self.admin_tools, self.tools);
         if self.offline {
             // a gone agent: its record as it was left, nothing to ask
-            self.record.load_at(self.workspace + "/.wand");
+            self.record.load_at(self.workspace + "/.wand", true);
             self.current = if len(self.wanted) > 0 {
                 self.wanted
             } else {
@@ -375,6 +379,33 @@ locus Wand {
         self.say_flash("attaching to " + r.id + "…");
     }
 
+    /// `:stop [id]`: end an agent, the one followed or the one named; it
+    /// settles its record and leaves the registry's record marked ended.
+    fn stop_agent(arg: String) {
+        let id = std::str::trim(arg);
+        if len(id) == 0 {
+            if self.offline {
+                self.say_flash("no agent is followed");
+                return;
+            }
+            self.send("", "quit");
+            self.owns_agent = false;
+            self.say_flash("stopping the agent followed");
+            return;
+        }
+        let r = core::read_record(self.agents_root, id);
+        if len(r.id) == 0 {
+            self.say_flash("no agent registered as " + id);
+            return;
+        }
+        if core::is_set(r.ended) {
+            self.say_flash(id + " has ended already");
+            return;
+        }
+        self.stop_when_attached = true;
+        self.attach(r);
+    }
+
     /// Enter follows a live agent, or opens a gone one's record in place.
     fn agents_key(e: tui::Event) -> Bool {
         let n = self.agents.len();
@@ -401,7 +432,7 @@ locus Wand {
             self.offline = true;
             self.workspace = r.workspace;
             self.record.clear();
-            self.record.load_at(r.workspace + "/.wand");
+            self.record.load_at(r.workspace + "/.wand", true);
             self.current = if len(r.session) > 0 { r.session } else { self.record.most_recent() };
             self.view = if len(self.current) > 0 { "conversation" } else { "conversations" };
             self.say_flash("agent " + r.id + " is gone; its record is read-only");
@@ -415,7 +446,18 @@ locus Wand {
     fn on_followed(a: link::Attached) {
         self.record.clear();
         if !self.nerves {
-            self.record.load_at(self.workspace + "/.wand");
+            self.record.load_at(self.workspace + "/.wand", false);
+        }
+        if self.stop_when_attached {
+            self.stop_when_attached = false;
+            self.send("", "quit");
+            self.say_flash("stopped");
+            return;
+        }
+        // an ask the agent is waiting on goes back in the status bar
+        let waiting = core::waiting_ask(self.record.events, self.record.turns, self.wanted);
+        if len(waiting.ask_path) > 0 {
+            self.pending = waiting;
         }
         if a.again || self.settings.backend == "none" {
             return;
@@ -531,7 +573,7 @@ locus Wand {
 
     fn on_removed(w: core::Where) {
         self.record.clear();
-        self.record.load_at(self.workspace + "/.wand");
+        self.record.load_at(self.workspace + "/.wand", false);
         if self.current == w.conv {
             self.current = "";
         }
@@ -911,6 +953,15 @@ locus Wand {
                     self.send("", "quit");
                 }
                 true
+            },
+            "detach" -> {
+                // the screen goes, the agent stays: :agents lists it, a screen attaches again
+                self.owns_agent = false;
+                true
+            },
+            "stop" -> {
+                self.stop_agent(rest);
+                false
             },
             "help" | "h" | "?" -> {
                 self.back = self.view;

@@ -111,13 +111,17 @@ locus Record {
         }
     }
 
-    /// Every stored conversation, folded back from this tree's `.wand`.
+    /// Every stored conversation, folded back from this tree's `.wand`: what
+    /// was in flight is settled as interrupted, which a process loading its own
+    /// record from disk knows to be true.
     fn load() {
-        self.load_at(wand_dir());
+        self.load_at(wand_dir(), true);
     }
 
-    /// The same, from a `.wand` directory named: a screen reading an agent's tree.
-    fn load_at(base: String) {
+    /// The same from a `.wand` directory named: a screen reading an agent's
+    /// tree. `settle` is true for a gone agent's record and false for a live
+    /// one's, whose turns in flight are still in flight.
+    fn load_at(base: String, settle: Bool) {
         for id in stored_conversation_ids(base) {
             let n = id_number(id);
             if n > self.made {
@@ -125,7 +129,7 @@ locus Record {
             }
             for line in std::str::lines(read_conversation(base, id)) {
                 let r = Row::api_decode(line) or Row { kind: "bad" };
-                self.apply(r, true);
+                self.apply(r, settle);
             }
         }
     }

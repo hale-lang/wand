@@ -2231,6 +2231,7 @@ locus Session {
                     status: if t.answer == "auto" { "auto-approved" } else { "waiting…" },
                     detail: (if len(t.reason) > 0 { t.reason + "\n\n" } else { "" }) + t.args,
                     at: core::clock(),
+                    path: t.ask_path,
                 };
                 self.record.events.push(q);
                 self.save_event(q);
