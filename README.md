@@ -116,6 +116,9 @@ plan. The strip across the screen shows the stages, and under a goal the
 side column draws the plan as a graph with each step's state and result.
 The main thread holds two plan rows under the ask policy, to read its plan
 and to amend it; the admin holds them too.
+Under a goal the side column stacks the events, the plan, the participants
+and the tools; the participants pane lists the session's threads, enter asks
+the selected one to check in now, space turns an added one on or off.
 
 **Members in parallel.** The members of a stage run at once, each as a
 turn of its own, up to the `parallel` setting (two by default, also the
@@ -129,6 +132,14 @@ The planner fans a stage out by giving a step `"with": "<Step>"`; the main
 thread does the same through its plan rows, with `|` between the members.
 The strip and the plan pane light every member that runs.
 
+**A model not placed yet.** When the gateway answers a call with `503` or
+`429` and a `Retry-After`, the turn is not failed: the row says "waiting for
+the model: the gateway says try again in N s", the worker waits as asked,
+up to ten minutes, and asks again, three times before the turn fails
+plainly. A side call (the planner, a title) does not wait; it ends saying
+so. This is wand's half of voice's open interest: wand names a role, and a
+model that is not warm is a wait, not an error.
+
 **Participants.** A session is born with five threads behind its one
 transcript: main, planner, guard, ops and admin, each a role and a purpose.
 `/meta` lists them. `/meta on` adds a sixth, `meta`, a second perspective
@@ -137,7 +148,9 @@ addressing you, every four turns or twenty minutes; `/meta every meta 8
 60` changes the cadence, `/meta now` asks it at once, `/meta role meta
 think.quick` changes its voice, `/meta off` quiets it. `/meta add
 <name>: <brief>` adds a participant with a perspective of your own, the
-same verbs shaping it. A check-in holds no hands, lands in the transcript
+same verbs shaping it. `/meta role admin do.standard` moves a builtin thread to
+another role, so the admin or the planner speaks through a different model
+than the settings bind to `think.deep`. A check-in holds no hands, lands in the transcript
 in its own colour, and stays out of what main reads.
 
 **Legs.** `wand-legs` is the host's end of an organism: one per host, it
@@ -263,8 +276,17 @@ follows the approve mode like any other hand and is logged in the session
 and the ledger. The admin's turns are a conversation of their own: the main
 thread never sees them, and the transcript colors them apart. One admin,
 standing wherever you are: the flag is per session, the authority and the
-ledger are global. The same surface is what the harness will serve over
-MCP.
+ledger are global.
+
+**The same rows over MCP.** `wand-agent` also serves its two surfaces,
+Control (the Desk's command, the door every screen uses) and Admin, as one
+MCP server on loopback, at the `mcp` URL in its registry record, under the
+same bearer as its hub: the token file beside the record. `tools/list`
+names a tool per row (`Desk__command`, `Admin__sessions`, `Admin__plan_amend`,
+…) with the row's schema, and `tools/call` goes through the same admission
+as the hub. An outside agent that speaks MCP can read a session's record,
+set a goal, amend its plan or change the settings; a command lands in the
+session's queue under its policy like one typed at the prompt.
 
 ## The hands
 
@@ -337,9 +359,8 @@ hale fmt --check .
 
 ## Where it is going
 
-- **The admin surface over MCP**, on loopback with a vault token, so an
-  outside agent can read the record and drive sessions under the same
-  policy ladder.
+- **MCP as a client**: an MCP server's tools offered to the main thread as
+  hands, under the same ask policy and whitelist rail.
 - **Parallel works in a step**, each its own thread with its own brief,
   role and hands, with the barrier semantics the grammar already implies.
 - **A workflow graph pane**, so a goal's steps and works are a live picture

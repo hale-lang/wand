@@ -17,11 +17,12 @@ import "../hands" as hands;
 locus Sidecar {
     bus {
         subscribe SideAsked as on_ask;
+        publish model::DeltaArrived; // the end of a side call that will not wait on the gateway
     }
 
     fn on_ask(a: StreamAsk) {
         let m = model::Model { base: a.base, key_slot: a.key_slot };
-        let _ = m.stream_to_bus(
+        let end = m.stream_to_bus(
             a.model,
             a.messages,
             "",
@@ -33,7 +34,29 @@ locus Sidecar {
             a.purpose,
             core::call_file(a.conv, a.turn, a.purpose),
         );
+        if end.retry_after_s > 0 {
+            model::DeltaArrived <- wait_delta(a, end); // a side call does not wait: it says so and ends
+        }
     }
+}
+
+/// How many times a turn waits on the gateway's Retry-After before failing, and
+/// the longest one wait lasts.
+const MAX_WAITS: Int = 3;
+const MAX_RETRY_WAIT_S: Int = 600;
+
+/// The end a call that will not wait on the gateway's Retry-After says: the
+/// stream itself said nothing, so the turn ends with this.
+fn wait_delta(a: StreamAsk, end: model::StreamEnd) -> model::StreamDelta {
+    return model::StreamDelta {
+        tag: a.conv,
+        turn: a.turn,
+        thread: a.thread,
+        purpose: a.purpose,
+        done: true,
+        error: "no seat for the model yet: the gateway asks for the call again in "
+            + to_string(end.retry_after_s) + "s",
+    };
 }
 
 /// At most this much of a result reaches the screen's event; the model gets
@@ -174,6 +197,7 @@ locus Worker {
         let h = hands::Hands { root: a.root, web_deny: a.web_deny, read_roots: a.read_roots };
         let mut messages = a.messages;
         let mut round = 0;
+        let mut waits = 0;
         let budget = if a.max_rounds < 1 { 1 } else { a.max_rounds };
         while round < budget {
             // the screen sees each call to the model as a row of its own
@@ -192,6 +216,29 @@ locus Worker {
                 a.purpose,
                 core::call_file(a.conv, a.turn, "r" + to_string(round + 1)),
             );
+            if end.retry_after_s > 0 {
+                // no seat for the model yet (voice's open interest): wait as asked, say so,
+                // and ask again; after a few waits the turn fails plainly
+                if waits >= MAX_WAITS {
+                    model::DeltaArrived <- wait_delta(a, end);
+                    return;
+                }
+                waits = waits + 1;
+                model::DeltaArrived <- model::StreamDelta {
+                    tag: a.conv,
+                    turn: a.turn,
+                    thread: a.thread,
+                    purpose: a.purpose,
+                    note: "waiting for the model: the gateway says try again in",
+                    wait_s: end.retry_after_s,
+                };
+                let mut slept = 0;
+                while slept < end.retry_after_s && slept < MAX_RETRY_WAIT_S {
+                    std::time::sleep(1s);
+                    slept = slept + 1;
+                }
+                continue; // the same round, asked again
+            }
             if end.finish != "tool_calls" || len(end.error) > 0 {
                 if end.finish == "cancelled" {
                     std::io::fs::unlink(cancel) or discard;
@@ -424,7 +471,7 @@ locus Worker {
                 + "what you have found so far, say plainly what you could not finish, and suggest the next step; "
                 + "do not call any tool."
         ) + "]");
-        let _ = m.stream_to_bus(
+        let end = m.stream_to_bus(
             a.model,
             closing,
             "",
@@ -436,6 +483,9 @@ locus Worker {
             a.purpose,
             core::call_file(a.conv, a.turn, "closing"),
         );
+        if end.retry_after_s > 0 {
+            model::DeltaArrived <- wait_delta(a, end);
+        }
     }
 
     /// The planner's pick by the decision model: which workflow fits the ask,

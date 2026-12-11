@@ -201,6 +201,9 @@ main locus Agent {
     }
     params {
         addr: String = "127.0.0.1:0";
+        /// Where the MCP servers listen, Admin and Control; "" serves none.
+        mcp_addr: String = "";
+        mcp_control_addr: String = "";
         token: String = "";
         brief: String = "";
         mode: String = "chat";
@@ -222,6 +225,36 @@ main locus Agent {
             self.hub,
             as: "control",
             receivers: { Desk: self.desk },
+            bound: 64,
+            on_full: refuse,
+        );
+        // the same rows for an outside agent: Control and Admin as one MCP server on
+        // loopback, under the same bearer (M9); the Desk stays the one way into the loop
+        // one transport serves one surface: Admin on `mcp_addr`, Control on `mcp_control_addr`
+        mcp_admin_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
+            bind: self.mcp_addr,
+            principals: self.bearer,
+            roles: self.grants,
+        };
+        mcp_control_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
+            bind: self.mcp_control_addr,
+            principals: self.bearer,
+            roles: self.grants,
+        };
+        admin: loop::Admin = loop::Admin { root: "." };
+        mcp_control: api::Exposure = api::serve(
+            Control,
+            self.mcp_control_t,
+            as: "mcp-control",
+            receivers: { Desk: self.desk },
+            bound: 64,
+            on_full: refuse,
+        );
+        mcp_admin: api::Exposure = api::serve(
+            loop::Admin,
+            self.mcp_admin_t,
+            as: "mcp-admin",
+            receivers: { Admin: self.admin },
             bound: 64,
             on_full: refuse,
         );
@@ -280,6 +313,9 @@ fn main() {
     };
     std::process::run("chmod\n600\n" + token_file) or discard;
     let port = if l.port > 0 { l.port } else { core::free_port() };
+    // the hub holds its port and the next; the MCP servers take the two after those
+    let mcp_port = core::free_port_after(port + 1);
+    let mcp_control_port = core::free_port_after(mcp_port);
     let now = core::clock();
     let record = core::AgentRecord {
         id: id,
@@ -288,6 +324,12 @@ fn main() {
         workspace: std::env::var("PWD"),
         hub: "ws://127.0.0.1:" + to_string(port),
         token_file: token_file,
+        mcp: if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" },
+        mcp_control: if mcp_control_port > 0 {
+            "http://127.0.0.1:" + to_string(mcp_control_port) + "/mcp"
+        } else {
+            ""
+        },
         mode: l.mode,
         identity: l.identity,
         backend: l.backend,
@@ -301,6 +343,12 @@ fn main() {
     }
     Agent {
         addr: "127.0.0.1:" + to_string(port),
+        mcp_addr: if mcp_port > 0 { "127.0.0.1:" + to_string(mcp_port) } else { "" },
+        mcp_control_addr: if mcp_control_port > 0 {
+            "127.0.0.1:" + to_string(mcp_control_port)
+        } else {
+            ""
+        },
         token: token,
         brief: l.brief,
         mode: l.mode,

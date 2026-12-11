@@ -61,6 +61,9 @@ type StreamDelta {
     finish: String = "";
     done: Bool = false;
     error: String = "";
+    /// A word on a wait that is not an error, and its seconds: the gateway asked for the call again later.
+    note: String = "";
+    wait_s: Int = 0;
     input_tokens: Int = 0;
     output_tokens: Int = 0;
 }
@@ -75,6 +78,8 @@ topic DeltaArrived {
 /// `{id, name, arguments}`, assembled from the deltas), its text, the usage
 /// and any error.
 type StreamEnd {
+    /// Seconds a 503 or 429 with Retry-After asked the caller to wait; 0 otherwise. The caller decides.
+    retry_after_s: Int = 0;
     finish: String = "";
     calls: String = "[]";
     text: String = "";
@@ -340,6 +345,14 @@ locus Model {
             timeout_ms: STREAM_TIMEOUT_MS,
         };
         if up.body.status != 200 {
+            // a gateway with no seat for the model yet says so with 503 and Retry-After
+            // (voice's open interest): not an error, a wait the caller decides on
+            if up.body.status == 503 || up.body.status == 429 {
+                let wait = retry_after_seconds(up.body.headers);
+                if wait > 0 {
+                    return StreamEnd { retry_after_s: wait };
+                }
+            }
             let why = if up.body.status == 0 { "no answer from " + self.base } else {
                 "voice answered " + to_string(up.body.status) + " to the stream"
                     + error_body(up)
@@ -831,4 +844,16 @@ fn head_of(s: String, n: Int) -> String {
         at = at - 1;
     }
     return one[0..at] + "…";
+}
+
+/// The seconds a `Retry-After` header asks for, from a response's CRLF-joined
+/// headers; 0 when absent or not a number (the HTTP-date form is not read).
+fn retry_after_seconds(headers: String) -> Int {
+    for line in std::str::split(headers, "\r\n") {
+        let (name, value) = std::str::cut(line, ":") or { continue; };
+        if std::str::lower(std::str::trim(name)) == "retry-after" {
+            return std::str::parse_int(std::str::trim(value)) or 0;
+        }
+    }
+    return 0;
 }

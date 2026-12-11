@@ -175,6 +175,13 @@ locus Session {
         self.say("parallel: " + to_string(n) + " members of a stage at once");
     }
 
+    /// The role a thread speaks as: its participant row's, so `/meta role admin
+    /// do.standard` moves the admin to another model; the default when none is set.
+    fn thread_role(conv: String, name: String, fallback: String) -> String {
+        let p = self.record.participant(conv, name);
+        return if len(p.role) > 0 && len(p.name) > 0 { p.role } else { fallback };
+    }
+
     fn save_participant(p: core::Participant) {
         self.record.put_participant(p);
         self.save_row(core::Row { kind: "participant", at: core::clock(), participant: p });
@@ -272,8 +279,8 @@ locus Session {
                 self.check_in(conv, p);
                 return;
             }
-            if p.builtin {
-                self.say(name + " is built in; its role is the settings' (:settings)");
+            if p.builtin && verb != "role" {
+                self.say(name + " is built in; it stays");
                 return;
             }
             if verb == "drop" {
@@ -890,7 +897,8 @@ locus Session {
             turn: n,
             seq: 3,
             kind: "model",
-            label: "think.deep → " + self.target("think.deep"),
+            label: self.thread_role(id, "admin", "think.deep") + " → "
+                + self.target(self.thread_role(id, "admin", "think.deep")),
             thread: "admin",
             purpose: "admin",
             status: "streaming",
@@ -912,7 +920,14 @@ locus Session {
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        self.ask_thread(id, n, "admin", "admin", "think.deep", history);
+        self.ask_thread(
+            id,
+            n,
+            "admin",
+            "admin",
+            self.thread_role(id, "admin", "think.deep"),
+            history,
+        );
     }
 
     /// An admin hand changed the harness: reload what the screen holds,
@@ -1285,7 +1300,14 @@ locus Session {
                 + "Answer with only a JSON object: {\"title\": \"<the plan in five words>\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …]}. "
                 + "No prose, no code fence.",
         }) or discard;
-        self.ask_thread(id, n, "planner", "plan", "think.deep", history);
+        self.ask_thread(
+            id,
+            n,
+            "planner",
+            "plan",
+            self.thread_role(id, "planner", "think.deep"),
+            history,
+        );
     }
 
     /// The planner is called back: at a step boundary with the results so
@@ -1349,7 +1371,14 @@ locus Session {
                 + "Answer with only a JSON object: {\"action\": \"continue|amend|finish\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …] (only when amending), "
                 + "\"reply\": \"<one or two sentences to the person>\"}. No prose, no code fence.",
         }) or discard;
-        self.ask_thread(id, n, "planner", "replan", "think.deep", history);
+        self.ask_thread(
+            id,
+            n,
+            "planner",
+            "replan",
+            self.thread_role(id, "planner", "think.deep"),
+            history,
+        );
     }
 
     /// The history as the main thread reads it: every turn but the admin's,
@@ -1992,7 +2021,14 @@ locus Session {
                 + "Answer with only a JSON object: {\"kind\": \"question|task|change|spike|bug\", "
                 + "\"workflow\": \"<one of the names>\", \"why\": \"<one sentence>\"}. No prose, no code fence.",
         }) or discard;
-        self.ask_thread(id, n, "planner", "analyze", "think.deep", history);
+        self.ask_thread(
+            id,
+            n,
+            "planner",
+            "analyze",
+            self.thread_role(id, "planner", "think.deep"),
+            history,
+        );
     }
 
     /// Who picks the workflow: the decision model when the backend has one,
@@ -2527,6 +2563,10 @@ locus Session {
             if std::str::starts_with(exit.status, "thinking") {
                 exit.status = "streaming";
             }
+        }
+        if len(d.note) > 0 {
+            // a wait the gateway asked for, not an error
+            exit.status = d.note + " " + to_string(d.wait_s) + "s";
         }
         if len(d.reasoning) > 0 {
             let chars = self.add_reasoning(d.tag, d.turn, 7, "main", d.reasoning);

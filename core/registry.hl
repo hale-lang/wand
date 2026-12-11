@@ -16,6 +16,9 @@ type AgentRecord {
     /// The hub a screen attaches to, `ws://127.0.0.1:<port>`, and the file holding its bearer.
     hub: String = "";
     token_file: String = "";
+    /// The Admin and the Control surfaces as MCP servers, `http://127.0.0.1:<port>/mcp`, under the same bearer.
+    mcp: String = "";
+    mcp_control: String = "";
     /// The session the agent runs, and what the record says about it.
     session: String = "";
     title: String = "";
@@ -180,6 +183,22 @@ fn free_port() -> Int {
         };
         let _ = std::io::tcp::close_fd(fd);
         return p;
+    }
+    return 0;
+}
+
+/// The first loopback port above `p` nobody listens on; 0 when none within reach.
+fn free_port_after(p: Int) -> Int {
+    let mut q = p + 1;
+    let mut tries = 0;
+    while tries < 200 {
+        let fd = std::io::tcp::listen_socket("127.0.0.1", q) or {
+            q = q + 1;
+            tries = tries + 1;
+            continue;
+        };
+        let _ = std::io::tcp::close_fd(fd);
+        return q;
     }
     return 0;
 }
