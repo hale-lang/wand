@@ -8,6 +8,12 @@ type StreamAsk {
     model: String = "";
     base: String = "";
     key_slot: String = "";
+    /// The decision model's gateway and the reasoning model's, when their roles
+    /// name another endpoint than the ask's; "" means the ask's own.
+    guard_base: String = "";
+    guard_key_slot: String = "";
+    ops_base: String = "";
+    ops_key_slot: String = "";
     /// The `messages` array, as JSON.
     messages: String = "";
     /// The tools the model may call, as JSON; "" offers none.

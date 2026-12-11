@@ -45,6 +45,9 @@ type Settings {
     flows: bounded[Flow; 16] indexed_by name;
     /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
     mcp: bounded[McpServer; 8] indexed_by name;
+    /// Gateways beside the default one, by name; a role's row written
+    /// `model@name` answers from that one.
+    endpoints: bounded[Endpoint; 8] indexed_by name;
     /// Saved screen profiles: a theme, a layout, a side and a column width under a name.
     profiles: bounded[UiProfile; 16] indexed_by name;
     /// Which model answers for each role (`<mode>.<size>`); a role with no
@@ -143,7 +146,8 @@ type RoleModel {
 fn model_for(s: Settings, role: String) -> String {
     for r in s.roles {
         if r.role == role && len(r.model) > 0 {
-            return r.model;
+            let (m, _) = role_parts(r.model);
+            return m;
         }
     }
     if s.backend == "voice" {
@@ -538,6 +542,9 @@ fn copy_settings(s: Settings) -> Settings {
     for m in s.mcp {
         out.mcp.push(McpServer { name: m.name, url: m.url, token_file: m.token_file }) or discard;
     }
+    for e in s.endpoints {
+        out.endpoints.push(endpoint_copy(e)) or discard;
+    }
     out.parallel = s.parallel;
     return out;
 }
@@ -573,6 +580,116 @@ fn with_mcp(s: Settings, m: McpServer) -> Settings {
         out.mcp.push(McpServer { name: m.name, url: m.url, token_file: m.token_file }) or discard;
     }
     return out;
+}
+
+/// A gateway beside the default one, under a name: a role whose row reads
+/// `model@name` answers from it, so one person's spare capacity serves
+/// another's decision or reasoning roles while the main role stays home.
+type Endpoint {
+    name: String = "";
+    /// voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp
+    backend: String = "voice";
+    base: String = "";
+    key_slot: String = "";
+}
+
+fn endpoint_copy(e: Endpoint) -> Endpoint {
+    return Endpoint { name: e.name, backend: e.backend, base: e.base, key_slot: e.key_slot };
+}
+
+/// The default gateway as an endpoint: the top-level backend, address and key slot.
+fn default_endpoint(s: Settings) -> Endpoint {
+    return Endpoint { name: "", backend: s.backend, base: s.base, key_slot: s.key_slot };
+}
+
+/// An endpoint by name; the default when the name is "" or names none.
+fn endpoint_named(s: Settings, name: String) -> Endpoint {
+    for e in s.endpoints {
+        if e.name == name {
+            return endpoint_copy(e);
+        }
+    }
+    return default_endpoint(s);
+}
+
+/// A role's row split at `@`: the model, and the endpoint's name ("" for the default).
+fn role_parts(text: String) -> (String, String) {
+    let (model, at) = std::str::cut(text, "@") or { (text, "") };
+    return (std::str::trim(model), std::str::trim(at));
+}
+
+/// The gateway a role answers from.
+fn endpoint_for(s: Settings, role: String) -> Endpoint {
+    for r in s.roles {
+        if r.role == role && len(r.model) > 0 {
+            let (_, at) = role_parts(r.model);
+            return endpoint_named(s, at);
+        }
+    }
+    return default_endpoint(s);
+}
+
+/// A role's row as written, `model` or `model@endpoint`; the default model when there is no row.
+fn role_text(s: Settings, role: String) -> String {
+    for r in s.roles {
+        if r.role == role && len(r.model) > 0 {
+            return r.model;
+        }
+    }
+    return model_for(s, role);
+}
+
+/// The settings with one endpoint set by name.
+fn with_endpoint(s: Settings, e: Endpoint) -> Settings {
+    let mut out = copy_settings(s);
+    out.endpoints.clear();
+    let mut seen = false;
+    for g in s.endpoints {
+        if g.name == e.name {
+            out.endpoints.push(endpoint_copy(e)) or discard;
+            seen = true;
+        } else {
+            out.endpoints.push(endpoint_copy(g)) or discard;
+        }
+    }
+    if !seen {
+        out.endpoints.push(endpoint_copy(e)) or discard;
+    }
+    return out;
+}
+
+/// The settings without the endpoint named.
+fn without_endpoint(s: Settings, name: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.endpoints.clear();
+    for g in s.endpoints {
+        if g.name != name {
+            out.endpoints.push(endpoint_copy(g)) or discard;
+        }
+    }
+    return out;
+}
+
+/// `name backend base [key_slot]` read as an endpoint; its name is "" when
+/// the words do not read. The key slot defaults as the backend's does.
+fn endpoint_from_words(text: String) -> Endpoint {
+    let n = word_count(text);
+    let backend = word_at(text, 1);
+    if n < 3 || !backend_known(backend) || backend == "none" {
+        return Endpoint { name: "" };
+    }
+    let mut e = Endpoint { name: word_at(text, 0), backend: backend, base: word_at(text, 2) };
+    e.key_slot = if n > 3 {
+        word_at(text, 3)
+    } else {
+        backend_defaults(backend, Settings { }).key_slot
+    };
+    return e;
+}
+
+/// An endpoint as one line: `backend base key_slot`.
+fn endpoint_words(e: Endpoint) -> String {
+    return e.backend + " " + e.base + " " + e.key_slot;
 }
 
 /// A saved screen profile.

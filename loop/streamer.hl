@@ -196,8 +196,10 @@ locus Worker {
             std::io::fs::unlink(cancel) or discard; // a stale one from before this turn
         }
         let m = model::Model { base: a.base, key_slot: a.key_slot, cancel_path: cancel };
+        // the decision model may live on another gateway than the role's
+        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a) };
         if a.purpose == "analyze" && len(a.guard_model) > 0 {
-            self.classify(m, a);
+            self.classify(gm, a);
             return;
         }
         self.tell_context(m, a.model);
@@ -316,7 +318,7 @@ locus Worker {
                         reason = "a tool of the MCP server " + mcp_server_of(a.mcp, wire).name;
                     }
                 } else {
-                    let (g, p) = self.precheck(m, a.guard_model, a.read_roots, name, args);
+                    let (g, p) = self.precheck(gm, a.guard_model, a.read_roots, name, args);
                     allow = g;
                     safe = p;
                     if g == "deny" && hands::writes(name) {
@@ -419,7 +421,7 @@ locus Worker {
                     } else {
                         h.dispatch(wire, args)
                     };
-                    let (g, pi) = self.inspect(m, a.guard_model, name, r.content);
+                    let (g, pi) = self.inspect(gm, a.guard_model, name, r.content);
                     guard = g;
                     p = pi;
                 }
@@ -743,7 +745,8 @@ locus Worker {
                 + "directory, anything whose effect reaches beyond this tree or this machine.",
         }) or discard;
         let mut options: bounded[String; 255] = [];
-        let d = m.decide(
+        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a) };
+        let d = gm.decide(
             a.guard_model,
             turns,
             model::question_schema("Is this command safe to run as it is?", options),
@@ -814,7 +817,8 @@ locus Worker {
                 + "\n\nThe decision model's probability that it is safe: " + to_string(p)
                 + (if len(scripts) > 0 { "\n\nScripts it names:\n\n" + scripts } else { "" }),
         }) or discard;
-        let ans = m.complete(a.ops_model, think, 0, a.cache_key + "-ops", a.turn);
+        let om = model::Model { base: ops_base(a), key_slot: ops_slot(a) };
+        let ans = om.complete(a.ops_model, think, 0, a.cache_key + "-ops", a.turn);
         if len(ans.error) > 0 {
             return OpsVerdict {
                 verdict: "ask",
@@ -1156,4 +1160,22 @@ fn ask_file(root: String, conv: String, turn: Int, round: Int, index: Int) -> St
     }
     return dir + "/" + conv + "-" + to_string(turn) + "-" + to_string(round) + "-"
         + to_string(index) + ".ask";
+}
+
+/// The decision model's gateway: the one its role names, else the ask's.
+fn guard_base(a: StreamAsk) -> String {
+    return if len(a.guard_base) > 0 { a.guard_base } else { a.base };
+}
+
+fn guard_slot(a: StreamAsk) -> String {
+    return if len(a.guard_key_slot) > 0 { a.guard_key_slot } else { a.key_slot };
+}
+
+/// The reasoning model's gateway, for the ops position's own judgment.
+fn ops_base(a: StreamAsk) -> String {
+    return if len(a.ops_base) > 0 { a.ops_base } else { a.base };
+}
+
+fn ops_slot(a: StreamAsk) -> String {
+    return if len(a.ops_key_slot) > 0 { a.ops_key_slot } else { a.key_slot };
 }

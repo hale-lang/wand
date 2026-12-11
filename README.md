@@ -138,6 +138,24 @@ The gateway URL, the model per role and everything else configurable is in
 TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
+**More than one gateway.** `endpoints` in the settings names gateways
+beside the default one, each a backend, an address and a key slot under a
+name, and a role's row may read `model@name`: `"decision": "decision@lab"`
+sends the guard's and the planner's decisions to the gateway called `lab`
+while `do.standard` stays on the default. So a person with spare capacity
+lends their decision and reasoning models to another voice user by sharing
+an address and a key, and each role routes where it is told. The settings
+page lists the endpoints as rows, with one more to add one (`name backend
+base [key slot]`); the admin sets one with the `endpoint` setting.
+
+**Host-wide limits.** A shared machine holds every agent on it to
+`/etc/wand/host.json` (or the file `WAND_HOST_CONFIG` names), whatever a
+person's settings say: `max_agents` live at once, `max_turns` running at
+once across them, and `parallel_max` for how wide any session fans out.
+An agent past the cap refuses to start and says so; a prompt past the turns
+cap is declined with the count, to try again when one ends. With no file,
+nothing is capped.
+
 A bare screen starts a new session; `./tui/tui c7` reopens one, as does
 `:resume <id>` from inside; `:resume` alone lists the sessions. `:agents`
 lists every agent registered on the host, live or gone, with its session,

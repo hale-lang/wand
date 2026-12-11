@@ -2845,7 +2845,8 @@ locus Wand {
 
     fn form_fields() -> Int {
         if self.view == "settings" {
-            return 17;
+            // the fixed rows, one per endpoint, and one to add an endpoint
+            return 17 + self.settings.endpoints.count() + 1;
         }
         if self.view == "tool" {
             return 2;
@@ -2908,6 +2909,9 @@ locus Wand {
             };
         }
         if self.view == "settings" {
+            if i >= 17 {
+                return self.endpoint_field_name(i - 17);
+            }
             return match i {
                 0 -> "backend",
                 1 -> "base url",
@@ -2951,6 +2955,9 @@ locus Wand {
             };
         }
         if self.view == "settings" {
+            if i >= 17 {
+                return self.endpoint_field_value(i - 17);
+            }
             return match i {
                 0 -> self.settings.backend,
                 1 -> self.settings.base,
@@ -2962,10 +2969,10 @@ locus Wand {
                 } else {
                     "0  (the model's own maximum)"
                 },
-                6 -> core::model_for(self.settings, "do.standard"),
-                7 -> core::model_for(self.settings, "think.deep"),
-                8 -> core::model_for(self.settings, "think.quick"),
-                9 -> core::model_for(self.settings, "decision"),
+                6 -> core::role_text(self.settings, "do.standard"),
+                7 -> core::role_text(self.settings, "think.deep"),
+                8 -> core::role_text(self.settings, "think.quick"),
+                9 -> core::role_text(self.settings, "decision"),
                 10 -> to_string(self.settings.max_rounds),
                 11 -> to_string(self.settings.suggest_strength),
                 12 -> self.settings.approve,
@@ -3051,7 +3058,61 @@ locus Wand {
         self.say_flash("saved " + self.open_tool);
     }
 
+    /// The endpoint rows of the settings page: one per endpoint, then one to add.
+    fn endpoint_field_name(k: Int) -> String {
+        if k < self.settings.endpoints.count() {
+            return "endpoint " + (self.settings.endpoints.at(k) or core::Endpoint { }).name;
+        }
+        return "endpoint (add: name backend base [key slot])";
+    }
+
+    fn endpoint_field_value(k: Int) -> String {
+        if k < self.settings.endpoints.count() {
+            return core::endpoint_words(self.settings.endpoints.at(k) or core::Endpoint { });
+        }
+        return "";
+    }
+
+    /// An endpoint row saved: `backend base [key slot]` replaces one, an empty
+    /// value removes it, and the add row takes `name backend base [key slot]`.
+    fn save_endpoint(k: Int, value: String) {
+        let text = std::str::trim(value);
+        let mut next = self.settings;
+        if k < self.settings.endpoints.count() {
+            let cur = self.settings.endpoints.at(k) or core::Endpoint { };
+            if len(text) == 0 {
+                next = core::without_endpoint(self.settings, cur.name);
+            } else {
+                let e = core::endpoint_from_words(cur.name + " " + text);
+                if len(e.name) == 0 {
+                    self.say_flash(
+                        "an endpoint is `backend base [key slot]`; backends: " + core::BACKENDS,
+                    );
+                    return;
+                }
+                next = core::with_endpoint(self.settings, e);
+            }
+        } else {
+            let e = core::endpoint_from_words(text);
+            if len(e.name) == 0 {
+                self.say_flash(
+                    "a new endpoint is `name backend base [key slot]`; a role then reads `model@name`",
+                );
+                return;
+            }
+            next = core::with_endpoint(self.settings, e);
+        }
+        self.save_and_adopt(next);
+        if self.config_field >= self.form_fields() {
+            self.config_field = self.form_fields() - 1;
+        }
+    }
+
     fn save_setting(value: String) {
+        if self.config_field >= 17 {
+            self.save_endpoint(self.config_field - 17, value);
+            return;
+        }
         let mut next = self.settings;
         if self.config_field == 0 {
             if !core::backend_known(value) {
@@ -4747,6 +4808,12 @@ fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
         let r = core::read_record(root, id);
         if len(r.hub) > 0 {
             return r;
+        }
+        // an agent that refuses to start says why in its log and exits
+        let said = std::str::trim(std::io::fs::read_file(dir + "/agent.log") or "");
+        if len(said) > 0 {
+            println("the agent did not start: " + said);
+            std::process::exit(2);
         }
         std::time::sleep(50ms);
         tries = tries + 1;

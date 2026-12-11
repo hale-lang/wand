@@ -85,6 +85,22 @@ locus Session {
             (std::str::trim(a.text), "")
         };
         let conv = self.current;
+        if (verb == "prompt" || verb == "goal") && len(std::str::trim(rest)) > 0 {
+            // a shared host caps the turns running at once across its agents
+            let h = core::load_host();
+            if h.max_turns > 0 {
+                let running = core::running_turns(self.agents_root);
+                if running >= h.max_turns {
+                    self.say(
+                        "this host allows " + to_string(h.max_turns) + " turn"
+                            + (if h.max_turns == 1 { "" } else { "s" }) + " at once and "
+                            + to_string(running) + " are running (" + core::host_config_path()
+                            + "); try again when one ends",
+                    );
+                    return;
+                }
+            }
+        }
         if verb == "prompt" {
             self.make_turn(rest);
         } else if verb == "answer" {
@@ -2192,7 +2208,8 @@ locus Session {
     /// `backend/model` for a role, as the labels spell the target.
 
     fn target(role: String) -> String {
-        return self.settings.backend + "/" + core::model_for(self.settings, role);
+        return core::endpoint_for(self.settings, role).backend + "/"
+            + core::model_for(self.settings, role);
     }
 
     /// Under the dynamic workflow, the Plan step is still open: the planner
@@ -2247,7 +2264,7 @@ locus Session {
     /// else the planner's reasoning role.
 
     fn analyze_label() -> String {
-        if self.settings.backend == "voice" {
+        if core::endpoint_for(self.settings, "decision").backend == "voice" {
             return "decision → " + self.target("decision");
         }
         return "think.deep → " + self.target("think.deep");
@@ -2300,12 +2317,19 @@ locus Session {
         role: String,
         history: bounded[model::Turn; 256]
     ) {
+        let ep = core::endpoint_for(self.settings, role);
+        let gp = core::endpoint_for(self.settings, "decision");
+        let op = core::endpoint_for(self.settings, "think.deep");
         let ask = StreamAsk {
             conv: id,
             turn: n,
             model: core::model_for(self.settings, role),
-            base: self.settings.base,
-            key_slot: self.settings.key_slot,
+            base: ep.base,
+            key_slot: ep.key_slot,
+            guard_base: gp.base,
+            guard_key_slot: gp.key_slot,
+            ops_base: op.base,
+            ops_key_slot: op.key_slot,
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
@@ -2342,7 +2366,7 @@ locus Session {
             read_roots: self.settings.read_roots,
             web_deny: core::tool_option(self.settings, "Web::fetch", "deny"),
             root: self.root,
-            guard_model: if self.settings.backend == "voice" {
+            guard_model: if gp.backend == "voice" {
                 core::model_for(self.settings, "decision")
             } else {
                 ""

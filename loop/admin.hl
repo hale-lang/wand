@@ -176,11 +176,25 @@ locus Admin {
             } else {
                 s.compact_at = n;
             }
+        } else if f == "endpoint" {
+            if core::word_count(v) == 1 {
+                s = core::without_endpoint(s, v);
+            } else {
+                let e = core::endpoint_from_words(v);
+                if len(e.name) == 0 {
+                    fail hands::HandError {
+                        kind: "refused",
+                        reason: "endpoint is `name backend base [key_slot]` to set, or the name alone to remove; backends: "
+                            + core::BACKENDS,
+                    };
+                }
+                s = core::with_endpoint(s, e);
+            }
         } else {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
+                    + "; the settings are backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at, endpoint",
             };
         }
         let why = core::save_settings(s);
@@ -728,8 +742,19 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "approve" -> s.approve,
         "read_roots" -> s.read_roots,
         "compact_at" -> to_string(s.compact_at),
+        "endpoint" -> endpoints_text(s),
         _ -> "",
     };
+}
+
+/// The endpoints as one line: `name: backend base key_slot; …`.
+fn endpoints_text(s: core::Settings) -> String {
+    let mut out = "";
+    for e in s.endpoints {
+        out = out + (if len(out) > 0 { "; " } else { "" }) + e.name + ": "
+            + core::endpoint_words(e);
+    }
+    return out;
 }
 
 /// A session folded from its file: the latest conversation row, its turns
