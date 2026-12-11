@@ -68,6 +68,8 @@ locus Nerves {
             echo: false,
         };
         subscribed: Bool = false;
+        /// Whether the last failure to reach the nerves has been said; said once per outage.
+        warned: Bool = false;
     }
 
     bus {
@@ -127,7 +129,19 @@ locus Nerves {
             return true;
         }
         if !self.client.connected && !self.client.open() {
+            if !self.warned {
+                println(
+                    std::time::iso8601(core::clock()),
+                    "  nerves down: ",
+                    self.client.last_error,
+                );
+                self.warned = true;
+            }
             return false;
+        }
+        if self.warned {
+            println(std::time::iso8601(core::clock()), "  nerves up");
+            self.warned = false;
         }
         // the stream may exist already; then this says so and nothing changes
         nats::js_stream_create(self.client, STREAM, STREAM_SUBJECTS) or discard;
