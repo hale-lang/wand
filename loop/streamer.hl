@@ -60,20 +60,35 @@ const EXTERNAL: String = "git push,npm publish,cargo publish,sudo ,brew install,
 /// How long a call waits for the person's answer before it is refused.
 const ASK_WAIT: Duration = 600s;
 
+/// The streamer: every ask of a session's threads becomes a worker of its own,
+/// so the members of a stage, or two sessions' turns, stream side by side;
+/// each parks on its model call and ends when its turn has. The streamer
+/// itself only dispatches and answers the setup walk's listing.
 locus Streamer {
     params {
-        /// Models whose context length the screen has been told, comma-separated.
+        /// Models whose context length the session has been told, comma-separated.
         told: String = "";
     }
 
     bus {
         subscribe StreamAsked as on_ask;
         subscribe SetupAsked as on_setup;
-        publish core::ToolHappened;
-        publish ContextKnown;
-        publish core::AdminActed;
         publish core::ModelsListed;
-        publish model::DeltaArrived; // the loop's own end, when the round budget runs out
+    }
+
+    accept(w: Worker) { }
+
+    release(w: Worker) { }
+
+    /// One worker per ask; the first ask of a model also tells its context length.
+    // @unbounded: the told list holds one short name per model the session uses
+    @unbounded
+    fn on_ask(a: StreamAsk) {
+        let fresh = !hands::name_in(self.told, a.model);
+        if fresh {
+            self.told = if len(self.told) == 0 { a.model } else { self.told + "," + a.model };
+        }
+        Worker { a: a, tell: fresh };
     }
 
     /// The listing a setup asked for, with each model's contract and window.
@@ -108,23 +123,44 @@ locus Streamer {
         core::ModelsListed <- core::ModelsListing { base: a.base, lines: out };
     }
 
-    /// Once per model: what the gateway's listing says it holds.
-    // @unbounded: the told list holds one short name per model the session uses
-    @unbounded
+}
+
+/// One turn's tool loop: the model called round by round, each call it asks
+/// for run through the hands under the policy, until it answers or the
+/// budget runs out. Born for one ask, gone when the turn has ended.
+locus Worker {
+    params {
+        a: StreamAsk = StreamAsk { };
+        /// Whether this is the first turn on the model: its context length is told once.
+        tell: Bool = false;
+    }
+
+    bus {
+        publish core::ToolHappened;
+        publish ContextKnown;
+        publish core::AdminActed;
+        publish model::DeltaArrived; // the loop's own end, when the round budget runs out
+    }
+
+    /// What the gateway's listing says the model holds, told once per model.
     fn tell_context(m: model::Model, name: String) {
-        if hands::name_in(self.told, name) {
+        if !self.tell {
             return;
         }
-        self.told = if len(self.told) == 0 { name } else { self.told + "," + name };
         let n = m.context_of(name);
         if n > 0 {
             ContextKnown <- ModelFact { model: name, context_length: n };
         }
     }
 
+    run() {
+        self.work();
+    }
+
     // @unbounded: one turn's tool loop, bounded by MAX_ROUNDS and the calls the model makes
     @unbounded
-    fn on_ask(a: StreamAsk) {
+    fn work() {
+        let a = self.a;
         let cancel = cancel_file(a.root, a.conv, a.turn);
         if std::io::fs::file_exists(cancel) {
             std::io::fs::unlink(cancel) or discard; // a stale one from before this turn

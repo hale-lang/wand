@@ -44,6 +44,8 @@ type Run {
     states: bounded[String; 32];
     /// One per step: what its Work::done said, "" until it has.
     results: bounded[String; 32];
+    /// One per step: the turn running it, 0 when none is.
+    turns: bounded[Int; 32];
 }
 
 /// A proposed change to a session's workflow, awaiting the person.
@@ -240,6 +242,7 @@ fn fresh_run(conv: String, w: Workflow) -> Run {
     while i < n {
         r.states.push(if i == 0 { "active" } else { "pending" }) or { break; };
         r.results.push("") or { break; };
+        r.turns.push(0) or { break; };
         i = i + 1;
     }
     return r;
@@ -280,6 +283,8 @@ fn reconcile_run(r: Run, w: Workflow) -> Run {
         };
         let found = r.results.at(i) or "";
         out.results.push(found) or { break; };
+        let running = r.turns.at(i) or 0;
+        out.turns.push(running) or { break; };
         i = i + 1;
     }
     if out.step > n {
@@ -341,4 +346,60 @@ fn names_after(w: Workflow, from: Int) -> String {
         i = i + 1;
     }
     return std::str::builder_finish(out);
+}
+
+/// The index of the first step of the stage after `stage`; the step count when there is none.
+fn next_stage_start(w: Workflow, stage: Int) -> Int {
+    let mut i = 0;
+    for st in w.steps {
+        if st.stage > stage {
+            return i;
+        }
+        i = i + 1;
+    }
+    return w.steps.count();
+}
+
+/// The step a turn runs, by the run's record; -1 when the turn runs none.
+fn step_of_turn(r: Run, turn: Int) -> Int {
+    let mut i = 0;
+    for t in r.turns {
+        if t == turn && turn > 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+/// How many members of a stage have a turn running.
+fn running_in_stage(w: Workflow, r: Run, stage: Int) -> Int {
+    let mut count = 0;
+    let mut i = 0;
+    for st in w.steps {
+        if st.stage == stage && (r.turns.at(i) or 0) > 0 {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+/// How many members of a stage are in a state.
+fn members_in(w: Workflow, r: Run, stage: Int, state: String) -> Int {
+    let mut count = 0;
+    let mut i = 0;
+    for st in w.steps {
+        if st.stage == stage && (r.states.at(i) or "pending") == state {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+/// Whether a workflow id names a flow the person chose (the catalog's or
+/// their own), as against the planner's own plans.
+fn flow_chosen(id: String) -> Bool {
+    return len(id) > 0 && id != "dynamic" && id != "goal" && id != "answer" && id != "custom";
 }

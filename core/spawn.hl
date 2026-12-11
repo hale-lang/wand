@@ -150,6 +150,10 @@ fn apply_flags(sp: Spawn) -> Spawn {
     if len(v_compact) > 0 {
         s.compact_at = std::str::parse_int(v_compact) or s.compact_at;
     }
+    let v_parallel = flag_value("--parallel");
+    if len(v_parallel) > 0 {
+        s.parallel = std::str::parse_int(v_parallel) or s.parallel;
+    }
     // --role do.standard=coder, repeatable
     let n = std::env::args_count();
     let mut i = 1;

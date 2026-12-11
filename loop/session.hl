@@ -25,6 +25,8 @@ locus Session {
         agents_root: String = "";
         /// A call waiting for a yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
+        /// Asks behind the pending one, oldest first.
+        asks: bounded[core::ToolCalled; 8];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
         queue: String = "";
         started: Time = `1970-01-01T00:00:00Z`;
@@ -88,6 +90,10 @@ locus Session {
         } else if verb == "settings" {
             self.adopt(core::load_layers().settings);
             self.answer_by_mode();
+        } else if verb == "parallel" {
+            self.parallel_command(conv, rest);
+        } else if verb == "meta" {
+            self.meta_command(conv, rest);
         } else if verb == "flow" {
             self.flow_command(conv, rest);
         } else if verb == "workflow" {
@@ -132,6 +138,315 @@ locus Session {
         } else {
             self.say("the session knows no command " + verb);
         }
+    }
+
+    /// How many members of a stage this session runs at once.
+    fn limit(c: core::Conversation) -> Int {
+        if c.parallel > 0 {
+            return c.parallel;
+        }
+        return if self.settings.parallel > 0 { self.settings.parallel } else { 1 };
+    }
+
+    /// `/parallel <n>`: this session's fan-out; alone it says what it is.
+    fn parallel_command(conv: String, rest: String) {
+        if len(conv) == 0 {
+            self.say("no session selected");
+            return;
+        }
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        let t = std::str::trim(rest);
+        if len(t) == 0 {
+            self.say(
+                "parallel: " + to_string(self.limit(c))
+                    + (if c.parallel == 0 { " (the settings' default)" } else { "" }),
+            );
+            return;
+        }
+        let n = std::str::parse_int(t) or 0;
+        if n < 1 || n > 32 {
+            self.say("parallel takes 1..32");
+            return;
+        }
+        c.parallel = n;
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.say("parallel: " + to_string(n) + " members of a stage at once");
+    }
+
+    fn save_participant(p: core::Participant) {
+        self.record.put_participant(p);
+        self.save_row(core::Row { kind: "participant", at: core::clock(), participant: p });
+    }
+
+    /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
+    /// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
+    /// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
+    fn meta_command(conv: String, rest: String) {
+        if len(conv) == 0 {
+            self.say("no session selected");
+            return;
+        }
+        let t = std::str::trim(rest);
+        let (verb, arg0) = std::str::cut(t, " ") or { (t, "") };
+        let arg = std::str::trim(arg0);
+        if len(t) == 0 || verb == "list" {
+            self.say(self.participants_line(conv));
+            return;
+        }
+        if verb == "on" || verb == "off" {
+            let name = if len(arg) > 0 { arg } else { "meta" };
+            let i = self.record.participant_index(conv, name);
+            if i < 0 {
+                if verb == "on" && name == "meta" {
+                    let mut p = core::meta_default(conv);
+                    p.last_turn = self.record.turn_count(conv);
+                    p.last_at = core::clock();
+                    self.save_participant(p);
+                    self.plan_event(conv, "meta", "meta joins, " + core::cadence_text(p));
+                    self.say(
+                        "meta joins: a second perspective, " + core::cadence_text(p)
+                            + "; /meta now asks it at once",
+                    );
+                    return;
+                }
+                self.say("no participant named " + name + "; /meta add <name>: <brief>");
+                return;
+            }
+            let mut p = self.record.participants.get(i) or core::Participant { };
+            if p.builtin {
+                self.say(name + " is built in; it is always on");
+                return;
+            }
+            p.on = verb == "on";
+            p.gone = false;
+            self.save_participant(p);
+            self.say(name + (if p.on { " is on, " + core::cadence_text(p) } else { " is off" }));
+            return;
+        }
+        if verb == "add" {
+            let (name0, brief0) = std::str::cut(arg, ":") or { (arg, "") };
+            let name = std::str::lower(std::str::trim(name0));
+            let brief = std::str::trim(brief0);
+            if len(name) == 0 || std::str::contains(name, " ") {
+                self.say("/meta add <name>: <brief>  (one word for the name)");
+                return;
+            }
+            if self.record.participant_index(conv, name) >= 0
+                && !(self.record.participant(conv, name)).gone
+            {
+                self.say(
+                    name + " is already a participant; /meta every " + name
+                        + " <turns> [<min>] shapes it",
+                );
+                return;
+            }
+            let mut p = core::meta_default(conv);
+            p.name = name;
+            if len(brief) > 0 {
+                p.brief = brief;
+            }
+            p.last_turn = self.record.turn_count(conv);
+            p.last_at = core::clock();
+            self.save_participant(p);
+            self.plan_event(
+                conv,
+                "meta",
+                name + " joins, " + core::cadence_text(p) + ": " + p.brief,
+            );
+            self.say(name + " joins, " + core::cadence_text(p));
+            return;
+        }
+        if verb == "every" || verb == "role" || verb == "drop" || verb == "now" {
+            let (name0, more0) = std::str::cut(arg, " ") or { (arg, "") };
+            let name = if len(std::str::trim(name0)) > 0 { std::str::trim(name0) } else { "meta" };
+            let more = std::str::trim(more0);
+            let i = self.record.participant_index(conv, name);
+            if i < 0 {
+                self.say("no participant named " + name + "; /meta lists them");
+                return;
+            }
+            let mut p = self.record.participants.get(i) or core::Participant { };
+            if verb == "now" {
+                self.check_in(conv, p);
+                return;
+            }
+            if p.builtin {
+                self.say(name + " is built in; its role is the settings' (:settings)");
+                return;
+            }
+            if verb == "drop" {
+                p.on = false;
+                p.gone = true;
+                self.save_participant(p);
+                self.say(name + " leaves");
+                return;
+            }
+            if verb == "role" {
+                if len(more) == 0 {
+                    self.say("/meta role <name> <mode>.<size>");
+                    return;
+                }
+                p.role = more;
+                self.save_participant(p);
+                self.say(name + " speaks as " + more + " (" + self.target(more) + ")");
+                return;
+            }
+            let (turns0, min0) = std::str::cut(more, " ") or { (more, "") };
+            let turns = std::str::parse_int(std::str::trim(turns0)) or - 1;
+            let mins = if len(std::str::trim(min0)) > 0 {
+                std::str::parse_int(std::str::trim(min0)) or - 1
+            } else {
+                0
+            };
+            if turns < 0 || mins < 0 {
+                self.say("/meta every <name> <turns> [<min>]  (0 for never)");
+                return;
+            }
+            p.every_turns = turns;
+            p.every_min = mins;
+            self.save_participant(p);
+            self.say(name + " checks in " + core::cadence_text(p));
+            return;
+        }
+        self.say(
+            "/meta [list | on|off [name] | add <name>: <brief> | every <name> <turns> [<min>] | role <name> <role> | now [name] | drop <name>]",
+        );
+    }
+
+    /// The participants in one line: the builtins by name, the added ones with their state.
+    // @unbounded: one short clause per participant of the session
+    @unbounded
+    fn participants_line(conv: String) -> String {
+        let mut out = std::str::builder_new();
+        out = std::str::builder_append(out, "participants:");
+        let n = self.record.participants.len();
+        let mut i = 0;
+        while i < n {
+            let p = self.record.participants.get(i) or core::Participant { };
+            i = i + 1;
+            if p.conv != conv || p.gone {
+                continue;
+            }
+            out = std::str::builder_append(
+                out,
+                " " + p.name
+                    + (if p.builtin {
+                        ""
+                    } else {
+                        " (" + (if p.on { "on, " + core::cadence_text(p) } else { "off" }) + ")"
+                    }),
+            );
+        }
+        out = std::str::builder_append(out, "  ·  /meta on adds a second perspective");
+        return std::str::builder_finish(out);
+    }
+
+    /// After a turn settles: the first added participant whose cadence is due checks in.
+    fn check_in_if_due(conv: String) {
+        if self.turn_running(conv) {
+            return;
+        }
+        let turns = self.record.turn_count(conv);
+        let now = core::clock();
+        let n = self.record.participants.len();
+        let mut i = 0;
+        while i < n {
+            let p = self.record.participants.get(i) or core::Participant { };
+            i = i + 1;
+            if p.conv != conv || p.builtin || !p.on || p.gone {
+                continue;
+            }
+            let by_turns = p.every_turns > 0 && turns - p.last_turn >= p.every_turns;
+            let by_time = p.every_min > 0 && now - p.last_at >= p.every_min * 1min;
+            if by_turns || by_time {
+                self.check_in(conv, p);
+                return;
+            }
+        }
+    }
+
+    /// A participant's check-in: a turn of its own thread, reading the
+    /// conversation the person has had with main, answering the person.
+    // @unbounded: one turn's history, as long as the record it reads
+    @unbounded
+    fn check_in(conv: String, p0: core::Participant) {
+        if self.settings.backend == "none" {
+            self.say("no backend is set; :settings");
+            return;
+        }
+        let mut p = p0;
+        let n = self.begin_turn(conv, p.name, p.name, "meta", p.name + " checks in");
+        let c = self.record.conversations.get(self.record.index_of(conv)) or core::Conversation { };
+        let now = core::clock();
+        // the conversation goes in quoted, person and main by name, so the participant
+        // speaks as itself and not as the main thread continuing
+        let mut quoted = std::str::builder_new();
+        for t in self.history_main(conv, n) {
+            quoted = std::str::builder_append(
+                quoted,
+                (
+                    if t.role == "user" {
+                        "person: "
+                    } else if t.role == "assistant" {
+                        "main: "
+                    } else {
+                        ""
+                    }
+                )
+                    + t.content + "\n\n",
+            );
+        }
+        let mut history: bounded[model::Turn; 256] = [];
+        history.push(model::Turn {
+            role: "system",
+            content: "You are " + p.name + ", a participant in a coding harness's conversation who "
+                + p.brief + ". "
+                + "You are not the main thread and do not continue its answers: you read the conversation "
+                + "the person has had with it and speak to the person in your own voice. "
+                + "You hold no tools; do not write code.",
+        }) or discard;
+        history.push(model::Turn {
+            role: "user",
+            content: "The conversation so far"
+                + (if len(c.goal) > 0 { " (the goal: " + c.goal + ")" } else { "" })
+                + ":\n\n" + std::str::builder_finish(quoted)
+                + "Check in now, " + p.name
+                + ": in a few sentences from your perspective, say what you notice "
+                + "(what is going well, what is drifting, what nobody has asked) and the one thing you would do next.",
+        }) or discard;
+        let call = core::TurnEvent {
+            conv: conv,
+            turn: n,
+            seq: 3,
+            kind: "model",
+            label: p.role + " → " + self.target(p.role),
+            thread: p.name,
+            purpose: "meta",
+            status: "streaming",
+            detail: p.name + ", " + to_string(history.count()) + " messages",
+            at: now,
+        };
+        self.record.events.push(call);
+        self.save_event(call);
+        let exit = core::TurnEvent {
+            conv: conv,
+            turn: n,
+            seq: 4,
+            kind: "exit",
+            label: p.name,
+            thread: p.name,
+            purpose: "meta",
+            status: "streaming",
+            at: now,
+        };
+        self.record.events.push(exit);
+        self.save_event(exit);
+        p.last_turn = n;
+        p.last_at = now;
+        self.save_participant(p);
+        self.ask_thread(conv, n, p.name, "meta", p.role, history);
     }
 
     /// The plan rows the main thread may hold: all of them, or the ones the whitelist names.
@@ -752,12 +1067,20 @@ locus Session {
         // the objective is the entry of a turn, so it is in the transcript and the history
         let n = self.begin_turn(conv, "you", "you", "goal", t);
         let w = self.record.workflow_of(conv);
-        if len(w.id) > 0 && w.id != "dynamic" && w.id != "goal" && w.id != "answer" {
-            // a flow was chosen (/flow use, or the planner's pick): it runs from its first step
+        if core::flow_chosen(w.id) {
+            // a flow was chosen (/flow use): it runs from its first step
             let r = core::fresh_run(conv, w);
             self.record.put_run(r);
             self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
             self.plan_event(conv, "goal", "runs the flow " + w.id + "@" + to_string(w.revision));
+            self.end_turn(
+                self.record.turn_index(conv, n),
+                n,
+                "done",
+                "runs the flow " + w.id + "@" + to_string(w.revision),
+                0,
+                0,
+            );
             self.start_step(conv);
             return;
         }
@@ -802,6 +1125,14 @@ locus Session {
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
             self.save_conversation(c);
+            let mut r = self.record.run_of(id);
+            let k = core::step_of_turn(r, n);
+            if k >= 0 {
+                r.turns.set(k, 0) or discard;
+                r.states.set(k, "pending") or discard;
+                self.record.put_run(r);
+                self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+            }
             self.start_step(id);
             return;
         }
@@ -815,13 +1146,16 @@ locus Session {
     /// Whether the session's latest turn is still running.
 
     fn turn_running(id: String) -> Bool {
-        let n = self.record.turn_count(id);
-        if n == 0 {
-            return false;
+        let total = self.record.turns.len();
+        let mut k = total;
+        while k > 0 {
+            k = k - 1;
+            let t = self.record.turns.get(k) or core::Turn { };
+            if t.conv == id && t.state == "running" {
+                return true;
+            }
         }
-        let at = self.record.turn_index(id, n);
-        let t = self.record.turns.get(at) or core::Turn { };
-        return t.state == "running";
+        return false;
     }
 
     /// Stop the running turn: a file the loop and the stream look for.
@@ -833,9 +1167,19 @@ locus Session {
             self.say("cannot cancel: " + err.kind);
             return;
         };
-        if len(self.pending.ask_path) > 0 {
+        if self.pending.turn == n {
             self.pending = core::ToolCalled { };
         }
+        let mut i = 0;
+        while i < self.asks.count() {
+            let q = self.asks.at(i) or core::ToolCalled { };
+            if q.turn == n {
+                self.asks = core::asks_without(self.asks, q.ask_path);
+            } else {
+                i = i + 1;
+            }
+        }
+        self.next_ask();
         self.say("cancelling turn " + to_string(n) + "…");
     }
 
@@ -993,7 +1337,14 @@ locus Session {
                 } else {
                     "The step just settled; its result is the last message above. "
                 })
-                + "Decide: continue (run the next step as planned), amend (replace the remaining steps with new ones, settled steps excluded), "
+                + (if core::flow_chosen(w.id) {
+                    "The person chose this flow; its remaining steps stand. Amend only to add members to the next stage "
+                        + "(steps that run side by side), or when the flow cannot deliver the goal. "
+                } else {
+                    ""
+                })
+                + "Decide: continue (run the next step as planned), amend (replace the remaining steps with new ones, settled steps excluded; "
+                + "a step with \"with\": \"<Step>\" runs side by side with that step, as members of one stage), "
                 + "or finish (the goal is delivered, or cannot be; say which). "
                 + "Answer with only a JSON object: {\"action\": \"continue|amend|finish\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …] (only when amending), "
                 + "\"reply\": \"<one or two sentences to the person>\"}. No prose, no code fence.",
@@ -1038,12 +1389,14 @@ locus Session {
         return out;
     }
 
-    /// Whether a turn was the admin's: its entry was sent in admin mode, or its reply came from the admin thread.
+    /// Whether a turn was an aside from the main thread's conversation: the
+    /// admin's (sent in admin mode, or answered by the admin thread), or a
+    /// participant's check-in.
 
     fn turn_is_admin(id: String, n: Int) -> Bool {
         let eat = self.record.event_index(id, n, 1);
         let entry = self.record.events.get(eat) or core::TurnEvent { };
-        if entry.purpose == "admin" || entry.thread == "admin" {
+        if entry.purpose == "admin" || entry.thread == "admin" || entry.purpose == "meta" {
             return true;
         }
         let xat = self.record.event_index(id, n, 4);
@@ -1360,7 +1713,7 @@ locus Session {
             } else {
                 let _ = self.install_workflow(
                     d.tag,
-                    "goal",
+                    if core::flow_chosen(w.id) { w.id } else { "goal" },
                     core::steps_text(kept),
                     "planner, amending",
                 );
@@ -1384,9 +1737,12 @@ locus Session {
     // @unbounded: two events per step of a plan
     @unbounded
 
+    /// Start the stage the run is at: every member of it not yet started, up
+    /// to the session's fan-out, each as a turn of its own. Called again as
+    /// members settle, until the stage has no member left to start.
     fn start_step(id: String) {
         let w = self.record.workflow_of(id);
-        let mut r = self.record.run_of(id);
+        let r = self.record.run_of(id);
         let n = w.steps.count();
         if r.step >= n {
             // nothing left: the planner gets the last word
@@ -1394,17 +1750,45 @@ locus Session {
             self.start_replan(id, m, "boundary");
             return;
         }
-        let st = w.steps.at(r.step) or core::Step { };
-        r.states.set(r.step, "active") or discard;
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        let stage = (w.steps.at(r.step) or core::Step { }).stage;
+        let i = self.record.index_of(id);
+        let c = self.record.conversations.get(i) or core::Conversation { };
+        let limit = self.limit(c);
+        let mut running = core::running_in_stage(w, r, stage);
+        let mut k = 0;
+        for st in w.steps {
+            let state = r.states.at(k) or "pending";
+            let turn = r.turns.at(k) or 0;
+            if st.stage == stage
+                && turn == 0
+                && (state == "pending" || state == "active")
+                && running < limit
+            {
+                self.start_member(id, k);
+                running = running + 1;
+            }
+            k = k + 1;
+        }
+    }
+
+    /// One member of the stage, as a turn of the main thread with the step's brief.
+    // @unbounded: one turn per member started
+    @unbounded
+    fn start_member(id: String, k: Int) {
+        let w = self.record.workflow_of(id);
+        let mut r = self.record.run_of(id);
+        let st = w.steps.at(k) or core::Step { };
         let turn = self.begin_turn(
             id,
-            "step " + to_string(r.step + 1),
+            "step " + to_string(k + 1),
             "planner",
             "step",
             st.name + ": " + st.brief,
         );
+        r.states.set(k, "active") or discard;
+        r.turns.set(k, turn) or discard;
+        self.record.put_run(r);
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
         let i = self.record.index_of(id);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         c.step_turn = turn;
@@ -1417,13 +1801,13 @@ locus Session {
             role: "system",
             content: "You are the main thread of a coding harness, performing one step of a plan toward a goal.\n"
                 + "Goal: " + c.goal + "\nPlan: " + core::steps_text(w.steps)
-                + "\nYou are performing step " + to_string(r.step + 1) + ", " + st.name
+                + "\nYou are performing step " + to_string(k + 1) + ", " + st.name
                 + (if core::stage_size(w, st.stage) > 1 {
-                    " (a member of a stage; the stage is done when every member is)"
+                    " (a member of a stage whose members run side by side; the stage is done when every member is)"
                 } else {
                     ""
                 })
-                + ".\n" + kind_brief(w, r, st)
+                + ".\n" + kind_brief(w, r, st, k)
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
                 + "The turn ends with that call; do not stop without one.",
@@ -1440,8 +1824,8 @@ locus Session {
             thread: "main",
             purpose: "work",
             status: "streaming",
-            detail: "step " + to_string(r.step + 1) + " " + st.name + ", "
-                + to_string(history.count()) + " messages",
+            detail: "step " + to_string(k + 1) + " " + st.name + ", " + to_string(history.count())
+                + " messages",
             at: now,
         };
         self.record.events.push(call);
@@ -1468,15 +1852,12 @@ locus Session {
         let w = self.record.workflow_of(id);
         let mut r = self.record.run_of(id);
         let n = w.steps.count();
-        let i = self.record.index_of(id);
-        let mut c = self.record.conversations.get(i) or core::Conversation { };
-        c.step_turn = 0;
-        self.record.conversations.set(i, c) or discard;
-        self.save_conversation(c);
-        if r.step >= n {
+        let found = core::step_of_turn(r, turn);
+        let k = if found >= 0 { found } else { r.step };
+        if k >= n {
             return;
         }
-        let st = w.steps.at(r.step) or core::Step { };
+        let st = w.steps.at(k) or core::Step { };
         let failed = finish == "work_failed" || finish == "failed";
         let state = if failed { "failed" } else { "done" };
         let how = match finish {
@@ -1485,19 +1866,57 @@ locus Session {
             "failed" -> "failed (the model call failed)",
             _ -> "done (the thread stopped without calling Work::done)",
         };
-        r.states.set(r.step, state) or discard;
-        r.results.set(r.step, std::str::trim(text)) or discard;
+        r.states.set(k, state) or discard;
+        r.results.set(k, std::str::trim(text)) or discard;
+        r.turns.set(k, 0) or discard;
         self.plan_event(
             id,
             "step",
-            to_string(r.step + 1) + ". " + st.name + " " + how + ": " + std::str::trim(text),
+            to_string(k + 1) + ". " + st.name + " " + how + ": " + std::str::trim(text),
         );
+        let stage = st.stage;
+        if failed {
+            // the fence: the stage's running members are cancelled, the unstarted skipped
+            let mut j = 0;
+            for other in w.steps {
+                if other.stage == stage && j != k {
+                    let running = r.turns.at(j) or 0;
+                    if running > 0 {
+                        std::io::fs::write_file(
+                            cancel_file(self.root, id, running),
+                            "cancel",
+                        ) or discard;
+                    } else if (r.states.at(j) or "pending") == "pending" {
+                        r.states.set(j, "skipped") or discard;
+                    }
+                }
+                j = j + 1;
+            }
+        }
+        let running = core::running_in_stage(w, r, stage);
+        let i = self.record.index_of(id);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        if running == 0 {
+            c.step_turn = 0;
+        }
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.record.put_run(r);
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        if !failed && core::members_in(w, r, stage, "pending") > 0 {
+            self.start_step(id); // the next members of the stage take the places freed
+            return;
+        }
+        if running > 0 {
+            return; // the stage waits for its other members
+        }
+        // the stage has settled: where the run goes next
         let said = std::str::lower(std::str::trim(text));
-        if !failed && st.kind == "loop" && std::str::starts_with(said, "again") {
-            // the loop runs again: the step stays where it is, active
-            r.states.set(r.step, "active") or discard;
-        } else if !failed && st.kind == "route" && std::str::starts_with(said, "next:") {
-            let to = core::step_named(w, route_target(text), r.step + 1);
+        let stage_failed = core::members_in(w, r, stage, "failed") > 0;
+        if !stage_failed && st.kind == "loop" && std::str::starts_with(said, "again") {
+            r.states.set(k, "active") or discard; // the loop runs again where it is
+        } else if !stage_failed && st.kind == "route" && std::str::starts_with(said, "next:") {
+            let to = core::step_named(w, route_target(text), k + 1);
             if to < 0 {
                 self.plan_event(
                     id,
@@ -1505,17 +1924,17 @@ locus Session {
                     "no step named " + route_target(text) + " after " + st.name
                         + "; going on in order",
                 );
-                r.step = r.step + 1;
+                r.step = core::next_stage_start(w, stage);
             } else {
-                let mut k = r.step + 1;
-                while k < to {
-                    r.states.set(k, "skipped") or discard;
-                    k = k + 1;
+                let mut j = k + 1;
+                while j < to {
+                    r.states.set(j, "skipped") or discard;
+                    j = j + 1;
                 }
                 r.step = to;
             }
-        } else if !failed {
-            r.step = r.step + 1;
+        } else if !stage_failed {
+            r.step = core::next_stage_start(w, stage);
         }
         self.record.put_run(r);
         self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
@@ -1524,7 +1943,7 @@ locus Session {
             "plan",
             "planner",
             "boundary",
-            "step " + to_string(r.step + (if failed { 1 } else { 0 })) + " " + st.name + " " + how,
+            "step " + to_string(k + 1) + " " + st.name + " " + how,
         );
         self.start_replan(id, m, "boundary");
     }
@@ -1642,7 +2061,9 @@ locus Session {
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
-            tools: if purpose == "admin" {
+            tools: if purpose == "meta" {
+                "" // a participant checking in holds no hands
+            } else if purpose == "admin" {
                 if self.admin_allowed {
                     hands::tools_json_merge(
                         core::ADMIN_TOOLS_JSON,
@@ -1776,9 +2197,13 @@ locus Session {
                 self.record.events.push(q);
                 self.save_event(q);
                 if t.status == "asking" {
-                    self.pending = t;
-                    // the mode as it is now rules, not the mode the turn started under
-                    self.answer_by_mode();
+                    if len(self.pending.ask_path) == 0 {
+                        self.pending = t;
+                        // the mode as it is now rules, not the mode the turn started under
+                        self.answer_by_mode();
+                    } else {
+                        self.asks.push(t) or discard; // a member running beside the asking one
+                    }
                 }
             }
             if t.allow != "off" && len(t.verdict) == 0 {
@@ -1818,8 +2243,10 @@ locus Session {
                 self.record.events.set(qat, q) or discard;
                 self.save_event(q);
             }
+            self.asks = core::asks_without(self.asks, t.ask_path);
             if self.pending.ask_path == t.ask_path {
                 self.pending = core::ToolCalled { };
+                self.next_ask();
             }
         }
         if t.guard != "off" {
@@ -1990,14 +2417,41 @@ locus Session {
     /// file, where the loop is looking.
 
     fn answer_ask(answer: String) {
-        let path = self.pending.ask_path + ".answer";
-        std::io::fs::write_file(path, answer) or {
+        let (word, named) = std::str::cut(answer, " ") or { (answer, "") };
+        let mut t = self.pending;
+        if len(named) > 0 && named != t.ask_path {
+            // an ask behind the pending one, named by the screen
+            for q in self.asks {
+                if q.ask_path == named {
+                    t = q;
+                }
+            }
+            if t.ask_path != named {
+                self.say("that ask is no longer waiting");
+                return;
+            }
+        }
+        std::io::fs::write_file(t.ask_path + ".answer", word) or {
             self.say("cannot answer: " + err.kind);
             return;
         };
-        let t = self.pending;
-        self.pending = core::ToolCalled { };
-        self.say((if answer == "yes" { "allowed " } else { "declined " }) + t.name);
+        self.asks = core::asks_without(self.asks, t.ask_path);
+        if self.pending.ask_path == t.ask_path {
+            self.pending = core::ToolCalled { };
+        }
+        self.say((if word == "yes" { "allowed " } else { "declined " }) + t.name);
+        self.next_ask();
+    }
+
+    /// The oldest waiting ask becomes the pending one.
+    fn next_ask() {
+        if len(self.pending.ask_path) > 0 || self.asks.count() == 0 {
+            return;
+        }
+        let t = self.asks.at(0) or core::ToolCalled { };
+        self.asks = core::asks_without(self.asks, t.ask_path);
+        self.pending = t;
+        self.answer_by_mode();
     }
 
     /// A round's spend, added to its turn as it happens.
@@ -2063,7 +2517,13 @@ locus Session {
         let mut exit = self.record.events.get(exit_at) or core::TurnEvent { };
         let mut call = self.record.events.get(call_at) or core::TurnEvent { };
         if len(d.text) > 0 {
-            exit.detail = exit.detail + d.text;
+            // a reply that opens with blank lines would print its label on an empty row
+            let piece = if len(exit.detail) == 0 {
+                std::str::trim_prefix(std::str::trim_prefix(d.text, "\n\n"), "\n")
+            } else {
+                d.text
+            };
+            exit.detail = exit.detail + piece;
             if std::str::starts_with(exit.status, "thinking") {
                 exit.status = "streaming";
             }
@@ -2173,10 +2633,13 @@ locus Session {
             );
             return;
         }
-        if !failed && !cut_off {
+        if !failed && !cut_off && d.purpose != "meta" {
             self.ask_planner_for_next(d.tag, d.turn);
         }
         self.send_queued();
+        if d.purpose != "meta" {
+            self.check_in_if_due(d.tag);
+        }
     }
 
     /// After an answer, the planner thread guesses the person's next prompt
@@ -2466,6 +2929,10 @@ locus Session {
         let c = core::Conversation { id: id, title: t, born: core::clock() };
         self.record.conversations.push(c);
         self.save_conversation(c);
+        for p in core::default_participants(id) {
+            let one = p;
+            self.save_participant(one);
+        }
         let wf = self.settings.default_workflow;
         let text = core::catalog_steps(self.settings, wf);
         self.install_workflow(
@@ -2503,14 +2970,14 @@ locus Session {
 }
 
 /// What a step's kind asks of the thread beyond its brief.
-fn kind_brief(w: core::Workflow, r: core::Run, st: core::Step) -> String {
+fn kind_brief(w: core::Workflow, r: core::Run, st: core::Step, k: Int) -> String {
     if st.kind == "aggregate" && st.stage > 0 {
         return "This step aggregates. What the previous stage's members found:\n"
             + core::stage_results(w, r, st.stage - 1) + "\n";
     }
     if st.kind == "route" {
         return "This step routes. Begin your Work::done summary with `next: <Step>`, naming one of: "
-            + core::names_after(w, r.step) + ".\n";
+            + core::names_after(w, k) + ".\n";
     }
     if st.kind == "loop" {
         return "This step loops. Begin your Work::done summary with `again` if it should run once more, else with what it finished.\n";

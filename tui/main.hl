@@ -31,6 +31,8 @@ const SESSION_COMMANDS: String = """
     config	this session's title, workflow and steps (also ctrl-e)
     workflow	this session's workflow, with briefs
     flow	`flow use <name>` installs a flow (research, review, triage, …); `flow define <name>: <steps>` keeps your own, `|` between a stage's members; `flow list`
+    parallel	`parallel <n>` sets how many members of a stage this session runs at once (the settings' `parallel` is the default); alone it says what it is
+    meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta now [name]`, `meta off|drop <name>`
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
     review	amendments awaiting you
     step	settle the active step: `step done` or `step fail`
@@ -121,6 +123,8 @@ locus Wand {
         focus: String = "ask";
         /// A call waiting for your yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
+        /// Asks behind the pending one, oldest first.
+        asks: bounded[core::ToolCalled; 8];
         /// Prompts the screen sent while a turn was running, not yet started.
         queued: Int = 0;
         /// The colors of the theme in the settings.
@@ -557,19 +561,38 @@ locus Wand {
     /// An ask waits, or was answered: what the status bar shows.
     fn on_tool(t: core::ToolCalled) {
         if t.status == "asking" {
-            self.pending = t;
+            if len(self.pending.ask_path) == 0 {
+                self.pending = t;
+            } else {
+                self.asks.push(t) or discard; // members running side by side may ask at once
+            }
             return;
         }
-        if len(t.ask_path) > 0 && self.pending.ask_path == t.ask_path {
-            self.pending = core::ToolCalled { };
+        if len(t.ask_path) > 0 {
+            self.asks = core::asks_without(self.asks, t.ask_path);
+            if self.pending.ask_path == t.ask_path {
+                self.pending = core::ToolCalled { };
+                self.next_ask();
+            }
         }
     }
 
-    /// Your yes or no to the call that waits.
+    /// Your yes or no to the call that waits, naming it: the session may hold others.
     fn answer_ask(answer: String) {
         let t = self.pending;
         self.pending = core::ToolCalled { };
-        self.send(t.conv, "answer " + answer);
+        self.send(t.conv, "answer " + answer + " " + t.ask_path);
+        self.next_ask();
+    }
+
+    /// The oldest waiting ask is shown next.
+    fn next_ask() {
+        if self.asks.count() == 0 {
+            return;
+        }
+        let t = self.asks.at(0) or core::ToolCalled { };
+        self.asks = core::asks_without(self.asks, t.ask_path);
+        self.pending = t;
     }
 
     fn turn_running(id: String) -> Bool {
@@ -927,6 +950,14 @@ locus Wand {
             },
             "flow" -> {
                 self.send(self.target_id(), "flow " + rest);
+                false
+            },
+            "parallel" -> {
+                self.send(self.target_id(), "parallel " + rest);
+                false
+            },
+            "meta" -> {
+                self.send(self.target_id(), "meta " + rest);
                 false
             },
             "compact" -> {
@@ -2691,7 +2722,7 @@ locus Wand {
 
     fn form_fields() -> Int {
         if self.view == "settings" {
-            return 16;
+            return 17;
         }
         if self.view == "tool" {
             return 2;
@@ -2771,6 +2802,7 @@ locus Wand {
                 13 -> "read roots",
                 14 -> "compact at %",
                 15 -> "resume within min",
+                16 -> "parallel members",
                 _ -> "",
             };
         }
@@ -2817,6 +2849,7 @@ locus Wand {
                 13 -> self.settings.read_roots,
                 14 -> to_string(self.settings.compact_at),
                 15 -> to_string(self.settings.resume_within),
+                16 -> to_string(self.settings.parallel),
                 _ -> "",
             };
         }
@@ -2960,6 +2993,12 @@ locus Wand {
         if self.config_field == 15 {
             next.resume_within = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash("resume within is a number of minutes (0 never resumes by itself)");
+                return;
+            };
+        }
+        if self.config_field == 16 {
+            next.parallel = std::str::parse_int(std::str::trim(value)) or {
+                self.say_flash("parallel is how many members of a stage run at once, 1 to 32");
                 return;
             };
         }
@@ -3559,6 +3598,8 @@ locus Wand {
                     e.label,
                     if mine && (e.purpose == "admin" || e.thread == "admin") {
                         self.pal.ops
+                    } else if e.purpose == "meta" {
+                        self.pal.model // a participant's check-in, apart from you and main
                     } else if mine {
                         self.pal.prompt
                     } else if e.thread == "admin" {

@@ -32,6 +32,8 @@ type Settings {
     /// Autocompact: when a turn's context passes this percent of the model's
     /// window (as the gateway lists it), the history is summarized. 0 turns it off.
     compact_at: Int = 70;
+    /// How many members of a stage run at once under a goal, unless a session says otherwise.
+    parallel: Int = 2;
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
     resume_within: Int = 15;
@@ -100,6 +102,7 @@ fn with_tool(s: Settings, row: ToolSetting) -> Settings {
         approve: s.approve,
         read_roots: s.read_roots,
         compact_at: s.compact_at,
+        parallel: s.parallel,
         resume_within: s.resume_within,
         ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
     };

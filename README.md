@@ -117,6 +117,29 @@ side column draws the plan as a graph with each step's state and result.
 The main thread holds two plan rows under the ask policy, to read its plan
 and to amend it; the admin holds them too.
 
+**Members in parallel.** The members of a stage run at once, each as a
+turn of its own, up to the `parallel` setting (two by default, also the
+`--parallel` flag); `/parallel <n>` sets a session's own limit. A member
+that settles frees its place for the next unstarted member; the stage
+settles when every member has, and the planner is asked once for the
+stage. A member that fails fences its stage: the running members are
+cancelled and the unstarted skipped. Two members that need you at once
+queue their asks oldest first, and every answer names the ask it is for.
+The planner fans a stage out by giving a step `"with": "<Step>"`; the main
+thread does the same through its plan rows, with `|` between the members.
+The strip and the plan pane light every member that runs.
+
+**Participants.** A session is born with five threads behind its one
+transcript: main, planner, guard, ops and admin, each a role and a purpose.
+`/meta` lists them. `/meta on` adds a sixth, `meta`, a second perspective
+that reads the conversation you have had with main and checks in,
+addressing you, every four turns or twenty minutes; `/meta every meta 8
+60` changes the cadence, `/meta now` asks it at once, `/meta role meta
+think.quick` changes its voice, `/meta off` quiets it. `/meta add
+<name>: <brief>` adds a participant with a perspective of your own, the
+same verbs shaping it. A check-in holds no hands, lands in the transcript
+in its own colour, and stays out of what main reads.
+
 **Legs.** `wand-legs` is the host's end of an organism: one per host, it
 asks the head for work as the positions it holds (`--positions
 position:<name>,…`), running the toolchain's leg verbs (`hale dna work

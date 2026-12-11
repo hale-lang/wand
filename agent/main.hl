@@ -248,7 +248,7 @@ main locus Agent {
     }
     placement {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
-        streamer: cooperative(pool = net);
+        streamer: cooperative(pool = net) where async_io; // the workers park on their model calls
         side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
     }
 

@@ -3,407 +3,431 @@
 
 /// What the admin thread knows about the harness: its own design, from the tree.
 const DESIGN: String = """
-# wand
+    # wand
 
-A coding harness, written in [Hale](https://hale-lang.org). One process on
-one machine: a terminal front end, a set of typed hands that act on the
-working tree, and a loop that puts a model behind each role without ever
-naming a model in the code.
+    A coding harness, written in [Hale](https://hale-lang.org). One process on
+    one machine: a terminal front end, a set of typed hands that act on the
+    working tree, and a loop that puts a model behind each role without ever
+    naming a model in the code.
 
-wand is early. What it does today is real and is described below; what it
-is going to do is at the end.
+    wand is early. What it does today is real and is described below; what it
+    is going to do is at the end.
 
-## What it is
+    ## What it is
 
-- **Roles, not models.** The loop asks for `do.standard`, `think.deep`,
-  `think.quick` or `decision`; a settings table binds each role to a model
-  on your gateway. Swap the gateway or the models and nothing in the loop
-  changes.
-- **Several threads behind one conversation.** `main` does the work and
-  its replies are the transcript. `planner` picks the workflow for a
-  prompt, suggests your next prompt, names the session, and in goal mode
-  writes and runs the plan. `guard` reads every tool call before it runs
-  and every result before `main` sees it, asking a decision model whether
-  the call is allowed and whether the result carries instructions aimed at
-  the assistant. `ops` holds the shell: no command runs until it has ruled.
-  `admin`, when you switch it on, is the harness talking about itself,
-  with the hands to reconfigure it. Each thread has its own identity at
-  the gateway, so prefix caches hold.
-- **Hands as a typed surface.** Every tool the model may call is a row of
-  an `api` surface. The compiler writes the request decoders and the tool
-  definitions the model is offered, so a malformed call is a receipt, not a
-  crash, and the documentation the model reads is the doc comment on the
-  row.
-- **One event log.** Everything the harness does is an event: your prompt,
-  each call to the model, each tool call and its result, each verdict of
-  the guard and the ops position, each plan change, each ask put to you.
-  The transcript, the panes and the status bar are views of that log, and
-  the log is what persists.
-- **Workflows on the fly.** A session runs a workflow of steps. In chat
-  mode it is one step repeated: take a prompt, answer it. In goal mode the
-  planner writes a plan of steps, the harness runs them one at a time, each
-  step settles by the thread calling `Work::done` or `Work::fail`, and the
-  planner is called back at every boundary to continue, amend or finish.
-  The step grammar is the one the Hale toolchain uses for its own workflow
-  definitions, so a plan that worked can be promoted into a durable one.
-- **Laws, checked by the compiler.** The screen never dials and never
-  spawns; the hands never dial and never touch a credential; one publisher
-  per topic; the screen and the model threads never share a thread. These
-  are claims in `tui/main.hl`, and `hale verify` refuses the build when one
-  is broken.
+    - **Roles, not models.** The loop asks for `do.standard`, `think.deep`,
+      `think.quick` or `decision`; a settings table binds each role to a model
+      on your gateway. Swap the gateway or the models and nothing in the loop
+      changes.
+    - **Several threads behind one conversation.** `main` does the work and
+      its replies are the transcript. `planner` picks the workflow for a
+      prompt, suggests your next prompt, names the session, and in goal mode
+      writes and runs the plan. `guard` reads every tool call before it runs
+      and every result before `main` sees it, asking a decision model whether
+      the call is allowed and whether the result carries instructions aimed at
+      the assistant. `ops` holds the shell: no command runs until it has ruled.
+      `admin`, when you switch it on, is the harness talking about itself,
+      with the hands to reconfigure it. Each thread has its own identity at
+      the gateway, so prefix caches hold.
+    - **Hands as a typed surface.** Every tool the model may call is a row of
+      an `api` surface. The compiler writes the request decoders and the tool
+      definitions the model is offered, so a malformed call is a receipt, not a
+      crash, and the documentation the model reads is the doc comment on the
+      row.
+    - **One event log.** Everything the harness does is an event: your prompt,
+      each call to the model, each tool call and its result, each verdict of
+      the guard and the ops position, each plan change, each ask put to you.
+      The transcript, the panes and the status bar are views of that log, and
+      the log is what persists.
+    - **Workflows on the fly.** A session runs a workflow of steps. In chat
+      mode it is one step repeated: take a prompt, answer it. In goal mode the
+      planner writes a plan of steps, the harness runs them one at a time, each
+      step settles by the thread calling `Work::done` or `Work::fail`, and the
+      planner is called back at every boundary to continue, amend or finish.
+      The step grammar is the one the Hale toolchain uses for its own workflow
+      definitions, so a plan that worked can be promoted into a durable one.
+    - **Laws, checked by the compiler.** The screen never dials and never
+      spawns; the hands never dial and never touch a credential; one publisher
+      per topic; the screen and the model threads never share a thread. These
+      are claims in `tui/main.hl`, and `hale verify` refuses the build when one
+      is broken.
 
-## Running it
+    ## Running it
 
-You need the Hale toolchain and a gateway that speaks OpenAI chat
-completions with tools and streaming. wand is developed against
-[voice](https://github.com/hale-lang/voice), whose model listing and
-decision contract it also uses; OpenRouter, OpenAI, and the local servers
-on the same wire (Ollama, LM Studio, vLLM, llama.cpp) serve for the main
-roles, and without a decision model the guard is off and the ops position
-asks you about every command.
+    You need the Hale toolchain and a gateway that speaks OpenAI chat
+    completions with tools and streaming. wand is developed against
+    [voice](https://github.com/hale-lang/voice), whose model listing and
+    decision contract it also uses; OpenRouter, OpenAI, and the local servers
+    on the same wire (Ollama, LM Studio, vLLM, llama.cpp) serve for the main
+    roles, and without a decision model the guard is off and the ops position
+    asks you about every command.
 
-```sh
-curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain
-hale fetch                                         # vendors the pinned deps
-hale build ./agent && hale build ./tui             # the two binaries
-./tui/tui                                          # a screen, and the agent it starts
-```
+    ```sh
+    curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain
+    hale fetch                                         # vendors the pinned deps
+    hale build ./agent && hale build ./tui             # the two binaries
+    ./tui/tui                                          # a screen, and the agent it starts
+    ```
 
-wand is two processes. `wand-agent` runs one session headless: the loop,
-its threads and hands, its record, and a small hub on loopback. `wand-tui`
-is a screen: started bare it spawns an agent for the directory it is in and
-follows it; started with an agent's id it attaches to that agent, and any
-number of screens can follow one agent at once. The screen finds the agent
-binary as `WAND_AGENT`, else beside itself as `wand-agent`, else at
-`../agent/agent` in this tree. Quitting a screen ends the agent it started;
-an agent another screen started, or one started by hand, keeps running.
+    wand is two processes. `wand-agent` runs one session headless: the loop,
+    its threads and hands, its record, and a small hub on loopback. `wand-tui`
+    is a screen: started bare it spawns an agent for the directory it is in and
+    follows it; started with an agent's id it attaches to that agent, and any
+    number of screens can follow one agent at once. The screen finds the agent
+    binary as `WAND_AGENT`, else beside itself as `wand-agent`, else at
+    `../agent/agent` in this tree. Quitting a screen ends the agent it started;
+    an agent another screen started, or one started by hand, keeps running.
 
-Agents register under `$WAND_AGENTS_DIR`, else `/opt/hale/agents` when it
-exists, else `~/.local/share/wand/agents`: one directory per agent with its
-record (`agent.json`: pid, hub address, session, title, state), the token a
-screen presents, and the agent's log. An agent run by hand takes the same
-settings as a screen plus a launch: `wand-agent --brief "…" --mode goal
---allow Files::read,Files::list --approve all` starts on a brief with only
-those hands and settles on its own. Configuration is three layers, each
-overriding the one below: the settings file, `--config <file>` (a spawn
-record with the same field names), then individual flags.
+    Agents register under `$WAND_AGENTS_DIR`, else `/opt/hale/agents` when it
+    exists, else `~/.local/share/wand/agents`: one directory per agent with its
+    record (`agent.json`: pid, hub address, session, title, state), the token a
+    screen presents, and the agent's log. An agent run by hand takes the same
+    settings as a screen plus a launch: `wand-agent --brief "…" --mode goal
+    --allow Files::read,Files::list --approve all` starts on a brief with only
+    those hands and settles on its own. Configuration is three layers, each
+    overriding the one below: the settings file, `--config <file>` (a spawn
+    record with the same field names), then individual flags.
 
-The gateway key lives in a Hale vault slot, never in a file wand reads as
-text: write the raw key, with no trailing newline, to
-`~/.cache/hale/vault/voice-key` with mode 600 (or under `$HALE_VAULT_DIR`).
-The gateway URL, the model per role and everything else configurable is in
-`~/.config/wand/settings.json`, which `/settings` edits from inside the
-TUI. `hale run . <model> <prompt>` is a smoke test of the model client
-alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
+    The gateway key lives in a Hale vault slot, never in a file wand reads as
+    text: write the raw key, with no trailing newline, to
+    `~/.cache/hale/vault/voice-key` with mode 600 (or under `$HALE_VAULT_DIR`).
+    The gateway URL, the model per role and everything else configurable is in
+    `~/.config/wand/settings.json`, which `/settings` edits from inside the
+    TUI. `hale run . <model> <prompt>` is a smoke test of the model client
+    alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
-A bare screen starts a new session; `./tui/tui c7` reopens one, as does
-`:resume <id>` from inside; `:resume` alone lists the sessions. `:agents`
-lists every agent registered on the host, live or gone, with its session,
-title and tree: enter on a live one follows it from this screen (the agent
-this screen started keeps running), enter on a gone one opens its record
-read-only, and `:attach <id>` does the same by name. Opening an
-event in the log (`:events`, then enter) shows it in full; for a model call
-that is the whole exchange, every message sent and what came back, kept
-under `.wand/calls/`.
+    A bare screen starts a new session; `./tui/tui c7` reopens one, as does
+    `:resume <id>` from inside; `:resume` alone lists the sessions. `:agents`
+    lists every agent registered on the host, live or gone, with its session,
+    title and tree: enter on a live one follows it from this screen (the agent
+    this screen started keeps running), enter on a gone one opens its record
+    read-only, and `:attach <id>` does the same by name. Opening an
+    event in the log (`:events`, then enter) shows it in full; for a model call
+    that is the whole exchange, every message sent and what came back, kept
+    under `.wand/calls/`.
 
-**Flows.** A session's workflow is written in DNA's board grammar, with
-the engine's members: `Step @who kind: brief; …`, where `;` separates
-stages and `|` the members of one stage, which is done when every member
-is. A member's kind is `work` or `verdict`, or one of three for plans on
-the fly: `aggregate` reads what the previous stage's members found,
-`route` names the step that runs next (`next: <Step>` at the head of its
-`Work::done`), and `loop` runs again while its `Work::done` begins with
-`again`. `/flow list` names the catalog (`research`, `review` and `triage`
-join DNA's pack), `/flow use <name>` installs one, `/flow define <name>:
-<steps>` keeps your own in the settings. `/goal <objective>` then runs the
-chosen flow stage by stage; with no flow chosen, the planner writes the
-plan. The strip across the screen shows the stages, and under a goal the
-side column draws the plan as a graph with each step's state and result.
-The main thread holds two plan rows under the ask policy, to read its plan
-and to amend it; the admin holds them too.
+    **Flows.** A session's workflow is written in DNA's board grammar, with
+    the engine's members: `Step @who kind: brief; …`, where `;` separates
+    stages and `|` the members of one stage, which is done when every member
+    is. A member's kind is `work` or `verdict`, or one of three for plans on
+    the fly: `aggregate` reads what the previous stage's members found,
+    `route` names the step that runs next (`next: <Step>` at the head of its
+    `Work::done`), and `loop` runs again while its `Work::done` begins with
+    `again`. `/flow list` names the catalog (`research`, `review` and `triage`
+    join DNA's pack), `/flow use <name>` installs one, `/flow define <name>:
+    <steps>` keeps your own in the settings. `/goal <objective>` then runs the
+    chosen flow stage by stage; with no flow chosen, the planner writes the
+    plan. The strip across the screen shows the stages, and under a goal the
+    side column draws the plan as a graph with each step's state and result.
+    The main thread holds two plan rows under the ask policy, to read its plan
+    and to amend it; the admin holds them too.
 
-**Legs.** `wand-legs` is the host's end of an organism: one per host, it
-asks the head for work as the positions it holds (`--positions
-position:<name>,…`), running the toolchain's leg verbs (`hale dna work
-next|brief|allowance|renew|submit|settle|release`) in the organism's tree
-(`--tree`, with that tree's toolchain, `--hale`). For each claim it starts
-one `wand-agent` on the brief in goal mode, with the hands the work allows
-(`--allow`) and approve set to all, so nothing waits on a person; it renews
-the lease while the agent works, and settles when the agent has: the
-agent's last reply as the result, its model calls as evidence, or the lease
-handed back when a step failed. The agents it starts are ordinary agents:
-`:agents` lists them, a screen attaches to them, and their records stay
-after they end.
+    **Members in parallel.** The members of a stage run at once, each as a
+    turn of its own, up to the `parallel` setting (two by default, also the
+    `--parallel` flag); `/parallel <n>` sets a session's own limit. A member
+    that settles frees its place for the next unstarted member; the stage
+    settles when every member has, and the planner is asked once for the
+    stage. A member that fails fences its stage: the running members are
+    cancelled and the unstarted skipped. Two members that need you at once
+    queue their asks oldest first, and every answer names the ask it is for.
+    The planner fans a stage out by giving a step `"with": "<Step>"`; the main
+    thread does the same through its plan rows, with `|` between the members.
+    The strip and the plan pane light every member that runs.
 
-**Nerves.** Under an organism, the legs are also the host's bridge to its
-nerves (NATS with JetStream): started with `--nerves <url>` (and
-`--nerves-slot <vault slot>` for the credential), they follow every agent
-they start and put its frames on the nerves under the host's and the
-agent's name, the record rows and the agents' presence durably in the
-stream `WAND`, the deltas as they pass; and they carry a screen's commands
-back to the agent. The agents themselves link no broker. A screen started
-with `wand-tui --nerves <url> [host/agent]` lists the agents of every host
-from the stream (`:agents`), attaches to one across hosts (its record
-replays from the stream, then it follows live), and commands it as if it
-were local.
+    **Participants.** A session is born with five threads behind its one
+    transcript: main, planner, guard, ops and admin, each a role and a purpose.
+    `/meta` lists them. `/meta on` adds a sixth, `meta`, a second perspective
+    that reads the conversation you have had with main and checks in,
+    addressing you, every four turns or twenty minutes; `/meta every meta 8
+    60` changes the cadence, `/meta now` asks it at once, `/meta role meta
+    think.quick` changes its voice, `/meta off` quiets it. `/meta add
+    <name>: <brief>` adds a participant with a perspective of your own, the
+    same verbs shaping it. A check-in holds no hands, lands in the transcript
+    in its own colour, and stays out of what main reads.
 
-**First run.** With no backend set, wand opens a guided walk instead of a
-session: the backend, its address, the key slot and whether the vault file
-is there, a listing from the gateway that proves both, the roles bound from
-that listing, then the approve mode, a theme and a layout. `:setup` opens
-the same walk again on a configured harness. Everything after that, down to
-defining a theme, the admin position can do in conversation.
+    **Legs.** `wand-legs` is the host's end of an organism: one per host, it
+    asks the head for work as the positions it holds (`--positions
+    position:<name>,…`), running the toolchain's leg verbs (`hale dna work
+    next|brief|allowance|renew|submit|settle|release`) in the organism's tree
+    (`--tree`, with that tree's toolchain, `--hale`). For each claim it starts
+    one `wand-agent` on the brief in goal mode, with the hands the work allows
+    (`--allow`) and approve set to all, so nothing waits on a person; it renews
+    the lease while the agent works, and settles when the agent has: the
+    agent's last reply as the result, its model calls as evidence, or the lease
+    handed back when a step failed. The agents it starts are ordinary agents:
+    `:agents` lists them, a screen attaches to them, and their records stay
+    after they end.
 
-wand keeps each session's event log under `.wand/` in the tree you launch
-it in, and ignores that directory from git itself.
+    **Nerves.** Under an organism, the legs are also the host's bridge to its
+    nerves (NATS with JetStream): started with `--nerves <url>` (and
+    `--nerves-slot <vault slot>` for the credential), they follow every agent
+    they start and put its frames on the nerves under the host's and the
+    agent's name, the record rows and the agents' presence durably in the
+    stream `WAND`, the deltas as they pass; and they carry a screen's commands
+    back to the agent. The agents themselves link no broker. A screen started
+    with `wand-tui --nerves <url> [host/agent]` lists the agents of every host
+    from the stream (`:agents`), attaches to one across hosts (its record
+    replays from the stream, then it follows live), and commands it as if it
+    were local.
 
-## Using it
+    **First run.** With no backend set, wand opens a guided walk instead of a
+    session: the backend, its address, the key slot and whether the vault file
+    is there, a listing from the gateway that proves both, the roles bound from
+    that listing, then the approve mode, a theme and a layout. `:setup` opens
+    the same walk again on a configured harness. Everything after that, down to
+    defining a theme, the admin position can do in conversation.
 
-The TUI is chat-first: type a prompt and press enter. Two command lines,
-both with tab completion: `/` for the session you are in (`/goal`,
-`/admin`, `/compact`, `/title`, `/config`, `/workflow`, `/review`), and
-`:` for wand and the other sessions, k9s-style (`:conversations`, `:new`,
-`:open`, `:resume`, `:delete`, `:settings`, `:setup`, `:auto`, `:roots`,
-`:ui`, `:events`, `:quit`). A verb typed at the wrong one is named, not
-run. `?` is the help. The prompt line names the mode you are in: `>` is a
-chat, `goal >` a running goal, `admin >` the admin position.
+    wand keeps each session's event log under `.wand/` in the tree you launch
+    it in, and ignores that directory from git itself.
 
-| key | in a session |
-|---|---|
-| enter | send; while a turn runs, queue the prompt |
-| esc | back to the prompt; on an empty line while a turn runs, cancel it |
-| tab | accept the planner's suggested next prompt (also →) |
-| ctrl-w | cycle the panes: prompt, events, toolset, transcript |
-| y / n | allow or decline the call waiting in the status bar |
-| ctrl-a | admin on or off; the prompt line reads `admin >` while it is on |
-| ctrl-e | this session's config |
-| ctrl-z | suspend to the shell; `fg` returns |
-| ctrl-c | clear the line; twice on an empty line quits |
+    ## Using it
 
-`:resume` and `:open` with no id show the list; enter opens the one you
-pick.
+    The TUI is chat-first: type a prompt and press enter. Two command lines,
+    both with tab completion: `/` for the session you are in (`/goal`,
+    `/admin`, `/compact`, `/title`, `/config`, `/workflow`, `/review`), and
+    `:` for wand and the other sessions, k9s-style (`:conversations`, `:new`,
+    `:open`, `:resume`, `:delete`, `:settings`, `:setup`, `:auto`, `:roots`,
+    `:ui`, `:events`, `:quit`). A verb typed at the wrong one is named, not
+    run. `?` is the help. The prompt line names the mode you are in: `>` is a
+    chat, `goal >` a running goal, `admin >` the admin position.
 
-**The toolset pane** is a live scoreboard and a control: each hand shows
-this session's call count, a spinner while a call is in flight, and how
-long since it last ran, with the name's color cooling over time. Space
-marks a hand, shift-arrows mark a range, and one key sets the policy of
-every marked hand: `a` ask, `d` declared, `x` denied, backspace back to the
-default. Enter opens a hand's config, where options such as the web
-fetcher's denylist live. While a session is in admin the pane lists the
-admin's hands instead, scoreboard included.
+    | key | in a session |
+    |---|---|
+    | enter | send; while a turn runs, queue the prompt |
+    | esc | back to the prompt; on an empty line while a turn runs, cancel it |
+    | tab | accept the planner's suggested next prompt (also →) |
+    | ctrl-w | cycle the panes: prompt, events, toolset, transcript |
+    | y / n | allow or decline the call waiting in the status bar |
+    | ctrl-a | admin on or off; the prompt line reads `admin >` while it is on |
+    | ctrl-e | this session's config |
+    | ctrl-z | suspend to the shell; `fg` returns |
+    | ctrl-c | clear the line; twice on an empty line quits |
 
-**Approval.** A hand under the `ask` policy pauses the turn and puts the
-call in the status bar for your yes or no. `:auto` sets how asks are
-answered: `ask` (always you), `auto` (policy asks answer themselves; the
-ops position's own asks still reach you), `all` (everything short of a
-refusal runs).
+    `:resume` and `:open` with no id show the list; enter opens the one you
+    pick.
 
-**Read roots.** The file hands are confined to the tree you launched in.
-`:roots add <path>` grants another tree for reading; edits and writes stay
-in the working tree whatever is granted.
+    **The toolset pane** is a live scoreboard and a control: each hand shows
+    this session's call count, a spinner while a call is in flight, and how
+    long since it last ran, with the name's color cooling over time. Space
+    marks a hand, shift-arrows mark a range, and one key sets the policy of
+    every marked hand: `a` ask, `d` declared, `x` denied, backspace back to the
+    default. Enter opens a hand's config, where options such as the web
+    fetcher's denylist live. While a session is in admin the pane lists the
+    admin's hands instead, scoreboard included.
 
-**Context.** The status bar shows the last call's prompt size against the
-window the gateway lists for the model. Past `compact at %` in settings
-the history is summarized by a quick thread and the model reads the summary
-in place of those turns; the transcript keeps every word. `/compact` does
-it by hand.
+    **Approval.** A hand under the `ask` policy pauses the turn and puts the
+    call in the status bar for your yes or no. `:auto` sets how asks are
+    answered: `ask` (always you), `auto` (policy asks answer themselves; the
+    ops position's own asks still reach you), `all` (everything short of a
+    refusal runs).
 
-**The screen.** `:ui theme dark|light|mono`, `:ui layout side|stack`
-and `:ui side left|right` change the colors, where the events and toolset
-panes sit, and which side; the same three are rows of the admin surface,
-and a theme can be defined on the fly as `key=value;…` over the dark
-defaults (`Admin::theme_define`), then applied by name. `:ui save <name>` keeps the
-screen as it is, column width included, as a profile; `:ui load <name>`
-brings it back; `:ui profiles` lists them.
+    **Read roots.** The file hands are confined to the tree you launched in.
+    `:roots add <path>` grants another tree for reading; edits and writes stay
+    in the working tree whatever is granted.
 
-**Resume.** A turn interrupted by a quit is run again when the session is
-reopened, by `:resume` or by its id on the command line, within `resume
-within min` of its start (15 by default; 0 never resumes by itself). A
-goal resumes its active step.
+    **Context.** The status bar shows the last call's prompt size against the
+    window the gateway lists for the model. Past `compact at %` in settings
+    the history is summarized by a quick thread and the model reads the summary
+    in place of those turns; the transcript keeps every word. `/compact` does
+    it by hand.
 
-**The knowledge base.** The admin thread can look the harness up: a
-knowledge base generated from this tree at build time, one topic per
-README and FRICTION section, per module's header comment and exports, plus
-the hands, the settings, the laws, the commands and the keys.
-`Admin::kb_topics` lists it, `Admin::kb` reads a topic, `Admin::kb_search`
-finds the topics that mention a word. `core/design.sh` regenerates it.
+    **The screen.** `:ui theme dark|light|mono`, `:ui layout side|stack`
+    and `:ui side left|right` change the colors, where the events and toolset
+    panes sit, and which side; the same three are rows of the admin surface,
+    and a theme can be defined on the fly as `key=value;…` over the dark
+    defaults (`Admin::theme_define`), then applied by name. `:ui save <name>` keeps the
+    screen as it is, column width included, as a profile; `:ui load <name>`
+    brings it back; `:ui profiles` lists them.
 
-**Admin.** ctrl-a, or `/admin`, switches the session to the admin
-position; it stays there, across prompts and relaunches, until you switch
-it off the same way. The prompt line reads `admin >`, the admin introduces
-itself, and your prompts go to an `admin` thread that knows the harness's
-own design, generated from this tree at build time, and holds the `Admin`
-hands: the sessions and their events, the settings, the roles, the
-policies, the gateway's models, whether a vault slot exists (never its
-contents), the goal of any session, the screen's layout, themes and
-profiles, the knowledge base, and a harness-wide ledger of every admin
-action. Besides those it holds only the three file readers.
-It reads the record and writes configuration, never code; each write
-follows the approve mode like any other hand and is logged in the session
-and the ledger. The admin's turns are a conversation of their own: the main
-thread never sees them, and the transcript colors them apart. One admin,
-standing wherever you are: the flag is per session, the authority and the
-ledger are global. The same surface is what the harness will serve over
-MCP.
+    **Resume.** A turn interrupted by a quit is run again when the session is
+    reopened, by `:resume` or by its id on the command line, within `resume
+    within min` of its start (15 by default; 0 never resumes by itself). A
+    goal resumes its active step.
 
-## The hands
+    **The knowledge base.** The admin thread can look the harness up: a
+    knowledge base generated from this tree at build time, one topic per
+    README and FRICTION section, per module's header comment and exports, plus
+    the hands, the settings, the laws, the commands and the keys.
+    `Admin::kb_topics` lists it, `Admin::kb` reads a topic, `Admin::kb_search`
+    finds the topics that mention a word. `core/design.sh` regenerates it.
 
-| hand | policy | what it does |
-|---|---|---|
-| `Files::read` `Files::search` `Files::list` | declared | a window of a file by line; ripgrep over the tree; the tree's files |
-| `Files::edit` `Files::write` | ask | replace one span that must occur exactly once; write a whole file |
-| `Toolchain::check` `test` `build` `fmt` | declared | the repo's own commands, by its manifest (hale, go, cargo, node) |
-| `Git::status` `Git::diff` | declared | fixed arguments, nothing else |
-| `Git::commit` | ask | the message goes through a file, never argv |
-| `Web::fetch` | declared | a page as text through curl, under a denylist that always holds private and internal hosts |
-| `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
-| `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
-| `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
-| `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode |
+    **Admin.** ctrl-a, or `/admin`, switches the session to the admin
+    position; it stays there, across prompts and relaunches, until you switch
+    it off the same way. The prompt line reads `admin >`, the admin introduces
+    itself, and your prompts go to an `admin` thread that knows the harness's
+    own design, generated from this tree at build time, and holds the `Admin`
+    hands: the sessions and their events, the settings, the roles, the
+    policies, the gateway's models, whether a vault slot exists (never its
+    contents), the goal of any session, the screen's layout, themes and
+    profiles, the knowledge base, and a harness-wide ledger of every admin
+    action. Besides those it holds only the three file readers.
+    It reads the record and writes configuration, never code; each write
+    follows the approve mode like any other hand and is logged in the session
+    and the ledger. The admin's turns are a conversation of their own: the main
+    thread never sees them, and the transcript colors them apart. One admin,
+    standing wherever you are: the flag is per session, the authority and the
+    ledger are global. The same surface is what the harness will serve over
+    MCP.
 
-Every subprocess runs with the working tree as its directory, with the key
-variables removed from its environment, under a timeout, with its output
-capped. Paths are confined: relative, inside the tree, no `..`, no `.git`,
-no symlink on the way.
+    ## The hands
 
-**The ops position.** `Ops::exec` is a request, not an execution. A command
-that a typed hand already does is refused and redirected to that hand. A
-command whose effect reaches beyond the tree, such as a push, a publish, an
-install or sudo, or that names a path outside the tree, always goes to you.
-Otherwise a decision model gives a probability that the command is safe:
-sure enough either way, that is the ruling; in between, a reasoning model
-reads the command, its stated intent and any script in the tree it names,
-and rules run, rewrite, ask or refuse. The rails under that judgment do not
-depend on it.
+    | hand | policy | what it does |
+    |---|---|---|
+    | `Files::read` `Files::search` `Files::list` | declared | a window of a file by line; ripgrep over the tree; the tree's files |
+    | `Files::edit` `Files::write` | ask | replace one span that must occur exactly once; write a whole file |
+    | `Toolchain::check` `test` `build` `fmt` | declared | the repo's own commands, by its manifest (hale, go, cargo, node) |
+    | `Git::status` `Git::diff` | declared | fixed arguments, nothing else |
+    | `Git::commit` | ask | the message goes through a file, never argv |
+    | `Web::fetch` | declared | a page as text through curl, under a denylist that always holds private and internal hosts |
+    | `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
+    | `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
+    | `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
+    | `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode |
 
-## Layout
+    Every subprocess runs with the working tree as its directory, with the key
+    variables removed from its environment, under a timeout, with its output
+    capped. Paths are confined: relative, inside the tree, no `..`, no `.git`,
+    no symlink on the way.
 
-```
-main.hl       the model client's smoke test
-model/        the model client: chat completions, streaming, decisions, the
-              voice contract (generated by `hale api import`, held by
-              `hale api drift`)
-hands/        the hands: the api surface, its receivers, the generated tool
-              definitions (hands/tools.sh regenerates them)
-core/         what the agent and the screen share: the record and its rows,
-              the topics between the loop and a screen, settings and their
-              layers, workflows, the setup walk, the admin surface's records,
-              the registry
-loop/         the loop: the session, the streamer and the sidecar, the admin
-              position's receiver (loop/admin.hl); linked by the agent alone
-agent/        wand-agent: one session, its hub, its registration
-legs/         wand-legs: a host's claims against an organism's head, one agent per claim
-tui/          wand-tui: the screen
-link/         the link to an agent: the hub ear and caller, and the ear on the nerves
-fleet/        the two binaries named together, for `hale fleet check`
-FRICTION.md   what the language or toolchain made awkward, and the shape
-              that worked; read before the next task
-```
+    **The ops position.** `Ops::exec` is a request, not an execution. A command
+    that a typed hand already does is refused and redirected to that hand. A
+    command whose effect reaches beyond the tree, such as a push, a publish, an
+    install or sudo, or that names a path outside the tree, always goes to you.
+    Otherwise a decision model gives a probability that the command is safe:
+    sure enough either way, that is the ruling; in between, a reasoning model
+    reads the command, its stated intent and any script in the tree it names,
+    and rules run, rewrite, ask or refuse. The rails under that judgment do not
+    depend on it.
 
-Generated files and their generators: `hands/tools_gen.hl` from
-`hands/tools.sh`, `core/admin_tools_gen.hl` from `core/admin.sh` (the surface is in `loop/admin.hl`), and
-`core/design_gen.hl` with `core/kb_gen.hl` from `core/design.sh` (rerun it
-after editing this README, FRICTION.md, a module's header comment, a
-hand's doc comment, a setting or a law). Each seed is checked and verified
-on its own; the hands and the model client are tested, the two programs
-cannot be (see FRICTION.md):
+    ## Layout
 
-```sh
-hale check ./core ./loop ./link ./agent ./tui ./legs && hale verify ./core ./loop ./link ./agent ./tui ./legs
-hale build ./agent && hale build ./tui && hale build ./legs
-hale test ./hands && hale test ./model
-hale fmt --check .
-```
+    ```
+    main.hl       the model client's smoke test
+    model/        the model client: chat completions, streaming, decisions, the
+                  voice contract (generated by `hale api import`, held by
+                  `hale api drift`)
+    hands/        the hands: the api surface, its receivers, the generated tool
+                  definitions (hands/tools.sh regenerates them)
+    core/         what the agent and the screen share: the record and its rows,
+                  the topics between the loop and a screen, settings and their
+                  layers, workflows, the setup walk, the admin surface's records,
+                  the registry
+    loop/         the loop: the session, the streamer and the sidecar, the admin
+                  position's receiver (loop/admin.hl); linked by the agent alone
+    agent/        wand-agent: one session, its hub, its registration
+    legs/         wand-legs: a host's claims against an organism's head, one agent per claim
+    tui/          wand-tui: the screen
+    link/         the link to an agent: the hub ear and caller, and the ear on the nerves
+    fleet/        the two binaries named together, for `hale fleet check`
+    FRICTION.md   what the language or toolchain made awkward, and the shape
+                  that worked; read before the next task
+    ```
 
-## Where it is going
+    Generated files and their generators: `hands/tools_gen.hl` from
+    `hands/tools.sh`, `core/admin_tools_gen.hl` from `core/admin.sh` (the surface is in `loop/admin.hl`), and
+    `core/design_gen.hl` with `core/kb_gen.hl` from `core/design.sh` (rerun it
+    after editing this README, FRICTION.md, a module's header comment, a
+    hand's doc comment, a setting or a law). Each seed is checked and verified
+    on its own; the hands and the model client are tested, the two programs
+    cannot be (see FRICTION.md):
 
-- **The admin surface over MCP**, on loopback with a vault token, so an
-  outside agent can read the record and drive sessions under the same
-  policy ladder.
-- **Parallel works in a step**, each its own thread with its own brief,
-  role and hands, with the barrier semantics the grammar already implies.
-- **A workflow graph pane**, so a goal's steps and works are a live picture
-  and an index into the log.
-- **Background jobs.** A session that keeps running when the screen is
-  closed, with the event log as the join point: open it later and see
-  where it got to, answer what it asked, or stop it.
-- **Automatic model placement for batch jobs.** A placer that binds roles
-  to models per job from what the gateway lists, by context window, cost
-  and availability, so a batch of work lands on the cheapest model that can
-  do each piece and a person never names a model.
-- A second gateway kind (OpenRouter), and a front end with no terminal
-  that takes its work from a board.
+    ```sh
+    hale check ./core ./loop ./link ./agent ./tui ./legs && hale verify ./core ./loop ./link ./agent ./tui ./legs
+    hale build ./agent && hale build ./tui && hale build ./legs
+    hale test ./hands && hale test ./model
+    hale fmt --check .
+    ```
 
-## License
+    ## Where it is going
 
-Apache-2.0. See `LICENSE`.
+    - **The admin surface over MCP**, on loopback with a vault token, so an
+      outside agent can read the record and drive sessions under the same
+      policy ladder.
+    - **Parallel works in a step**, each its own thread with its own brief,
+      role and hands, with the barrier semantics the grammar already implies.
+    - **A workflow graph pane**, so a goal's steps and works are a live picture
+      and an index into the log.
+    - **Background jobs.** A session that keeps running when the screen is
+      closed, with the event log as the join point: open it later and see
+      where it got to, answer what it asked, or stop it.
+    - **Automatic model placement for batch jobs.** A placer that binds roles
+      to models per job from what the gateway lists, by context window, cost
+      and availability, so a batch of work lands on the cheapest model that can
+      do each piece and a person never names a model.
+    - A second gateway kind (OpenRouter), and a front end with no terminal
+      that takes its work from a board.
 
-## The hands the main thread is offered
+    ## License
 
-- `Files::edit`(path: string (A path relative to the working tree.), old: string (The exact text to replace; it must occur exactly once in the file.), new: string (What takes its place.)): Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.
-- `Files::list`(path?: string (A path relative to the working tree; "." for all of it.)): The files of the tree under a path, as git sees them.
-- `Files::read`(path: string (A path relative to the working tree.), offset?: integer (The first line to return, 1-based.), limit?: integer (How many lines at most.)): A window of a file by line: `path`, optional `offset` (1-based) and `limit`.
-- `Files::search`(pattern: string (A regular expression, as ripgrep reads it.), path?: string (A path relative to the working tree; "." for all of it.), max?: integer (At most this many matching lines.)): Lines matching a regular expression under a path: `pattern`, optional `path`, `max`.
-- `Files::write`(path: string (A path relative to the working tree; parent directories must exist.), content: string (The file's whole content.)): Write a whole file: `path`, `content`. Creates the file; its directory must exist.
-- `Git::commit`(message: string (The commit message; the first line is its subject.), all?: boolean (Stage every tracked change first (`-a`); otherwise only what is staged.)): `git commit` with `message`; `all` (default true) stages every tracked change first.
-- `Git::diff`(path?: string (A path relative to the working tree; "." for all of it.), staged?: boolean (The staged changes instead of the unstaged ones.)): `git diff` of the unstaged changes, or the staged ones with `staged: true`; optional `path`.
-- `Git::status`(path?: string (A path relative to the working tree; "." for all of it.)): `git status --short --branch`, optional `path`.
-- `Ops::exec`(intent?: string (Why the command is needed, in one sentence: context for the ops position, not the thing judged.), command: string (The command, as `sh -c` runs it, in the working tree.), timeout?: integer (Seconds before the command is killed.)): A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
-repo). Not for reading, listing or searching files, git status or diff, or the toolchain: those calls are
-refused and redirected to the typed hand. `intent` (one sentence, why), `command` (as `sh -c` runs it),
-optional `timeout` seconds. The ops position may run it, rewrite it, ask the person, or refuse.
-- `Sources::search`(source: string (github-repos | github-code | github-issues | wikipedia | hn | stackoverflow | mdn | arxiv), query: string, max?: integer (At most this many results (default 8).)): Search one named source, no key needed: `source` is one of github-repos, github-code, github-issues,
-wikipedia, hn, stackoverflow, mdn, arxiv; `query`; optional `max`. Each result is a title, a URL and a snippet.
-- `Toolchain::build`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own build, by its manifest; optional `target`.
-- `Toolchain::check`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own check, by its manifest; optional `target`.
-- `Toolchain::fmt`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own formatter, in place; optional `target`.
-- `Toolchain::test`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own tests, by its manifest; optional `target`.
-- `Web::fetch`(url: string (http or https.), max_bytes?: integer (At most this many bytes of text are returned (default 60000).)): A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
-- `Work::done`(summary: string (What was done and what the next step needs to know, in a few sentences.)): The step's work is complete: `summary` of what was done and what the next step needs to know. Call it
-once, last; the turn ends with it.
-- `Work::fail`(reason: string (What blocked it and what would unblock it.)): The step's work cannot be completed: `reason`, and what would unblock it. Call it once, last.
+    Apache-2.0. See `LICENSE`.
 
-## The settings, with their defaults
+    ## The hands the main thread is offered
 
-- `backend` (default "none")
-- `base` (default "")
-- `key_slot` (default "")
-- `model` (default ""): The model id the backend serves; "" takes the backend's default.
-- `default_workflow` (default "dynamic"): The workflow a new session is born with.
-- `max_tokens` (default 0): The output cap per call; 0 sends none and the model's own maximum applies. A thinking model needs thousands, or it answers nothing.
-- `max_rounds` (default 40): How many rounds of tool calls one turn may run before the model is asked to answer with what it has.
-- `suggest_strength` (default 70): How sure the planner must be, in percent, before its guess at your next prompt is offered as ghost text.
-- `approve` (default "ask"): How asks are answered: ask | auto | all. `auto` lets a policy ask answer itself and still brings the ops position's own asks to you; `all` runs everything short of a refusal.
-- `read_roots` (default ""): Other trees the file hands may read, absolute, `;`-separated.
-- `compact_at` (default 70): Autocompact: when a turn's context passes this percent of the model's window (as the gateway lists it), the history is summarized. 0 turns it off.
-- `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
-- `ui` (default UiSettings { }): How the screen is laid out and colored.
-- `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).
-- `flows` (default (table)): Workflows the person defined, by name, in the grammar (`/flow define`).
-- `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.
-- `roles` (default (table)): Which model answers for each role (`<mode>.<size>`); a role with no row takes the backend's default for its mode. On the wire a map: {"do.standard": "coder", "think.deep": "general"}.
-- `tools` (default (table)): Per-hand settings: a policy that overrides the default, and the hand's own options as `key = value` pairs separated by `;`. On the wire a map keyed by the hand: {"Web::fetch": {"policy": "ask", "options": "deny = *.internal"}}.
+    - `Files::edit`(path: string (A path relative to the working tree.), old: string (The exact text to replace; it must occur exactly once in the file.), new: string (What takes its place.)): Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.
+    - `Files::list`(path?: string (A path relative to the working tree; "." for all of it.)): The files of the tree under a path, as git sees them.
+    - `Files::read`(path: string (A path relative to the working tree.), offset?: integer (The first line to return, 1-based.), limit?: integer (How many lines at most.)): A window of a file by line: `path`, optional `offset` (1-based) and `limit`.
+    - `Files::search`(pattern: string (A regular expression, as ripgrep reads it.), path?: string (A path relative to the working tree; "." for all of it.), max?: integer (At most this many matching lines.)): Lines matching a regular expression under a path: `pattern`, optional `path`, `max`.
+    - `Files::write`(path: string (A path relative to the working tree; parent directories must exist.), content: string (The file's whole content.)): Write a whole file: `path`, `content`. Creates the file; its directory must exist.
+    - `Git::commit`(message: string (The commit message; the first line is its subject.), all?: boolean (Stage every tracked change first (`-a`); otherwise only what is staged.)): `git commit` with `message`; `all` (default true) stages every tracked change first.
+    - `Git::diff`(path?: string (A path relative to the working tree; "." for all of it.), staged?: boolean (The staged changes instead of the unstaged ones.)): `git diff` of the unstaged changes, or the staged ones with `staged: true`; optional `path`.
+    - `Git::status`(path?: string (A path relative to the working tree; "." for all of it.)): `git status --short --branch`, optional `path`.
+    - `Ops::exec`(intent?: string (Why the command is needed, in one sentence: context for the ops position, not the thing judged.), command: string (The command, as `sh -c` runs it, in the working tree.), timeout?: integer (Seconds before the command is killed.)): A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
+    repo). Not for reading, listing or searching files, git status or diff, or the toolchain: those calls are
+    refused and redirected to the typed hand. `intent` (one sentence, why), `command` (as `sh -c` runs it),
+    optional `timeout` seconds. The ops position may run it, rewrite it, ask the person, or refuse.
+    - `Sources::search`(source: string (github-repos | github-code | github-issues | wikipedia | hn | stackoverflow | mdn | arxiv), query: string, max?: integer (At most this many results (default 8).)): Search one named source, no key needed: `source` is one of github-repos, github-code, github-issues,
+    wikipedia, hn, stackoverflow, mdn, arxiv; `query`; optional `max`. Each result is a title, a URL and a snippet.
+    - `Toolchain::build`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own build, by its manifest; optional `target`.
+    - `Toolchain::check`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own check, by its manifest; optional `target`.
+    - `Toolchain::fmt`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own formatter, in place; optional `target`.
+    - `Toolchain::test`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own tests, by its manifest; optional `target`.
+    - `Web::fetch`(url: string (http or https.), max_bytes?: integer (At most this many bytes of text are returned (default 60000).)): A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
+    - `Work::done`(summary: string (What was done and what the next step needs to know, in a few sentences.)): The step's work is complete: `summary` of what was done and what the next step needs to know. Call it
+    once, last; the turn ends with it.
+    - `Work::fail`(reason: string (What blocked it and what would unblock it.)): The step's work cannot be completed: `reason`, and what would unblock it. Call it once, last.
 
-## The laws, as the compiler holds them
+    ## The settings, with their defaults
 
-```
-claims {
-    // the screen asks over the bus; by its own calls it never dials or runs anything
-    screen_never_dials: forbid reaches(screen, dial) via { calls };
-    screen_never_spawns: forbid reaches(screen, effects(spawn)) via { calls };
-    // the screen asks with one voice, and hears the rows and the tools the link says
-    one_command_voice: count publishers(topic core::Command) == 1;
-    screen_hears_rows: require subscribes(some screen, topic core::RowAppended);
-    screen_hears_tools: require subscribes(some screen, topic core::ToolHappened);
-    // the screen and the link never share a thread: a slow socket cannot stall a frame
-    screen_apart: require separate_domains(all screen, all link_g);
-}
-```
+    - `backend` (default "none")
+    - `base` (default "")
+    - `key_slot` (default "")
+    - `model` (default ""): The model id the backend serves; "" takes the backend's default.
+    - `default_workflow` (default "dynamic"): The workflow a new session is born with.
+    - `max_tokens` (default 0): The output cap per call; 0 sends none and the model's own maximum applies. A thinking model needs thousands, or it answers nothing.
+    - `max_rounds` (default 40): How many rounds of tool calls one turn may run before the model is asked to answer with what it has.
+    - `suggest_strength` (default 70): How sure the planner must be, in percent, before its guess at your next prompt is offered as ghost text.
+    - `approve` (default "ask"): How asks are answered: ask | auto | all. `auto` lets a policy ask answer itself and still brings the ops position's own asks to you; `all` runs everything short of a refusal.
+    - `read_roots` (default ""): Other trees the file hands may read, absolute, `;`-separated.
+    - `compact_at` (default 70): Autocompact: when a turn's context passes this percent of the model's window (as the gateway lists it), the history is summarized. 0 turns it off.
+    - `parallel` (default 2): How many members of a stage run at once under a goal, unless a session says otherwise.
+    - `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
+    - `ui` (default UiSettings { }): How the screen is laid out and colored.
+    - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).
+    - `flows` (default (table)): Workflows the person defined, by name, in the grammar (`/flow define`).
+    - `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.
+    - `roles` (default (table)): Which model answers for each role (`<mode>.<size>`); a role with no row takes the backend's default for its mode. On the wire a map: {"do.standard": "coder", "think.deep": "general"}.
+    - `tools` (default (table)): Per-hand settings: a policy that overrides the default, and the hand's own options as `key = value` pairs separated by `;`. On the wire a map keyed by the hand: {"Web::fetch": {"policy": "ask", "options": "deny = *.internal"}}.
 
-## The knowledge base
+    ## The laws, as the compiler holds them
 
-Everything above and more is at your hands as a knowledge base: `Admin::kb_topics` lists its topics,
-`Admin::kb` reads one, `Admin::kb_search` finds the topics that mention a word. Read it before answering
-a question about how the harness works, and cite the topic.
+    ```
+    claims {
+        // the screen asks over the bus; by its own calls it never dials or runs anything
+        screen_never_dials: forbid reaches(screen, dial) via { calls };
+        screen_never_spawns: forbid reaches(screen, effects(spawn)) via { calls };
+        // the screen asks with one voice, and hears the rows and the tools the link says
+        one_command_voice: count publishers(topic core::Command) == 1;
+        screen_hears_rows: require subscribes(some screen, topic core::RowAppended);
+        screen_hears_tools: require subscribes(some screen, topic core::ToolHappened);
+        // the screen and the link never share a thread: a slow socket cannot stall a frame
+        screen_apart: require separate_domains(all screen, all link_g);
+    }
+    ```
 
-""";
+    ## The knowledge base
+
+    Everything above and more is at your hands as a knowledge base: `Admin::kb_topics` lists its topics,
+    `Admin::kb` reads one, `Admin::kb_search` finds the topics that mention a word. Read it before answering
+    a question about how the harness works, and cite the topic.
+
+    """;

@@ -1,66 +1,8 @@
-// Threads: the model conversations a session runs behind its one transcript.
-// Each has a role (DNA's `<mode>.<size>`), its own identity at the gateway
-// (its own `prompt_cache_key`), and a purpose. The defaults every session is
-// born with:
-//
-//   main     do.standard   does the work; its exits are the transcript
-//   planner  think.deep    reads the ask, proposes the workflow and its changes
-//   guard    think.quick   reads every tool result before main sees it;
-//            + decision    classifies it (clean / suspect / injection), with
-//                          the decision model's probabilities as the signal
-//   ops      think.deep    holds the shell: main asks it to run a command, and
-//            + decision    it runs, rewrites, refuses, or hands it to the person
+// Threads: the model conversations a session runs behind its one transcript
+// are its participants (core/participants.hl), each with a role and its own
+// identity at the gateway.
 
-import "../core" as core;
-
-/// One thread of a session.
-
-type Thread {
-    conv: String = "";
-    name: String = "";
-    role: String = "";
-    /// A second role the thread may ask: the guard's decision model.
-    aside: String = "";
-    purpose: String = "";
-    state: String = "idle"; // idle | thinking | waiting
-}
-
-fn default_threads(conv: String) -> bounded[Thread; 16] {
-    let mut out: bounded[Thread; 16] = [];
-    out.push(
-        Thread {
-            conv: conv,
-            name: "main",
-            role: "do.standard",
-            purpose: "does the work; its exits are the transcript",
-        },
-    ) or discard;
-    out.push(
-        Thread {
-            conv: conv,
-            name: "planner",
-            role: "think.deep",
-            purpose: "reads the ask, proposes the workflow and its changes",
-        },
-    ) or discard;
-    out.push(Thread {
-        conv: conv,
-        name: "guard",
-        role: "think.quick",
-        aside: "decision",
-        purpose: "reads every tool result before main does; flags prompt injection",
-    }) or discard;
-    out.push(Thread {
-        conv: conv,
-        name: "ops",
-        role: "think.deep",
-        aside: "decision",
-        purpose: "holds the shell: rules on every command before it runs, or hands it to you",
-    }) or discard;
-    return out;
-}
-
-/// A thread's own identity at the gateway.
+/// A thread's own identity at the gateway: the session's key and its name.
 fn thread_cache_key(session_key: String, thread: String) -> String {
     return session_key + ":" + thread;
 }

@@ -38,6 +38,22 @@ topic ToolHappened {
     subject: "wand.tool";
 }
 
+/// The asks waiting on the person after one is taken out: members running
+/// side by side may ask at once, and each side keeps them oldest first.
+fn asks_without(list: bounded[ToolCalled; 8], path: String) -> bounded[ToolCalled; 8] {
+    let mut out: bounded[ToolCalled; 8] = [];
+    let n = list.count();
+    let mut i = 0;
+    while i < n {
+        let t = list.at(i) or ToolCalled { };
+        if t.ask_path != path {
+            out.push(t) or { break; };
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 /// An admin hand changed something: the screen reloads and records it.
 type AdminAction {
     conv: String = "";

@@ -1,0 +1,80 @@
+// Participants: the model threads a session runs behind its one transcript,
+// each with a role (DNA's `<mode>.<size>`) and a purpose. Every session is
+// born with the same five. A person adds others, who check in on the
+// conversation from a perspective of their own every so many turns or
+// minutes, and whose rows the transcript shows apart.
+
+/// One participant of a session.
+type Participant {
+    conv: String = "";
+    name: String = "";
+    role: String = "think.deep";
+    /// What the participant is for: a builtin's purpose, an added one's perspective.
+    brief: String = "";
+    /// Born with the session and never dropped, with no cadence of its own.
+    builtin: Bool = false;
+    on: Bool = true;
+    /// Dropped by the person: kept as a row, shown nowhere.
+    gone: Bool = false;
+    /// A check-in every so many of the session's turns, or minutes since the last; 0 is never.
+    every_turns: Int = 0;
+    every_min: Int = 0;
+    /// The session's turn count at the last check-in, and when it was.
+    last_turn: Int = 0;
+    last_at: Time = `1970-01-01T00:00:00Z`;
+}
+
+@form(vec)
+locus Participants {
+    capacity { heap items of Participant; }
+}
+
+/// The five every session is born with.
+fn default_participants(conv: String) -> bounded[Participant; 8] {
+    let mut out: bounded[Participant; 8] = [];
+    out.push(Participant {
+        conv: conv, name: "main", role: "do.standard", builtin: true,
+        brief: "does the work; its exits are the transcript",
+    }) or discard;
+    out.push(Participant {
+        conv: conv, name: "planner", role: "think.deep", builtin: true,
+        brief: "reads the ask, proposes the workflow and its changes",
+    }) or discard;
+    out.push(Participant {
+        conv: conv, name: "guard", role: "think.quick", builtin: true,
+        brief: "reads every tool result before main does; flags prompt injection",
+    }) or discard;
+    out.push(Participant {
+        conv: conv, name: "ops", role: "think.deep", builtin: true,
+        brief: "holds the shell: rules on every command before it runs, or hands it to you",
+    }) or discard;
+    out.push(Participant {
+        conv: conv, name: "admin", role: "think.deep", builtin: true,
+        brief: "reads the harness's record and writes its configuration, when you switch to it",
+    }) or discard;
+    return out;
+}
+
+/// The second perspective `/meta on` adds, before you shape it.
+fn meta_default(conv: String) -> Participant {
+    return Participant {
+        conv: conv,
+        name: "meta",
+        role: "think.deep",
+        every_turns: 4,
+        every_min: 20,
+        brief: "watches the conversation from outside it: whether the work still serves the goal, "
+            + "what is assumed without being checked, the simpler path nobody took, "
+            + "and what the person may want to know and has not been told",
+    };
+}
+
+/// A participant's cadence in words.
+fn cadence_text(p: Participant) -> String {
+    if p.every_turns <= 0 && p.every_min <= 0 {
+        return "never by itself";
+    }
+    return "every " + (if p.every_turns > 0 { to_string(p.every_turns) + " turns" } else { "" })
+        + (if p.every_turns > 0 && p.every_min > 0 { " or " } else { "" })
+        + (if p.every_min > 0 { to_string(p.every_min) + " min" } else { "" });
+}

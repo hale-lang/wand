@@ -541,6 +541,8 @@ fn numbered_steps(steps: bounded[Step; 32]) -> String {
 /// so it can never read as a step break.
 fn steps_from_json(array: String) -> String {
     let mut out = "";
+    let mut last_with = "";
+    let mut prev = "";
     let mut it = std::json::array_first(array);
     while !it.done {
         let name = std::str::replace(
@@ -553,10 +555,27 @@ fn steps_from_json(array: String) -> String {
             ";",
             ",",
         );
+        // `"with": "<Step>"` puts the step in the same stage as the one named: they run side by side
+        let with = std::str::trim(std::json::find_string_field(it.element, "with"));
+        let kind = std::str::lower(
+            std::str::trim(std::json::find_string_field(it.element, "kind")),
+        );
         if len(name) > 0 {
-            out = out + (if len(out) > 0 { "; " } else { "" })
-                + std::str::replace(std::str::replace(name, "@", ""), ":", " ")
-                + " @assignee work: " + brief;
+            let member = len(out) > 0 && len(with) > 0
+                && (
+                    std::str::lower(with) == std::str::lower(last_with)
+                        || std::str::lower(with) == std::str::lower(prev)
+                );
+            out = out + (if len(out) == 0 { "" } else if member { " | " } else { "; " })
+                + std::str::replace(
+                    std::str::replace(std::str::replace(name, "@", ""), ":", " "),
+                    "|",
+                    "/",
+                )
+                + " @assignee " + (if kind_known(kind) { kind } else { "work" }) + ": "
+                + std::str::replace(brief, "|", "/");
+            last_with = if len(with) > 0 { with } else { name };
+            prev = name;
         }
         it = std::json::array_next(it);
     }
