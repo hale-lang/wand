@@ -303,6 +303,12 @@ locus Worker {
                     // the admin's authority is the person's: the guard does not sit between them,
                     // and no thread but the admin's reaches these rows
                     allow = if a.thread == "admin" { "off" } else { "denied" };
+                } else if len(mcp_server_of(a.mcp, wire).name) > 0 {
+                    // a tool of an MCP server: not the guard's to judge, the person's, unless
+                    // the approve mode answers for them; the guard still reads what comes back
+                    allow = "allow";
+                    verdict = "ask";
+                    reason = "a tool of the MCP server " + mcp_server_of(a.mcp, wire).name;
                 } else {
                     let (g, p) = self.precheck(m, a.guard_model, a.read_roots, name, args);
                     allow = g;
