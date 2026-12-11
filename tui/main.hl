@@ -2127,6 +2127,17 @@ locus Wand {
             );
             return;
         }
+        if len(v) == 0 && (what == "theme" || what == "layout" || what == "side") {
+            // the setting alone: what it is, and what it may be
+            self.say_flash(match what {
+                "theme" -> "theme: " + u.theme + "   themes: " + core::SHIPPED_THEMES
+                    + self.defined_themes()
+                    + "   (:ui theme <name>)",
+                "layout" -> "layout: " + u.layout + "   layouts: side stack",
+                _ -> "side: " + u.orientation + "   sides: left right",
+            });
+            return;
+        }
         if what == "theme" {
             if !core::theme_known(self.settings, v) {
                 self.say_flash(
