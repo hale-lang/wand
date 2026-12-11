@@ -67,14 +67,16 @@ locus Desk {
         return Done { };
     }
 
-    /// The brief the spawn carried: a session, and the work in it.
+    /// The brief the spawn carried: a session, and the work in it. An agent
+    /// born without one opens nothing; the screen that attaches decides.
     fn start(brief: String, mode: String) {
-        core::Command <- core::Ask { text: "new" };
-        if len(std::str::trim(brief)) > 0 {
-            core::Command <- core::Ask {
-                text: (if mode == "goal" { "goal " } else { "prompt " }) + std::str::trim(brief),
-            };
+        if len(std::str::trim(brief)) == 0 {
+            return;
         }
+        core::Command <- core::Ask { text: "new" };
+        core::Command <- core::Ask {
+            text: (if mode == "goal" { "goal " } else { "prompt " }) + std::str::trim(brief),
+        };
     }
 }
 

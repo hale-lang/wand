@@ -468,9 +468,31 @@ locus Wand {
             self.send("", "open " + self.wanted);
             return;
         }
-        if !self.nerves {
+        if self.nerves {
+            return;
+        }
+        // an untitled session nobody used is taken up again, so starts do not
+        // leave a trail of empty ones
+        let empty = self.empty_session();
+        if len(empty) > 0 {
+            self.send("", "open " + empty);
+        } else {
             self.send("", "new");
         }
+    }
+
+    /// The newest untitled session without a turn, or nothing.
+    fn empty_session() -> String {
+        let n = self.record.conversations.len();
+        let mut i = n - 1;
+        while i >= 0 {
+            let c = self.record.conversations.get(i) or core::Conversation { };
+            if core::untitled(c.title) && self.record.turn_count(c.id) == 0 {
+                return c.id;
+            }
+            i = i - 1;
+        }
+        return "";
     }
 
     /// New settings take effect everywhere at once: the palette follows, and
