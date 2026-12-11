@@ -13,6 +13,8 @@ reports on the nerves.
 wand is early. What it does today is real and is described below; what it
 is going to do is at the end.
 
+![A session at work: the transcript with tool rows, the events, the participants and the toolset](docs/screenshots/session.png)
+
 ## What it is
 
 - **Roles, not models.** The loop asks for `do.standard`, `think.deep`,
@@ -145,6 +147,8 @@ The planner fans a stage out by giving a step `"with": "<Step>"`; the main
 thread does the same through its plan rows, with `|` between the members.
 The strip and the plan pane light every member that runs.
 
+![A goal on the research flow: the stages across the top, the plan as a graph, two members done and the planner reviewing](docs/screenshots/workflow.png)
+
 **A model not placed yet.** When the gateway answers a call with `503` or
 `429` and a `Retry-After`, the turn is not failed: the row says "waiting for
 the model: the gateway says try again in N s", the worker waits as asked,
@@ -166,6 +170,8 @@ same verbs shaping it. `/meta role admin do.standard` moves a builtin thread to
 another role, so the admin or the planner speaks through a different model
 than the settings bind to `think.deep`. A check-in holds no hands, lands in the transcript
 in its own colour, and stays out of what main reads.
+
+![The admin answering under the admin prompt, with meta's check-in above it](docs/screenshots/participants.png)
 
 **Legs.** `wand-legs` is the host's end of an organism: one per host, it
 asks the head for work as the positions it holds (`--positions
