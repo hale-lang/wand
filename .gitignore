@@ -4,6 +4,12 @@
 /vendor/
 # seed binaries (`hale build <seed>` names each after its directory)
 /tui/tui
+/agent/agent
+/legs/legs
+/fleet/fleet
+/link/link
+/loop/loop
+/core/core
 /model/model
 /hands/hands
 # per-person environment (direnv); names your own gateway
