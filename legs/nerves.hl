@@ -70,6 +70,8 @@ locus Nerves {
         subscribed: Bool = false;
         /// Whether the last failure to reach the nerves has been said; said once per outage.
         warned: Bool = false;
+        /// Whether the stream's refusal has been said.
+        warned_stream: Bool = false;
     }
 
     bus {
@@ -143,8 +145,19 @@ locus Nerves {
             println(std::time::iso8601(core::clock()), "  nerves up");
             self.warned = false;
         }
-        // the stream may exist already; then this says so and nothing changes
-        nats::js_stream_create(self.client, STREAM, STREAM_SUBJECTS) or discard;
+        // the stream may exist already; then this says so and nothing changes.
+        // A refusal is said once: a nerves user without JetStream rights
+        // would otherwise lose every row and presence in silence.
+        nats::js_stream_create(self.client, STREAM, STREAM_SUBJECTS) or {
+            if !self.warned_stream {
+                println(
+                    std::time::iso8601(core::clock()),
+                    "  nerves: no stream for the rows: ",
+                    err.detail,
+                );
+                self.warned_stream = true;
+            }
+        };
         // a screen's command: wand.<host>.<agent>.wand.command
         self.client.sub_to("wand." + self.host + ".*.wand.command", "") or { return false; };
         self.subscribed = true;
