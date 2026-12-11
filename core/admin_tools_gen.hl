@@ -274,7 +274,8 @@ const ADMIN_TOOLS_JSON: String = """
           "parameters": {
             "type": "object",
             "properties": {},
-            "required": []
+            "required": [],
+            "description": "The sessions, as the list knows them."
           }
         }
       },

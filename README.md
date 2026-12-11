@@ -1,9 +1,14 @@
 # wand
 
-A coding harness, written in [Hale](https://hale-lang.org). One process on
-one machine: a terminal front end, a set of typed hands that act on the
-working tree, and a loop that puts a model behind each role without ever
-naming a model in the code.
+[![ci](https://github.com/hale-lang/wand/actions/workflows/ci.yml/badge.svg)](https://github.com/hale-lang/wand/actions/workflows/ci.yml)
+[![nightly](https://github.com/hale-lang/wand/actions/workflows/nightly.yml/badge.svg)](https://github.com/hale-lang/wand/actions/workflows/nightly.yml)
+
+A coding harness, written in [Hale](https://hale-lang.org). An agent that
+runs one session headless on one machine, a screen that follows any number
+of agents, a set of typed hands that act on the working tree, and a loop
+that puts a model behind each role without ever naming a model in the code.
+Under an organism the same agent is a leg: it takes work from the head and
+reports on the nerves.
 
 wand is early. What it does today is real and is described below; what it
 is going to do is at the end.
@@ -43,9 +48,10 @@ is going to do is at the end.
   definitions, so a plan that worked can be promoted into a durable one.
 - **Laws, checked by the compiler.** The screen never dials and never
   spawns; the hands never dial and never touch a credential; one publisher
-  per topic; the screen and the model threads never share a thread. These
-  are claims in `tui/main.hl`, and `hale verify` refuses the build when one
-  is broken.
+  per topic; the desk is the one way into the loop; the session and the
+  model threads never share a thread. These are claims in `agent/main.hl`
+  and `tui/main.hl`, and `hale verify` refuses the build when one is broken;
+  `hale fleet check` holds the two programs to their shape together.
 
 ## Running it
 
@@ -58,11 +64,18 @@ roles, and without a decision model the guard is off and the ops position
 asks you about every command.
 
 ```sh
-curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain
+curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain (hale.toml names the release)
 hale fetch                                         # vendors the pinned deps
-hale build ./agent && hale build ./tui             # the two binaries
+git -C vendor/pond apply ../../vendor-patches/pond-nats-ca.patch   # until pond carries it
+hale build ./agent && hale build ./tui && hale build ./legs
 ./tui/tui                                          # a screen, and the agent it starts
 ```
+
+Or take a build: every [release](https://github.com/hale-lang/wand/releases)
+(`v*`) and every nightly (`nightly-YYYY-MM-DD`, the newest fourteen kept)
+carries one tarball per target, Linux x86_64 and arm64 and macOS Apple
+Silicon, holding `wand-agent`, `wand-tui` and `wand-legs` with a sha256
+beside it.
 
 wand is two processes. `wand-agent` runs one session headless: the loop,
 its threads and hands, its record, and a small hub on loopback. `wand-tui`
@@ -135,8 +148,9 @@ The strip and the plan pane light every member that runs.
 **A model not placed yet.** When the gateway answers a call with `503` or
 `429` and a `Retry-After`, the turn is not failed: the row says "waiting for
 the model: the gateway says try again in N s", the worker waits as asked,
-up to ten minutes, and asks again, three times before the turn fails
-plainly. A side call (the planner, a title) does not wait; it ends saying
+up to half an hour at a time, and asks again, four times before the turn
+fails plainly (voice asks for a quarter of a placement's tenure, fifteen
+minutes by default). A side call (the planner, a title) does not wait; it ends saying
 so. This is wand's half of voice's open interest: wand names a role, and a
 model that is not warm is a wait, not an error.
 
@@ -206,7 +220,7 @@ chat, `goal >` a running goal, `admin >` the admin position.
 | enter | send; while a turn runs, queue the prompt |
 | esc | back to the prompt; on an empty line while a turn runs, cancel it |
 | tab | accept the planner's suggested next prompt (also →) |
-| ctrl-w | cycle the panes: prompt, events, toolset, transcript |
+| ctrl-w | cycle the panes: prompt, events, toolset, plan, participants, transcript |
 | y / n | allow or decline the call waiting in the status bar |
 | ctrl-a | admin on or off; the prompt line reads `admin >` while it is on |
 | ctrl-e | this session's config |
@@ -214,7 +228,7 @@ chat, `goal >` a running goal, `admin >` the admin position.
 | ctrl-c | clear the line; twice on an empty line quits |
 
 `:resume` and `:open` with no id show the list; enter opens the one you
-pick.
+pick, `d` twice deletes it (the first press arms, the flash says so).
 
 **The toolset pane** is a live scoreboard and a control: each hand shows
 this session's call count, a spinner while a call is in flight, and how
@@ -243,7 +257,7 @@ it by hand.
 
 **The screen.** `:ui theme dark|light|mono`, `:ui layout side|stack`
 and `:ui side left|right` change the colors, where the events and toolset
-panes sit, and which side; the same three are rows of the admin surface,
+panes sit, and which side (each alone says the setting and its choices); the same three are rows of the admin surface,
 and a theme can be defined on the fly as `key=value;…` over the dark
 defaults (`Admin::theme_define`), then applied by name. `:ui save <name>` keeps the
 screen as it is, column width included, as a profile; `:ui load <name>`
@@ -278,10 +292,10 @@ thread never sees them, and the transcript colors them apart. One admin,
 standing wherever you are: the flag is per session, the authority and the
 ledger are global.
 
-**The same rows over MCP.** `wand-agent` also serves its two surfaces,
-Control (the Desk's command, the door every screen uses) and Admin, as one
-MCP server on loopback, at the `mcp` URL in its registry record, under the
-same bearer as its hub: the token file beside the record. `tools/list`
+**The same rows over MCP.** `wand-agent` also serves its two surfaces as
+MCP servers on loopback, Admin at the `mcp` URL in its registry record and
+Control (the Desk's command, the door every screen uses) at `mcp_control`,
+under the same bearer as its hub: the token file beside the record. `tools/list`
 names a tool per row (`Desk__command`, `Admin__sessions`, `Admin__plan_amend`,
 …) with the row's schema, and `tools/call` goes through the same admission
 as the hub. An outside agent that speaks MCP can read a session's record,
@@ -357,23 +371,35 @@ hale test ./hands && hale test ./model
 hale fmt --check .
 ```
 
+## Checks, releases, nightlies
+
+Every push and pull request runs `ci.yml`: the tree formatted, every seed
+checked and verified, the fleet's claims, the hands' and the model client's
+tests, the generated files equal to what their generators write, the three
+programs built on Linux and on macOS, and the agent started headless to see
+it register. A `v*` tag runs `release.yml`, which builds the three programs
+for every target and attaches the tarballs to the release; a `v0.*` tag is a
+pre-release. `nightly.yml` publishes main's newest green commit daily as a
+`nightly-YYYY-MM-DD` pre-release, keeping fourteen, and once a day builds
+wand against hale's own newest nightly to see the next toolchain coming.
+`.github/actions/hale` installs the release `hale.toml` names, checksum
+verified, with the pinned dependencies and wand's patches over them.
+
 ## Where it is going
 
+- **Delegation.** A member of a stage handed to another agent: the harness
+  spawns a `wand-agent` for it with its own session, worktree and allowance,
+  and that agent's settle is the member's result, here or on another host.
 - **MCP as a client**: an MCP server's tools offered to the main thread as
   hands, under the same ask policy and whitelist rail.
-- **Parallel works in a step**, each its own thread with its own brief,
-  role and hands, with the barrier semantics the grammar already implies.
-- **A workflow graph pane**, so a goal's steps and works are a live picture
-  and an index into the log.
+- **Model placement with voice's open interest.** The wait on a cold model
+  is in; next the planner prefers roles whose models are warm and registers
+  interest for the ones it will need.
+- **Attached mode.** A person's session as a card on the board of the
+  organism whose tree it runs in, its trace in the record.
 - **Background jobs.** A session that keeps running when the screen is
-  closed, with the event log as the join point: open it later and see
-  where it got to, answer what it asked, or stop it.
-- **Automatic model placement for batch jobs.** A placer that binds roles
-  to models per job from what the gateway lists, by context window, cost
-  and availability, so a batch of work lands on the cheapest model that can
-  do each piece and a person never names a model.
-- A second gateway kind (OpenRouter), and a front end with no terminal
-  that takes its work from a board.
+  closed, with the event log as the join point.
+- A second gateway kind (OpenRouter) end to end.
 
 ## License
 

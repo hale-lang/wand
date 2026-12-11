@@ -1,0 +1,87 @@
+# One job per program (agent, screen, legs), run in parallel, plus the seeds
+# they share. Each program job is its own job rather than a matrix entry so
+# it can be split further on its own later.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  seeds:
+    name: seeds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/hale
+      - name: Format
+        run: hale fmt --check .
+      - name: Check and verify every seed
+        run: |
+          for s in core loop link agent tui legs model hands; do
+            hale check "./$s" && hale verify "./$s"
+          done
+      - name: The fleet's claims hold
+        run: hale fleet check
+      - name: Test the hands and the model client
+        run: hale test ./hands && hale test ./model
+      - name: The generated files are their sources'
+        run: |
+          bash hands/tools.sh >/dev/null
+          bash core/admin.sh >/dev/null
+          bash core/design.sh >/dev/null
+          hale fmt ./core ./hands >/dev/null
+          git diff --exit-code -- hands/tools_gen.hl core/admin_tools_gen.hl core/design_gen.hl core/kb_gen.hl \
+            || { echo "a generated file is stale: rerun hands/tools.sh, core/admin.sh or core/design.sh and commit"; exit 1; }
+
+  agent:
+    name: agent
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/hale
+      - name: Build
+        run: hale build ./agent
+      - name: It starts and registers
+        run: |
+          set -euo pipefail
+          export WAND_AGENTS_DIR="$RUNNER_TEMP/agents"
+          mkdir -p "$RUNNER_TEMP/tree" && cd "$RUNNER_TEMP/tree" && git init -q
+          "$GITHUB_WORKSPACE/agent/agent" --id ci --backend none >agent.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 50); do [ -f "$WAND_AGENTS_DIR/ci/agent.json" ] && break; sleep 0.2; done
+          test -f "$WAND_AGENTS_DIR/ci/agent.json" || { cat agent.log; exit 1; }
+          grep -q '"hub"' "$WAND_AGENTS_DIR/ci/agent.json"
+          kill "$pid"
+
+  tui:
+    name: tui
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/hale
+      - name: Build
+        run: hale build ./tui
+
+  legs:
+    name: legs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/hale
+      - name: Build
+        run: hale build ./legs
+
+  macos:
+    name: macos
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/hale
+      - name: Build the three programs
+        run: hale build ./agent && hale build ./tui && hale build ./legs

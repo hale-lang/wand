@@ -10,3 +10,7 @@ pond = { git = "https://github.com/hale-lang/pond", rev = "35c23921239060a3a9a44
 
 [fleets]
 host = "fleet"
+
+# the hale release wand is built and tested with; CI installs this one
+[dna]
+toolchain = "v0.41.0"

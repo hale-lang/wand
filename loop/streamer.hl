@@ -42,8 +42,8 @@ locus Sidecar {
 
 /// How many times a turn waits on the gateway's Retry-After before failing, and
 /// the longest one wait lasts.
-const MAX_WAITS: Int = 3;
-const MAX_RETRY_WAIT_S: Int = 600;
+const MAX_WAITS: Int = 4;
+const MAX_RETRY_WAIT_S: Int = 1800;
 
 /// The end a call that will not wait on the gateway's Retry-After says: the
 /// stream itself said nothing, so the turn ends with this.
