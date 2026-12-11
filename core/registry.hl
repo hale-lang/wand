@@ -150,12 +150,42 @@ topic AgentsListed {
 
 fn listing(root: String) -> AgentsListing {
     let mut out = AgentsListing { root: root };
+    let mut pids = "";
+    for id in registered(root) {
+        let r = read_record(root, id);
+        if r.pid > 0 && !is_set(r.ended) {
+            pids = pids + (if len(pids) > 0 { " " } else { "" }) + to_string(r.pid);
+        }
+    }
+    // one `kill -0` pass for every pid at once: a spawn per record made a listing slow
+    let live = alive_among(pids);
     for id in registered(root) {
         let mut r = read_record(root, id);
-        r.live = alive(r);
+        r.live = r.pid > 0 && !is_set(r.ended) && hands_name_in(live, to_string(r.pid));
         out.records.push(r) or { break; };
     }
     return out;
+}
+
+/// The pids among those given whose process answers, space-joined, in one
+/// shell pass.
+fn alive_among(pids: String) -> String {
+    if len(std::str::trim(pids)) == 0 {
+        return "";
+    }
+    let script = "for p in " + pids + "; do kill -0 $p 2>/dev/null && printf '%s ' $p; done";
+    let out = std::process::run("sh\n-c\n" + script) or { return ""; };
+    return std::str::trim(out.stdout);
+}
+
+/// Whether a name is one of a space-joined list.
+fn hands_name_in(list: String, name: String) -> Bool {
+    for part in std::str::split(list, " ") {
+        if std::str::trim(part) == name {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// This host's short name; "local" when it has none.
