@@ -80,6 +80,8 @@ topic DeltaArrived {
 type StreamEnd {
     /// Seconds a 503 or 429 with Retry-After asked the caller to wait; 0 otherwise. The caller decides.
     retry_after_s: Int = 0;
+    /// What the gateway said of the wait, worded for a status line; empty when it said nothing.
+    note: String = "";
     finish: String = "";
     calls: String = "[]";
     text: String = "";
@@ -345,17 +347,24 @@ locus Model {
             timeout_ms: STREAM_TIMEOUT_MS,
         };
         if up.body.status != 200 {
-            // a gateway with no seat for the model yet says so with 503 and Retry-After
-            // (voice's open interest): not an error, a wait the caller decides on
+            let said = body_text(up);
+            // a model voice loads on demand that is not up yet: 503 model_not_loaded with
+            // Retry-After, the interest kept and an estimate; a wait the caller decides
+            // on, not an error. A 503 with no wait (no eligible seat) is an error.
             if up.body.status == 503 || up.body.status == 429 {
-                let wait = retry_after_seconds(up.body.headers);
+                let err = std::json::find_field_raw(said, "error");
+                let voice = std::json::find_field_raw(err, "voice");
+                let mut wait = retry_after_seconds(up.body.headers);
+                if wait == 0 {
+                    wait = std::json::find_int_field(voice, "retry_after");
+                }
                 if wait > 0 {
-                    return StreamEnd { retry_after_s: wait };
+                    return StreamEnd { retry_after_s: wait, note: wait_note(err, voice) };
                 }
             }
             let why = if up.body.status == 0 { "no answer from " + self.base } else {
                 "voice answered " + to_string(up.body.status) + " to the stream"
-                    + error_body(up)
+                    + (if len(said) > 0 { ": " + head_of(said, 400) } else { "" })
             };
             DeltaArrived <- StreamDelta {
                 tag: tag,
@@ -824,12 +833,34 @@ fn question_schema(question: String, options: bounded[String; 255]) -> String {
 /// What a gateway said with a bad status: the first chunk of its body, so the
 /// reason (an invalid message, a too-long request) reaches the log.
 fn error_body(up: std::http::SseReader) -> String {
-    let c = up.body.chunk() or { return ""; };
-    let text = std::str::trim(std::str::from_bytes(c));
+    let text = body_text(up);
     if len(text) == 0 {
         return "";
     }
     return ": " + head_of(text, 400);
+}
+
+/// A response's body as trimmed text, read once.
+fn body_text(up: std::http::SseReader) -> String {
+    let c = up.body.chunk() or { return ""; };
+    return std::str::trim(std::str::from_bytes(c));
+}
+
+/// The status line for a wait the gateway asked for: what is not loaded and
+/// when it is expected; the caller adds the seconds.
+fn wait_note(err: String, voice: String) -> String {
+    let code = std::json::find_string_field(err, "code");
+    let estimate = std::json::find_string_field(voice, "estimate");
+    let mut note = "waiting for the model";
+    if code == "model_not_loaded" {
+        note = note + ": not loaded yet, voice keeps our interest";
+    } else if len(code) > 0 {
+        note = note + ": " + code;
+    }
+    if len(estimate) > 0 {
+        note = note + ", expected up at " + estimate;
+    }
+    return note + "; asking again in";
 }
 
 /// The first `n` bytes of a text, on a character boundary, one line.

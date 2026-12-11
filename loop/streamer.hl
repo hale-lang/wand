@@ -236,7 +236,11 @@ locus Worker {
                     turn: a.turn,
                     thread: a.thread,
                     purpose: a.purpose,
-                    note: "waiting for the model: the gateway says try again in",
+                    note: if len(end.note) > 0 {
+                        end.note
+                    } else {
+                        "waiting for the model: the gateway says try again in"
+                    },
                     wait_s: end.retry_after_s,
                 };
                 let mut slept = 0;
