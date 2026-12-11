@@ -2529,6 +2529,9 @@ locus Wand {
             self.say_flash(why);
         }
         self.adopt(next);
+        if !self.offline {
+            self.send("", "settings"); // the agent reads the file again
+        }
     }
 
     fn setup_advance() {

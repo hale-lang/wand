@@ -92,31 +92,8 @@ fn tool_option(s: Settings, tool: String, key: String) -> String {
 
 /// The settings with one hand's row replaced (an empty row removes it).
 fn with_tool(s: Settings, row: ToolSetting) -> Settings {
-    let mut out = Settings {
-        backend: s.backend,
-        base: s.base,
-        key_slot: s.key_slot,
-        model: s.model,
-        default_workflow: s.default_workflow,
-        max_tokens: s.max_tokens,
-        max_rounds: s.max_rounds,
-        suggest_strength: s.suggest_strength,
-        approve: s.approve,
-        read_roots: s.read_roots,
-        compact_at: s.compact_at,
-        parallel: s.parallel,
-        resume_within: s.resume_within,
-        ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
-    };
-    for th in s.themes {
-        out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
-    }
-    for pr in s.profiles {
-        out.profiles.push(profile_copy(pr)) or discard;
-    }
-    for r in s.roles {
-        out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
-    }
+    let mut out = copy_settings(s);
+    out.tools.clear();
     let keep = len(row.policy) > 0 || len(row.options) > 0;
     let mut placed = false;
     for t in s.tools {
@@ -182,32 +159,8 @@ fn model_for(s: Settings, role: String) -> String {
 
 /// The settings with one role bound to a model ("" removes the row).
 fn with_role(s: Settings, role: String, model: String) -> Settings {
-    let mut out = Settings {
-        backend: s.backend,
-        base: s.base,
-        key_slot: s.key_slot,
-        model: s.model,
-        default_workflow: s.default_workflow,
-        max_tokens: s.max_tokens,
-        max_rounds: s.max_rounds,
-        suggest_strength: s.suggest_strength,
-        approve: s.approve,
-        read_roots: s.read_roots,
-        compact_at: s.compact_at,
-        resume_within: s.resume_within,
-        ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
-    };
-    for th in s.themes {
-        out.themes.push(Theme { name: th.name, colors: th.colors }) or discard;
-    }
-    for pr in s.profiles {
-        out.profiles.push(profile_copy(pr)) or discard;
-    }
-    for t in s.tools {
-        out.tools.push(
-            ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
-        ) or discard;
-    }
+    let mut out = copy_settings(s);
+    out.roles.clear();
     let mut placed = false;
     for r in s.roles {
         if r.role == role {
@@ -497,12 +450,6 @@ type Flow {
 /// The settings with one flow defined or replaced.
 fn with_flow(s: Settings, f: Flow) -> Settings {
     let mut out = copy_settings(s);
-    for t in s.themes {
-        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
-    }
-    for p in s.profiles {
-        out.profiles.push(profile_copy(p)) or discard;
-    }
     out.flows.clear();
     let mut placed = false;
     for g in s.flows {
@@ -522,9 +469,7 @@ fn with_flow(s: Settings, f: Flow) -> Settings {
 /// The settings with one theme defined or replaced.
 fn with_theme(s: Settings, th: Theme) -> Settings {
     let mut out = copy_settings(s);
-    for p in s.profiles {
-        out.profiles.push(profile_copy(p)) or discard;
-    }
+    out.themes.clear();
     let mut placed = false;
     for t in s.themes {
         if t.name == th.name {
@@ -544,12 +489,6 @@ fn with_theme(s: Settings, th: Theme) -> Settings {
 /// leaves a field as it is.
 fn with_ui(s: Settings, layout: String, orientation: String, theme: String) -> Settings {
     let mut out = copy_settings(s);
-    for t in s.themes {
-        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
-    }
-    for p in s.profiles {
-        out.profiles.push(profile_copy(p)) or discard;
-    }
     if len(layout) > 0 {
         out.ui.layout = layout;
     }
@@ -669,9 +608,7 @@ fn profile_named(s: Settings, name: String) -> UiProfile {
 /// The settings with one profile saved or replaced.
 fn with_profile(s: Settings, pr: UiProfile) -> Settings {
     let mut out = copy_settings(s);
-    for t in s.themes {
-        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
-    }
+    out.profiles.clear();
     let mut placed = false;
     for p in s.profiles {
         if p.name == pr.name {

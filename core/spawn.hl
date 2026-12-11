@@ -74,8 +74,9 @@ fn load_layers() -> Spawn {
     if len(config) > 0 {
         let text = std::io::fs::read_file(config) or "";
         let rec = Spawn::api_decode(text) or Spawn { };
-        let has = std::str::contains(text, "\"settings\"");
-        if has {
+        // a record carries settings on purpose (a child's, a leg's); a screen's
+        // record carries only the launch, so the agent reads the file live
+        if rec.has_settings {
             out.settings = rec.settings;
             out.has_settings = true;
         }
@@ -326,7 +327,9 @@ fn launch_agent(
     if len(why) > 0 {
         return why;
     }
-    std::io::fs::write_file(dir + "/spawn.json", Spawn::api_encode(sp)) or {
+    let mut rec = sp;
+    rec.has_settings = true; // the parent's settings are the child's, whatever the file says
+    std::io::fs::write_file(dir + "/spawn.json", Spawn::api_encode(rec)) or {
         return "cannot write " + dir + "/spawn.json: " + err.kind;
     };
     std::io::fs::write_file(dir + "/brief.txt", sp.launch.brief) or discard;

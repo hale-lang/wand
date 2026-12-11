@@ -67,6 +67,26 @@ const DESIGN: String = """
     wand is early; what is below is what it does today, and the end says where
     it is going.
 
+    ## Installing
+
+    One line on either platform; it detects the machine, verifies the sha256
+    and puts `wand-agent`, `wand-tui` and `wand-legs` in `~/.local/bin`
+    (`WAND_INSTALL` changes where):
+
+    ```sh
+    # macOS (Apple Silicon; an Intel Mac runs the arm64 build under Rosetta)
+    curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
+
+    # Linux (x86_64 or arm64, glibc 2.39 or newer)
+    curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
+    ```
+
+    Without `WAND_VERSION` that is the latest release, or the newest nightly
+    while there is no release yet, and it says which; `WAND_VERSION=nightly`
+    takes the newest nightly, `WAND_VERSION=v0.2.0` a release. Then, in a
+    repository, `wand-tui`: the first run walks you through the gateway, the
+    key and the roles. Running the binaries needs no toolchain; building does.
+
     ## Running it
 
     You need the Hale toolchain and a gateway that speaks OpenAI chat
@@ -76,6 +96,8 @@ const DESIGN: String = """
     on the same wire (Ollama, LM Studio, vLLM, llama.cpp) serve for the main
     roles, and without a decision model the guard is off and the ops position
     asks you about every command.
+
+    To build from source instead:
 
     ```sh
     curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain (hale.toml names the release)
