@@ -54,13 +54,19 @@ locus Callers {
 
 /// The stream on the nerves that keeps rows and presence; deltas pass outside it.
 const STREAM: String = "WAND";
-const STREAM_SUBJECTS: String = "wand.*.*.wand.row,wand.*.*.agent";
+
+/// The subjects the stream keeps, under the root the launch names.
+fn stream_subjects(root: String) -> String {
+    return root + ".*.*.wand.row," + root + ".*.*.agent";
+}
 
 locus Nerves {
     params {
         url: String = "";
         slot: String = "";
         host: String = "";
+        /// The root of every subject: `wand`, or a heart's confined space.
+        root: String = "wand";
         client: nats::NatsClient = nats::NatsClient {
             url: self.url,
             credential: std::secret::Credential { vault: self.slot },
@@ -119,7 +125,7 @@ locus Nerves {
     fn on_unsaid_models(l: core::ModelsListing) { }
 
     fn subject(agent: String, s: String) -> String {
-        return "wand." + self.host + "." + agent + "." + s;
+        return self.root + "." + self.host + "." + agent + "." + s;
     }
 
     /// Connected, with the stream in place and the commands subscribed.
@@ -148,7 +154,7 @@ locus Nerves {
         // the stream may exist already; then this says so and nothing changes.
         // A refusal is said once: a nerves user without JetStream rights
         // would otherwise lose every row and presence in silence.
-        nats::js_stream_create(self.client, STREAM, STREAM_SUBJECTS) or {
+        nats::js_stream_create(self.client, STREAM, stream_subjects(self.root)) or {
             if !self.warned_stream {
                 println(
                     std::time::iso8601(core::clock()),
@@ -158,8 +164,10 @@ locus Nerves {
                 self.warned_stream = true;
             }
         };
-        // a screen's command: wand.<host>.<agent>.wand.command
-        self.client.sub_to("wand." + self.host + ".*.wand.command", "") or { return false; };
+        // a screen's command: <root>.<host>.<agent>.wand.command
+        self.client.sub_to(self.root + "." + self.host + ".*.wand.command", "") or {
+            return false;
+        };
         self.subscribed = true;
         return true;
     }

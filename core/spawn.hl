@@ -24,6 +24,10 @@ type Launch {
     /// The nerves URL and the vault slot of its credential, under habitat.
     nerves: String = "";
     nerves_slot: String = "";
+    /// The root of wand's subjects on the nerves: `<root>.<host>.<agent>.<subject>`.
+    /// `wand` on nerves of wand's own; under a heart's broker grant, its confined
+    /// space, such as `heart.<id>.wand`.
+    nerves_root: String = "wand";
     /// The org, under habitat.
     org: String = "";
     /// Where agents register (`WAND_AGENTS_DIR`); "" is the default below.
@@ -203,6 +207,10 @@ fn apply_flags(sp: Spawn) -> Spawn {
     let v_nslot = flag_value("--nerves-slot");
     if len(v_nslot) > 0 {
         l.nerves_slot = v_nslot;
+    }
+    let v_nroot = flag_value("--nerves-root");
+    if len(v_nroot) > 0 {
+        l.nerves_root = v_nroot;
     }
     let v_org = flag_value("--org");
     if len(v_org) > 0 {
