@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 - <<'PY'
-import json, re, glob, os
+import json, re, glob, os, subprocess
 
 def sections(path, prefix):
     text = open(path).read()
