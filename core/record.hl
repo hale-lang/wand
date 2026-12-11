@@ -52,6 +52,17 @@ topic Removed {
     subject: "wand.removed";
 }
 
+/// A turn whose events a loading record has met.
+type Seen {
+    conv: String = "";
+    turn: Int = -1;
+}
+
+@form(vec)
+locus SeenTurns {
+    capacity { heap items of Seen; }
+}
+
 locus Record {
     params {
         conversations: Conversations = Conversations { };
@@ -63,6 +74,18 @@ locus Record {
         participants: Participants = Participants { };
         /// The highest conversation number seen, for the next id.
         made: Int = 0;
+        /// While the record folds in from disk, events arrive by the turn, and
+        /// a turn's seqs are not in order (a round's model event comes before
+        /// its calls), so the turn at hand keeps its seqs sorted beside their
+        /// positions in the log: an event is found or placed by a bisection,
+        /// never by a scan of the log. The turns met so far say whether a
+        /// turn returned to is rebuilt from the log or begins empty.
+        loading: Bool = false;
+        cur_conv: String = "";
+        cur_turn: Int = -1;
+        cur_seqs: Ints = Ints { };
+        cur_pos: Ints = Ints { };
+        seen: SeenTurns = SeenTurns { };
     }
 
     /// Fold one row in: a later row for the same thing replaces the earlier.
@@ -122,6 +145,11 @@ locus Record {
     /// tree. `settle` is true for a gone agent's record and false for a live
     /// one's, whose turns in flight are still in flight.
     fn load_at(base: String, settle: Bool) {
+        // the indexed path is for a fresh or cleared record; folding into one
+        // that already holds events goes the slow way, which is still right
+        self.loading = self.events.len() == 0;
+        self.seen.clear();
+        self.cur_turn = -1;
         for id in stored_conversation_ids(base) {
             let n = id_number(id);
             if n > self.made {
@@ -132,6 +160,10 @@ locus Record {
                 self.apply(r, settle);
             }
         }
+        self.loading = false;
+        self.cur_turn = -1;
+        self.cur_seqs.clear();
+        self.cur_pos.clear();
     }
 
     fn clear() {
@@ -142,6 +174,10 @@ locus Record {
         self.runs.clear();
         self.amendments.clear();
         self.participants.clear();
+        self.seen.clear();
+        self.cur_turn = -1;
+        self.cur_seqs.clear();
+        self.cur_pos.clear();
     }
 
     /// Forget everything and fold it back: after a delete.
@@ -177,6 +213,20 @@ locus Record {
     // @unbounded: the record grows with the session, one row per thing that happened
     @unbounded
     fn put_event(e: TurnEvent) {
+        if self.loading {
+            if e.turn != self.cur_turn || e.conv != self.cur_conv {
+                self.turn_to(e.conv, e.turn);
+            }
+            let at = self.seq_slot(e.seq);
+            if at < self.cur_seqs.len() && (self.cur_seqs.get(at) or - 1) == e.seq {
+                self.events.set(self.cur_pos.get(at) or 0, e) or discard;
+                return;
+            }
+            let pos = self.events.len();
+            self.events.push(e);
+            self.place(at, e.seq, pos);
+            return;
+        }
         let i = self.event_index(e.conv, e.turn, e.seq);
         if i < 0 {
             self.events.push(e);
@@ -300,17 +350,79 @@ locus Record {
         return self.turns.get(self.turn_index(id, n)) or Turn { conv: id, n: n };
     }
 
+    /// The index of an event, from the end: a re-emitted event is a recent one.
     fn event_index(id: String, turn: Int, seq: Int) -> Int {
-        let total = self.events.len();
-        let mut k = 0;
-        while k < total {
+        let mut k = self.events.len() - 1;
+        while k >= 0 {
             let e = self.events.get(k) or TurnEvent { };
             if e.conv == id && e.turn == turn && e.seq == seq {
                 return k;
             }
-            k = k + 1;
+            k = k - 1;
         }
         return -1;
+    }
+
+    /// The loading record turns to a turn: its seqs and positions are rebuilt
+    /// from the log when the turn was met before, and begin empty otherwise.
+    // @unbounded: one pass over the log for a turn returned to, which is rare
+    @unbounded
+    fn turn_to(conv: String, turn: Int) {
+        self.cur_conv = conv;
+        self.cur_turn = turn;
+        self.cur_seqs.clear();
+        self.cur_pos.clear();
+        let n = self.seen.len();
+        let mut i = 0;
+        while i < n {
+            let t = self.seen.get(i) or Seen { };
+            if t.turn == turn && t.conv == conv {
+                break;
+            }
+            i = i + 1;
+        }
+        if i == n {
+            self.seen.push(Seen { conv: conv, turn: turn });
+            return;
+        }
+        let total = self.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.events.get(k) or TurnEvent { };
+            if e.turn == turn && e.conv == conv {
+                self.place(self.seq_slot(e.seq), e.seq, k);
+            }
+            k = k + 1;
+        }
+    }
+
+    /// Where a seq is, or belongs, among the turn at hand's sorted seqs.
+    fn seq_slot(seq: Int) -> Int {
+        let mut lo = 0;
+        let mut hi = self.cur_seqs.len();
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if (self.cur_seqs.get(mid) or 0) < seq {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    /// A seq and its position in the log placed at `at`, the rest moved up.
+    fn place(at: Int, seq: Int, pos: Int) {
+        self.cur_seqs.push(seq);
+        self.cur_pos.push(pos);
+        let mut k = self.cur_seqs.len() - 1;
+        while k > at {
+            self.cur_seqs.set(k, self.cur_seqs.get(k - 1) or 0) or discard;
+            self.cur_pos.set(k, self.cur_pos.get(k - 1) or 0) or discard;
+            k = k - 1;
+        }
+        self.cur_seqs.set(at, seq) or discard;
+        self.cur_pos.set(at, pos) or discard;
     }
 
     /// How many events a turn has (turn 0 is the session's plan rows).
