@@ -719,3 +719,12 @@ fn exchange_text(json: String, path: String) -> String {
     }
     return std::str::builder_finish(out);
 }
+
+/// Whether an event's status says its work is still going on.
+fn status_open(status: String) -> Bool {
+    return status == "streaming" || std::str::starts_with(status, "thinking")
+        || status == "calling…" || status == "running" || status == "waiting for you"
+        || status == "asking" || status == "waiting…" || status == "summarizing"
+        || status == "planning" || status == "reviewing the step" || status == "reading your note"
+        || std::str::starts_with(status, "waiting for the model");
+}

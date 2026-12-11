@@ -86,13 +86,7 @@ locus Record {
         if r.kind == "event" && r.has_event {
             let mut e = r.event;
             if settle {
-                let open = e.status == "streaming" || std::str::starts_with(e.status, "thinking")
-                    || e.status == "calling…"
-                    || e.status == "running"
-                    || e.status == "waiting for you"
-                    || e.status == "asking" || e.status == "waiting…" || e.status == "summarizing"
-                    || e.status == "planning" || e.status == "reviewing the step"
-                    || e.status == "reading your note";
+                let open = status_open(e.status);
                 if open
                     && (
                         e.kind == "exit" || e.kind == "model" || e.kind == "call" || e.kind == "ask"
@@ -391,6 +385,31 @@ locus Record {
             i = i + 1;
         }
         return -1;
+    }
+
+    /// The threads of a session with work in flight, as the newest events say:
+    /// a comma-joined list of thread names, from the last few hundred events.
+    fn threads_in_flight(id: String) -> String {
+        let mut out = "";
+        let total = self.events.len();
+        let mut k = total;
+        let mut looked = 0;
+        while k > 0 && looked < 400 {
+            k = k - 1;
+            looked = looked + 1;
+            let e = self.events.get(k) or TurnEvent { };
+            if e.conv != id || len(e.thread) == 0 || e.thread == "you" || !status_open(e.status) {
+                continue;
+            }
+            let t = self.turns.get(self.turn_index(id, e.turn)) or Turn { };
+            if e.turn > 0 && t.state != "running" {
+                continue;
+            }
+            if !std::str::contains("," + out + ",", "," + e.thread + ",") {
+                out = if len(out) == 0 { e.thread } else { out + "," + e.thread };
+            }
+        }
+        return out;
     }
 
     /// Amendments awaiting the person, of one session or ("") of all.

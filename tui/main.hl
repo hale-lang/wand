@@ -3595,15 +3595,26 @@ locus Wand {
         let n = list.count();
         self.draw_pane_title(s, x, y, w, "Participants", self.focus == "people");
         let sel = if self.people_sel >= n { n - 1 } else { self.people_sel };
+        let busy = "," + self.record.threads_in_flight(self.current) + ",";
         let mut row = y + 1;
         let mut k = 0;
         while k < n && row < y + h {
             let p = list.at(k) or core::Participant { };
-            let line = if p.builtin {
-                "  " + p.name + "  " + p.role
+            // lit while its thread has work in flight, as the toolset lights a call
+            let lit = std::str::contains(busy, "," + p.name + ",");
+            let mark = if lit {
+                "◐ "
+            } else if p.builtin {
+                "  "
+            } else if p.on {
+                "● "
             } else {
-                (if p.on { "● " } else { "○ " }) + p.name + "  " + p.role + "  "
-                    + core::cadence_text(p)
+                "○ "
+            };
+            let line = if p.builtin {
+                mark + p.name + "  " + p.role
+            } else {
+                mark + p.name + "  " + p.role + "  " + core::cadence_text(p)
                     + (if p.last_turn > 0 { "  · last turn " + to_string(p.last_turn) } else { "" })
             };
             let focused = self.focus == "people" && k == sel;
@@ -3611,9 +3622,9 @@ locus Wand {
                 x,
                 row,
                 fit(line, w),
-                    -1,
+                if lit { self.pal.model } else { -1 },
                 if focused { self.pal.selected_bg } else { -1 },
-                if focused { BOLD } else if p.builtin || !p.on { DIM } else { 0 },
+                if focused || lit { BOLD } else if p.builtin || !p.on { DIM } else { 0 },
             );
             row = row + 1;
             k = k + 1;

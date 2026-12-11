@@ -197,7 +197,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/turns.hl",
       "title": "module core/turns.hl",
-      "text": "Turns, their events and the toolset: what the harness did, as resources.\n\nDeclares: Turn, TurnEvent, Tool, Turns, Events, Ints, Tools, default_tools, EPOCH, is_set, clock, dur_text, pad2, turn_cells, event_cells, run_cells, is_run, tool_cells, ago_text, heat_color, json_object_in, call_label, short_args, size_text, pct, command_completion, C_PROMPT, C_MODEL, C_PLANNER, C_TOOL, C_OK, C_BAD, C_QUIET, C_OPS, time_hms, head_text, event_color, event_summary, short_suggestion, SUGGEST_MAX, numbered_steps, steps_from_json, admin_tool_list, command_known, canon_verb, exchange_label, exchange_text"
+      "text": "Turns, their events and the toolset: what the harness did, as resources.\n\nDeclares: Turn, TurnEvent, Tool, Turns, Events, Ints, Tools, default_tools, EPOCH, is_set, clock, dur_text, pad2, turn_cells, event_cells, run_cells, is_run, tool_cells, ago_text, heat_color, json_object_in, call_label, short_args, size_text, pct, command_completion, C_PROMPT, C_MODEL, C_PLANNER, C_TOOL, C_OK, C_BAD, C_QUIET, C_OPS, time_hms, head_text, event_color, event_summary, short_suggestion, SUGGEST_MAX, numbered_steps, steps_from_json, admin_tool_list, command_known, canon_verb, exchange_label, exchange_text, status_open"
      },
      {
       "topic": "module/core/workflow.hl",
