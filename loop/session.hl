@@ -122,6 +122,8 @@ locus Session {
             self.new_conversation(rest);
         } else if verb == "open" || verb == "resume" {
             self.open_conversation(rest);
+        } else if verb == "hands" {
+            self.offer_hands(); // a screen that just attached asks what the agent offers beyond its own
         } else if verb == "prune" {
             self.prune_command();
         } else if verb == "delete" {
@@ -198,6 +200,15 @@ locus Session {
         if len(t.error) > 0 {
             self.say("mcp: " + t.error);
         }
+        self.offer_hands();
+    }
+
+    /// The MCP servers' tools as rows of this session's own list, and said
+    /// to every screen: on listing, and again when a screen asks.
+    // @unbounded: one row per tool the servers list
+    @unbounded
+    fn offer_hands() {
+        let t = McpTools { tools: self.mcp_tools };
         let mut rows = std::str::builder_new();
         let mut it = std::json::array_first(t.tools);
         while !it.done {
@@ -2250,7 +2261,7 @@ locus Session {
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
-            mcp: self.settings.mcp,
+            mcp: servers_json(self.settings.mcp),
             tools: if purpose == "meta" {
                 "" // a participant checking in holds no hands
             } else if purpose == "admin" {

@@ -72,12 +72,35 @@ fn mcp_tools(servers: bounded[core::McpServer; 8]) -> McpTools {
     return McpTools { tools: b.result(), error: errors };
 }
 
-/// The server a wire name belongs to, by its prefix; an empty one when none.
-fn mcp_server_of(servers: bounded[core::McpServer; 8], wire: String) -> core::McpServer {
+/// The servers as one JSON array, the shape an ask carries them in.
+fn servers_json(servers: bounded[core::McpServer; 8]) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
     for m in servers {
-        if std::str::starts_with(wire, m.name + "__") {
-            return m;
+        b.begin_object();
+        b.string_field("name", m.name);
+        b.string_field("url", m.url);
+        b.string_field("token_file", m.token_file);
+        b.end_object();
+    }
+    b.end_array();
+    return b.result();
+}
+
+/// The server a wire name belongs to, by its prefix, from the ask's JSON; an
+/// empty one when none.
+fn mcp_server_of(servers: String, wire: String) -> core::McpServer {
+    let mut it = std::json::array_first(servers);
+    while !it.done {
+        let name = std::json::find_string_field(it.element, "name");
+        if len(name) > 0 && std::str::starts_with(wire, name + "__") {
+            return core::McpServer {
+                name: name,
+                url: std::json::find_string_field(it.element, "url"),
+                token_file: std::json::find_string_field(it.element, "token_file"),
+            };
         }
+        it = std::json::array_next(it);
     }
     return core::McpServer { };
 }

@@ -455,6 +455,7 @@ locus Wand {
             self.say_flash("stopped");
             return;
         }
+        self.send("", "hands"); // what the agent offers beyond its own hands, for the toolset
         // an ask the agent is waiting on goes back in the status bar
         let waiting = core::waiting_ask(self.record.events, self.record.turns, self.wanted);
         if len(waiting.ask_path) > 0 {
