@@ -297,7 +297,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/mcp.hl",
       "title": "module loop/mcp.hl",
-      "text": "MCP as a client: the tools of a server the settings name, offered to the\nmain thread as hands named `<server>__<tool>`, each call carried to the\nserver over its JSON-RPC and answered as a receipt. The streamer owns this,\nsince it is the loop's side that dials; the hands never do.\n\nDeclares: mcp_post, mcp_tools, mcp_server_of, mcp_call"
+      "text": "MCP as a client: the tools of a server the settings name, offered to the\nmain thread as hands named `<server>__<tool>`, each call carried to the\nserver over its JSON-RPC and answered as a receipt. The streamer owns this,\nsince it is the loop's side that dials; the hands never do.\n\nDeclares: mcp_post, mcp_tools, servers_json, mcp_server_of, mcp_call"
      },
      {
       "topic": "module/loop/session.hl",

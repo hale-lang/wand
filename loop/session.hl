@@ -27,6 +27,8 @@ locus Session {
         pending: core::ToolCalled = core::ToolCalled { };
         /// The MCP servers' tools as the wire wants them, once listed.
         mcp_tools: String = "";
+        /// Whether the servers' tools have been asked for since the settings last changed.
+        mcp_asked: Bool = false;
         /// Asks behind the pending one, oldest first.
         asks: bounded[core::ToolCalled; 8];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
@@ -123,7 +125,12 @@ locus Session {
         } else if verb == "open" || verb == "resume" {
             self.open_conversation(rest);
         } else if verb == "hands" {
-            self.offer_hands(); // a screen that just attached asks what the agent offers beyond its own
+            // a screen that just attached asks what the agent offers beyond its own
+            if !self.mcp_asked {
+                self.ask_mcp();
+            } else {
+                self.offer_hands();
+            }
         } else if verb == "prune" {
             self.prune_command();
         } else if verb == "delete" {
@@ -192,10 +199,34 @@ locus Session {
         return if len(p.role) > 0 && len(p.name) > 0 { p.role } else { fallback };
     }
 
+    /// Whether a hand of that name is listed.
+    fn has_tool(name: String) -> Bool {
+        let n = self.tools.len();
+        let mut i = 0;
+        while i < n {
+            if (self.tools.get(i) or core::Tool { }).name == name {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /// The servers' tools asked for, once per change of the settings.
+    fn ask_mcp() {
+        if self.settings.mcp.count() == 0 {
+            self.mcp_tools = "";
+            self.mcp_asked = true;
+            return;
+        }
+        McpAsked <- McpAsk { servers: servers_json(self.settings.mcp) };
+    }
+
     /// The MCP servers' tools arrived: offered to the main thread from here on.
     // @unbounded: one row per tool the servers list
     @unbounded
     fn on_mcp(t: McpTools) {
+        self.mcp_asked = true;
         self.mcp_tools = t.tools;
         if len(t.error) > 0 {
             self.say("mcp: " + t.error);
@@ -214,8 +245,14 @@ locus Session {
         while !it.done {
             let f = std::json::find_field_raw(it.element, "function");
             let name = hands::row_name(std::json::find_string_field(f, "name"));
-            let about = std::json::find_string_field(f, "description");
-            if len(self.tool_named(name).name) == 0 {
+            let (first, _) = std::str::cut(
+                std::json::find_string_field(f, "description"),
+                "\n",
+            ) or {
+                (std::json::find_string_field(f, "description"), "")
+            };
+            let about = std::str::trim(first);
+            if !self.has_tool(name) {
                 self.tools.push(
                     core::Tool { name: name, family: "mcp", policy: "ask", about: about },
                 );
@@ -223,7 +260,15 @@ locus Session {
             rows = std::str::builder_append(rows, name + "\t" + about + "\n");
             it = std::json::array_next(it);
         }
-        core::HandsOffered <- core::Offered { rows: std::str::builder_finish(rows) };
+        let offered = std::str::builder_finish(rows);
+        core::HandsOffered <- core::Offered { rows: offered };
+        let n = std::str::lines(offered).count();
+        if n > 0 {
+            self.say(
+                "mcp: " + to_string(n) + " tool" + (if n == 1 { "" } else { "s" })
+                    + " offered, asking by default",
+            );
+        }
     }
 
     fn save_participant(p: core::Participant) {
@@ -1971,6 +2016,9 @@ locus Session {
     /// The clock's beat: every member delegated to a child agent is looked at,
     /// and settled from the child's record once the child has.
     fn on_tick(b: Beat) {
+        if !self.mcp_asked {
+            self.ask_mcp();
+        }
         let n = self.record.conversations.len();
         let mut i = 0;
         while i < n {
@@ -3133,11 +3181,9 @@ locus Session {
 
     fn adopt(s: core::Settings) {
         self.settings = s;
-        if self.settings.mcp.count() > 0 {
-            McpAsked <- McpAsk { servers: self.settings.mcp };
-        } else {
-            self.mcp_tools = "";
-        }
+        // the streamer may not be listening yet at birth: the clock's first beat asks again
+        self.mcp_asked = false;
+        self.ask_mcp();
     }
 
     /// The hands under the `ask` policy, comma-separated, as the loop wants them.

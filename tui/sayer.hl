@@ -24,6 +24,7 @@ locus Sayer {
         publish core::Removed;
         publish model::DeltaArrived;
         publish core::ToolHappened;
+        publish core::HandsOffered;
         publish core::ModelsListed;
         publish core::AdminActed;
         publish core::AgentsListed;
@@ -55,6 +56,9 @@ locus Sayer {
         } else if f.subject == "wand.admin" {
             let v = core::AdminAction::api_decode(payload) or { return; };
             core::AdminActed <- v;
+        } else if f.subject == "wand.hands" {
+            let v = core::Offered::api_decode(f.payload) or { return; };
+            core::HandsOffered <- v;
         } else if f.subject == "wand.agents" {
             let v = core::AgentsListing::api_decode(payload) or { return; };
             core::AgentsListed <- v;

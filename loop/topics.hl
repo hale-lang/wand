@@ -92,7 +92,8 @@ topic Tick {
 /// The session asks for the tools of its MCP servers; the streamer, which
 /// dials, lists them and answers with the tools as the wire wants them.
 type McpAsk {
-    servers: bounded[core::McpServer; 8];
+    /// The servers as JSON (servers_json).
+    servers: String = "";
 }
 
 topic McpAsked {

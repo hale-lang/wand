@@ -40,11 +40,18 @@ fn mcp_post(m: core::McpServer, method: String, params: String) -> (String, Stri
 /// Every server's tools as the chat-completions wire wants them, one array.
 // @unbounded: one tool per row each server lists
 @unbounded
-fn mcp_tools(servers: bounded[core::McpServer; 8]) -> McpTools {
+fn mcp_tools(servers: String) -> McpTools {
     let b = std::json::Builder { };
     b.begin_array();
     let mut errors = "";
-    for m in servers {
+    let mut each = std::json::array_first(servers);
+    while !each.done {
+        let m = core::McpServer {
+            name: std::json::find_string_field(each.element, "name"),
+            url: std::json::find_string_field(each.element, "url"),
+            token_file: std::json::find_string_field(each.element, "token_file"),
+        };
+        each = std::json::array_next(each);
         let (result, why) = mcp_post(m, "tools/list", "{}");
         if len(why) > 0 {
             errors = errors + (if len(errors) > 0 { "; " } else { "" }) + why;

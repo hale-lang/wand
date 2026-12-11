@@ -12,7 +12,7 @@ import "vendor/pond/websocket" as ws;
 import "../core" as core;
 
 /// The subjects the screen follows, as their topics declare them.
-const SUBJECTS: String = "wand.row,wand.notice,wand.opened,wand.removed,wand.model.delta,wand.tool,wand.setup.models,wand.admin,wand.agents";
+const SUBJECTS: String = "wand.row,wand.notice,wand.opened,wand.removed,wand.model.delta,wand.tool,wand.setup.models,wand.admin,wand.agents,wand.hands";
 
 /// A stream as the hub names it, and the subject it carries. The hub names
 /// an imported topic by its merged symbol (FRICTION.md), so the names come

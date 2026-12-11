@@ -510,7 +510,7 @@ locus Wand {
     fn on_offered(o: core::Offered) {
         for line in std::str::lines(o.rows) {
             let (name, about) = std::str::cut(line, "\t") or { continue; };
-            if len(std::str::trim(name)) == 0 || len(self.tool_named(name).name) > 0 {
+            if len(std::str::trim(name)) == 0 || self.tool_index(name) >= 0 {
                 continue;
             }
             self.tools.push(core::Tool { name: name, family: "mcp", policy: "ask", about: about });
