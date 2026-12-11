@@ -351,7 +351,9 @@ agent/        wand-agent: one session, its hub, its registration
 legs/         wand-legs: a host's claims against an organism's head, one agent per claim
 tui/          wand-tui: the screen
 link/         the link to an agent: the hub ear and caller, and the ear on the nerves
-fleet/        the two binaries named together, for `hale fleet check`
+fleet/        the three programs named together, for `hale fleet check`
+vendor-patches/  patches over the pinned dependencies until they land upstream
+.github/      the install action, ci, build-binaries, release and nightly
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
 ```
