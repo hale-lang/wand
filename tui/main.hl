@@ -223,6 +223,7 @@ locus Wand {
         subscribe core::ModelsListed as on_models;
         subscribe core::AdminActed as on_admin;
         subscribe core::AgentsListed as on_agents;
+        subscribe core::HandsOffered as on_offered;
         subscribe link::Followed as on_followed;
         publish link::Retarget;
     }
@@ -499,6 +500,20 @@ locus Wand {
 
     fn default_policy(name: String) -> String {
         return self.tool_named(name).policy;
+    }
+
+    /// Hands the agent offers beyond its own, the MCP servers' tools: rows of
+    /// the toolset, asking by default, their policy set here like any other.
+    // @unbounded: one row per tool offered
+    @unbounded
+    fn on_offered(o: core::Offered) {
+        for line in std::str::lines(o.rows) {
+            let (name, about) = std::str::cut(line, "\t") or { continue; };
+            if len(std::str::trim(name)) == 0 || len(self.tool_named(name).name) > 0 {
+                continue;
+            }
+            self.tools.push(core::Tool { name: name, family: "mcp", policy: "ask", about: about });
+        }
     }
 
     /// The hand's effective policy: the person's row, else its default.
@@ -1827,7 +1842,7 @@ locus Wand {
         while i < n {
             let t = self.tools.get(i) or core::Tool { };
             if ((any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel))
-                && !hands::wired(t.name)
+                && !(hands::wired(t.name) || t.family == "mcp")
             {
                 unwired = unwired + 1;
             }
@@ -3169,7 +3184,7 @@ locus Wand {
                     -1,
                 0,
             );
-            s.put(2, y + 7 + fields, if !hands::wired(t.name) {
+            s.put(2, y + 7 + fields, if !(hands::wired(t.name) || t.family == "mcp") {
                 "not wired yet: the setting is kept for when it is"
             } else {
                 "wired: a denied hand is never offered to the model, and refused if it is called anyway"
@@ -4097,7 +4112,7 @@ locus Wand {
                 } else {
                     t.policy
                 }
-            } else if hands::wired(t.name) {
+            } else if hands::wired(t.name) || t.family == "mcp" {
                 self.policy_of(t.name)
             } else {
                 "later"

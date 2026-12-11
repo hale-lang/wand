@@ -48,6 +48,7 @@ locus Session {
         subscribe Tick as on_tick;
         subscribe McpListed as on_mcp;
         publish McpAsked;
+        publish core::HandsOffered;
         subscribe ContextKnown as on_context;
         subscribe core::AdminActed as on_admin;
         subscribe core::Command as on_command;
@@ -190,11 +191,28 @@ locus Session {
     }
 
     /// The MCP servers' tools arrived: offered to the main thread from here on.
+    // @unbounded: one row per tool the servers list
+    @unbounded
     fn on_mcp(t: McpTools) {
         self.mcp_tools = t.tools;
         if len(t.error) > 0 {
             self.say("mcp: " + t.error);
         }
+        let mut rows = std::str::builder_new();
+        let mut it = std::json::array_first(t.tools);
+        while !it.done {
+            let f = std::json::find_field_raw(it.element, "function");
+            let name = hands::row_name(std::json::find_string_field(f, "name"));
+            let about = std::json::find_string_field(f, "description");
+            if len(self.tool_named(name).name) == 0 {
+                self.tools.push(
+                    core::Tool { name: name, family: "mcp", policy: "ask", about: about },
+                );
+            }
+            rows = std::str::builder_append(rows, name + "\t" + about + "\n");
+            it = std::json::array_next(it);
+        }
+        core::HandsOffered <- core::Offered { rows: std::str::builder_finish(rows) };
     }
 
     fn save_participant(p: core::Participant) {
@@ -3119,7 +3137,7 @@ locus Session {
         let mut i = 0;
         while i < n {
             let t = self.tools.get(i) or core::Tool { };
-            if hands::wired(t.name) && self.policy_of(t.name) == "ask" {
+            if (hands::wired(t.name) || t.family == "mcp") && self.policy_of(t.name) == "ask" {
                 out = if len(out) == 0 { t.name } else { out + "," + t.name };
             }
             i = i + 1;

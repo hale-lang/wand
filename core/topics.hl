@@ -81,3 +81,14 @@ topic ModelsListed {
     payload: ModelsListing;
     subject: "wand.setup.models";
 }
+
+/// Hands the agent offers beyond its own, the MCP servers' tools: one per
+/// line, `name<tab>about`, so a screen lists them in its toolset with a policy.
+type Offered {
+    rows: String = "";
+}
+
+topic HandsOffered {
+    payload: Offered;
+    subject: "wand.hands";
+}

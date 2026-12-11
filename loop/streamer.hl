@@ -307,8 +307,10 @@ locus Worker {
                     // a tool of an MCP server: not the guard's to judge, the person's, unless
                     // the approve mode answers for them; the guard still reads what comes back
                     allow = "allow";
-                    verdict = "ask";
-                    reason = "a tool of the MCP server " + mcp_server_of(a.mcp, wire).name;
+                    if hands::name_in(a.asked, name) {
+                        verdict = "ask";
+                        reason = "a tool of the MCP server " + mcp_server_of(a.mcp, wire).name;
+                    }
                 } else {
                     let (g, p) = self.precheck(m, a.guard_model, a.read_roots, name, args);
                     allow = g;

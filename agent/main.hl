@@ -193,6 +193,7 @@ main locus Agent {
         one_tick_voice: count publishers(topic loop::Tick) == 1;
         one_mcp_ask_voice: count publishers(topic loop::McpAsked) == 1;
         one_mcp_list_voice: count publishers(topic loop::McpListed) == 1;
+        one_offer_voice: count publishers(topic core::HandsOffered) == 1;
         // the desk is the one way in, and it never calls the loop or the hands itself
         one_command_voice: count publishers(topic core::Command) == 1;
         desk_never_loops: forbid reaches(desk_g, session_g) via { calls };
@@ -284,6 +285,7 @@ main locus Agent {
         core::ModelsListed: self.hub requires: [screen], bound: 8, on_full: drop_old;
         core::AdminActed: self.hub requires: [screen], bound: 64, on_full: drop_old;
         core::AgentsListed: self.hub requires: [screen], bound: 4, on_full: drop_old;
+        core::HandsOffered: self.hub requires: [screen], bound: 8, on_full: drop_old;
     }
     placement {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes

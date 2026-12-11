@@ -332,9 +332,10 @@ session's queue under its policy like one typed at the prompt.
 
 **MCP as a client.** The settings may name MCP servers (`mcp`: a name, a
 URL and a token file each). Their tools are offered to the main thread as
-hands named `<server>__<tool>`, each under the ask policy unless you set it
-otherwise, and a call is carried to the server and answered as a receipt
-the guard reads like any other. Another wand agent's admin server is one
+hands named `<server>__<tool>`, listed in the toolset pane beside the
+harness's own, each under the ask policy unless you set it otherwise there,
+and a call is carried to the server and answered as a receipt the guard
+reads like any other. Another wand agent's admin server is one
 such server, so a session can read or steer another.
 
 ## The hands
