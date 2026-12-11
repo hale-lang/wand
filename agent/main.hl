@@ -317,6 +317,19 @@ fn main() {
     let sp = core::load_layers();
     let l = sp.launch;
     let root = core::agents_dir(l.agents_dir);
+    let host = core::load_host();
+    if host.max_agents > 0 {
+        let live = core::live_agents(root);
+        if live >= host.max_agents {
+            println(
+                "this host allows " + to_string(host.max_agents) + " agent"
+                    + (if host.max_agents == 1 { "" } else { "s" }) + " at once and "
+                    + to_string(live) + " are live (" + core::host_config_path()
+                    + "); :agents lists them, :stop ends one",
+            );
+            std::process::exit(3);
+        }
+    }
     let id = if len(l.id) > 0 { l.id } else { core::fresh_agent_id() };
     let why = core::ensure_agent_dir(root, id);
     if len(why) > 0 {

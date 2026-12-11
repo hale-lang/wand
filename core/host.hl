@@ -1,0 +1,54 @@
+// Host-wide limits: what every agent on this machine is held to, whatever a
+// person's settings say. Read from `/etc/wand/host.json`, or the file
+// `WAND_HOST_CONFIG` names; with no file nothing is capped. A shared machine
+// caps how many agents are live and how many turns run at once, and how
+// wide any one session fans out.
+
+/// The limits a host sets.
+type HostConfig {
+    /// Live agents allowed at once on this host; 0 is no cap.
+    max_agents: Int = 0;
+    /// Turns running at once across the host's agents; 0 is no cap.
+    max_turns: Int = 0;
+    /// The most members of a stage any session here runs at once; 0 is no cap.
+    parallel_max: Int = 0;
+}
+
+fn host_config_path() -> String {
+    if std::env::var_exists("WAND_HOST_CONFIG") {
+        return std::env::var("WAND_HOST_CONFIG");
+    }
+    return "/etc/wand/host.json";
+}
+
+/// The host's limits, or none when there is no file or it does not read.
+fn load_host() -> HostConfig {
+    let path = host_config_path();
+    if !std::io::fs::file_exists(path) {
+        return HostConfig { };
+    }
+    let text = std::io::fs::read_file(path) or "";
+    return HostConfig::api_decode(text) or HostConfig { };
+}
+
+/// How many agents answer on this host.
+fn live_agents(root: String) -> Int {
+    let mut n = 0;
+    for r in listing(root).records {
+        if r.live {
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+/// How many turns run at once across the host's live agents.
+fn running_turns(root: String) -> Int {
+    let mut n = 0;
+    for r in listing(root).records {
+        if r.live && (r.state == "thinking" || r.state == "running" || r.state == "resumed") {
+            n = n + 1;
+        }
+    }
+    return n;
+}

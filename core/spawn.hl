@@ -84,6 +84,11 @@ fn load_layers() -> Spawn {
         out.legs = rec.legs;
     }
     out = apply_flags(out);
+    // the host's limits hold over every layer
+    let h = load_host();
+    if h.parallel_max > 0 && out.settings.parallel > h.parallel_max {
+        out.settings.parallel = h.parallel_max;
+    }
     return out;
 }
 
