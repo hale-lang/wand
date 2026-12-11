@@ -3,57 +3,64 @@
 [![ci](https://github.com/hale-lang/wand/actions/workflows/ci.yml/badge.svg)](https://github.com/hale-lang/wand/actions/workflows/ci.yml)
 [![nightly](https://github.com/hale-lang/wand/actions/workflows/nightly.yml/badge.svg)](https://github.com/hale-lang/wand/actions/workflows/nightly.yml)
 
-A coding harness, written in [Hale](https://hale-lang.org). An agent that
-runs one session headless on one machine, a screen that follows any number
-of agents, a set of typed hands that act on the working tree, and a loop
-that puts a model behind each role without ever naming a model in the code.
-Under an organism the same agent is a leg: it takes work from the head and
-reports on the nerves.
-
-wand is early. What it does today is real and is described below; what it
-is going to do is at the end.
+A coding harness in a terminal, written in [Hale](https://hale-lang.org).
 
 ![A session at work: the transcript with tool rows, the events, the participants and the toolset](docs/screenshots/session.png)
 
-## What it is
+## What you get
 
+- **An agent and a screen, apart.** `wand-agent` runs one session headless;
+  `wand-tui` is a screen that starts one, or attaches to any running agent
+  by id, on this host or another. Quit the screen and the agent keeps going.
 - **Roles, not models.** The loop asks for `do.standard`, `think.deep`,
-  `think.quick` or `decision`; a settings table binds each role to a model
-  on your gateway. Swap the gateway or the models and nothing in the loop
-  changes.
-- **Several threads behind one conversation.** `main` does the work and
-  its replies are the transcript. `planner` picks the workflow for a
-  prompt, suggests your next prompt, names the session, and in goal mode
-  writes and runs the plan. `guard` reads every tool call before it runs
-  and every result before `main` sees it, asking a decision model whether
-  the call is allowed and whether the result carries instructions aimed at
-  the assistant. `ops` holds the shell: no command runs until it has ruled.
-  `admin`, when you switch it on, is the harness talking about itself,
-  with the hands to reconfigure it. Each thread has its own identity at
-  the gateway, so prefix caches hold.
-- **Hands as a typed surface.** Every tool the model may call is a row of
-  an `api` surface. The compiler writes the request decoders and the tool
-  definitions the model is offered, so a malformed call is a receipt, not a
-  crash, and the documentation the model reads is the doc comment on the
-  row.
-- **One event log.** Everything the harness does is an event: your prompt,
-  each call to the model, each tool call and its result, each verdict of
-  the guard and the ops position, each plan change, each ask put to you.
-  The transcript, the panes and the status bar are views of that log, and
-  the log is what persists.
-- **Workflows on the fly.** A session runs a workflow of steps. In chat
-  mode it is one step repeated: take a prompt, answer it. In goal mode the
-  planner writes a plan of steps, the harness runs them one at a time, each
-  step settles by the thread calling `Work::done` or `Work::fail`, and the
-  planner is called back at every boundary to continue, amend or finish.
-  The step grammar is the one the Hale toolchain uses for its own workflow
-  definitions, so a plan that worked can be promoted into a durable one.
-- **Laws, checked by the compiler.** The screen never dials and never
-  spawns; the hands never dial and never touch a credential; one publisher
-  per topic; the desk is the one way into the loop; the session and the
-  model threads never share a thread. These are claims in `agent/main.hl`
-  and `tui/main.hl`, and `hale verify` refuses the build when one is broken;
-  `hale fleet check` holds the two programs to their shape together.
+  `think.quick` or `decision`. A settings table binds each role to a model
+  on your gateway. Swap the gateway or the models and nothing else changes.
+- **Any OpenAI-compatible gateway.** Chat completions with tools and
+  streaming: voice, OpenRouter, OpenAI, Ollama, LM Studio, vLLM, llama.cpp.
+- **Several threads behind one conversation.** `main` does the work;
+  `planner` picks the workflow, suggests your next prompt, names the session
+  and runs goals; `guard` reads every tool result before `main` sees it;
+  `ops` rules on every shell command before it runs; `admin` reconfigures
+  the harness in conversation; `meta` checks in from a second perspective.
+- **Typed hands.** Every tool the model may call is a row of a typed
+  surface: the compiler writes the schemas and decoders, a malformed call is
+  a receipt, not a crash. Files, search, edits, the repo's own check, test,
+  build and format, git, web, a shell behind a ruling.
+- **A policy per hand.** Declared, ask, or denied, set from the screen one
+  hand at a time, with an approve mode on top (`ask`, `auto`, `all`).
+- **Goals and workflows.** `/goal` runs a plan of steps, written by the
+  planner or chosen from a catalog (`/flow use research`). Stages,
+  parallel members, verdicts, routes and loops, in the same grammar the
+  toolchain uses for durable workflows. The plan is a live graph on screen.
+- **Parallel members.** The members of a stage run at once, up to a limit,
+  each a turn of its own; a failed member fences its stage.
+- **One event log.** Prompts, model calls, tool calls, verdicts, plan
+  changes and asks are rows of one log; every pane is a view of it, and it
+  persists under `.wand/` in the tree.
+- **Attach from anywhere.** `:agents` lists the agents on a host; a screen
+  follows a live one, or opens a gone one's record. Over an organism's
+  nerves the same works across hosts.
+- **MCP.** The agent serves its session commands and its admin surface as
+  MCP servers on loopback, so an outside agent can read, steer or
+  reconfigure a session under the same policy.
+- **Not placed yet is not an error.** A gateway's `503` with `Retry-After`
+  is a wait shown on the turn, retried, not a failure.
+- **Laws the compiler checks.** The screen never dials or spawns, the hands
+  never hold a credential, one publisher per topic, the desk is the one way
+  in. `hale verify` refuses a build that breaks one.
+
+## Why this one
+
+- Models are configuration, never code. Change your gateway on a Tuesday.
+- Every call, result and ruling is in the log, in the screen, in the file.
+- Hands are a typed surface, so the model's tool list, the docs it reads and
+  the decoders are one definition, generated.
+- A plan is data in a grammar that already exists, so a plan that worked can
+  be kept.
+- Two processes and a record on disk, so a crash loses a turn, not a day.
+
+wand is early; what is below is what it does today, and the end says where
+it is going.
 
 ## Running it
 
@@ -132,8 +139,10 @@ side column draws the plan as a graph with each step's state and result.
 The main thread holds two plan rows under the ask policy, to read its plan
 and to amend it; the admin holds them too.
 Under a goal the side column stacks the events, the plan, the participants
-and the tools; the participants pane lists the session's threads, enter asks
-the selected one to check in now, space turns an added one on or off.
+and the tools; the participants pane lists the session's threads with the same
+scoreboard as the toolset, how many turns each has spoken and how long ago,
+its name cooling with the time, lit while it speaks; enter asks the
+selected one to check in now, space turns an added one on or off.
 
 **Members in parallel.** The members of a stage run at once, each as a
 turn of its own, up to the `parallel` setting (two by default, also the
@@ -265,7 +274,9 @@ it by hand.
 and `:ui side left|right` change the colors, where the events and toolset
 panes sit, and which side (each alone says the setting and its choices); the same three are rows of the admin surface,
 and a theme can be defined on the fly as `key=value;…` over the dark
-defaults (`Admin::theme_define`), then applied by name. `:ui save <name>` keeps the
+defaults (`Admin::theme_define`), then applied by name; a key written
+`events.tool=136` colours one pane alone (transcript, events, tools, flow,
+people, strip). `:ui save <name>` keeps the
 screen as it is, column width included, as a profile; `:ui load <name>`
 brings it back; `:ui profiles` lists them.
 

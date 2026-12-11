@@ -269,26 +269,38 @@ locus Runs {
     capacity { heap items of Run; }
 }
 
-/// A run brought to a new revision of its workflow: states already reached
-/// are kept by index, new steps are pending, and a run past the end stays
-/// at the end.
-fn reconcile_run(r: Run, w: Workflow) -> Run {
-    let mut out = Run { conv: r.conv, workflow: w.id, revision: w.revision, step: r.step };
+/// A run brought to a new revision of its workflow: a step keeps the state
+/// and result it had under the prior revision when a step of that name was
+/// there (an amendment may reorder or insert), new steps are pending, and the
+/// run stands at the first step not yet settled.
+fn reconcile_run(r: Run, prior: Workflow, w: Workflow) -> Run {
+    let mut out = Run { conv: r.conv, workflow: w.id, revision: w.revision };
     let n = w.steps.count();
+    let mut at = -1;
     let mut i = 0;
     while i < n {
-        let prior = r.states.at(i) or "pending";
-        out.states.push(if i == r.step && prior == "pending" { "active" } else { prior }) or {
+        let st = w.steps.at(i) or Step { };
+        let from = step_named(prior, st.name, 0);
+        let state = if from >= 0 { r.states.at(from) or "pending" } else { "pending" };
+        let found = if from >= 0 { r.results.at(from) or "" } else { "" };
+        let running = if from >= 0 { r.turns.at(from) or 0 } else { 0 };
+        let settled = state == "done" || state == "failed" || state == "skipped";
+        if at < 0 && !settled {
+            at = i;
+        }
+        out.states.push(if state == "active" && running == 0 { "pending" } else { state }) or {
             break;
         };
-        let found = r.results.at(i) or "";
         out.results.push(found) or { break; };
-        let running = r.turns.at(i) or 0;
         out.turns.push(running) or { break; };
         i = i + 1;
     }
-    if out.step > n {
-        out.step = n;
+    out.step = if at < 0 { n } else { at };
+    if out.step < n {
+        let s0 = out.states.at(out.step) or "pending";
+        if s0 == "pending" {
+            out.states.set(out.step, "active") or discard;
+        }
     }
     return out;
 }

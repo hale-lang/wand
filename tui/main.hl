@@ -133,6 +133,8 @@ locus Wand {
         queued: Int = 0;
         /// The colors of the theme in the settings.
         pal: core::Palette = core::Palette { };
+        /// A palette per pane, in PANES order: the theme's colours with the pane's own over them.
+        pals: bounded[core::Palette; 8];
         /// The setup walk, when the view is `setup`.
         setup: core::Setup = core::Setup { };
         /// The current session's events, as positions in the log: in log order,
@@ -432,6 +434,11 @@ locus Wand {
     fn adopt(s: core::Settings) {
         self.settings = s;
         self.pal = core::palette_of(s);
+        self.pals = core::empty_palettes();
+        for pane in std::str::split(core::PANES, ",") {
+            let one = core::palette_for(s, pane);
+            self.pals.push(one) or discard;
+        }
     }
 
     /// A hand as the toolset lists it, by name.
@@ -3427,6 +3434,7 @@ locus Wand {
     ///     planner      assignee         reviewer      lead
 
     fn draw_workflow_strip(s: tui::Screen, y: Int, w: Int) {
+        let pal = self.pal_of("strip");
         let wf = self.record.workflow_of(self.current);
         let r = self.record.run_of(self.current);
         let n = wf.steps.count();
@@ -3456,11 +3464,11 @@ locus Wand {
             }
             let fg = match state {
                 "done" -> DONE_FG,
-                "failed" -> self.pal.fail,
+                "failed" -> pal.fail,
                 _ -> -1,
             };
             if state == "active" {
-                s.put(x, y, label, -1, self.pal.selected_bg, BOLD);
+                s.put(x, y, label, -1, pal.selected_bg, BOLD);
             } else {
                 s.put(x, y, label, fg, -1, if state == "pending" { DIM } else { 0 });
             }
@@ -3480,6 +3488,7 @@ locus Wand {
     /// members bracketed together, the active step lit, what a done step found
     /// in grey after it, a route's targets and a loop's turn marked.
     fn draw_flow_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("flow");
         let wf = self.record.workflow_of(self.current);
         let r = self.record.run_of(self.current);
         let n = wf.steps.count();
@@ -3530,7 +3539,7 @@ locus Wand {
             };
             let fg = match state {
                 "done" -> DONE_FG,
-                "failed" -> self.pal.fail,
+                "failed" -> pal.fail,
                 _ -> -1,
             };
             let tail = if st.kind == "route" {
@@ -3544,7 +3553,7 @@ locus Wand {
             let line = joint + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + "  "
                 + core::at_text(st.at);
             if state == "active" {
-                s.put(x, row, fit(line, w), -1, self.pal.selected_bg, BOLD);
+                s.put(x, row, fit(line, w), -1, pal.selected_bg, BOLD);
             } else {
                 s.put(
                     x,
@@ -3567,6 +3576,18 @@ locus Wand {
     }
 
     /// Enter on the flow pane opens the plan in full.
+    /// The palette a pane draws with: its own when the theme names one, else the theme's.
+    fn pal_of(pane: String) -> core::Palette {
+        let mut i = 0;
+        for name in std::str::split(core::PANES, ",") {
+            if name == pane {
+                return self.pals.at(i) or self.pal;
+            }
+            i = i + 1;
+        }
+        return self.pal;
+    }
+
     /// The participants of the session, present and not gone, in the record's order.
     fn people(conv: String) -> bounded[core::Participant; 16] {
         let mut out: bounded[core::Participant; 16] = [];
@@ -3593,6 +3614,7 @@ locus Wand {
 
     /// Participants: the builtins dim, an added one lit with its cadence and its last check-in.
     fn draw_people_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("people");
         if h <= 0 {
             return;
         }
@@ -3601,6 +3623,48 @@ locus Wand {
         self.draw_pane_title(s, x, y, w, "Participants", self.focus == "people");
         let sel = if self.people_sel >= n { n - 1 } else { self.people_sel };
         let busy = "," + self.record.threads_in_flight(self.current) + ",";
+        // the scoreboard, as the toolset's: this session's turns per thread and when each last spoke
+        let now = core::clock();
+        let mut counts: bounded[Int; 16] = [];
+        let mut last: bounded[Time; 16] = [];
+        let mut k0 = 0;
+        while k0 < n {
+            counts.push(0) or discard;
+            last.push(core::EPOCH) or discard;
+            k0 = k0 + 1;
+        }
+        let total = self.record.events.len();
+        let mut e_at = total;
+        let mut looked = 0;
+        while e_at > 0 && looked < 2000 {
+            e_at = e_at - 1;
+            looked = looked + 1;
+            let e = self.record.events.get(e_at) or core::TurnEvent { };
+            if e.conv != self.current
+                || e.kind == "entry"
+                || e.kind == "round"
+                || len(e.thread) == 0
+            {
+                continue;
+            }
+            let mut j = 0;
+            while j < n {
+                let q = list.at(j) or core::Participant { };
+                if q.name == e.thread {
+                    if e.kind == "exit"
+                        || e.kind == "guard"
+                        || e.kind == "ops"
+                        || e.kind == "planner"
+                    {
+                        counts.set(j, (counts.at(j) or 0) + 1) or discard;
+                    }
+                    if e.at > (last.at(j) or core::EPOCH) {
+                        last.set(j, e.at) or discard;
+                    }
+                }
+                j = j + 1;
+            }
+        }
         let mut row = y + 1;
         let mut k = 0;
         while k < n && row < y + h {
@@ -3623,14 +3687,30 @@ locus Wand {
                     + (if p.last_turn > 0 { "  · last turn " + to_string(p.last_turn) } else { "" })
             };
             let focused = self.focus == "people" && k == sel;
+            let spoke = counts.at(k) or 0;
+            let when = last.at(k) or core::EPOCH;
+            let heat = core::heat_color(when, now, pal);
+            let tail = (if spoke > 0 { to_string(spoke) } else { "" }) + "  "
+                + (if core::is_set(when) { core::ago_text(when, now) } else { "" });
+            let room = w - len(tail) - 1;
             s.put(
                 x,
                 row,
-                fit(line, w),
-                if lit { self.pal.model } else { -1 },
-                if focused { self.pal.selected_bg } else { -1 },
+                fit(line, if room > 8 { room } else { w }),
+                if lit { pal.model } else if heat >= 0 { heat } else { -1 },
+                if focused { pal.selected_bg } else { -1 },
                 if focused || lit { BOLD } else if p.builtin || !p.on { DIM } else { 0 },
             );
+            if room > 8 && len(std::str::trim(tail)) > 0 {
+                s.put(
+                    x + w - len(tail),
+                    row,
+                    tail,
+                    if heat >= 0 { heat } else { -1 },
+                        -1,
+                    DIM,
+                );
+            }
             row = row + 1;
             k = k + 1;
         }
@@ -3686,6 +3766,7 @@ locus Wand {
     }
 
     fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {
+        let pal = self.pal_of("transcript");
         let n = self.transcript_count(self.current);
         let width = w - 9;
         let total = self.transcript_lines(self.current, width);
@@ -3718,7 +3799,7 @@ locus Wand {
                     visible = rows - drawn;
                 }
                 if visible > 0 {
-                    s.fill(self.log_x - 1, y + drawn, width + 8, visible, self.pal.entry_bg);
+                    s.fill(self.log_x - 1, y + drawn, width + 8, visible, pal.entry_bg);
                 }
             }
             if skip < lines && e.kind != "call" {
@@ -3727,23 +3808,23 @@ locus Wand {
                     y + drawn,
                     e.label,
                     if mine && (e.purpose == "admin" || e.thread == "admin") {
-                        self.pal.ops
+                        pal.ops
                     } else if e.purpose == "meta" {
-                        self.pal.model // a participant's check-in, apart from you and main
+                        pal.model // a participant's check-in, apart from you and main
                     } else if mine {
-                        self.pal.prompt
+                        pal.prompt
                     } else if e.thread == "admin" {
-                        self.pal.ops
+                        pal.ops
                     } else {
                             -1
                     },
-                    if mine { self.pal.entry_bg } else { -1 },
+                    if mine { pal.entry_bg } else { -1 },
                     if mine { BOLD } else { DIM },
                 );
             }
             if e.kind == "call" {
                 if skip == 0 {
-                    s.put(self.log_x + 4, y + drawn, "⚙", self.pal.tool, -1, 0);
+                    s.put(self.log_x + 4, y + drawn, "⚙", pal.tool, -1, 0);
                     s.put(
                         self.log_x + 7,
                         y + drawn,
@@ -3776,7 +3857,7 @@ locus Wand {
                     skip,
                     rows - drawn,
                         -1,
-                    if mine { self.pal.entry_bg } else { -1 },
+                    if mine { pal.entry_bg } else { -1 },
                     0,
                 );
                 drawn = drawn + d;
@@ -3851,6 +3932,7 @@ locus Wand {
     /// colored line each. Follows the tail until a row is selected.
 
     fn draw_events_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("events");
         let n = self.conv_event_count(self.current);
         let rows_here = h - 1;
         let pinned = self.ev_sel >= 0 && self.ev_sel < n - 1;
@@ -3881,12 +3963,13 @@ locus Wand {
         while i < n && i - first < rows {
             let e = self.conv_event_at(self.current, i);
             let selected = self.focus == "events" && self.ev_sel == i;
-            draw_event_row(s, x, y + 1 + (i - first), w, e, selected, self.pal);
+            draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
             i = i + 1;
         }
     }
 
     fn draw_tools_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("tools");
         let admin = self.showing_admin();
         let n = self.shown_len();
         let marked = self.marked_count();
@@ -3965,12 +4048,12 @@ locus Wand {
             let is_marked = self.is_marked(t.name);
             let in_flight = busy.at(i) or false;
             let bg = if i == self.tool_sel && self.focus == "tools" {
-                self.pal.selected_bg
+                pal.selected_bg
             } else {
                     -1
             };
-            let heat = core::heat_color(last.at(i) or core::EPOCH, now, self.pal);
-            let fg = if is_marked { self.pal.prompt } else if in_flight { 226 } else { heat };
+            let heat = core::heat_color(last.at(i) or core::EPOCH, now, pal);
+            let fg = if is_marked { pal.prompt } else if in_flight { 226 } else { heat };
             let attrs = if is_marked || in_flight {
                 BOLD
             } else if t.policy == "denied" || t.policy == "later" {

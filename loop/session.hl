@@ -621,7 +621,7 @@ locus Session {
         let r = if self.record.run_index(conv) < 0 {
             core::fresh_run(conv, w)
         } else {
-            core::reconcile_run(self.record.run_of(conv), w)
+            core::reconcile_run(self.record.run_of(conv), prior, w)
         };
         self.record.put_run(r);
         self.save_row(core::Row { kind: "run", at: core::clock(), run: r });

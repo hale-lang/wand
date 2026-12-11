@@ -421,6 +421,42 @@ fn palette_of(s: Settings) -> Palette {
 
 /// Colors from `key=value;…` over the defaults; the second value is "" when
 /// every key and value was good, else what was wrong with the first bad one.
+/// One colour set by key; false when the key names no colour.
+fn apply_color(p0: Palette, key: String, n: Int) -> (Palette, Bool) {
+    let mut p = p0;
+    let mut known = true;
+    if key == "prompt" {
+        p.prompt = n;
+    } else if key == "model" {
+        p.model = n;
+    } else if key == "planner" {
+        p.planner = n;
+    } else if key == "tool" {
+        p.tool = n;
+    } else if key == "ok" {
+        p.ok = n;
+    } else if key == "bad" {
+        p.bad = n;
+    } else if key == "quiet" {
+        p.quiet = n;
+    } else if key == "ops" {
+        p.ops = n;
+    } else if key == "fail" {
+        p.fail = n;
+    } else if key == "selected_bg" {
+        p.selected_bg = n;
+    } else if key == "entry_bg" {
+        p.entry_bg = n;
+    } else if key == "heat_hot" {
+        p.heat_hot = n;
+    } else if key == "heat_warm" {
+        p.heat_warm = n;
+    } else {
+        known = false;
+    }
+    return (p, known);
+}
+
 fn parse_colors(spec: String) -> (Palette, String) {
     let mut p = Palette { };
     for part in std::str::split(spec, ";") {
@@ -438,35 +474,14 @@ fn parse_colors(spec: String) -> (Palette, String) {
         if n < -1 || n > 255 {
             return (p, "a color is a number from -1 to 255: " + item);
         }
-        if key == "prompt" {
-            p.prompt = n;
-        } else if key == "model" {
-            p.model = n;
-        } else if key == "planner" {
-            p.planner = n;
-        } else if key == "tool" {
-            p.tool = n;
-        } else if key == "ok" {
-            p.ok = n;
-        } else if key == "bad" {
-            p.bad = n;
-        } else if key == "quiet" {
-            p.quiet = n;
-        } else if key == "ops" {
-            p.ops = n;
-        } else if key == "fail" {
-            p.fail = n;
-        } else if key == "selected_bg" {
-            p.selected_bg = n;
-        } else if key == "entry_bg" {
-            p.entry_bg = n;
-        } else if key == "heat_hot" {
-            p.heat_hot = n;
-        } else if key == "heat_warm" {
-            p.heat_warm = n;
-        } else {
-            return (p, "no color named " + key + "; the keys are " + PALETTE_KEYS);
+        if std::str::contains(key, ".") {
+            continue; // a pane's own colour: palette_for reads it
         }
+        let (q, known) = apply_color(p, key, n);
+        if !known {
+            return (p, "no color named " + key + " (" + PALETTE_KEYS + ")");
+        }
+        p = q;
     }
     return (p, "");
 }
@@ -638,5 +653,35 @@ fn profile_names(s: Settings) -> String {
     for p in s.profiles {
         out = out + (if len(out) > 0 { " " } else { "" }) + p.name;
     }
+    return out;
+}
+
+/// The palette one pane draws with: the theme's colours, then the ones the
+/// theme names for that pane (`events.tool=136`), over the dark defaults.
+fn palette_for(s: Settings, pane: String) -> Palette {
+    let spec = theme_colors(s, s.ui.theme);
+    let (base, _) = parse_colors(spec);
+    let mut p = base;
+    for part in std::str::split(spec, ";") {
+        let item = std::str::trim(part);
+        let (k, raw) = std::str::cut(item, "=") or { continue; };
+        let key = std::str::trim(k);
+        let (owner, name) = std::str::cut(key, ".") or { continue; };
+        if std::str::trim(owner) != pane {
+            continue;
+        }
+        let n = std::str::parse_int(std::str::trim(raw)) or { continue; };
+        let (q, _) = apply_color(p, std::str::trim(name), n);
+        p = q;
+    }
+    return p;
+}
+
+/// The panes a theme may colour on their own.
+const PANES: String = "transcript,events,tools,flow,people,strip";
+
+/// Nothing yet: the screen fills one palette per pane at adopt.
+fn empty_palettes() -> bounded[Palette; 8] {
+    let out: bounded[Palette; 8] = [];
     return out;
 }
