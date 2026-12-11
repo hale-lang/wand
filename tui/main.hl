@@ -162,6 +162,9 @@ locus Wand {
         wanted: String = "";
         /// Whether this screen started its agent: then quitting ends the agent too.
         owns_agent: Bool = false;
+        /// The agent followed, by id, and whether this screen asked it to quit on its way out.
+        agent_id: String = "";
+        quit_sent: Bool = false;
         /// A `:stop <id>` on an agent not yet followed: sent once the link hears it.
         stop_when_attached: Bool = false;
         /// The agent's working tree: its record is read from there.
@@ -696,6 +699,11 @@ locus Wand {
     }
 
     fn update(e: tui::Event, s: tui::Screen) -> Bool {
+        if e.kind == "quit" {
+            // the last event on every way out: an agent asked to quit is seen off
+            self.await_agent_end();
+            return true;
+        }
         if e.kind == "tick" {
             self.ticks = self.ticks + 1;
             if len(self.flash) > 0 && core::clock() > self.flash_until {
@@ -733,6 +741,7 @@ locus Wand {
             if core::is_set(self.quit_armed) && now - self.quit_armed < 2s {
                 if self.owns_agent {
                     self.send("", "quit");
+                    self.quit_sent = true;
                 }
                 return true;
             }
@@ -992,6 +1001,7 @@ locus Wand {
             "q" | "quit" | "exit" -> {
                 if self.owns_agent {
                     self.send("", "quit");
+                    self.quit_sent = true;
                 }
                 true
             },
@@ -2522,6 +2532,24 @@ locus Wand {
     }
 
     /// Save, adopt, and say so only when the save failed.
+
+    /// A screen that asked its agent to quit waits, a few seconds at most, for
+    /// the agent's record to say it ended, so the ask is not lost with the
+    /// screen; the caller carries it meanwhile on its own thread.
+    fn await_agent_end() {
+        if !self.quit_sent || len(self.agent_id) == 0 {
+            return;
+        }
+        let mut tries = 0;
+        while tries < 80 {
+            let r = core::read_record(self.agents_root, self.agent_id);
+            if core::is_set(r.ended) {
+                return;
+            }
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+    }
 
     fn save_and_adopt(next: core::Settings) {
         let why = core::save_settings(next);
@@ -4694,6 +4722,8 @@ main locus App {
         hub_token: String = "";
         wanted: String = "";
         owns_agent: Bool = false;
+        /// The agent this screen follows, by id: whose record says when it ended.
+        agent_id: String = "";
         workspace: String = ".";
         agents_root: String = "";
         offline: Bool = false;
@@ -4716,6 +4746,7 @@ main locus App {
             app: Wand {
                 wanted: self.wanted,
                 owns_agent: self.owns_agent,
+                agent_id: self.agent_id,
                 workspace: self.workspace,
                 agents_root: self.agents_root,
                 offline: self.offline,
@@ -4863,6 +4894,7 @@ fn main() {
         hub_token: token,
         wanted: open,
         owns_agent: owns,
+        agent_id: rec.id,
         workspace: rec.workspace,
         agents_root: root,
         offline: offline,
