@@ -2374,7 +2374,7 @@ locus Session {
                     turn: d.turn,
                     seq: seq,
                     kind: "model",
-                    thread: "main",
+                    thread: d.thread, // the admin's rounds are the admin's, not main's
                     purpose: "round " + to_string(d.round),
                     label: c.role + " → " + self.target(c.role), status: "calling…",
                     detail: if d.round == 1 {
