@@ -50,6 +50,8 @@ locus Legs {
         agents_root: String = "";
         agent_binary: String = "";
         claims: Claims = Claims { };
+        /// The head's last refusal said, so a standing one is said once.
+        last_refusal: String = "";
         /// A line per thing that happened, for the log.
         quiet: Bool = false;
         /// This host's short name: the agents' subjects on the nerves carry it.
@@ -75,7 +77,9 @@ locus Legs {
         let text = std::str::trim(out.stdout);
         let line = last_json_line(text);
         let state = std::json::find_string_field(line, "state");
-        let reason = std::json::find_string_field(line, "reason");
+        // a refusal says `reason`; the head's own errors say `error`
+        let said = std::json::find_string_field(line, "reason");
+        let reason = if len(said) > 0 { said } else { std::json::find_string_field(line, "error") };
         if out.code != 0 {
             let why = if len(reason) > 0 { reason } else { std::str::trim(out.stderr) };
             return Said { state: state, reason: why, json: line };
@@ -100,8 +104,11 @@ locus Legs {
             }
             let a = self.verb("next\n--as\n" + p + "\n--ttl\n" + to_string(self.spawn.legs.ttl_s));
             if !a.ok || len(std::json::find_string_field(a.json, "attempt")) == 0 {
-                if len(a.reason) > 0 && !std::str::contains(a.reason, "no admitted attempt") {
-                    self.say(p + ": " + a.reason);
+                if len(a.reason) > 0 && !std::str::contains(a.reason, "no admitted attempt")
+                    && a.reason != self.last_refusal
+                {
+                    self.say(p + ": " + a.reason); // once per distinct answer, not once per poll
+                    self.last_refusal = a.reason;
                 }
                 continue;
             }
