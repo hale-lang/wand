@@ -30,6 +30,7 @@ const SESSION_COMMANDS: String = """
     title	rename this session: `title <name>`
     config	this session's title, workflow and steps (also ctrl-e)
     workflow	this session's workflow, with briefs
+    prune	deletes the sessions nobody used, the untitled and the empty; the open one stays
     flow	`flow use <name>` installs a flow (research, review, triage, …); `flow define <name>: <steps>` keeps your own, `|` between a stage's members; `flow list`
     parallel	`parallel <n>` sets how many members of a stage this session runs at once (the settings' `parallel` is the default); alone it says what it is
     meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta now [name]`, `meta off|drop <name>`
@@ -1038,6 +1039,10 @@ locus Wand {
             },
             "setup" | "onboard" -> {
                 self.open_setup(true);
+                false
+            },
+            "prune" -> {
+                self.send("", "prune");
                 false
             },
             "delete" | "rm" -> {

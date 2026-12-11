@@ -116,6 +116,8 @@ locus Session {
             self.new_conversation(rest);
         } else if verb == "open" || verb == "resume" {
             self.open_conversation(rest);
+        } else if verb == "prune" {
+            self.prune_command();
         } else if verb == "delete" {
             self.delete_conversation(if len(rest) > 0 { rest } else { conv });
         } else if verb == "title" {
@@ -2888,6 +2890,38 @@ locus Session {
             }
         }
         return out;
+    }
+
+    /// `:prune`: the sessions nobody used, untitled or without a turn, are
+    /// deleted at once; the open one and any with a turn running stay.
+    // @unbounded: one pass over the sessions, one removal each
+    @unbounded
+    fn prune_command() {
+        let n = self.record.conversations.len();
+        let mut gone = 0;
+        let mut i = 0;
+        while i < n {
+            let c = self.record.conversations.get(i) or core::Conversation { };
+            i = i + 1;
+            if len(c.id) == 0 || c.id == self.current || self.turn_running(c.id) {
+                continue;
+            }
+            if !core::untitled(c.title) && self.record.turn_count(c.id) > 0 {
+                continue;
+            }
+            let why = core::remove_conversation(c.id);
+            if len(why) > 0 {
+                self.say(why);
+                continue;
+            }
+            core::Removed <- core::Where { conv: c.id };
+            gone = gone + 1;
+        }
+        self.record.reload();
+        self.say(
+            "pruned " + to_string(gone) + " session" + (if gone == 1 { "" } else { "s" })
+                + ": the untitled and the empty",
+        );
     }
 
     fn delete_conversation(id: String) {
