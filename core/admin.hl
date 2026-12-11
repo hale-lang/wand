@@ -4,6 +4,8 @@
 // in the harness-wide ledger. The same surface is what the harness will
 // serve over MCP: one set of rows, two transports.
 
+import "../hands" as hands;
+
 /// The sessions, as the list knows them.
 type SessionsReq {
 }
@@ -111,11 +113,42 @@ type GoalReq {
     objective: String = "";
 }
 
+/// The session whose plan is read.
+type PlanReq {
+    conv: String;
+}
+
+/// New steps for a session's plan, in the grammar: `Name @who kind: brief; …`,
+/// `|` between the members of one stage.
+type PlanAmendReq {
+    conv: String;
+    steps: String;
+}
+
 /// The admin rows that change something; the rest only read.
-const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load";
+const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend";
 
 /// The hands an admin thread holds besides its own: the readers.
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";
+/// The admin rows the main thread holds too: its plan, to read and to amend (an ask).
+const PLAN_ROWS: String = "Admin::plan_show,Admin::plan_amend";
+
+/// The admin rows named, as a `tools` array, from the generated listing.
+fn admin_tools_only(names: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut it = std::json::array_first(ADMIN_TOOLS_JSON);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = hands::row_name(std::json::find_string_field(f, "name"));
+        if hands::name_in(names, name) {
+            b.raw_value(it.element);
+        }
+        it = std::json::array_next(it);
+    }
+    b.end_array();
+    return b.result();
+}
 
 fn admin_write(name: String) -> Bool {
     return hands::name_in(ADMIN_WRITES, name);

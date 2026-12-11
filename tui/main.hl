@@ -30,6 +30,7 @@ const SESSION_COMMANDS: String = """
     title	rename this session: `title <name>`
     config	this session's title, workflow and steps (also ctrl-e)
     workflow	this session's workflow, with briefs
+    flow	`flow use <name>` installs a flow (research, review, triage, …); `flow define <name>: <steps>` keeps your own, `|` between a stage's members; `flow list`
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
     review	amendments awaiting you
     step	settle the active step: `step done` or `step fail`
@@ -924,6 +925,10 @@ locus Wand {
                 self.send(self.target_id(), "goal " + rest);
                 false
             },
+            "flow" -> {
+                self.send(self.target_id(), "flow " + rest);
+                false
+            },
             "compact" -> {
                 self.send(self.target_id(), "compact");
                 false
@@ -1115,7 +1120,8 @@ locus Wand {
             self.focus = match self.focus {
                 "ask" -> "events",
                 "events" -> "tools",
-                "tools" -> "log",
+                "tools" -> "flow",
+                "flow" -> "log",
                 _ -> "ask",
             };
             self.ask.set_focus(self.focus == "ask");
@@ -1141,6 +1147,7 @@ locus Wand {
         return match self.focus {
             "events" -> self.events_pane_key(e),
             "tools" -> self.tools_pane_key(e),
+            "flow" -> self.flow_pane_key(e),
             "log" -> self.log_pane_key(e, s),
             _ -> self.ask_key(e, s),
         };
@@ -2848,7 +2855,7 @@ locus Wand {
         }
         if self.config_field == 1 {
             let (name, _) = std::str::cut(value, "@") or { (value, "") };
-            let text = core::catalog_steps(name);
+            let text = core::catalog_steps(self.settings, name);
             if len(text) == 0 {
                 self.say_flash("workflows: " + core::WORKFLOWS);
                 return;
@@ -2907,7 +2914,7 @@ locus Wand {
             next.model = value;
         }
         if self.config_field == 4 {
-            if len(core::catalog_steps(value)) == 0 {
+            if len(core::catalog_steps(self.settings, value)) == 0 {
                 self.say_flash("workflows: " + core::WORKFLOWS);
                 return;
             }
@@ -3297,9 +3304,26 @@ locus Wand {
                     k = k + 1;
                 }
                 let x = if left { 1 } else { log_w + 2 };
-                let turns_h = pane_h / 2;
-                self.draw_events_pane(s, x, top, side_w - 2, turns_h);
-                self.draw_tools_pane(s, x, top + turns_h, side_w - 2, pane_h - turns_h);
+                let goal = c.mode == "goal"
+                    && self.record.workflow_of(self.current).steps.count() > 0;
+                if goal && pane_h >= 18 {
+                    // under a goal: the events, the plan as a graph, then the tools
+                    let turns_h = pane_h * 2 / 5;
+                    let flow_h = pane_h * 3 / 10;
+                    self.draw_events_pane(s, x, top, side_w - 2, turns_h);
+                    self.draw_flow_pane(s, x, top + turns_h, side_w - 2, flow_h);
+                    self.draw_tools_pane(
+                        s,
+                        x,
+                        top + turns_h + flow_h,
+                        side_w - 2,
+                        pane_h - turns_h - flow_h,
+                    );
+                } else {
+                    let turns_h = pane_h / 2;
+                    self.draw_events_pane(s, x, top, side_w - 2, turns_h);
+                    self.draw_tools_pane(s, x, top + turns_h, side_w - 2, pane_h - turns_h);
+                }
             }
         }
 
@@ -3348,7 +3372,7 @@ locus Wand {
         let mut k = 0;
         for st in wf.steps {
             let state = r.states.at(k) or "pending";
-            let label = " " + core::state_sigil(state) + " " + st.name + " ";
+            let label = " " + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + " ";
             let under = core::at_text(st.at);
             let seg = tui::str_width(label);
             let seg_w = if seg > tui::str_width(under) + 2 {
@@ -3373,11 +3397,112 @@ locus Wand {
             s.put(x + 1, y + 1, under, -1, -1, DIM);
             x = x + seg_w;
             if k + 1 < n {
-                s.put(x, y, " ─▶ ", -1, -1, DIM);
+                // a member of the same stage stands beside, the next stage follows
+                let next = wf.steps.at(k + 1) or core::Step { };
+                s.put(x, y, if next.stage == st.stage { "  │ " } else { " ─▶ " }, -1, -1, DIM);
                 x = x + 4;
             }
             k = k + 1;
         }
+    }
+
+    /// The plan as a graph down the side column: one line per step, a stage's
+    /// members bracketed together, the active step lit, what a done step found
+    /// in grey after it, a route's targets and a loop's turn marked.
+    fn draw_flow_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let wf = self.record.workflow_of(self.current);
+        let r = self.record.run_of(self.current);
+        let n = wf.steps.count();
+        self.draw_pane_title(
+            s,
+            x,
+            y,
+            w,
+            "Flow " + wf.id + "@" + to_string(wf.revision)
+                + (
+                    if n > 0 {
+                        "  " + to_string(if r.step < n { r.step + 1 } else { n }) + "/"
+                            + to_string(n)
+                    } else {
+                        ""
+                    }
+                ),
+            self.focus == "flow",
+        );
+        if n == 0 {
+            s.put(x, y + 1, "no plan yet", -1, -1, DIM);
+            return;
+        }
+        let mut row = y + 1;
+        let mut k = 0;
+        while k < n && row < y + h {
+            let st = wf.steps.at(k) or core::Step { };
+            let state = r.states.at(k) or "pending";
+            let size = core::stage_size(wf, st.stage);
+            let first = k == 0 || (wf.steps.at(k - 1) or core::Step { }).stage != st.stage;
+            let last = k + 1 >= n || (wf.steps.at(k + 1) or core::Step { }).stage != st.stage;
+            // the connector from the stage before
+            if first && k > 0 && row < y + h {
+                s.put(x + 1, row, "│", -1, -1, DIM);
+                row = row + 1;
+            }
+            if row >= y + h {
+                break;
+            }
+            let joint = if size == 1 {
+                ""
+            } else if first {
+                "┌ "
+            } else if last {
+                "└ "
+            } else {
+                "├ "
+            };
+            let fg = match state {
+                "done" -> DONE_FG,
+                "failed" -> self.pal.fail,
+                _ -> -1,
+            };
+            let tail = if st.kind == "route" {
+                "  → " + core::names_after(wf, k)
+            } else if state == "done" {
+                let found = std::str::trim(r.results.at(k) or "");
+                if len(found) > 0 { "  " + found } else { "" }
+            } else {
+                ""
+            };
+            let line = joint + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + "  "
+                + core::at_text(st.at);
+            if state == "active" {
+                s.put(x, row, fit(line, w), -1, self.pal.selected_bg, BOLD);
+            } else {
+                s.put(
+                    x,
+                    row,
+                    fit(line, w),
+                    fg,
+                        -1,
+                    if state == "pending" || state == "skipped" { DIM } else { 0 },
+                );
+            }
+            if len(tail) > 0 {
+                let used = tui::str_width(line);
+                if used + 4 < w {
+                    s.put(x + used, row, fit(tail, w - used), -1, -1, DIM);
+                }
+            }
+            row = row + 1;
+            k = k + 1;
+        }
+    }
+
+    /// Enter on the flow pane opens the plan in full.
+    fn flow_pane_key(e: tui::Event) -> Bool {
+        if e.key == "enter" {
+            self.back = self.view;
+            self.view = "workflow";
+        }
+        return false;
     }
 
     fn draw_pane_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String, focused: Bool) {
@@ -4157,6 +4282,17 @@ main locus App {
 /// A live agent's row in the plain color; a gone one dimmed.
 fn live_fg(live: Bool) -> Int {
     return if live { -1 } else { 8 };
+}
+
+/// A step's kind beside its name, for the kinds that are not plain work.
+fn kind_mark(kind: String) -> String {
+    return match kind {
+        "verdict" -> " ✔?",
+        "route" -> " ⑂",
+        "aggregate" -> " ⊕",
+        "loop" -> " ↻",
+        _ -> "",
+    };
 }
 
 /// The directory of a path, with its slash; "" for a bare name.

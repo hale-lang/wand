@@ -88,9 +88,11 @@ locus Session {
         } else if verb == "settings" {
             self.adopt(core::load_layers().settings);
             self.answer_by_mode();
+        } else if verb == "flow" {
+            self.flow_command(conv, rest);
         } else if verb == "workflow" {
             let name = std::str::trim(rest);
-            let text = core::catalog_steps(name);
+            let text = core::catalog_steps(self.settings, name);
             if len(text) == 0 {
                 self.say("workflows: " + core::WORKFLOWS);
             } else {
@@ -130,6 +132,78 @@ locus Session {
         } else {
             self.say("the session knows no command " + verb);
         }
+    }
+
+    /// The plan rows the main thread may hold: all of them, or the ones the whitelist names.
+    fn plan_rows() -> String {
+        if len(std::str::trim(self.allowed)) == 0 {
+            return core::PLAN_ROWS;
+        }
+        let mut out = "";
+        for name in std::str::split(core::PLAN_ROWS, ",") {
+            if hands::name_in(self.allowed, name) {
+                out = out + (if len(out) > 0 { "," } else { "" }) + name;
+            }
+        }
+        return out;
+    }
+
+    /// `/flow define <name>: <steps>` keeps a flow of the person's own;
+    /// `/flow use <name>` installs one; `/flow list` names them all.
+    fn flow_command(conv: String, rest: String) {
+        let (what, arg) = std::str::cut(std::str::trim(rest), " ") or {
+            (std::str::trim(rest), "")
+        };
+        if what == "define" {
+            let (name, text) = std::str::cut(std::str::trim(arg), ":") or {
+                (std::str::trim(arg), "")
+            };
+            let parsed = core::parse_steps(text);
+            if len(std::str::trim(name)) == 0 || len(parsed.why) > 0 {
+                self.say(
+                    if len(std::str::trim(name)) == 0 {
+                        "flow define <name>: <steps>"
+                    } else {
+                        parsed.why
+                    },
+                );
+                return;
+            }
+            let s = core::with_flow(
+                self.settings,
+                core::Flow { name: std::str::trim(name), text: core::steps_text(parsed.steps) },
+            );
+            let why = core::save_settings(s);
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            self.adopt(core::load_layers().settings);
+            self.say(
+                "flow " + std::str::trim(name) + " defined: " + to_string(parsed.steps.count())
+                    + " steps; /flow use "
+                    + std::str::trim(name),
+            );
+            return;
+        }
+        if what == "use" {
+            let name = std::str::trim(arg);
+            let text = core::catalog_steps(self.settings, name);
+            if len(text) == 0 {
+                self.say("no flow " + name + "; /flow list");
+                return;
+            }
+            let _ = self.install_workflow(conv, name, text, "you");
+            return;
+        }
+        let mut mine = "";
+        for f in self.settings.flows {
+            mine = mine + (if len(mine) > 0 { " " } else { "" }) + f.name;
+        }
+        self.say(
+            "flows: " + core::WORKFLOWS + (if len(mine) > 0 { "  yours: " + mine } else { "" })
+                + "   (/flow use <name>, /flow define <name>: <steps>)",
+        );
     }
 
     // ---- the record, written and told ---------------------------------------
@@ -532,6 +606,16 @@ locus Session {
     fn on_admin(act: core::AdminAction) {
         self.adopt(core::load_layers().settings);
         self.plan_event(act.conv, "admin", act.name + "  " + act.changed);
+        if act.name == "Admin::plan_amend" && len(act.target) > 0 {
+            let w = self.record.workflow_of(act.target);
+            let by = if act.target == act.conv { "main" } else { "admin" };
+            let _ = self.install_workflow(
+                act.target,
+                if len(w.id) > 0 { w.id } else { "custom" },
+                act.objective,
+                by,
+            );
+        }
         if act.name == "Admin::goal" && len(act.target) > 0 {
             if act.action == "start" {
                 self.goal_command(act.target, act.objective);
@@ -667,6 +751,16 @@ locus Session {
         self.plan_event(conv, "goal", "set by you: " + t);
         // the objective is the entry of a turn, so it is in the transcript and the history
         let n = self.begin_turn(conv, "you", "you", "goal", t);
+        let w = self.record.workflow_of(conv);
+        if len(w.id) > 0 && w.id != "dynamic" && w.id != "goal" && w.id != "answer" {
+            // a flow was chosen (/flow use, or the planner's pick): it runs from its first step
+            let r = core::fresh_run(conv, w);
+            self.record.put_run(r);
+            self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+            self.plan_event(conv, "goal", "runs the flow " + w.id + "@" + to_string(w.revision));
+            self.start_step(conv);
+            return;
+        }
         self.start_plan(conv, n);
     }
 
@@ -1323,7 +1417,13 @@ locus Session {
             role: "system",
             content: "You are the main thread of a coding harness, performing one step of a plan toward a goal.\n"
                 + "Goal: " + c.goal + "\nPlan: " + core::steps_text(w.steps)
-                + "\nYou are performing step " + to_string(r.step + 1) + ", " + st.name + ".\n"
+                + "\nYou are performing step " + to_string(r.step + 1) + ", " + st.name
+                + (if core::stage_size(w, st.stage) > 1 {
+                    " (a member of a stage; the stage is done when every member is)"
+                } else {
+                    ""
+                })
+                + ".\n" + kind_brief(w, r, st)
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
                 + "The turn ends with that call; do not stop without one.",
@@ -1386,12 +1486,35 @@ locus Session {
             _ -> "done (the thread stopped without calling Work::done)",
         };
         r.states.set(r.step, state) or discard;
+        r.results.set(r.step, std::str::trim(text)) or discard;
         self.plan_event(
             id,
             "step",
             to_string(r.step + 1) + ". " + st.name + " " + how + ": " + std::str::trim(text),
         );
-        if !failed {
+        let said = std::str::lower(std::str::trim(text));
+        if !failed && st.kind == "loop" && std::str::starts_with(said, "again") {
+            // the loop runs again: the step stays where it is, active
+            r.states.set(r.step, "active") or discard;
+        } else if !failed && st.kind == "route" && std::str::starts_with(said, "next:") {
+            let to = core::step_named(w, route_target(text), r.step + 1);
+            if to < 0 {
+                self.plan_event(
+                    id,
+                    "route",
+                    "no step named " + route_target(text) + " after " + st.name
+                        + "; going on in order",
+                );
+                r.step = r.step + 1;
+            } else {
+                let mut k = r.step + 1;
+                while k < to {
+                    r.states.set(k, "skipped") or discard;
+                    k = k + 1;
+                }
+                r.step = to;
+            }
+        } else if !failed {
             r.step = r.step + 1;
         }
         self.record.put_run(r);
@@ -1529,7 +1652,10 @@ locus Session {
                     hands::tools_json_only(core::ADMIN_READS)
                 }
             } else if std::str::starts_with(role, "do.") {
-                core::allowed_tools(self.allowed, core::denied_tools(self.settings))
+                hands::tools_json_merge(
+                    core::allowed_tools(self.allowed, core::denied_tools(self.settings)),
+                    core::admin_tools_only(self.plan_rows()),
+                )
             } else {
                 ""
             },
@@ -1743,7 +1869,7 @@ locus Session {
             let wf = std::json::find_string_field(json, "workflow");
             let kind = std::json::find_string_field(json, "kind");
             why = std::json::find_string_field(json, "why");
-            if len(json) > 0 && len(core::catalog_steps(wf)) > 0 && wf != "dynamic" {
+            if len(json) > 0 && len(core::catalog_steps(self.settings, wf)) > 0 && wf != "dynamic" {
                 pick = wf;
                 ev.status = "picked " + wf + " (" + kind + ")";
             } else {
@@ -1759,7 +1885,7 @@ locus Session {
         self.install_workflow(
             d.tag,
             pick,
-            core::catalog_steps(pick),
+            core::catalog_steps(self.settings, pick),
             "planner, closing the Plan step",
         );
         self.start_answer(d.tag, d.turn);
@@ -2341,11 +2467,11 @@ locus Session {
         self.record.conversations.push(c);
         self.save_conversation(c);
         let wf = self.settings.default_workflow;
-        let text = core::catalog_steps(wf);
+        let text = core::catalog_steps(self.settings, wf);
         self.install_workflow(
             id,
             if len(text) > 0 { wf } else { "dynamic" },
-            if len(text) > 0 { text } else { core::catalog_steps("dynamic") },
+            if len(text) > 0 { text } else { core::catalog_steps(self.settings, "dynamic") },
             "you",
         );
         self.current = id;
@@ -2374,4 +2500,31 @@ locus Session {
         self.save_conversation(c);
     }
 
+}
+
+/// What a step's kind asks of the thread beyond its brief.
+fn kind_brief(w: core::Workflow, r: core::Run, st: core::Step) -> String {
+    if st.kind == "aggregate" && st.stage > 0 {
+        return "This step aggregates. What the previous stage's members found:\n"
+            + core::stage_results(w, r, st.stage - 1) + "\n";
+    }
+    if st.kind == "route" {
+        return "This step routes. Begin your Work::done summary with `next: <Step>`, naming one of: "
+            + core::names_after(w, r.step) + ".\n";
+    }
+    if st.kind == "loop" {
+        return "This step loops. Begin your Work::done summary with `again` if it should run once more, else with what it finished.\n";
+    }
+    if st.kind == "verdict" {
+        return "This step gives a verdict: approve, or say exactly what must change.\n";
+    }
+    return "";
+}
+
+/// The step a route named: the word after `next:`, without trailing punctuation.
+fn route_target(text: String) -> String {
+    let (_, named) = std::str::cut(std::str::trim(text), ":") or { ("", "") };
+    let (line, _) = std::str::cut(std::str::trim(named), "\n") or { (std::str::trim(named), "") };
+    let (first, _) = std::str::cut(std::str::trim(line), " ") or { (std::str::trim(line), "") };
+    return std::str::trim_suffix(std::str::trim_suffix(std::str::trim(first), "."), ",");
 }

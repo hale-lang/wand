@@ -39,6 +39,8 @@ type Settings {
     ui: UiSettings = UiSettings { };
     /// Themes defined on the fly, beside the shipped ones (dark, light, mono).
     themes: bounded[Theme; 16] indexed_by name;
+    /// Workflows the person defined, by name, in the grammar (`/flow define`).
+    flows: bounded[Flow; 16] indexed_by name;
     /// Saved screen profiles: a theme, a layout, a side and a column width under a name.
     profiles: bounded[UiProfile; 16] indexed_by name;
     /// Which model answers for each role (`<mode>.<size>`); a role with no
@@ -466,6 +468,37 @@ fn parse_colors(spec: String) -> (Palette, String) {
     return (p, "");
 }
 
+/// A workflow of the person's own, in the grammar.
+type Flow {
+    name: String = "";
+    text: String = "";
+}
+
+/// The settings with one flow defined or replaced.
+fn with_flow(s: Settings, f: Flow) -> Settings {
+    let mut out = copy_settings(s);
+    for t in s.themes {
+        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
+    }
+    for p in s.profiles {
+        out.profiles.push(profile_copy(p)) or discard;
+    }
+    out.flows.clear();
+    let mut placed = false;
+    for g in s.flows {
+        if g.name == f.name {
+            out.flows.push(Flow { name: f.name, text: f.text }) or discard;
+            placed = true;
+        } else {
+            out.flows.push(Flow { name: g.name, text: g.text }) or discard;
+        }
+    }
+    if !placed {
+        out.flows.push(Flow { name: f.name, text: f.text }) or discard;
+    }
+    return out;
+}
+
 /// The settings with one theme defined or replaced.
 fn with_theme(s: Settings, th: Theme) -> Settings {
     let mut out = copy_settings(s);
@@ -533,6 +566,9 @@ fn copy_settings(s: Settings) -> Settings {
         out.tools.push(
             ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
         ) or discard;
+    }
+    for f in s.flows {
+        out.flows.push(Flow { name: f.name, text: f.text }) or discard;
     }
     return out;
 }

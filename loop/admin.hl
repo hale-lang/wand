@@ -25,6 +25,10 @@ api Admin {
     rpc Admin::ledger;
     /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting.
     rpc Admin::goal;
+    /// A session's plan: its stages and steps, each one's state, and what each found.
+    rpc Admin::plan_show;
+    /// Replace a session's plan with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
+    rpc Admin::plan_amend;
     /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     rpc Admin::ui_get;
     /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
@@ -138,7 +142,7 @@ locus Admin {
         } else if f == "model" {
             s.model = v;
         } else if f == "default_workflow" {
-            if len(core::catalog_steps(v)) == 0 {
+            if len(core::catalog_steps(s, v)) == 0 {
                 fail hands::HandError {
                     kind: "refused",
                     reason: "default_workflow is one of: " + core::WORKFLOWS,
@@ -253,6 +257,62 @@ locus Admin {
             i = i + 1;
         }
         return core::TextOut { text: std::str::builder_finish(out) };
+    }
+
+    fn plan_show(req: core::PlanReq) -> core::TextOut fallible(hands::HandError) {
+        let record = core::read_conversation(core::wand_dir(), req.conv);
+        if len(record) == 0 {
+            fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
+        }
+        let mut w = core::Workflow { };
+        let mut r = core::Run { };
+        for line in std::str::lines(record) {
+            let row = core::Row::api_decode(line) or { continue; };
+            if row.kind == "workflow" && row.has_workflow && row.workflow.revision >= w.revision {
+                w = row.workflow;
+            }
+            if row.kind == "run" && row.has_run {
+                r = row.run;
+            }
+        }
+        if len(w.id) == 0 {
+            return core::TextOut { text: "no plan yet in " + req.conv };
+        }
+        let mut out = std::str::builder_new();
+        out = std::str::builder_append(
+            out,
+            w.id + "@" + to_string(w.revision) + "  " + core::catalog_title(w.id) + "\n",
+        );
+        let n = w.steps.count();
+        let mut i = 0;
+        while i < n {
+            let st = w.steps.at(i) or core::Step { };
+            let state = r.states.at(i) or "pending";
+            let found = std::str::trim(r.results.at(i) or "");
+            out = std::str::builder_append(
+                out,
+                to_string(i + 1) + ". [stage " + to_string(st.stage + 1) + "] " + st.name + " @"
+                    + core::at_text(st.at) + " " + st.kind
+                    + ": " + st.brief + "  —  " + state
+                    + (if len(found) > 0 { "  →  " + found } else { "" }) + "\n",
+            );
+            i = i + 1;
+        }
+        out = std::str::builder_append(out, "grammar: " + core::steps_text(w.steps));
+        return core::TextOut { text: std::str::builder_finish(out) };
+    }
+
+    fn plan_amend(req: core::PlanAmendReq) -> core::ChangeOut fallible(hands::HandError) {
+        if len(core::read_conversation(core::wand_dir(), req.conv)) == 0 {
+            fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
+        }
+        let parsed = core::parse_steps(req.steps);
+        if len(parsed.why) > 0 {
+            fail hands::HandError { kind: "refused", reason: parsed.why };
+        }
+        return core::ChangeOut {
+            changed: "plan of " + req.conv + " amended: " + core::steps_text(parsed.steps),
+        };
     }
 
     fn goal(req: core::GoalReq) -> core::ChangeOut fallible(hands::HandError) {

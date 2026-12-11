@@ -143,6 +143,48 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__plan_amend",
+          "description": "Replace a session's plan with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "conv",
+              "steps"
+            ],
+            "description": "New steps for a session's plan, in the grammar: `Name @who kind: brief; …`,\n`|` between the members of one stage."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__plan_show",
+          "description": "A session's plan: its stages and steps, each one's state, and what each found.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "conv"
+            ],
+            "description": "The session whose plan is read."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__policy_set",
           "description": "Set a hand's policy: `tool` (a row such as Files::write), `policy` (declared, ask, denied, or default to clear).",
           "parameters": {
@@ -232,8 +274,7 @@ const ADMIN_TOOLS_JSON: String = """
           "parameters": {
             "type": "object",
             "properties": {},
-            "required": [],
-            "description": "The sessions, as the list knows them."
+            "required": []
           }
         }
       },

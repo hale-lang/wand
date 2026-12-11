@@ -567,7 +567,11 @@ locus Streamer {
                     std::json::find_string_field(args, "conv")
                 },
                 action: std::json::find_string_field(args, "action"),
-                objective: std::json::find_string_field(args, "objective"),
+                objective: if name == "Admin::plan_amend" {
+                    std::json::find_string_field(args, "steps")
+                } else {
+                    std::json::find_string_field(args, "objective")
+                },
             };
         }
         return r;

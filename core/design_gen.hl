@@ -106,6 +106,22 @@ event in the log (`:events`, then enter) shows it in full; for a model call
 that is the whole exchange, every message sent and what came back, kept
 under `.wand/calls/`.
 
+**Flows.** A session's workflow is written in DNA's board grammar, with
+the engine's members: `Step @who kind: brief; …`, where `;` separates
+stages and `|` the members of one stage, which is done when every member
+is. A member's kind is `work` or `verdict`, or one of three for plans on
+the fly: `aggregate` reads what the previous stage's members found,
+`route` names the step that runs next (`next: <Step>` at the head of its
+`Work::done`), and `loop` runs again while its `Work::done` begins with
+`again`. `/flow list` names the catalog (`research`, `review` and `triage`
+join DNA's pack), `/flow use <name>` installs one, `/flow define <name>:
+<steps>` keeps your own in the settings. `/goal <objective>` then runs the
+chosen flow stage by stage; with no flow chosen, the planner writes the
+plan. The strip across the screen shows the stages, and under a goal the
+side column draws the plan as a graph with each step's state and result.
+The main thread holds two plan rows under the ask policy, to read its plan
+and to amend it; the admin holds them too.
+
 **Legs.** `wand-legs` is the host's end of an organism: one per host, it
 asks the head for work as the positions it holds (`--positions
 position:<name>,…`), running the toolchain's leg verbs (`hale dna work
@@ -363,6 +379,7 @@ once, last; the turn ends with it.
 - `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
 - `ui` (default UiSettings { }): How the screen is laid out and colored.
 - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).
+- `flows` (default (table)): Workflows the person defined, by name, in the grammar (`/flow define`).
 - `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.
 - `roles` (default (table)): Which model answers for each role (`<mode>.<size>`); a role with no row takes the backend's default for its mode. On the wire a map: {"do.standard": "coder", "think.deep": "general"}.
 - `tools` (default (table)): Per-hand settings: a policy that overrides the default, and the hand's own options as `key = value` pairs separated by `;`. On the wire a map keyed by the hand: {"Web::fetch": {"policy": "ask", "options": "deny = *.internal"}}.

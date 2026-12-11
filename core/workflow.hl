@@ -1,21 +1,27 @@
 // Workflows, on the fly: a session is born with one, the planner may propose
 // changes to it, the person ratifies them, and execution is read against it.
 //
-// The grammar is DNA's board definition grammar, unchanged, so a workflow
-// written here is promotable to a durable definition:
+// The grammar is DNA's board definition grammar, with the engine's members:
 //
-//     <Step> @<assignee|{position}> <work|verdict>: <brief>; <Step> …
+//     <Step> @<assignee|{position}> <kind>: <brief>; <Step> …
+//     <Stage>: <Step> @<who> <kind>: <brief> | <Step> @<who> <kind>: <brief>; …
 //
-// A step is where a fact is written; its member does the work or gives a
-// verdict. `;` separates steps, so a brief never contains one. Members that run in parallel within a step are the engine's
-// shape and come with the plan seed; here one step has one member.
+// `;` separates stages, `|` the members of one stage: a stage is done when
+// every member is, so neither mark can appear in a brief. A member's kind is
+// `work` or `verdict` (DNA's), or one of wand's three for plans on the fly:
+// `aggregate` reads what the previous stage's members found, `route` names
+// the step that runs next (`next: <Step>` at the head of its Work::done),
+// `loop` runs again while its Work::done begins with `again`. Members run
+// one at a time for now; running them side by side is the subagents' work.
 
 /// One step of a workflow, as DNA's board spells it.
 type Step {
     name: String = "";
     at: String = "$assignee"; // $assignee, or position:<id> written as {id}
-    kind: String = "work"; // work | verdict
+    kind: String = "work"; // work | verdict | route | aggregate | loop
     brief: String = "";
+    /// The stage this step is a member of, 0-based; members share one.
+    stage: Int = 0;
 }
 
 /// A workflow definition at a revision, as one session holds it.
@@ -34,8 +40,10 @@ type Run {
     revision: Int = 1;
     /// The active step, 0-based; equal to the step count when all are done.
     step: Int = 0;
-    /// One per step: pending | active | done | failed
+    /// One per step: pending | active | done | failed | skipped
     states: bounded[String; 32];
+    /// One per step: what its Work::done said, "" until it has.
+    results: bounded[String; 32];
 }
 
 /// A proposed change to a session's workflow, awaiting the person.
@@ -56,10 +64,17 @@ locus Amendments {
     capacity { heap items of Amendment; }
 }
 
-const WORKFLOWS: String = "dynamic answer one-off change-request spike bug";
+const WORKFLOWS: String = "dynamic answer one-off change-request spike bug research review triage";
+const KINDS: String = "work verdict route aggregate loop";
 
-/// The catalog, as DNA's pack defines them. "" for a name it does not hold.
-fn catalog_steps(id: String) -> String {
+/// The catalog: the flows the person defined (`/flow define`), then DNA's
+/// pack and wand's own. "" for a name it does not hold.
+fn catalog_steps(s: Settings, id: String) -> String {
+    for f in s.flows {
+        if f.name == id {
+            return f.text;
+        }
+    }
     return match id {
         "dynamic" -> "Plan @{planner} work: Read the ask, then propose the workflow that delivers it as an amendment for review.",
         "answer" -> "Answer @assignee work: Answer the question in the conversation, then mark it done.",
@@ -72,6 +87,21 @@ fn catalog_steps(id: String) -> String {
         "bug" -> "Triage @{lead} verdict: Confirm the bug and its severity.; "
             + "Fix @assignee work: Fix it on a branch, with a test that failed before.; "
             + "Verify @{reviewer} verdict: Verify the fix closes the issue.",
+        "research" -> "Scope @{planner} work: Turn the ask into the questions to answer and name where the answers live.; "
+            + "Docs @assignee work: Read the documents and notes that answer the questions, and note what they say. "
+            + "| Code @assignee work: Read the code paths that answer the questions, and note what they do.; "
+            + "Synthesize @assignee aggregate: Combine what the members found into one account, with the gaps named.; "
+            + "Report @assignee work: Write the report where the ask said, then mark it done.",
+        "review" -> "Read @assignee work: Read the change and its tests, and note what it claims to do.; "
+            + "Build @assignee work: Run the toolchain's check and tests on the change, and note what failed. "
+            + "| Style @assignee work: Check the change against the tree's conventions, and note what differs.; "
+            + "Verdict @{reviewer} verdict: Approve, or list what must change.; "
+            + "Fix @assignee loop: Address the verdict's list; begin with `again` while items remain.",
+        "triage" -> "Reproduce @assignee work: Reproduce the report and record exactly what you saw.; "
+            + "Route @{planner} route: Decide where this goes and begin with `next: Fix`, `next: Ask` or `next: Drop`.; "
+            + "Fix @assignee work: Fix it, with a test that failed before.; "
+            + "Ask @assignee work: Write the question a person must answer, with what you found.; "
+            + "Drop @assignee work: Write why this is not ours, for the record.",
         _ -> "",
     };
 }
@@ -85,6 +115,9 @@ fn catalog_title(id: String) -> String {
         "change-request" -> "Change request",
         "spike" -> "Spike",
         "bug" -> "Bug",
+        "research" -> "Research: scope, gather in parallel, synthesize, report",
+        "review" -> "Review: read, check in parallel, verdict, fix until clean",
+        "triage" -> "Triage: reproduce, then route to fix, ask or drop",
         _ -> id,
     };
 }
@@ -98,42 +131,69 @@ type ParsedSteps {
 
 fn parse_steps(text: String) -> ParsedSteps {
     let mut out = ParsedSteps { };
+    let mut stage = 0;
     for part in std::str::split(text, ";") {
-        let s = std::str::trim(part);
-        if len(s) == 0 {
+        if len(std::str::trim(part)) == 0 {
             continue;
         }
-        // "<Name> @<at> <kind>: <brief>"
-        let (head, brief) = std::str::cut(s, ":") or { (s, "") };
-        let (name, rest) = std::str::cut(std::str::trim(head), "@") or {
-            out.why = "a step needs `@who` (`;` separates steps, so a brief cannot hold one): " + s;
-            return out;
-        };
-        let (at, kind) = std::str::cut(std::str::trim(rest), " ") or {
-            out.why = "a step needs `work` or `verdict` after its @who: " + s;
-            return out;
-        };
-        let k = std::str::trim(kind);
-        if k != "work" && k != "verdict" {
-            out.why = "a step is `work` or `verdict`, not `" + k + "`";
-            return out;
+        let mut members = 0;
+        for member in std::str::split(part, "|") {
+            let s = std::str::trim(member);
+            if len(s) == 0 {
+                continue;
+            }
+            // "<Name> @<at> <kind>: <brief>"
+            let (head, brief) = std::str::cut(s, ":") or { (s, "") };
+            let (name, rest) = std::str::cut(std::str::trim(head), "@") or {
+                out.why = "a step needs `@who` (`;` separates stages and `|` members, so a brief holds neither): "
+                    + s;
+                return out;
+            };
+            let (at, kind) = std::str::cut(std::str::trim(rest), " ") or {
+                out.why = "a step needs its kind after @who (" + KINDS + "): " + s;
+                return out;
+            };
+            let k = std::str::trim(kind);
+            if !kind_known(k) {
+                out.why = "a step's kind is one of " + KINDS + ", not `" + k + "`";
+                return out;
+            }
+            let n = std::str::trim(name);
+            if len(n) == 0 {
+                out.why = "a step needs a name: " + s;
+                return out;
+            }
+            out.steps.push(
+                Step {
+                    name: n,
+                    at: at_of(std::str::trim(at)),
+                    kind: k,
+                    brief: std::str::trim(brief),
+                    stage: stage,
+                },
+            ) or {
+                out.why = "at most 32 steps";
+                return out;
+            };
+            members = members + 1;
         }
-        let n = std::str::trim(name);
-        if len(n) == 0 {
-            out.why = "a step needs a name: " + s;
-            return out;
+        if members > 0 {
+            stage = stage + 1;
         }
-        out.steps.push(
-            Step { name: n, at: at_of(std::str::trim(at)), kind: k, brief: std::str::trim(brief) },
-        ) or {
-            out.why = "at most 32 steps";
-            return out;
-        };
     }
     if out.steps.count() == 0 {
         out.why = "a workflow needs at least one step";
     }
     return out;
+}
+
+fn kind_known(k: String) -> Bool {
+    for known in std::str::split(KINDS, " ") {
+        if known == k {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// `assignee` is `$assignee`; `{lead}` is `position:lead`.
@@ -153,15 +213,17 @@ fn at_text(at: String) -> String {
     return "{" + std::str::trim_prefix(at, "position:") + "}";
 }
 
-/// Steps back to the grammar, one line.
+/// Steps back to the grammar, one line: `|` between a stage's members, `;` between stages.
 fn steps_text(steps: bounded[Step; 32]) -> String {
     let mut out = std::str::builder_new();
     let mut first = true;
+    let mut stage = -1;
     for s in steps {
         if !first {
-            out = std::str::builder_append(out, "; ");
+            out = std::str::builder_append(out, if s.stage == stage { " | " } else { "; " });
         }
         first = false;
+        stage = s.stage;
         out = std::str::builder_append(
             out,
             s.name + " @" + at_text(s.at) + " " + s.kind + ": " + s.brief,
@@ -177,6 +239,7 @@ fn fresh_run(conv: String, w: Workflow) -> Run {
     let mut i = 0;
     while i < n {
         r.states.push(if i == 0 { "active" } else { "pending" }) or { break; };
+        r.results.push("") or { break; };
         i = i + 1;
     }
     return r;
@@ -188,6 +251,7 @@ fn state_sigil(state: String) -> String {
         "done" -> "✓",
         "active" -> "●",
         "failed" -> "✗",
+        "skipped" -> "–",
         _ -> "○",
     };
 }
@@ -214,10 +278,67 @@ fn reconcile_run(r: Run, w: Workflow) -> Run {
         out.states.push(if i == r.step && prior == "pending" { "active" } else { prior }) or {
             break;
         };
+        let found = r.results.at(i) or "";
+        out.results.push(found) or { break; };
         i = i + 1;
     }
     if out.step > n {
         out.step = n;
     }
     return out;
+}
+
+/// The index of the step named, at or after `from`; -1 when none.
+fn step_named(w: Workflow, name: String, from: Int) -> Int {
+    let wanted = std::str::lower(std::str::trim(name));
+    let mut i = 0;
+    for st in w.steps {
+        if i >= from && std::str::lower(st.name) == wanted {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+/// What the members of a stage found, as "Name: result" lines.
+fn stage_results(w: Workflow, r: Run, stage: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut i = 0;
+    for st in w.steps {
+        if st.stage == stage {
+            let found = std::str::trim(r.results.at(i) or "");
+            out = std::str::builder_append(
+                out,
+                (if i > 0 { "\n" } else { "" }) + st.name + ": "
+                    + (if len(found) > 0 { found } else { "(nothing recorded)" }),
+            );
+        }
+        i = i + 1;
+    }
+    return std::str::trim(std::str::builder_finish(out));
+}
+
+/// How many members a stage has.
+fn stage_size(w: Workflow, stage: Int) -> Int {
+    let mut count = 0;
+    for st in w.steps {
+        if st.stage == stage {
+            count = count + 1;
+        }
+    }
+    return count;
+}
+
+/// The step names after `from`, comma-separated: what a route may name.
+fn names_after(w: Workflow, from: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut i = 0;
+    for st in w.steps {
+        if i > from {
+            out = std::str::builder_append(out, (if i > from + 1 { ", " } else { "" }) + st.name);
+        }
+        i = i + 1;
+    }
+    return std::str::builder_finish(out);
 }
