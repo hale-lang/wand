@@ -1,0 +1,109 @@
+// MCP as a client: the tools of a server the settings name, offered to the
+// main thread as hands named `<server>__<tool>`, each call carried to the
+// server over its JSON-RPC and answered as a receipt. The streamer owns this,
+// since it is the loop's side that dials; the hands never do.
+
+import "../core" as core;
+import "../hands" as hands;
+
+/// One JSON-RPC call to a server: the result object as JSON, or "" with the
+/// reason in the second value.
+fn mcp_post(m: core::McpServer, method: String, params: String) -> (String, String) {
+    let url = std::http::parse_url(m.url) or {
+        return ("", "bad url " + m.url + ": " + err.detail);
+    };
+    let token = if len(m.token_file) > 0 {
+        std::str::trim(std::io::fs::read_file(m.token_file) or "")
+    } else {
+        ""
+    };
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params
+        + "}";
+    let rsp = std::http::request(std::http::ClientRequest {
+        method: "POST",
+        url: url,
+        headers: "Content-Type: application/json"
+            + (if len(token) > 0 { "\r\nAuthorization: Bearer " + token } else { "" }),
+        body: std::bytes::from_string(body),
+    }) or { return ("", m.name + ": " + err.kind + " " + err.detail); };
+    let text = std::str::from_bytes(rsp.body);
+    if rsp.status != 200 {
+        return ("", m.name + " answered " + to_string(rsp.status));
+    }
+    let failure = std::json::find_field_raw(text, "error");
+    if len(std::str::trim(failure)) > 0 && std::str::trim(failure) != "null" {
+        return ("", m.name + ": " + std::json::find_string_field(failure, "message"));
+    }
+    return (std::json::find_field_raw(text, "result"), "");
+}
+
+/// Every server's tools as the chat-completions wire wants them, one array.
+// @unbounded: one tool per row each server lists
+@unbounded
+fn mcp_tools(servers: bounded[core::McpServer; 8]) -> McpTools {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut errors = "";
+    for m in servers {
+        let (result, why) = mcp_post(m, "tools/list", "{}");
+        if len(why) > 0 {
+            errors = errors + (if len(errors) > 0 { "; " } else { "" }) + why;
+            continue;
+        }
+        let mut it = std::json::array_first(std::json::find_field_raw(result, "tools"));
+        while !it.done {
+            let name = std::json::find_string_field(it.element, "name");
+            let description = std::json::find_string_field(it.element, "description");
+            let schema = std::json::find_field_raw(it.element, "inputSchema");
+            b.begin_object();
+            b.string_field("type", "function");
+            b.begin_object_field("function");
+            b.string_field("name", m.name + "__" + name);
+            b.string_field("description", "[" + m.name + "] " + description);
+            b.raw_field("parameters",
+                if len(std::str::trim(schema)) > 0 { schema } else { "{\"type\":\"object\"}" },
+            );
+            b.end_object();
+            b.end_object();
+            it = std::json::array_next(it);
+        }
+    }
+    b.end_array();
+    return McpTools { tools: b.result(), error: errors };
+}
+
+/// The server a wire name belongs to, by its prefix; an empty one when none.
+fn mcp_server_of(servers: bounded[core::McpServer; 8], wire: String) -> core::McpServer {
+    for m in servers {
+        if std::str::starts_with(wire, m.name + "__") {
+            return m;
+        }
+    }
+    return core::McpServer { };
+}
+
+/// A call carried to its server: the content's text joined, as a receipt.
+fn mcp_call(m: core::McpServer, wire: String, args: String) -> hands::Receipt {
+    let tool = std::str::trim_prefix(wire, m.name + "__");
+    let params = "{\"name\":\"" + tool + "\",\"arguments\":"
+        + (if len(std::str::trim(args)) > 0 { args } else { "{}" }) + "}";
+    let (result, why) = mcp_post(m, "tools/call", params);
+    if len(why) > 0 {
+        return hands::Receipt { ok: false, content: "failed: " + why };
+    }
+    let mut text = std::str::builder_new();
+    let mut it = std::json::array_first(std::json::find_field_raw(result, "content"));
+    while !it.done {
+        if std::json::find_string_field(it.element, "type") == "text" {
+            text = std::str::builder_append(text, std::json::find_string_field(it.element, "text"));
+        }
+        it = std::json::array_next(it);
+    }
+    let is_error = std::str::trim(std::json::find_field_raw(result, "isError")) == "true";
+    let out = std::str::builder_finish(text);
+    return hands::Receipt {
+        ok: !is_error,
+        content: if len(out) > 0 { out } else { result },
+        bytes: len(out),
+    };
+}

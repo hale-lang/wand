@@ -191,6 +191,8 @@ main locus Agent {
         one_row_voice: count publishers(topic core::RowAppended) == 1;
         one_notice_voice: count publishers(topic core::Notice) == 1;
         one_tick_voice: count publishers(topic loop::Tick) == 1;
+        one_mcp_ask_voice: count publishers(topic loop::McpAsked) == 1;
+        one_mcp_list_voice: count publishers(topic loop::McpListed) == 1;
         // the desk is the one way in, and it never calls the loop or the hands itself
         one_command_voice: count publishers(topic core::Command) == 1;
         desk_never_loops: forbid reaches(desk_g, session_g) via { calls };

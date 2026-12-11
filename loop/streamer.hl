@@ -96,7 +96,14 @@ locus Streamer {
     bus {
         subscribe StreamAsked as on_ask;
         subscribe SetupAsked as on_setup;
+        subscribe McpAsked as on_mcp;
         publish core::ModelsListed;
+        publish McpListed;
+    }
+
+    /// The tools of the MCP servers the session names, listed once asked.
+    fn on_mcp(a: McpAsk) {
+        McpListed <- mcp_tools(a.servers);
     }
 
     accept(w: Worker) { }
@@ -394,7 +401,12 @@ locus Worker {
                 } else if std::str::starts_with(name, "Admin::") {
                     r = self.admin_dispatch(m, a, name, args);
                 } else {
-                    r = h.dispatch(wire, args);
+                    let server = mcp_server_of(a.mcp, wire);
+                    r = if len(server.name) > 0 {
+                        mcp_call(server, wire, args)
+                    } else {
+                        h.dispatch(wire, args)
+                    };
                     let (g, pi) = self.inspect(m, a.guard_model, name, r.content);
                     guard = g;
                     p = pi;

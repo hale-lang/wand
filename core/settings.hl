@@ -43,6 +43,8 @@ type Settings {
     themes: bounded[Theme; 16] indexed_by name;
     /// Workflows the person defined, by name, in the grammar (`/flow define`).
     flows: bounded[Flow; 16] indexed_by name;
+    /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
+    mcp: bounded[McpServer; 8] indexed_by name;
     /// Saved screen profiles: a theme, a layout, a side and a column width under a name.
     profiles: bounded[UiProfile; 16] indexed_by name;
     /// Which model answers for each role (`<mode>.<size>`); a role with no
@@ -587,6 +589,49 @@ fn copy_settings(s: Settings) -> Settings {
     }
     for f in s.flows {
         out.flows.push(Flow { name: f.name, text: f.text }) or discard;
+    }
+    for t in s.themes {
+        out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
+    }
+    for pr in s.profiles {
+        out.profiles.push(profile_copy(pr)) or discard;
+    }
+    for m in s.mcp {
+        out.mcp.push(McpServer { name: m.name, url: m.url, token_file: m.token_file }) or discard;
+    }
+    out.parallel = s.parallel;
+    return out;
+}
+
+/// An MCP server the main thread may call: its tools are offered as hands
+/// named `<name>__<tool>`, each under the ask policy unless set otherwise.
+type McpServer {
+    name: String = "";
+    /// The server's endpoint, `http://host:port/mcp`.
+    url: String = "";
+    /// A file holding the bearer the server wants; "" sends none.
+    token_file: String = "";
+}
+
+/// The settings with one MCP server set by name.
+fn with_mcp(s: Settings, m: McpServer) -> Settings {
+    let mut out = copy_settings(s);
+    out.mcp.clear();
+    let mut seen = false;
+    for g in s.mcp {
+        if g.name == m.name {
+            out.mcp.push(
+                McpServer { name: m.name, url: m.url, token_file: m.token_file },
+            ) or discard;
+            seen = true;
+        } else {
+            out.mcp.push(
+                McpServer { name: g.name, url: g.url, token_file: g.token_file },
+            ) or discard;
+        }
+    }
+    if !seen {
+        out.mcp.push(McpServer { name: m.name, url: m.url, token_file: m.token_file }) or discard;
     }
     return out;
 }

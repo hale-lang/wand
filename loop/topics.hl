@@ -33,6 +33,8 @@ type StreamAsk {
     max_tokens: Int = 0;
     /// Rounds of tool calls this turn may run before it is asked to conclude.
     max_rounds: Int = 40;
+    /// The MCP servers whose tools the thread may call.
+    mcp: bounded[core::McpServer; 8];
     /// The gateway's `prompt_cache_key` for this thread of the conversation.
     cache_key: String = "";
     /// Which thread asks: main | planner | guard
@@ -85,4 +87,27 @@ type Beat {
 topic Tick {
     payload: Beat;
     subject: "wand.tick";
+}
+
+/// The session asks for the tools of its MCP servers; the streamer, which
+/// dials, lists them and answers with the tools as the wire wants them.
+type McpAsk {
+    servers: bounded[core::McpServer; 8];
+}
+
+topic McpAsked {
+    payload: McpAsk;
+    subject: "wand.mcp.ask";
+}
+
+type McpTools {
+    /// The tools of every server, one JSON array, named `<server>__<tool>`.
+    tools: String = "";
+    /// What went wrong, per server, when anything did.
+    error: String = "";
+}
+
+topic McpListed {
+    payload: McpTools;
+    subject: "wand.mcp.tools";
 }

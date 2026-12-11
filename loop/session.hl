@@ -25,6 +25,8 @@ locus Session {
         agents_root: String = "";
         /// A call waiting for a yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
+        /// The MCP servers' tools as the wire wants them, once listed.
+        mcp_tools: String = "";
         /// Asks behind the pending one, oldest first.
         asks: bounded[core::ToolCalled; 8];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
@@ -44,6 +46,8 @@ locus Session {
         subscribe model::DeltaArrived as on_delta;
         subscribe core::ToolHappened as on_tool;
         subscribe Tick as on_tick;
+        subscribe McpListed as on_mcp;
+        publish McpAsked;
         subscribe ContextKnown as on_context;
         subscribe core::AdminActed as on_admin;
         subscribe core::Command as on_command;
@@ -183,6 +187,14 @@ locus Session {
     fn thread_role(conv: String, name: String, fallback: String) -> String {
         let p = self.record.participant(conv, name);
         return if len(p.role) > 0 && len(p.name) > 0 { p.role } else { fallback };
+    }
+
+    /// The MCP servers' tools arrived: offered to the main thread from here on.
+    fn on_mcp(t: McpTools) {
+        self.mcp_tools = t.tools;
+        if len(t.error) > 0 {
+            self.say("mcp: " + t.error);
+        }
     }
 
     fn save_participant(p: core::Participant) {
@@ -2220,6 +2232,7 @@ locus Session {
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
+            mcp: self.settings.mcp,
             tools: if purpose == "meta" {
                 "" // a participant checking in holds no hands
             } else if purpose == "admin" {
@@ -2233,8 +2246,11 @@ locus Session {
                 }
             } else if std::str::starts_with(role, "do.") {
                 hands::tools_json_merge(
-                    core::allowed_tools(self.allowed, core::denied_tools(self.settings)),
-                    core::admin_tools_only(self.plan_rows()),
+                    hands::tools_json_merge(
+                        core::allowed_tools(self.allowed, core::denied_tools(self.settings)),
+                        core::admin_tools_only(self.plan_rows()),
+                    ),
+                    self.mcp_tools,
                 )
             } else {
                 ""
@@ -3088,6 +3104,11 @@ locus Session {
 
     fn adopt(s: core::Settings) {
         self.settings = s;
+        if self.settings.mcp.count() > 0 {
+            McpAsked <- McpAsk { servers: self.settings.mcp };
+        } else {
+            self.mcp_tools = "";
+        }
     }
 
     /// The hands under the `ask` policy, comma-separated, as the loop wants them.
