@@ -172,12 +172,12 @@ const KB_JSON: String = """
      {
       "topic": "module/core/record.hl",
       "title": "module core/record.hl",
-      "text": "The record of sessions in memory: conversations, turns, events, workflows,\nruns and amendments, folded from their rows. The session holds the one\nthat is the truth and writes every change as a row; a screen holds a\nmirror fed by the same rows. Both read it the same way, so a lookup is\nwritten once, here.\n\nDeclares: RowAppended, Said, Notice, Ask, Command, Where, Opened, Removed, Record"
+      "text": "The record of sessions in memory: conversations, turns, events, workflows,\nruns and amendments, folded from their rows. The session holds the one\nthat is the truth and writes every change as a row; a screen holds a\nmirror fed by the same rows. Both read it the same way, so a lookup is\nwritten once, here.\n\nDeclares: RowAppended, Said, Notice, Ask, Command, Where, Opened, Removed, Seen, SeenTurns, Record"
      },
      {
       "topic": "module/core/registry.hl",
       "title": "module core/registry.hl",
-      "text": "The registry: one directory per agent under the agents directory, with\na record written when the agent is spawned and rewritten whenever\nsomething about its session changes. No heartbeat lives here: on a\nlaptop an agent is alive when the process behind its hub answers; under\nan organism, presence is on the nerves. A screen lists the directory to\nfind agents, live or gone, and reads an agent's record to reach it.\n\nDeclares: AgentRecord, Agents, agents_dir, agent_dir, record_path, ensure_agent_dir, write_record, read_record, registered, alive, AgentsListing, AgentsListed, listing, host_short, fresh_agent_id, free_port, free_port_after, fresh_token"
+      "text": "The registry: one directory per agent under the agents directory, with\na record written when the agent is spawned and rewritten whenever\nsomething about its session changes. No heartbeat lives here: on a\nlaptop an agent is alive when the process behind its hub answers; under\nan organism, presence is on the nerves. A screen lists the directory to\nfind agents, live or gone, and reads an agent's record to reach it.\n\nDeclares: AgentRecord, Agents, agents_dir, agent_dir, record_path, ensure_agent_dir, write_record, read_record, registered, alive, AgentsListing, AgentsListed, listing, alive_among, hands_name_in, host_short, fresh_agent_id, free_port, free_port_after, fresh_token"
      },
      {
       "topic": "module/core/settings.hl",
