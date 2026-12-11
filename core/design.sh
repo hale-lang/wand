@@ -79,7 +79,12 @@ def const_block(name):
 entries.append(("commands", "the commands: / for this session, : for wand", "/ commands, for the session you are in:\n" + const_block("SESSION_COMMANDS") + "\n\n: commands, for wand and the other sessions:\n" + const_block("WAND_COMMANDS")))
 entries.append(("keys", "the keys in a session, and in the list", const_block("SESSION_KEYS") + "\n\nIn the list:\n" + const_block("LIST_KEYS")))
 
-for path in sorted(glob.glob("*/*.hl") + glob.glob("*.hl")):
+# the modules are the tracked ones, so a stray local file never drifts the knowledge base
+try:
+    tracked = subprocess.check_output(["git", "ls-files", "*.hl", "*/*.hl"], text=True).split()
+except Exception:
+    tracked = sorted(glob.glob("*/*.hl") + glob.glob("*.hl"))
+for path in sorted(tracked):
     if path.endswith("_gen.hl") or path.endswith("voice.hl") or "/tests/" in path:
         continue
     text = open(path).read()
