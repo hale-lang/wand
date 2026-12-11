@@ -43,6 +43,7 @@ locus Session {
         publish core::AgentsListed;
         subscribe model::DeltaArrived as on_delta;
         subscribe core::ToolHappened as on_tool;
+        subscribe Tick as on_tick;
         subscribe ContextKnown as on_context;
         subscribe core::AdminActed as on_admin;
         subscribe core::Command as on_command;
@@ -1809,6 +1810,10 @@ locus Session {
         let w = self.record.workflow_of(id);
         let mut r = self.record.run_of(id);
         let st = w.steps.at(k) or core::Step { };
+        if core::delegated(st) {
+            self.delegate(id, k, st);
+            return;
+        }
         let turn = self.begin_turn(
             id,
             "step " + to_string(k + 1),
@@ -1877,14 +1882,121 @@ locus Session {
         self.ask_thread(id, turn, "main", "work", c.role, history);
     }
 
+    /// A member at `@agent`: a child agent started on the step's brief in this
+    /// tree, with this session's hands and settings, approving on its own.
+    /// The child is an ordinary agent, listed and attachable; its settle is
+    /// read from its record on the clock's beat.
+    fn delegate(id: String, k: Int, st: core::Step) {
+        let mut r = self.record.run_of(id);
+        let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
+        let child = core::host_short() + "-" + id + "-s" + to_string(k + 1);
+        let mut l = core::Launch {
+            id: child,
+            workspace: self.root,
+            mode: "goal",
+            identity: "member of " + id,
+            agents_dir: self.agents_root,
+            allowed: self.allowed,
+            admin: false,
+        };
+        l.brief = "Goal of the session that delegates this to you: " + c.goal
+            + "\nYour step, " + st.name + ": " + st.brief
+            + "\nDo the step in this tree and settle it with Work::done, saying what you found and what the next step needs to know.";
+        let sp = core::Spawn { settings: self.settings, launch: l, has_settings: true };
+        let why = core::launch_agent(
+            std::env::arg(0),
+            self.agents_root,
+            child,
+            sp,
+            self.allowed,
+            self.root,
+        );
+        if len(why) > 0 {
+            self.plan_event(
+                id,
+                "step",
+                to_string(k + 1) + ". " + st.name + " could not be delegated: " + why,
+            );
+            self.settle_step(id, k, "work_failed", why);
+            return;
+        }
+        r.states.set(k, "active") or discard;
+        r.children.set(k, child) or discard;
+        self.record.put_run(r);
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.plan_event(id, "step", to_string(k + 1) + ". " + st.name + " delegated to " + child);
+    }
+
+    /// The clock's beat: every member delegated to a child agent is looked at,
+    /// and settled from the child's record once the child has.
+    fn on_tick(b: Beat) {
+        let n = self.record.conversations.len();
+        let mut i = 0;
+        while i < n {
+            let c = self.record.conversations.get(i) or core::Conversation { };
+            i = i + 1;
+            if c.mode != "goal" {
+                continue;
+            }
+            let r = self.record.run_of(c.id);
+            let mut k = 0;
+            while k < r.children.count() {
+                let child = r.children.at(k) or "";
+                k = k + 1;
+                if len(child) == 0 || (r.states.at(k - 1) or "") != "active" {
+                    continue;
+                }
+                let rec = core::read_record(self.agents_root, child);
+                if len(rec.id) == 0 {
+                    continue;
+                }
+                let gone = core::is_set(rec.ended) || !core::alive(rec);
+                let settled = len(rec.session) > 0 && rec.mode == "chat" && rec.state != "thinking";
+                if !gone && !settled {
+                    continue;
+                }
+                let record = core::read_conversation(self.root + "/.wand", rec.session);
+                let outcome = core::goal_outcome(record);
+                let said = core::last_reply(record);
+                let finish = if std::str::starts_with(outcome, "done") {
+                    "work_done"
+                } else {
+                    "work_failed"
+                };
+                let text = if len(std::str::trim(said)) > 0 {
+                    said
+                } else if gone {
+                    "the agent " + child + " ended before settling"
+                } else {
+                    outcome
+                };
+                let mut r2 = self.record.run_of(c.id);
+                r2.children.set(k - 1, "") or discard;
+                self.record.put_run(r2);
+                // its result taken, the child ends, as the legs end theirs
+                if !gone && rec.pid > 0 {
+                    std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+                }
+                self.settle_step(c.id, k - 1, finish, text);
+            }
+        }
+    }
+
     /// A step's turn ended: settle the step by how it ended, then call the planner back.
 
     fn after_work(id: String, turn: Int, finish: String, text: String) {
+        let r = self.record.run_of(id);
+        let found = core::step_of_turn(r, turn);
+        self.settle_step(id, if found >= 0 { found } else { r.step }, finish, text);
+    }
+
+    /// Step `k` settled, by its own turn or by a child agent: its state and
+    /// result kept, a failure fencing the stage, the next members started,
+    /// and the planner asked once the stage is done.
+    fn settle_step(id: String, k: Int, finish: String, text: String) {
         let w = self.record.workflow_of(id);
         let mut r = self.record.run_of(id);
         let n = w.steps.count();
-        let found = core::step_of_turn(r, turn);
-        let k = if found >= 0 { found } else { r.step };
         if k >= n {
             return;
         }
@@ -1912,11 +2024,20 @@ locus Session {
             for other in w.steps {
                 if other.stage == stage && j != k {
                     let running = r.turns.at(j) or 0;
+                    let child = r.children.at(j) or "";
                     if running > 0 {
                         std::io::fs::write_file(
                             cancel_file(self.root, id, running),
                             "cancel",
                         ) or discard;
+                    } else if len(child) > 0 {
+                        // a child agent is stopped the way the legs stop theirs
+                        let rec = core::read_record(self.agents_root, child);
+                        if rec.pid > 0 {
+                            std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+                        }
+                        r.children.set(j, "") or discard;
+                        r.states.set(j, "skipped") or discard;
                     } else if (r.states.at(j) or "pending") == "pending" {
                         r.states.set(j, "skipped") or discard;
                     }

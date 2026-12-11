@@ -46,6 +46,8 @@ type Run {
     results: bounded[String; 32];
     /// One per step: the turn running it, 0 when none is.
     turns: bounded[Int; 32];
+    /// One per step: the agent a member was delegated to, "" when none.
+    children: bounded[String; 32];
 }
 
 /// A proposed change to a session's workflow, awaiting the person.
@@ -207,6 +209,11 @@ fn at_of(s: String) -> String {
     return "position:" + inner;
 }
 
+/// Whether a step is written `@agent`: a member handed to a child agent.
+fn delegated(st: Step) -> Bool {
+    return st.at == "position:agent";
+}
+
 /// The grammar's spelling of a step's performer.
 fn at_text(at: String) -> String {
     if at == "$assignee" {
@@ -243,6 +250,7 @@ fn fresh_run(conv: String, w: Workflow) -> Run {
         r.states.push(if i == 0 { "active" } else { "pending" }) or { break; };
         r.results.push("") or { break; };
         r.turns.push(0) or { break; };
+        r.children.push("") or { break; };
         i = i + 1;
     }
     return r;
@@ -293,6 +301,8 @@ fn reconcile_run(r: Run, prior: Workflow, w: Workflow) -> Run {
         };
         out.results.push(found) or { break; };
         out.turns.push(running) or { break; };
+        let child = if from >= 0 { r.children.at(from) or "" } else { "" };
+        out.children.push(child) or { break; };
         i = i + 1;
     }
     out.step = if at < 0 { n } else { at };
@@ -384,12 +394,12 @@ fn step_of_turn(r: Run, turn: Int) -> Int {
     return -1;
 }
 
-/// How many members of a stage have a turn running.
+/// How many members of a stage are running: a turn of this agent's, or a child agent's.
 fn running_in_stage(w: Workflow, r: Run, stage: Int) -> Int {
     let mut count = 0;
     let mut i = 0;
     for st in w.steps {
-        if st.stage == stage && (r.turns.at(i) or 0) > 0 {
+        if st.stage == stage && ((r.turns.at(i) or 0) > 0 || len(r.children.at(i) or "") > 0) {
             count = count + 1;
         }
         i = i + 1;

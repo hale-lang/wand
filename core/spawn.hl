@@ -308,3 +308,74 @@ fn free_arg() -> String {
 fn shell_quoted(s: String) -> String {
     return "'" + std::str::replace(s, "'", "'\\''") + "'";
 }
+
+/// Start an agent for a spawn record: the record and the brief written under
+/// its registry directory, the command kept beside them, the process left
+/// running on its own. "" when started, else why not. The legs start one per
+/// claim this way; a session starts one per member it delegates.
+fn launch_agent(
+    binary: String,
+    agents_root: String,
+    id: String,
+    sp: Spawn,
+    allowed: String,
+    workdir: String
+) -> String {
+    let dir = agent_dir(agents_root, id);
+    let why = ensure_agent_dir(agents_root, id);
+    if len(why) > 0 {
+        return why;
+    }
+    std::io::fs::write_file(dir + "/spawn.json", Spawn::api_encode(sp)) or {
+        return "cannot write " + dir + "/spawn.json: " + err.kind;
+    };
+    std::io::fs::write_file(dir + "/brief.txt", sp.launch.brief) or discard;
+    let cmd = "nohup " + shell_quoted(binary) + " --config " + shell_quoted(dir + "/spawn.json")
+        + " --id " + shell_quoted(id) + " --agents-dir " + shell_quoted(agents_root)
+        + " --allow " + shell_quoted(allowed)
+        + " --approve all --no-admin"
+        + " </dev/null >" + shell_quoted(dir + "/agent.log") + " 2>&1 &";
+    std::io::fs::write_file(dir + "/spawn.sh", cmd + "\n") or discard;
+    std::process::run_with("sh\n-c\n" + cmd, std::process::SpawnOptions { cwd: workdir }) or {
+        return "cannot start the agent: " + err.kind;
+    };
+    return "";
+}
+
+/// What an agent's goal came to, from its session's rows: "done", "failed: …",
+/// or "" while it runs.
+fn goal_outcome(record: String) -> String {
+    let mut out = "";
+    for line in std::str::lines(record) {
+        let r = Row::api_decode(line) or { continue; };
+        if r.kind == "run" && r.has_run {
+            let mut failed = false;
+            let mut all_done = true;
+            for st in r.run.states {
+                if st == "failed" {
+                    failed = true;
+                } else if st != "done" && st != "skipped" {
+                    all_done = false;
+                }
+            }
+            out = if failed { "failed: a step failed" } else if all_done { "done" } else { "" };
+        }
+    }
+    return out;
+}
+
+/// The last thing an agent's session said, from its rows.
+fn last_reply(record: String) -> String {
+    let mut out = "";
+    for line in std::str::lines(record) {
+        let r = Row::api_decode(line) or { continue; };
+        if r.kind == "event"
+            && r.has_event
+            && r.event.kind == "exit"
+            && len(std::str::trim(r.event.detail)) > 0
+        {
+            out = r.event.detail;
+        }
+    }
+    return out;
+}

@@ -182,11 +182,6 @@ locus Legs {
     /// One wand-agent on the brief: the spawn record is this host's settings and
     /// launch, the brief and the rails pinned as flags.
     fn start_agent(c: Claim, brief: String) -> String {
-        let dir = core::agent_dir(self.agents_root, c.agent);
-        let why = core::ensure_agent_dir(self.agents_root, c.agent);
-        if len(why) > 0 {
-            return why;
-        }
         let mut sp = self.spawn;
         sp.launch.id = c.agent;
         sp.launch.workspace = c.workdir;
@@ -196,21 +191,17 @@ locus Legs {
         sp.launch.backend = "habitat";
         sp.launch.agents_dir = self.agents_root;
         sp.settings.approve = "all";
-        std::io::fs::write_file(dir + "/spawn.json", core::Spawn::api_encode(sp)) or {
-            return "cannot write " + dir + "/spawn.json: " + err.kind;
-        };
-        std::io::fs::write_file(dir + "/brief.txt", brief) or discard;
-        let cmd = "nohup " + core::shell_quoted(self.agent_binary) + " --config "
-            + core::shell_quoted(dir + "/spawn.json")
-            + " --id " + core::shell_quoted(c.agent) + " --agents-dir "
-            + core::shell_quoted(self.agents_root)
-            + " --allow " + core::shell_quoted(self.spawn.launch.allowed)
-            + " --approve all --no-admin"
-            + " </dev/null >" + core::shell_quoted(dir + "/agent.log") + " 2>&1 &";
-        std::io::fs::write_file(dir + "/spawn.sh", cmd + "\n") or discard;
-        std::process::run_with("sh\n-c\n" + cmd, std::process::SpawnOptions { cwd: c.workdir }) or {
-            return "cannot start the agent: " + err.kind;
-        };
+        let why = core::launch_agent(
+            self.agent_binary,
+            self.agents_root,
+            c.agent,
+            sp,
+            self.spawn.launch.allowed,
+            c.workdir,
+        );
+        if len(why) > 0 {
+            return why;
+        }
         self.say(c.attempt + ": agent " + c.agent + " started in " + c.workdir);
         return "";
     }
@@ -271,8 +262,8 @@ locus Legs {
     fn settle(c: Claim, rec: core::AgentRecord, gone: Bool) {
         let base = c.workdir + "/.wand";
         let record = core::read_conversation(base, rec.session);
-        let outcome = goal_outcome(record);
-        let result = last_reply(record);
+        let outcome = core::goal_outcome(record);
+        let result = core::last_reply(record);
         if gone && !std::str::starts_with(outcome, "done") {
             self.say(c.attempt + ": agent " + c.agent + " is gone before settling; released");
             let _ = self.verb(
@@ -377,49 +368,6 @@ fn brief_text(b: Said) -> String {
 fn short(id: String) -> String {
     let s = std::str::trim_prefix(id, "attempt:");
     return if len(s) > 12 { s[0..12] } else { s };
-}
-
-/// What the agent's record says of its goal: "done", "failed: <step>", or "" while open.
-fn goal_outcome(record: String) -> String {
-    let mut out = "";
-    for line in std::str::lines(record) {
-        let r = core::Row::api_decode(line) or { continue; };
-        if r.kind == "run" && r.has_run {
-            let mut failed = "";
-            let mut all_done = true;
-            for st in r.run.states {
-                if st == "failed" {
-                    failed = "failed";
-                } else if st != "done" {
-                    all_done = false;
-                }
-            }
-            out = if len(failed) > 0 {
-                "failed: a step failed"
-            } else if all_done {
-                "done"
-            } else {
-                ""
-            };
-        }
-    }
-    return out;
-}
-
-/// The agent's last reply: the newest exit row's text.
-fn last_reply(record: String) -> String {
-    let mut out = "";
-    for line in std::str::lines(record) {
-        let r = core::Row::api_decode(line) or { continue; };
-        if r.kind == "event"
-            && r.has_event
-            && r.event.kind == "exit"
-            && len(std::str::trim(r.event.detail)) > 0
-        {
-            out = r.event.detail;
-        }
-    }
-    return out;
 }
 
 /// The model calls the agent made, as `model.called` rows: one per exchange kept.

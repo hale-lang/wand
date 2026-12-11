@@ -75,3 +75,14 @@ topic ContextKnown {
     payload: ModelFact;
     subject: "wand.model.context";
 }
+
+/// A beat of the agent's clock, a few seconds apart: the session looks at
+/// what it cannot be told, the children it delegated to.
+type Beat {
+    n: Int = 0;
+}
+
+topic Tick {
+    payload: Beat;
+    subject: "wand.tick";
+}

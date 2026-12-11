@@ -713,6 +713,9 @@ locus Wand {
             && (e.ch == 121 || e.ch == 110)
         {
             self.answer_ask(if e.ch == 121 { "yes" } else { "no" });
+            if self.ask.value == "y" || self.ask.value == "n" {
+                self.ask.set_value(""); // the key answered; it is not a prompt
+            }
             return false;
         }
         if len(self.prompt) > 0 {
@@ -3593,7 +3596,10 @@ locus Wand {
                 "failed" -> pal.fail,
                 _ -> -1,
             };
-            let tail = if st.kind == "route" {
+            let child = r.children.at(k) or "";
+            let tail = if len(child) > 0 {
+                "  ⇒ " + child
+            } else if st.kind == "route" {
                 "  → " + core::names_after(wf, k)
             } else if state == "done" {
                 let found = std::str::trim(r.results.at(k) or "");

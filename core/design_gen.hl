@@ -152,6 +152,14 @@ const DESIGN: String = """
     its name cooling with the time, lit while it speaks; enter asks the
     selected one to check in now, space turns an added one on or off.
 
+    **Delegation.** A member written `@agent` is handed to a child agent: the
+    session starts a `wand-agent` on the step's brief in the same tree, with its
+    own hands, settings and allowance, approving on its own. The child is an
+    ordinary agent, listed by `:agents` and attachable, and the plan pane names
+    it beside the step; when it settles, its last reply is the member's result,
+    the child is ended, and the stage goes on. A member that fails fences its siblings, children
+    included.
+
     **Members in parallel.** The members of a stage run at once, each as a
     turn of its own, up to the `parallel` setting (two by default, also the
     `--parallel` flag); `/parallel <n>` sets a session's own limit. A member
@@ -414,9 +422,8 @@ const DESIGN: String = """
 
     ## Where it is going
 
-    - **Delegation.** A member of a stage handed to another agent: the harness
-      spawns a `wand-agent` for it with its own session, worktree and allowance,
-      and that agent's settle is the member's result, here or on another host.
+    - **Delegation across hosts.** A member handed to an agent on another
+      host, through the legs and the nerves.
     - **MCP as a client**: an MCP server's tools offered to the main thread as
       hands, under the same ask policy and whitelist rail.
     - **Model placement with voice's open interest.** The wait on a cold model
