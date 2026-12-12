@@ -57,6 +57,11 @@ locus Admin {
     params {
         /// The tree whose `.wand/` holds the sessions.
         root: String = ".";
+        /// The manage ring: whether the caller may steer sessions other than
+        /// its own. A session's own admin thread sets `own` to its id; a caller
+        /// over MCP has no own session, so every target counts as another.
+        manage: Bool = false;
+        own: String = "";
     }
 
     fn sessions(req: core::SessionsReq) -> core::SessionsOut fallible(hands::HandError) {
@@ -305,6 +310,19 @@ locus Admin {
         return core::TextOut { text: std::str::builder_finish(out) };
     }
 
+    /// Steering a session other than the caller's own needs the manage ring.
+    fn manage_ring(target: String) -> Bool fallible(hands::HandError) {
+        if self.manage || (len(self.own) > 0 && target == self.own) {
+            return true;
+        }
+        fail hands::HandError {
+            kind: "refused",
+            reason: "this session may not manage others: it steers only itself"
+                + (if len(self.own) > 0 { " (" + self.own + ")" } else { "" })
+                + "; an agent started with --manage may, as a person's screen starts its own",
+        };
+    }
+
     fn plan_show(req: core::PlanReq) -> core::TextOut fallible(hands::HandError) {
         let record = core::read_conversation(core::wand_dir(), req.conv);
         if len(record) == 0 {
@@ -349,6 +367,7 @@ locus Admin {
     }
 
     fn plan_amend(req: core::PlanAmendReq) -> core::ChangeOut fallible(hands::HandError) {
+        self.manage_ring(req.conv) or raise;
         if len(core::read_conversation(core::wand_dir(), req.conv)) == 0 {
             fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
         }
@@ -362,6 +381,7 @@ locus Admin {
     }
 
     fn goal(req: core::GoalReq) -> core::ChangeOut fallible(hands::HandError) {
+        self.manage_ring(req.conv) or raise;
         let action = std::str::trim(req.action);
         if action != "start" && action != "stop" {
             fail hands::HandError { kind: "refused", reason: "action is start or stop" };

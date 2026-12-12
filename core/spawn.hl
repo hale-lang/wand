@@ -45,6 +45,11 @@ type Launch {
     allowed: String = "";
     /// Whether the admin rows may be held at all.
     admin: Bool = true;
+    /// The third ring: may this agent steer other sessions and agents (set a
+    /// goal or amend a plan elsewhere, drive another wand through its MCP
+    /// servers)? Off unless `--manage`; a person's screen starts its agent
+    /// with it, children and legs' agents never have it.
+    manage: Bool = false;
     /// The hub's port on loopback; 0 picks a free one.
     port: Int = 0;
 }
@@ -280,6 +285,9 @@ fn apply_flags(sp: Spawn) -> Spawn {
     }
     if flag_present("--no-admin") {
         l.admin = false;
+    }
+    if flag_present("--manage") {
+        l.manage = true;
     }
     let v_port = flag_value("--port");
     if len(v_port) > 0 {

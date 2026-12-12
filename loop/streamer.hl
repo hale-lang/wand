@@ -445,7 +445,17 @@ locus Worker {
                     r = self.admin_dispatch(m, a, name, args);
                 } else {
                     let server = mcp_server_of(a.mcp, wire);
-                    r = if len(server.name) > 0 {
+                    let tool = std::str::trim_prefix(wire, server.name + "__");
+                    let steers = std::str::starts_with(tool, "Admin__") || tool == "Desk__command";
+                    r = if len(server.name) > 0 && steers && !a.manage {
+                        // another wand's admin or control surface: the manage ring
+                        hands::Receipt {
+                            ok: false,
+                            content: "refused: " + tool
+                                + " steers another wand agent, and this session may not "
+                                + "manage others (an agent started with --manage may)",
+                        }
+                    } else if len(server.name) > 0 {
                         mcp_call(server, wire, args)
                     } else {
                         h.dispatch(wire, args)
@@ -696,7 +706,7 @@ locus Worker {
                 ms: (std::time::monotonic() - t0) / 1ms,
             };
         }
-        let adm = Admin { root: a.root };
+        let adm = Admin { root: a.root, manage: a.manage, own: a.conv };
         let r = adm.dispatch(name, args);
         if r.ok && core::admin_write(name) {
             let changed = std::json::find_string_field(r.content, "changed");

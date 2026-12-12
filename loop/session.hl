@@ -21,6 +21,8 @@ locus Session {
         allowed: String = "";
         /// Whether the admin rows may be held at all.
         admin_allowed: Bool = true;
+        /// The manage ring: may this session steer other sessions and agents.
+        manage: Bool = false;
         /// Where agents register, for a screen's `:agents`.
         agents_root: String = "";
         /// The organization this session is attached to, when the tree is grafted.
@@ -2768,6 +2770,7 @@ locus Session {
         let ask = StreamAsk {
             conv: id,
             turn: n,
+            manage: self.manage,
             model: core::model_for(self.settings, role),
             base: ep.base,
             key_slot: ep.key_slot,

@@ -215,6 +215,7 @@ main locus Agent {
         mode: String = "chat";
         allowed: String = "";
         admin_allowed: Bool = true;
+        manage: Bool = false;
         agents_root: String = "";
         record: core::AgentRecord = core::AgentRecord { };
         bearer: Bearer = Bearer { token: self.token };
@@ -247,7 +248,7 @@ main locus Agent {
             principals: self.bearer,
             roles: self.grants,
         };
-        admin: loop::Admin = loop::Admin { root: "." };
+        admin: loop::Admin = loop::Admin { root: ".", manage: self.manage };
         mcp_control: api::Exposure = api::serve(
             Control,
             self.mcp_control_t,
@@ -267,6 +268,7 @@ main locus Agent {
         session: loop::Session = loop::Session {
             allowed: self.allowed,
             admin_allowed: self.admin_allowed,
+            manage: self.manage,
             agents_root: self.agents_root,
         };
         streamer: loop::Streamer = loop::Streamer { };
@@ -385,6 +387,7 @@ fn main() {
         mode: l.mode,
         allowed: l.allowed,
         admin_allowed: l.admin,
+        manage: l.manage,
         agents_root: root,
         record: record,
     };

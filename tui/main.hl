@@ -6778,6 +6778,7 @@ fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
     let cmd = "nohup " + core::shell_quoted(agent_binary()) + " --config "
         + core::shell_quoted(dir + "/spawn.json")
         + " --id " + core::shell_quoted(id) + " --agents-dir " + core::shell_quoted(root)
+        + " --manage" // a person is driving: their agent may steer other sessions
         + " </dev/null >"
         + core::shell_quoted(dir + "/agent.log") + " 2>&1 &";
     std::process::run("sh\n-c\n" + cmd) or {

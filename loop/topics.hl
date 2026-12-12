@@ -55,6 +55,8 @@ type StreamAsk {
     thread: String = "main";
     /// What for: answer | analyze | suggest
     purpose: String = "answer";
+    /// Whether the session may steer other sessions and agents (the manage ring).
+    manage: Bool = false;
 }
 
 topic StreamAsked {

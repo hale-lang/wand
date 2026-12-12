@@ -388,6 +388,18 @@ thread never sees them, and the transcript colors them apart. One admin,
 standing wherever you are: the flag is per session, the authority and the
 ledger are global.
 
+Three rings of authority. A **session** holds its own tree, record,
+participants and hats; every agent has that. **Admin** adds the harness's
+configuration, this session's plan and goal, and reading any session's
+record; a person's screen has it, children and legs' agents are started
+without it (`--no-admin`). **Manage** is steering sessions other than your
+own and agents other than this one: `Admin::goal` and `Admin::plan_amend`
+on another session, and the hands of another wand agent's admin or control
+server reached over MCP. An agent has it only when started with
+`--manage`; the agent a person's screen starts has it, since the person is
+driving, and children never do. A call outside the ring comes back as a
+refusal receipt and goes in the ledger like any other.
+
 **The same rows over MCP.** `wand-agent` also serves its two surfaces as
 MCP servers on loopback, Admin at the `mcp` URL in its registry record and
 Control (the Desk's command, the door every screen uses) at `mcp_control`,
@@ -419,7 +431,7 @@ such server, so a session can read or steer another.
 | `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
 | `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
 | `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
-| `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode |
+| `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode; steering another session needs the manage ring |
 
 Every subprocess runs with the working tree as its directory, with the key
 variables removed from its environment, under a timeout, with its output
