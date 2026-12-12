@@ -23,11 +23,11 @@ api Admin {
     rpc Admin::models;
     /// The ledger of admin actions across every session, latest last; optional `last`.
     rpc Admin::ledger;
-    /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting.
+    /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting. Another session's goal needs the manage ring (`--manage`).
     rpc Admin::goal;
     /// A session's plan: its stages and steps, each one's state, and what each found.
     rpc Admin::plan_show;
-    /// Replace a session's plan with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
+    /// Replace a session's plan (another session's needs the manage ring, `--manage`) with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
     rpc Admin::plan_amend;
     /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     rpc Admin::ui_get;
@@ -188,6 +188,25 @@ locus Admin {
             } else {
                 s.compact_at = n;
             }
+        } else if f == "hat" {
+            // `name: text` defines or replaces a hat; the name alone drops it
+            let (name0, text0) = std::str::cut(v, ":") or { (v, "") };
+            let name = std::str::lower(std::str::trim(name0));
+            let text = std::str::trim(text0);
+            if len(name) == 0 || std::str::contains(name, " ") {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "hat is `name: text` to define, or the name alone to drop",
+                };
+            }
+            s = if len(text) == 0 {
+                core::without_hat(s, name)
+            } else {
+                core::with_hat(
+                    s,
+                    core::Hat { name: name, text: text, role: core::hat_named(s, name).role },
+                )
+            };
         } else if f == "mcp" {
             if core::word_count(v) == 1 {
                 s = core::without_mcp(s, v);
@@ -231,7 +250,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, mcp, backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
+                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
             };
         }
         let why = core::save_settings(s);
@@ -797,8 +816,31 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,
         "mcp" -> mcps_text(s),
+        "hat" -> hats_text(s),
+        "participant" -> participants_text(s),
         _ -> "",
     };
+}
+
+/// The hats kept as one line: `name (role): text; …`.
+fn hats_text(s: core::Settings) -> String {
+    let mut out = "";
+    for h in s.hats {
+        out = out + (if len(out) > 0 { "; " } else { "" }) + h.name
+            + (if len(h.role) > 0 { " (" + h.role + ")" } else { "" }) + ": " + h.text;
+    }
+    return out;
+}
+
+/// The participants kept as one line: `name role every/turns/min hat: brief; …`.
+fn participants_text(s: core::Settings) -> String {
+    let mut out = "";
+    for p in s.participants {
+        out = out + (if len(out) > 0 { "; " } else { "" }) + p.name + " " + p.role + " every "
+            + to_string(p.every_turns) + " turns/" + to_string(p.every_min) + " min"
+            + (if len(p.hat) > 0 { " hat " + p.hat } else { "" }) + ": " + p.brief;
+    }
+    return out;
 }
 
 /// The MCP servers as one line: `name: url token_file; …`.

@@ -307,10 +307,12 @@ const DESIGN: String = """
     and `WAND_NO_SPLASH` in the environment leaves it out. The TUI is
     chat-first: type a prompt and press enter. Two command lines,
     both with tab completion: `/` for the session you are in (`/goal`,
-    `/admin`, `/compact`, `/title`, `/config`, `/workflow`, `/review`), and
-    `:` for wand and the other sessions, k9s-style (`:conversations`, `:new`,
-    `:open`, `:resume`, `:delete`, `:settings`, `:setup`, `:auto`, `:roots`,
-    `:ui`, `:events`, `:detach`, `:stop`, `:quit`). A verb typed at the wrong one is named, not
+    `/flow`, `/meta`, `/hat`, `/attach`, `/admin`, `/compact`, `/title`,
+    `/config`, `/workflow`, `/review`), and `:` for wand and the other
+    sessions, k9s-style (`:conversations`, `:new`, `:open`, `:resume`,
+    `:delete`, `:agents`, `:attach`, `:settings`, `:gateways`, `:mcp`,
+    `:hats`, `:participants`, `:usage`, `:setup`, `:auto`, `:roots`, `:ui`,
+    `:events`, `:detach`, `:stop`, `:quit`). A verb typed at the wrong one is named, not
     run. `?` is the help. The prompt line names the mode you are in: `>` is a
     chat, `goal >` a running goal, `admin >` the admin position.
 

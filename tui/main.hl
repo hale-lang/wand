@@ -36,6 +36,8 @@ const SESSION_COMMANDS: String = """
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
     review	amendments awaiting you
     step	settle the active step: `step done` or `step fail`
+    hat	the main thread's hat: `hat <name>` wears one kept in the settings, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; alone it lists them
+    attach	where this session stands with the organization its tree is grafted into: alone it says; `attach on`, `attach off`, `attach as person:<name>`
     help	keys and commands
     """;
 

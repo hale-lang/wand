@@ -37,7 +37,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__goal",
-          "description": "Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting.",
+          "description": "Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting. Another session's goal needs the manage ring (`--manage`).",
           "parameters": {
             "type": "object",
             "properties": {
@@ -144,7 +144,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__plan_amend",
-          "description": "Replace a session's plan with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.",
+          "description": "Replace a session's plan (another session's needs the manage ring, `--manage`) with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.",
           "parameters": {
             "type": "object",
             "properties": {
