@@ -862,6 +862,20 @@ fn endpoint_words(e: Endpoint) -> String {
     return e.backend + " " + e.base + " " + e.key_slot;
 }
 
+/// The settings without the MCP server named.
+fn without_mcp(s: Settings, name: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.mcp.clear();
+    for g in s.mcp {
+        if g.name != name {
+            out.mcp.push(
+                McpServer { name: g.name, url: g.url, token_file: g.token_file },
+            ) or discard;
+        }
+    }
+    return out;
+}
+
 /// A saved screen profile.
 type UiProfile {
     name: String = "";

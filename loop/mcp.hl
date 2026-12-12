@@ -52,6 +52,9 @@ fn mcp_tools(servers: String) -> McpTools {
             token_file: std::json::find_string_field(each.element, "token_file"),
         };
         each = std::json::array_next(each);
+        if len(m.url) == 0 {
+            continue; // named on its page, its address not given yet
+        }
         let (result, why) = mcp_post(m, "tools/list", "{}");
         if len(why) > 0 {
             errors = errors + (if len(errors) > 0 { "; " } else { "" }) + why;

@@ -183,6 +183,24 @@ locus Admin {
             } else {
                 s.compact_at = n;
             }
+        } else if f == "mcp" {
+            if core::word_count(v) == 1 {
+                s = core::without_mcp(s, v);
+            } else if core::word_count(v) >= 2 {
+                s = core::with_mcp(
+                    s,
+                    core::McpServer {
+                        name: core::word_at(v, 0),
+                        url: core::word_at(v, 1),
+                        token_file: if core::word_count(v) > 2 { core::word_at(v, 2) } else { "" },
+                    },
+                );
+            } else {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "mcp is `name url [token_file]` to set, or the name alone to remove",
+                };
+            }
         } else if f == "endpoint" {
             if core::word_count(v) == 1 {
                 if v == s.gateway {
@@ -208,7 +226,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
+                    + "; the settings are gateway, endpoint, mcp, backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
             };
         }
         let why = core::save_settings(s);
@@ -758,8 +776,19 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "compact_at" -> to_string(s.compact_at),
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,
+        "mcp" -> mcps_text(s),
         _ -> "",
     };
+}
+
+/// The MCP servers as one line: `name: url token_file; …`.
+fn mcps_text(s: core::Settings) -> String {
+    let mut out = "";
+    for m in s.mcp {
+        out = out + (if len(out) > 0 { "; " } else { "" }) + m.name + ": " + m.url
+            + (if len(m.token_file) > 0 { " " + m.token_file } else { "" });
+    }
+    return out;
 }
 
 /// The gateways as one line: `name: backend base key_slot; …`, the roles' one marked.

@@ -55,6 +55,8 @@ const WAND_COMMANDS: String = """
     events	the event log, every session
     agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
     usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
+    gateways	the gateways, each with a page of its own: backend, address or command, key slot, a test; also a row of :settings
+    mcp	the MCP servers whose tools the main thread is offered, each with a page: url, token file, the tools listed; also a row of :settings
     attach	follow another agent: `attach <id>`; the agent this screen started keeps running
     help	keys and commands
     detach	leave: the screen goes, the agent it started keeps running (:agents lists it, a screen attaches again)
@@ -193,6 +195,11 @@ locus Wand {
         /// and what its last test said.
         open_gateway: String = "";
         gw_test: String = "";
+        /// The gateways and the MCP servers lists: the row selected on each,
+        /// and the MCP server open on its page ("" while a new one has no name).
+        gw_sel: Int = 0;
+        mcp_sel: Int = 0;
+        open_mcp: String = "";
         tool_sel: Int = 0;
         /// Hands marked in the toolset pane, by name, comma-separated; a policy
         /// key applies to all of them at once.
@@ -921,7 +928,9 @@ locus Wand {
             "agents" -> self.agents_key(e),
             "usage" -> self.usage_key(e),
             "event" -> self.event_view_key(e),
-            "config" | "settings" | "tool" | "gateway" -> self.config_key(e),
+            "config" | "settings" | "tool" | "gateway" | "mcp" -> self.config_key(e),
+            "gateways" -> self.gateways_key(e),
+            "mcps" -> self.mcps_key(e),
             "setup" -> self.setup_key(e),
             _ -> self.list_key(e, s),
         };
@@ -1166,6 +1175,18 @@ locus Wand {
                 self.usage = core::week_usage(core::clock());
                 self.back = self.view;
                 self.view = "usage";
+                false
+            },
+            "gateways" -> {
+                self.back = self.view;
+                self.view = "gateways";
+                self.gw_sel = 0;
+                false
+            },
+            "mcp" -> {
+                self.back = self.view;
+                self.view = "mcps";
+                self.mcp_sel = 0;
                 false
             },
             "attach" -> {
@@ -3033,9 +3054,12 @@ locus Wand {
         if self.view == "gateway" {
             return 6;
         }
+        if self.view == "mcp" {
+            return 4;
+        }
         if self.view == "settings" {
-            // one row per gateway, one to add a gateway, then the fixed rows
-            return self.gateway_rows() + 1 + 15;
+            // the two pages' rows, then the fixed rows
+            return 2 + 15;
         }
         if self.view == "tool" {
             return 2;
@@ -3061,9 +3085,14 @@ locus Wand {
         }
         if e.key == "esc" {
             if self.view == "gateway" {
-                // back to the settings, on this gateway's row
-                self.view = "settings";
-                self.config_field = self.gateway_row_of(self.open_gateway);
+                // back to the gateways list, on this gateway's row
+                self.view = "gateways";
+                self.gw_sel = self.gateway_row_of(self.open_gateway);
+                return false;
+            }
+            if self.view == "mcp" {
+                self.view = "mcps";
+                self.mcp_sel = self.mcp_row_of(self.open_mcp);
                 return false;
             }
             self.view = self.back;
@@ -3074,22 +3103,29 @@ locus Wand {
             self.back = "conversations";
             return false;
         }
-        if self.view == "settings" && self.config_field <= self.gateway_rows() {
-            // a gateway row opens the gateway's page; `d` removes a gateway
-            if e.key == "enter" {
-                self.open_gateway_page(
-                    if self.config_field < self.gateway_rows() {
-                        (self.settings.endpoints.at(self.config_field) or core::Endpoint { }).name
-                    } else {
-                        ""
-                    },
-                );
+        if self.view == "settings" && e.key == "enter" && self.config_field < 2 {
+            // the two rows open their pages: the gateways list, the MCP servers list
+            if self.config_field == 0 {
+                self.view = "gateways";
+                self.gw_sel = 0;
+            } else {
+                self.view = "mcps";
+                self.mcp_sel = 0;
+            }
+            return false;
+        }
+        if self.view == "mcp" {
+            if e.key == "enter" && self.config_field == 3 {
+                if len(self.open_mcp) == 0 {
+                    self.say_flash("name the server first");
+                } else {
+                    self.send("", "hands");
+                    self.say_flash("asked the agent for the servers' tools again");
+                }
                 return false;
             }
-            if e.key == "char" && e.ch == 100 && self.config_field < self.gateway_rows() {
-                self.remove_gateway(
-                    (self.settings.endpoints.at(self.config_field) or core::Endpoint { }).name,
-                );
+            if e.key == "char" && e.ch == 100 {
+                self.remove_mcp(self.open_mcp);
                 return false;
             }
         }
@@ -3118,6 +3154,8 @@ locus Wand {
             self.edit.set_value(
                 if self.view == "gateway" {
                     self.gateway_raw(self.config_field)
+                } else if self.view == "mcp" {
+                    self.mcp_raw(self.config_field)
                 } else {
                     self.field_value(self.config_field)
                 },
@@ -3161,12 +3199,23 @@ locus Wand {
                 _ -> "",
             };
         }
+        if self.view == "mcp" {
+            return match i {
+                0 -> "name",
+                1 -> "url",
+                2 -> "token file",
+                3 -> "tools",
+                _ -> "",
+            };
+        }
         if self.view == "settings" {
-            let rows = self.gateway_rows();
-            if i <= rows {
-                return self.endpoint_field_name(i);
+            if i == 0 {
+                return "gateways";
             }
-            return match i - rows - 1 {
+            if i == 1 {
+                return "mcp servers";
+            }
+            return match i - 2 {
                 0 -> "roles' gateway",
                 1 -> "model (fallback)",
                 2 -> "default workflow",
@@ -3230,12 +3279,44 @@ locus Wand {
                 _ -> "",
             };
         }
+        if self.view == "mcp" {
+            let m = self.mcp_edit();
+            return match i {
+                0 -> if len(m.name) > 0 { m.name } else { "(enter to name it)" },
+                1 -> if len(m.url) > 0 { m.url } else { "(enter to set it: http://host:port/mcp)" },
+                2 -> if len(m.token_file) > 0 {
+                    m.token_file
+                } else {
+                    "(none: the server wants no bearer)"
+                },
+                3 -> if len(m.name) == 0 {
+                    "name it first"
+                } else {
+                    to_string(self.mcp_tool_count(m.name))
+                        + " offered to the main thread  (enter asks the agent again)"
+                },
+                _ -> "",
+            };
+        }
         if self.view == "settings" {
-            let rows = self.gateway_rows();
-            if i <= rows {
-                return self.endpoint_field_value(i);
+            if i == 0 {
+                let n = self.settings.endpoints.count();
+                return to_string(n) + (if n == 1 { " gateway" } else { " gateways" })
+                    + (
+                        if len(self.settings.gateway) > 0 {
+                            ", bare roles on " + self.settings.gateway
+                        } else {
+                            ""
+                        }
+                    )
+                    + "   (enter opens the page)";
             }
-            return match i - rows - 1 {
+            if i == 1 {
+                let n = self.settings.mcp.count();
+                return to_string(n) + (if n == 1 { " server" } else { " servers" })
+                    + "   (enter opens the page)";
+            }
+            return match i - 2 {
                 0 -> if len(self.settings.gateway) > 0 {
                     self.settings.gateway
                 } else {
@@ -3277,6 +3358,10 @@ locus Wand {
     fn save_field(value: String) {
         if self.view == "gateway" {
             self.save_gateway_field(value);
+            return;
+        }
+        if self.view == "mcp" {
+            self.save_mcp_field(value);
             return;
         }
         if self.view == "settings" {
@@ -3533,19 +3618,271 @@ locus Wand {
         self.save_and_adopt(core::without_endpoint(self.settings, name));
         self.say_flash("gateway " + name + " removed");
         if self.view == "gateway" {
+            self.view = "gateways";
+        }
+        if self.gw_sel > self.gateway_rows() {
+            self.gw_sel = self.gateway_rows();
+        }
+    }
+
+    // ---- the gateways list and the MCP servers list ---------------------------------
+
+    /// The gateways, one row each with the same words, the roles' one marked,
+    /// and a row to add one; enter opens a gateway's page.
+    fn draw_gateways(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.gateway_rows();
+        draw_title(s, 0, y, w, "Gateways[" + to_string(n) + "]   kept in " + core::settings_path());
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(18) or discard;
+        widths.push(12) or discard;
+        widths.push(w - 18 - 12 - 22 - 2) or discard;
+        widths.push(0) or discard;
+        draw_cells(
+            s,
+            1,
+            y + 1,
+            w - 1,
+            "NAME\tBACKEND\tADDRESS OR COMMAND\tKEY SLOT",
+            widths,
+                -1,
+                -1,
+            BOLD,
+        );
+        let mut i = 0;
+        while i <= n && i < h - 4 {
+            let row_y = y + 3 + i;
+            let selected = i == self.gw_sel;
+            let bg = if selected { self.pal.selected_bg } else { -1 };
+            if selected {
+                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
+            }
+            if i < n {
+                let g = self.settings.endpoints.at(i) or core::Endpoint { };
+                let cells = g.name + (if g.name == self.settings.gateway { " ◂ roles" } else { "" })
+                    + "\t"
+                    + g.backend + "\t" + g.base + "\t" + g.key_slot;
+                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+            } else {
+                s.put(2, row_y, "+ add a gateway", -1, bg, DIM);
+            }
+            i = i + 1;
+        }
+        s.put(1, y + h - 1, "enter opens  ·  d removes  ·  esc back to the settings", -1, -1, DIM);
+    }
+
+    fn gateways_key(e: tui::Event) -> Bool {
+        let n = self.gateway_rows();
+        if e.key == "esc" {
             self.view = "settings";
-            self.config_field = self.gateway_rows();
-        } else if self.config_field > self.gateway_rows() {
-            self.config_field = self.gateway_rows();
+            self.config_field = 0;
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.gw_sel < n {
+            self.gw_sel = self.gw_sel + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.gw_sel > 0 {
+            self.gw_sel = self.gw_sel - 1;
+        }
+        if e.key == "enter" {
+            self.open_gateway_page(
+                if self.gw_sel < n {
+                    (self.settings.endpoints.at(self.gw_sel) or core::Endpoint { }).name
+                } else {
+                    ""
+                },
+            );
+        }
+        if e.key == "char" && e.ch == 100 && self.gw_sel < n {
+            self.remove_gateway(
+                (self.settings.endpoints.at(self.gw_sel) or core::Endpoint { }).name,
+            );
+        }
+        return false;
+    }
+
+    /// The MCP servers, one row each, and a row to add one; enter opens a server's page.
+    fn draw_mcps(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.settings.mcp.count();
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "MCP servers[" + to_string(n) + "]   kept in " + core::settings_path(),
+        );
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(18) or discard;
+        widths.push(w - 18 - 40 - 10 - 2) or discard;
+        widths.push(40) or discard;
+        widths.push(0) or discard;
+        draw_cells(s, 1, y + 1, w - 1, "NAME\tURL\tTOKEN FILE\tTOOLS", widths, -1, -1, BOLD);
+        let mut i = 0;
+        while i <= n && i < h - 4 {
+            let row_y = y + 3 + i;
+            let selected = i == self.mcp_sel;
+            let bg = if selected { self.pal.selected_bg } else { -1 };
+            if selected {
+                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
+            }
+            if i < n {
+                let m = self.settings.mcp.at(i) or core::McpServer { };
+                let cells = m.name + "\t" + m.url + "\t" + m.token_file + "\t"
+                    + to_string(self.mcp_tool_count(m.name));
+                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+            } else {
+                s.put(2, row_y, "+ add a server", -1, bg, DIM);
+            }
+            i = i + 1;
+        }
+        s.put(1, y + h - 1, "enter opens  ·  d removes  ·  esc back to the settings", -1, -1, DIM);
+    }
+
+    fn mcps_key(e: tui::Event) -> Bool {
+        let n = self.settings.mcp.count();
+        if e.key == "esc" {
+            self.view = "settings";
+            self.config_field = 1;
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.mcp_sel < n {
+            self.mcp_sel = self.mcp_sel + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.mcp_sel > 0 {
+            self.mcp_sel = self.mcp_sel - 1;
+        }
+        if e.key == "enter" {
+            self.open_mcp_page(
+                if self.mcp_sel < n {
+                    (self.settings.mcp.at(self.mcp_sel) or core::McpServer { }).name
+                } else {
+                    ""
+                },
+            );
+        }
+        if e.key == "char" && e.ch == 100 && self.mcp_sel < n {
+            self.remove_mcp((self.settings.mcp.at(self.mcp_sel) or core::McpServer { }).name);
+        }
+        return false;
+    }
+
+    // ---- the MCP server page --------------------------------------------------------
+
+    fn mcp_edit() -> core::McpServer {
+        for m in self.settings.mcp {
+            if len(self.open_mcp) > 0 && m.name == self.open_mcp {
+                return core::McpServer { name: m.name, url: m.url, token_file: m.token_file };
+            }
+        }
+        return core::McpServer { };
+    }
+
+    fn mcp_raw(i: Int) -> String {
+        let m = self.mcp_edit();
+        return match i {
+            0 -> m.name,
+            1 -> m.url,
+            2 -> m.token_file,
+            _ -> "",
+        };
+    }
+
+    fn mcp_row_of(name: String) -> Int {
+        let n = self.settings.mcp.count();
+        let mut i = 0;
+        while i < n {
+            if (self.settings.mcp.at(i) or core::McpServer { }).name == name {
+                return i;
+            }
+            i = i + 1;
+        }
+        return n;
+    }
+
+    /// How many of the toolset's hands a server offers (named `<server>::<tool>` there).
+    fn mcp_tool_count(name: String) -> Int {
+        let n = self.tools.len();
+        let mut i = 0;
+        let mut k = 0;
+        while i < n {
+            let t = self.tools.get(i) or core::Tool { };
+            if t.family == "mcp" && std::str::starts_with(t.name, name + "::") {
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        return k;
+    }
+
+    fn open_mcp_page(name: String) {
+        self.open_mcp = name;
+        self.view = "mcp";
+        self.config_field = if len(name) > 0 { 1 } else { 0 };
+    }
+
+    /// A field of the server page saved: the name first, then the URL and the
+    /// token file; each save tells the agent, which lists the server's tools again.
+    fn save_mcp_field(value: String) {
+        let v = std::str::trim(value);
+        let mut m = self.mcp_edit();
+        if self.config_field == 0 {
+            if len(v) == 0 || std::str::contains(v, " ") || std::str::contains(v, "_") {
+                self.say_flash(
+                    "a server's name is one word, without `_`: its tools are named `<name>__<tool>`",
+                );
+                return;
+            }
+            if v == self.open_mcp {
+                return;
+            }
+            let mut next = self.settings;
+            if len(self.open_mcp) > 0 {
+                next = core::without_mcp(self.settings, self.open_mcp);
+                next = core::with_mcp(
+                    next,
+                    core::McpServer { name: v, url: m.url, token_file: m.token_file },
+                );
+            } else {
+                next = core::with_mcp(self.settings, core::McpServer { name: v });
+            }
+            self.open_mcp = v;
+            self.save_and_adopt(next);
+            self.config_field = 1;
+            return;
+        }
+        if len(self.open_mcp) == 0 {
+            self.say_flash("name the server first");
+            self.config_field = 0;
+            return;
+        }
+        if self.config_field == 1 {
+            m.url = v;
+        } else if self.config_field == 2 {
+            m.token_file = v;
+        } else {
+            return;
+        }
+        self.save_and_adopt(core::with_mcp(self.settings, m));
+    }
+
+    fn remove_mcp(name: String) {
+        if len(name) == 0 {
+            return;
+        }
+        self.save_and_adopt(core::without_mcp(self.settings, name));
+        self.say_flash("mcp server " + name + " removed");
+        if self.view == "mcp" {
+            self.view = "mcps";
+        }
+        if self.mcp_sel > self.settings.mcp.count() {
+            self.mcp_sel = self.settings.mcp.count();
         }
     }
 
     fn save_setting(value: String) {
-        let rows = self.gateway_rows();
-        if self.config_field <= rows {
-            return; // the gateway rows open their page instead
+        if self.config_field < 2 {
+            return; // the two pages' rows open their pages instead
         }
-        let k = self.config_field - rows - 1;
+        let k = self.config_field - 2;
         let mut next = self.settings;
         if k == 0 {
             let name = std::str::trim(value);
@@ -3645,6 +3982,16 @@ locus Wand {
                     + ")   a backend, its address and its key slot, kept in "
                     + core::settings_path(),
             );
+        } else if self.view == "mcp" {
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "MCP server(" + (if len(self.open_mcp) > 0 { self.open_mcp } else { "new" })
+                    + ")   its address and the file holding its bearer, kept in "
+                    + core::settings_path(),
+            );
         } else if self.view == "tool" {
             draw_title(
                 s,
@@ -3687,10 +4034,47 @@ locus Wand {
             "enter opens the gateway  ·  d removes it  ·  esc back"
         } else if self.view == "gateway" {
             "enter edit (or act)  ·  space cycles the backend  ·  d removes this gateway  ·  esc back"
+        } else if self.view == "mcp" {
+            "enter edit (or act)  ·  d removes this server  ·  esc back"
+        } else if self.view == "settings" && self.config_field < 2 {
+            "enter opens the page  ·  esc back"
         } else {
             "enter edit  ·  esc back"
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
+        if self.view == "mcp" {
+            let m = self.mcp_edit();
+            if len(m.token_file) > 0 {
+                s.put(
+                    2,
+                    y + 4 + fields,
+                    fit(
+                        if std::io::fs::file_exists(m.token_file) {
+                            "bearer: the file is there; its contents go to the server, never to the model"
+                        } else {
+                            "bearer: nothing at " + m.token_file + " yet"
+                        },
+                        w - 3,
+                    ),
+                        -1,
+                        -1,
+                    DIM,
+                );
+            }
+            s.put(
+                2,
+                y + 6 + fields,
+                fit(
+                    "the server's tools are offered to the main thread as hands, listed in the toolset as `"
+                        + (if len(m.name) > 0 { m.name } else { "name" })
+                        + "::<tool>` under the ask policy unless the toolset says otherwise; another wand agent's admin server is one such server",
+                    w - 3,
+                ),
+                    -1,
+                    -1,
+                DIM,
+            );
+        }
         if self.view == "gateway" {
             let g = self.gateway_edit();
             s.put(2, y + 4 + fields, "backends: " + core::SETUP_BACKENDS, -1, -1, DIM);
@@ -3862,8 +4246,12 @@ locus Wand {
             self.draw_event_view(s, body_y, w, body_h);
         } else if self.view == "setup" {
             self.draw_setup(s, body_y, w, body_h);
+        } else if self.view == "gateways" {
+            self.draw_gateways(s, body_y, w, body_h);
+        } else if self.view == "mcps" {
+            self.draw_mcps(s, body_y, w, body_h);
         } else if self.view == "config" || self.view == "settings" || self.view == "tool"
-            || self.view == "gateway"
+            || self.view == "gateway" || self.view == "mcp"
         {
             self.draw_config(s, body_y, w, body_h);
         } else {
