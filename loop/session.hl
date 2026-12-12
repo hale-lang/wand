@@ -1174,6 +1174,7 @@ locus Session {
             return;
         }
         if t == "stop" {
+            self.fence_run(conv);
             c.mode = "chat";
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
@@ -1287,6 +1288,38 @@ locus Session {
     }
 
     /// Stop the running turn: a file the loop and the stream look for.
+
+    /// A stopped goal takes its members with it: every running member is
+    /// cancelled, every child agent ended the way the legs end theirs, and the
+    /// unstarted skipped, so nothing keeps working for a goal that is over.
+    // @unbounded: one pass over the plan's steps
+    @unbounded
+    fn fence_run(id: String) {
+        let mut r = self.record.run_of(id);
+        let w = self.record.workflow_of(id);
+        let mut j = 0;
+        for _ in w.steps {
+            let running = r.turns.at(j) or 0;
+            let child = r.children.at(j) or "";
+            if running > 0 {
+                std::io::fs::write_file(cancel_file(self.root, id, running), "cancel") or discard;
+                r.turns.set(j, 0) or discard;
+            }
+            if len(child) > 0 {
+                let rec = core::read_record(self.agents_root, child);
+                if rec.pid > 0 {
+                    std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+                }
+                r.children.set(j, "") or discard;
+                r.states.set(j, "skipped") or discard;
+            } else if (r.states.at(j) or "pending") == "pending" {
+                r.states.set(j, "skipped") or discard;
+            }
+            j = j + 1;
+        }
+        self.record.put_run(r);
+        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+    }
 
     fn cancel_turn(id: String) {
         let n = self.record.turn_count(id);
