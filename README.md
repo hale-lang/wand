@@ -138,15 +138,24 @@ The gateway URL, the model per role and everything else configurable is in
 TUI. `hale run . <model> <prompt>` is a smoke test of the model client
 alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
-**More than one gateway.** `endpoints` in the settings names gateways
-beside the default one, each a backend, an address and a key slot under a
-name, and a role's row may read `model@name`: `"decision": "decision@lab"`
-sends the guard's and the planner's decisions to the gateway called `lab`
-while `do.standard` stays on the default. So a person with spare capacity
-lends their decision and reasoning models to another voice user by sharing
-an address and a key, and each role routes where it is told. The settings
-page lists the endpoints as rows, with one more to add one (`name backend
-base [key slot]`); the admin sets one with the `endpoint` setting.
+**More than one gateway.** `endpoints` in the settings names the gateways,
+as many as you like and whatever you call them (`keep`, `home`,
+`openrouter`), each a backend, an address and a key slot; `gateway` names
+the one a role uses when its row says only a model, and a row written
+`model@name` sends that role elsewhere: `"decision": "decision@home"`
+sends the guard's and the planner's decisions to the gateway called `home`
+while `do.standard` stays on the roles' gateway. So two voices, or a voice
+and an OpenRouter, serve one session, and a person with spare capacity
+lends their decision and reasoning models to another user by sharing an
+address and a key. The settings page lists every gateway as a row of the
+same words, the roles' one marked, with one more row to add one; enter on
+a row opens the gateway's page, where the name, the backend (space cycles
+the list), the address and the key slot are set one at a time, the vault is
+checked for the key, a switch makes it the gateway bare roles use, and a
+test lists the models it serves; `d` removes one. The admin sets them with
+the `endpoint` and `gateway` settings. A settings file that
+names no gateways but a backend, an address and a key slot is read as one
+gateway named after its backend.
 
 **Host-wide limits.** A shared machine holds every agent on it to
 `/etc/wand/host.json` (or the file `WAND_HOST_CONFIG` names), whatever a
@@ -237,7 +246,14 @@ in its own colour, and stays out of what main reads.
 asks the head for work as the positions it holds (`--positions
 position:<name>,…`), running the toolchain's leg verbs (`hale dna work
 next|brief|allowance|renew|submit|settle|release`) in the organism's tree
-(`--tree`, with that tree's toolchain, `--hale`). For each claim it starts
+(`--tree`, with that tree's toolchain, `--hale`). Run for an operator
+(`--operator person:<name>`), the legs are that person's delegate: they
+read the org chart (`hale dna show org --json`) and claim for every
+position in the person's subtree, the positions they hold and everything
+under them (`--subtree position:<root>,…` narrows it), performing each
+task as the position it belongs to and naming the person on the outcome;
+the chart is read again every twentieth poll, and `--positions` stands in
+when it cannot be read. For each claim it starts
 one `wand-agent` on the brief in goal mode, with the hands the work allows
 (`--allow`) and approve set to all, so nothing waits on a person; it renews
 the lease while the agent works, and settles when the agent has: the

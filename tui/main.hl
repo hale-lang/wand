@@ -182,6 +182,10 @@ locus Wand {
         event_scroll: Int = 0;
         /// The hand open in the tool view.
         open_tool: String = "";
+        /// The gateway page: the gateway open ("" while a new one has no name yet),
+        /// and what its last test said.
+        open_gateway: String = "";
+        gw_test: String = "";
         tool_sel: Int = 0;
         /// Hands marked in the toolset pane, by name, comma-separated; a policy
         /// key applies to all of them at once.
@@ -789,7 +793,7 @@ locus Wand {
             "help" -> self.help_key(e),
             "agents" -> self.agents_key(e),
             "event" -> self.event_view_key(e),
-            "config" | "settings" | "tool" -> self.config_key(e),
+            "config" | "settings" | "tool" | "gateway" -> self.config_key(e),
             "setup" -> self.setup_key(e),
             _ -> self.list_key(e, s),
         };
@@ -2369,9 +2373,9 @@ locus Wand {
                 self.edit.set_focus(false);
                 let mut next = self.settings;
                 if st == 1 {
-                    next.base = std::str::trim_suffix(v, "/");
+                    next = core::with_gateway_base(self.settings, std::str::trim_suffix(v, "/"));
                 } else if st == 2 {
-                    next.key_slot = v;
+                    next = core::with_gateway_key_slot(self.settings, v);
                 }
                 self.save_and_adopt(next);
                 self.setup_advance();
@@ -2518,7 +2522,19 @@ locus Wand {
 
     /// The listing came back: the roles bind from it, and the test step reads ok.
 
+    // @unbounded: one listing per test asked for, a line of model ids
+    @unbounded
     fn on_models(l: core::ModelsListing) {
+        if self.view == "gateway" && l.base == self.gateway_edit().base {
+            // the gateway page's test: what the gateway serves, nothing bound
+            self.gw_test = if len(l.error) > 0 {
+                l.error
+            } else {
+                "ok: " + to_string(core::word_count(core::listed_ids(l.lines))) + " models  "
+                    + core::listed_ids(l.lines)
+            };
+            return;
+        }
         if l.base != self.settings.base {
             return; // an older ask
         }
@@ -2871,10 +2887,18 @@ locus Wand {
         self.editing = false;
     }
 
+    /// The gateway rows of the settings page: one per gateway, by name.
+    fn gateway_rows() -> Int {
+        return self.settings.endpoints.count();
+    }
+
     fn form_fields() -> Int {
+        if self.view == "gateway" {
+            return 6;
+        }
         if self.view == "settings" {
-            // the fixed rows, one per endpoint, and one to add an endpoint
-            return 17 + self.settings.endpoints.count() + 1;
+            // one row per gateway, one to add a gateway, then the fixed rows
+            return self.gateway_rows() + 1 + 15;
         }
         if self.view == "tool" {
             return 2;
@@ -2899,6 +2923,12 @@ locus Wand {
             return false;
         }
         if e.key == "esc" {
+            if self.view == "gateway" {
+                // back to the settings, on this gateway's row
+                self.view = "settings";
+                self.config_field = self.gateway_row_of(self.open_gateway);
+                return false;
+            }
             self.view = self.back;
             if self.back == "conversation" {
                 self.focus = "ask";
@@ -2907,8 +2937,54 @@ locus Wand {
             self.back = "conversations";
             return false;
         }
+        if self.view == "settings" && self.config_field <= self.gateway_rows() {
+            // a gateway row opens the gateway's page; `d` removes a gateway
+            if e.key == "enter" {
+                self.open_gateway_page(
+                    if self.config_field < self.gateway_rows() {
+                        (self.settings.endpoints.at(self.config_field) or core::Endpoint { }).name
+                    } else {
+                        ""
+                    },
+                );
+                return false;
+            }
+            if e.key == "char" && e.ch == 100 && self.config_field < self.gateway_rows() {
+                self.remove_gateway(
+                    (self.settings.endpoints.at(self.config_field) or core::Endpoint { }).name,
+                );
+                return false;
+            }
+        }
+        if self.view == "gateway" {
+            if self.config_field == 1
+                && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
+            {
+                self.cycle_gateway_backend(e.key == "left");
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 4 {
+                self.gateway_for_roles();
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 5 {
+                self.gateway_test();
+                return false;
+            }
+            if e.key == "char" && e.ch == 100 {
+                self.remove_gateway(self.open_gateway);
+                return false;
+            }
+        }
         if e.key == "enter" {
-            self.edit.set_value(self.field_value(self.config_field));
+            // the editor opens on the value itself, never on a placeholder
+            self.edit.set_value(
+                if self.view == "gateway" {
+                    self.gateway_raw(self.config_field)
+                } else {
+                    self.field_value(self.config_field)
+                },
+            );
             self.edit.set_focus(true);
             self.editing = true;
             return false;
@@ -2929,6 +3005,17 @@ locus Wand {
     }
 
     fn field_name(i: Int) -> String {
+        if self.view == "gateway" {
+            return match i {
+                0 -> "name",
+                1 -> "backend",
+                2 -> "base url",
+                3 -> "key slot",
+                4 -> "bare roles use it",
+                5 -> "test",
+                _ -> "",
+            };
+        }
         if self.view == "tool" {
             return match i {
                 0 -> "policy",
@@ -2937,27 +3024,26 @@ locus Wand {
             };
         }
         if self.view == "settings" {
-            if i >= 17 {
-                return self.endpoint_field_name(i - 17);
+            let rows = self.gateway_rows();
+            if i <= rows {
+                return self.endpoint_field_name(i);
             }
-            return match i {
-                0 -> "backend",
-                1 -> "base url",
-                2 -> "key slot",
-                3 -> "model (fallback)",
-                4 -> "default workflow",
-                5 -> "max tokens",
-                6 -> "role do.standard",
-                7 -> "role think.deep",
-                8 -> "role think.quick",
-                9 -> "role decision",
-                10 -> "max rounds per turn",
-                11 -> "suggest strength %",
-                12 -> "approve mode",
-                13 -> "read roots",
-                14 -> "compact at %",
-                15 -> "resume within min",
-                16 -> "parallel members",
+            return match i - rows - 1 {
+                0 -> "roles' gateway",
+                1 -> "model (fallback)",
+                2 -> "default workflow",
+                3 -> "max tokens",
+                4 -> "role do.standard",
+                5 -> "role think.deep",
+                6 -> "role think.quick",
+                7 -> "role decision",
+                8 -> "max rounds per turn",
+                9 -> "suggest strength %",
+                10 -> "approve mode",
+                11 -> "read roots",
+                12 -> "compact at %",
+                13 -> "resume within min",
+                14 -> "parallel members",
                 _ -> "",
             };
         }
@@ -2970,6 +3056,26 @@ locus Wand {
     }
 
     fn field_value(i: Int) -> String {
+        if self.view == "gateway" {
+            let g = self.gateway_edit();
+            return match i {
+                0 -> if len(g.name) > 0 { g.name } else { "(enter to name it)" },
+                1 -> g.backend,
+                2 -> if len(g.base) > 0 { g.base } else { "(enter to set it)" },
+                3 -> g.key_slot,
+                4 -> if len(g.name) > 0 && g.name == self.settings.gateway {
+                    "yes  (a bare `model` in a role row answers here)"
+                } else {
+                    "no   (enter makes it so)"
+                },
+                5 -> if len(self.gw_test) > 0 {
+                    self.gw_test
+                } else {
+                    "enter lists the models this gateway serves"
+                },
+                _ -> "",
+            };
+        }
         if self.view == "tool" {
             let row = core::tool_setting(self.settings, self.open_tool);
             return match i {
@@ -2983,31 +3089,34 @@ locus Wand {
             };
         }
         if self.view == "settings" {
-            if i >= 17 {
-                return self.endpoint_field_value(i - 17);
+            let rows = self.gateway_rows();
+            if i <= rows {
+                return self.endpoint_field_value(i);
             }
-            return match i {
-                0 -> self.settings.backend,
-                1 -> self.settings.base,
-                2 -> self.settings.key_slot,
-                3 -> core::default_model(self.settings),
-                4 -> self.settings.default_workflow,
-                5 -> if self.settings.max_tokens > 0 {
+            return match i - rows - 1 {
+                0 -> if len(self.settings.gateway) > 0 {
+                    self.settings.gateway
+                } else {
+                    "(none yet: add a gateway below, or :setup)"
+                },
+                1 -> core::default_model(self.settings),
+                2 -> self.settings.default_workflow,
+                3 -> if self.settings.max_tokens > 0 {
                     to_string(self.settings.max_tokens)
                 } else {
                     "0  (the model's own maximum)"
                 },
-                6 -> core::role_text(self.settings, "do.standard"),
-                7 -> core::role_text(self.settings, "think.deep"),
-                8 -> core::role_text(self.settings, "think.quick"),
-                9 -> core::role_text(self.settings, "decision"),
-                10 -> to_string(self.settings.max_rounds),
-                11 -> to_string(self.settings.suggest_strength),
-                12 -> self.settings.approve,
-                13 -> self.settings.read_roots,
-                14 -> to_string(self.settings.compact_at),
-                15 -> to_string(self.settings.resume_within),
-                16 -> to_string(self.settings.parallel),
+                4 -> core::role_text(self.settings, "do.standard"),
+                5 -> core::role_text(self.settings, "think.deep"),
+                6 -> core::role_text(self.settings, "think.quick"),
+                7 -> core::role_text(self.settings, "decision"),
+                8 -> to_string(self.settings.max_rounds),
+                9 -> to_string(self.settings.suggest_strength),
+                10 -> self.settings.approve,
+                11 -> self.settings.read_roots,
+                12 -> to_string(self.settings.compact_at),
+                13 -> to_string(self.settings.resume_within),
+                14 -> to_string(self.settings.parallel),
                 _ -> "",
             };
         }
@@ -3024,6 +3133,10 @@ locus Wand {
     }
 
     fn save_field(value: String) {
+        if self.view == "gateway" {
+            self.save_gateway_field(value);
+            return;
+        }
         if self.view == "settings" {
             self.save_setting(value);
             return;
@@ -3086,104 +3199,240 @@ locus Wand {
         self.say_flash("saved " + self.open_tool);
     }
 
-    /// The endpoint rows of the settings page: one per endpoint, then one to add.
+    /// The gateway rows of the settings page: one per gateway, the same words
+    /// each (`backend base key slot`), the roles' one marked; then one row to
+    /// add a gateway.
     fn endpoint_field_name(k: Int) -> String {
-        if k < self.settings.endpoints.count() {
-            return "endpoint " + (self.settings.endpoints.at(k) or core::Endpoint { }).name;
+        if k < self.gateway_rows() {
+            let e = self.settings.endpoints.at(k) or core::Endpoint { };
+            return "gateway " + e.name
+                + (if e.name == self.settings.gateway { " ◂ roles" } else { "" });
         }
-        return "endpoint (add: name backend base [key slot])";
+        return "gateway (add: name backend base [key slot])";
     }
 
     fn endpoint_field_value(k: Int) -> String {
-        if k < self.settings.endpoints.count() {
+        if k < self.gateway_rows() {
             return core::endpoint_words(self.settings.endpoints.at(k) or core::Endpoint { });
         }
         return "";
     }
 
-    /// An endpoint row saved: `backend base [key slot]` replaces one, an empty
-    /// value removes it, and the add row takes `name backend base [key slot]`.
-    fn save_endpoint(k: Int, value: String) {
-        let text = std::str::trim(value);
-        let mut next = self.settings;
-        if k < self.settings.endpoints.count() {
-            let cur = self.settings.endpoints.at(k) or core::Endpoint { };
-            if len(text) == 0 {
-                next = core::without_endpoint(self.settings, cur.name);
-            } else {
-                let e = core::endpoint_from_words(cur.name + " " + text);
-                if len(e.name) == 0 {
-                    self.say_flash(
-                        "an endpoint is `backend base [key slot]`; backends: " + core::BACKENDS,
-                    );
-                    return;
-                }
-                next = core::with_endpoint(self.settings, e);
+    // ---- the gateway page ---------------------------------------------------------
+
+    /// The gateway the page edits: the one open, or a blank voice one to name.
+    fn gateway_edit() -> core::Endpoint {
+        if len(self.open_gateway) > 0 {
+            return core::endpoint_named(self.settings, self.open_gateway);
+        }
+        return core::endpoint_defaults(core::Endpoint { name: "", backend: "voice" });
+    }
+
+    /// A gateway field's bare value, for the editor.
+    fn gateway_raw(i: Int) -> String {
+        let g = self.gateway_edit();
+        return match i {
+            0 -> g.name,
+            1 -> g.backend,
+            2 -> g.base,
+            3 -> g.key_slot,
+            _ -> "",
+        };
+    }
+
+    fn gateway_row_of(name: String) -> Int {
+        let n = self.settings.endpoints.count();
+        let mut i = 0;
+        while i < n {
+            if (self.settings.endpoints.at(i) or core::Endpoint { }).name == name {
+                return i;
             }
-        } else {
-            let e = core::endpoint_from_words(text);
-            if len(e.name) == 0 {
+            i = i + 1;
+        }
+        return n; // the add row
+    }
+
+    fn open_gateway_page(name: String) {
+        self.open_gateway = name;
+        self.gw_test = "";
+        self.view = "gateway";
+        self.config_field = if len(name) > 0 { 1 } else { 0 };
+    }
+
+    /// A field of the gateway page saved. The name comes first: a new gateway
+    /// is born with its backend's defaults when it is named, and the first one
+    /// becomes the roles'; renaming carries the roles that name it along.
+    fn save_gateway_field(value: String) {
+        let v = std::str::trim(value);
+        let mut g = self.gateway_edit();
+        if self.config_field == 0 {
+            if len(v) == 0
+                || std::str::contains(v, " ")
+                || std::str::contains(v, "@")
+                || v == "cli"
+            {
                 self.say_flash(
-                    "a new endpoint is `name backend base [key slot]`; a role then reads `model@name`",
+                    "a gateway's name is one word, without `@` (and not `cli`, the flags' own)",
                 );
                 return;
             }
-            next = core::with_endpoint(self.settings, e);
+            if v == self.open_gateway {
+                return;
+            }
+            if core::has_endpoint(self.settings, v) {
+                self.say_flash("a gateway named " + v + " exists already");
+                return;
+            }
+            let mut next = self.settings;
+            if len(self.open_gateway) > 0 {
+                next = core::rename_gateway(self.settings, self.open_gateway, v);
+            } else {
+                g.name = v;
+                next = core::with_endpoint(self.settings, g);
+                if len(next.gateway) == 0 || !core::has_endpoint(next, next.gateway) {
+                    next.gateway = v;
+                }
+            }
+            self.open_gateway = v;
+            self.save_and_adopt(core::normalize_settings(next));
+            self.config_field = 1; // the backend next
+            return;
         }
-        self.save_and_adopt(next);
-        if self.config_field >= self.form_fields() {
-            self.config_field = self.form_fields() - 1;
+        if len(self.open_gateway) == 0 {
+            self.say_flash("name the gateway first");
+            self.config_field = 0;
+            return;
+        }
+        if self.config_field == 1 {
+            if !core::backend_known(v) || v == "none" {
+                self.say_flash("backends: " + core::SETUP_BACKENDS + "   (space cycles them)");
+                return;
+            }
+            g.backend = v;
+            g = core::endpoint_defaults(g);
+        } else if self.config_field == 2 {
+            g.base = std::str::trim_suffix(v, "/");
+        } else if self.config_field == 3 {
+            g.key_slot = v;
+        } else {
+            return;
+        }
+        self.gw_test = "";
+        self.save_and_adopt(core::normalize_settings(core::with_endpoint(self.settings, g)));
+    }
+
+    /// Space on the backend row: the next (or previous) backend, with its defaults.
+    fn cycle_gateway_backend(back: Bool) {
+        if len(self.open_gateway) == 0 {
+            self.say_flash("name the gateway first");
+            return;
+        }
+        let mut g = self.gateway_edit();
+        let total = core::word_count(core::SETUP_BACKENDS);
+        let at = core::word_index(core::SETUP_BACKENDS, g.backend);
+        let next_at = if back {
+            (at + total - 1) - ((at + total - 1) / total) * total
+        } else {
+            (at + 1) - ((at + 1) / total) * total
+        };
+        g.backend = core::word_at(core::SETUP_BACKENDS, next_at);
+        g = core::endpoint_defaults(g);
+        self.gw_test = "";
+        self.save_and_adopt(core::normalize_settings(core::with_endpoint(self.settings, g)));
+    }
+
+    /// Enter on the roles row: bare roles answer from this gateway from now on.
+    fn gateway_for_roles() {
+        if len(self.open_gateway) == 0 {
+            self.say_flash("name the gateway first");
+            return;
+        }
+        if self.settings.gateway == self.open_gateway {
+            self.say_flash(
+                "bare roles use this gateway already; open another gateway to move them",
+            );
+            return;
+        }
+        self.save_and_adopt(core::with_gateway(self.settings, self.open_gateway));
+        self.say_flash("bare roles now answer from " + self.open_gateway);
+    }
+
+    /// Enter on the test row: the agent lists the models this gateway serves.
+    fn gateway_test() {
+        let g = self.gateway_edit();
+        if len(self.open_gateway) == 0 || len(g.base) == 0 {
+            self.say_flash("a name and an address first");
+            return;
+        }
+        self.gw_test = "asking…";
+        self.send("", "setup " + g.base + " " + g.key_slot);
+    }
+
+    /// A gateway removed, unless bare roles answer from it.
+    fn remove_gateway(name: String) {
+        if len(name) == 0 {
+            return;
+        }
+        if name == self.settings.gateway {
+            self.say_flash(
+                "bare roles answer from " + name + "; make another gateway theirs first",
+            );
+            return;
+        }
+        self.save_and_adopt(core::without_endpoint(self.settings, name));
+        self.say_flash("gateway " + name + " removed");
+        if self.view == "gateway" {
+            self.view = "settings";
+            self.config_field = self.gateway_rows();
+        } else if self.config_field > self.gateway_rows() {
+            self.config_field = self.gateway_rows();
         }
     }
 
     fn save_setting(value: String) {
-        if self.config_field >= 17 {
-            self.save_endpoint(self.config_field - 17, value);
-            return;
+        let rows = self.gateway_rows();
+        if self.config_field <= rows {
+            return; // the gateway rows open their page instead
         }
+        let k = self.config_field - rows - 1;
         let mut next = self.settings;
-        if self.config_field == 0 {
-            if !core::backend_known(value) {
-                self.say_flash("backend is one of: " + core::BACKENDS);
+        if k == 0 {
+            let name = std::str::trim(value);
+            if !core::has_endpoint(self.settings, name) {
+                self.say_flash("the roles' gateway is one of the gateways above, by name");
                 return;
             }
-            next = core::backend_defaults(value, next);
+            next = core::with_gateway(self.settings, name);
         }
-        if self.config_field == 1 {
-            next.base = value;
-        }
-        if self.config_field == 2 {
-            next.key_slot = value;
-        }
-        if self.config_field == 3 {
+        if k == 1 {
             next.model = value;
         }
-        if self.config_field == 4 {
+        if k == 2 {
             if len(core::catalog_steps(self.settings, value)) == 0 {
                 self.say_flash("workflows: " + core::WORKFLOWS);
                 return;
             }
             next.default_workflow = value;
         }
-        if self.config_field == 5 {
+        if k == 3 {
             next.max_tokens = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash("max tokens is a number; 0 for the model's own maximum");
                 return;
             };
         }
-        if self.config_field == 10 {
+        if k == 8 {
             next.max_rounds = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash("max rounds is a number of tool rounds per turn");
                 return;
             };
         }
-        if self.config_field == 11 {
+        if k == 9 {
             next.suggest_strength = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash("suggest strength is a percentage, 0 to 100");
                 return;
             };
         }
-        if self.config_field == 12 {
+        if k == 10 {
             let w = std::str::trim(value);
             if w != "ask" && w != "auto" && w != "all" {
                 self.say_flash("approve is one of: ask, auto, all");
@@ -3191,10 +3440,10 @@ locus Wand {
             }
             next.approve = w;
         }
-        if self.config_field == 13 {
+        if k == 11 {
             next.read_roots = std::str::trim(value);
         }
-        if self.config_field == 14 {
+        if k == 12 {
             next.compact_at = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash(
                     "compact at is a percent of the model's context, 0 to 100 (0 is off)",
@@ -3202,23 +3451,23 @@ locus Wand {
                 return;
             };
         }
-        if self.config_field == 15 {
+        if k == 13 {
             next.resume_within = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash("resume within is a number of minutes (0 never resumes by itself)");
                 return;
             };
         }
-        if self.config_field == 16 {
+        if k == 14 {
             next.parallel = std::str::parse_int(std::str::trim(value)) or {
                 self.say_flash("parallel is how many members of a stage run at once, 1 to 32");
                 return;
             };
         }
-        if self.config_field >= 6 && self.config_field <= 9 {
-            let role = match self.config_field {
-                6 -> "do.standard",
-                7 -> "think.deep",
-                8 -> "think.quick",
+        if k >= 4 && k <= 7 {
+            let role = match k {
+                4 -> "do.standard",
+                5 -> "think.deep",
+                6 -> "think.quick",
                 _ -> "decision",
             };
             next = core::with_role(next, role, std::str::trim(value));
@@ -3235,6 +3484,16 @@ locus Wand {
     fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
         if self.view == "settings" {
             draw_title(s, 0, y, w, "Settings  " + core::settings_path());
+        } else if self.view == "gateway" {
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "Gateway(" + (if len(self.open_gateway) > 0 { self.open_gateway } else { "new" })
+                    + ")   a backend, its address and its key slot, kept in "
+                    + core::settings_path(),
+            );
         } else if self.view == "tool" {
             draw_title(
                 s,
@@ -3257,14 +3516,14 @@ locus Wand {
             let selected = i == self.config_field;
             if selected && !self.editing {
                 s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
-                s.put(2, row_y, fit(self.field_name(i), 12), -1, self.pal.selected_bg, 0);
-                s.put(15, row_y, fit(self.field_value(i), w - 16), -1, self.pal.selected_bg, 0);
+                s.put(2, row_y, fit(self.field_name(i), 22), -1, self.pal.selected_bg, 0);
+                s.put(25, row_y, fit(self.field_value(i), w - 26), -1, self.pal.selected_bg, 0);
             } else {
-                s.put(2, row_y, fit(self.field_name(i), 12), -1, -1, DIM);
+                s.put(2, row_y, fit(self.field_name(i), 22), -1, -1, DIM);
                 if selected && self.editing {
                     self.edit.draw(s, 15, row_y, w - 16);
                 } else {
-                    s.put(15, row_y, fit(self.field_value(i), w - 16), -1, -1, 0);
+                    s.put(25, row_y, fit(self.field_value(i), w - 26), -1, -1, 0);
                 }
             }
             i = i + 1;
@@ -3273,12 +3532,53 @@ locus Wand {
             "enter save  ·  esc cancel"
         } else if self.view == "config" && self.back == "conversation" {
             "enter edit  ·  esc start the session"
+        } else if self.view == "settings" && self.config_field <= self.gateway_rows() {
+            "enter opens the gateway  ·  d removes it  ·  esc back"
+        } else if self.view == "gateway" {
+            "enter edit (or act)  ·  space cycles the backend  ·  d removes this gateway  ·  esc back"
         } else {
             "enter edit  ·  esc back"
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
-        if self.view == "settings" && self.config_field == 0 {
-            s.put(2, y + 4 + fields, "backends: " + core::BACKENDS, -1, -1, DIM);
+        if self.view == "gateway" {
+            let g = self.gateway_edit();
+            s.put(2, y + 4 + fields, "backends: " + core::SETUP_BACKENDS, -1, -1, DIM);
+            if len(g.key_slot) > 0 {
+                let path = core::vault_slot_path(g.key_slot);
+                s.put(
+                    2,
+                    y + 5 + fields,
+                    fit(
+                        if core::vault_slot_present(g.key_slot) {
+                            "key: the vault holds " + path
+                        } else {
+                            "key: nothing at " + path + " yet   (printf '%s' '<key>' > " + path
+                                + " && chmod 600 " + path + ")"
+                        },
+                        w - 3,
+                    ),
+                        -1,
+                        -1,
+                    DIM,
+                );
+            }
+            s.put(
+                2,
+                y + 7 + fields,
+                fit("roles: a row `model@" + (if len(g.name) > 0 { g.name } else { "name" })
+                        + "` sends that role here; bare rows go to the roles' gateway, "
+                        + (
+                            if len(self.settings.gateway) > 0 {
+                                self.settings.gateway
+                            } else {
+                                "none yet"
+                            }
+                        ),
+                    w - 3),
+                    -1,
+                    -1,
+                DIM,
+            );
         }
         if self.view == "tool" {
             let t = self.tool_named(self.open_tool);
@@ -3389,7 +3689,9 @@ locus Wand {
             self.draw_event_view(s, body_y, w, body_h);
         } else if self.view == "setup" {
             self.draw_setup(s, body_y, w, body_h);
-        } else if self.view == "config" || self.view == "settings" || self.view == "tool" {
+        } else if self.view == "config" || self.view == "settings" || self.view == "tool"
+            || self.view == "gateway"
+        {
             self.draw_config(s, body_y, w, body_h);
         } else {
             self.draw_conversations(s, body_y, w, body_h);
@@ -3417,7 +3719,11 @@ locus Wand {
         let backend = if self.settings.backend == "none" {
             "none  (:settings)"
         } else {
-            self.settings.backend + "  " + self.settings.base
+            (if len(self.settings.gateway) > 0 && self.settings.gateway != "cli" {
+                self.settings.gateway + ": "
+            } else {
+                ""
+            }) + self.settings.backend + "  " + self.settings.base
         };
         s.put(10, 1, backend, -1, -1, if self.settings.backend == "none" { DIM } else { 0 });
         let hints_x = w / 2 - 6;

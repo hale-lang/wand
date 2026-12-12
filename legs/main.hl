@@ -1,5 +1,8 @@
 // wand-legs: one per host, the host's hands and feet for an organism. It
-// asks the head for work as the positions it holds, and for each claim it
+// asks the head for work as the positions it holds, or, run for an operator
+// (`--operator person:<name>`), as every position in that person's subtree
+// of the org chart, performing each task as the position it belongs to; a
+// leg is a person's delegate, never a holder of its own. For each claim it
 // starts one wand-agent on the brief, with the hands the work grants and
 // nothing to ask a person, keeps the claim's lease alive while the agent
 // works, and settles: the agent's result and its model calls as evidence
@@ -56,11 +59,55 @@ locus Legs {
         quiet: Bool = false;
         /// This host's short name: the agents' subjects on the nerves carry it.
         host: String = "";
+        /// The positions claimed for, comma-separated: the chart's answer under
+        /// an operator, else the ones named; read again now and then.
+        positions: String = "";
+        polls: Int = 0;
     }
 
     bus {
         publish core::AgentsListed;
         publish Linked;
+    }
+
+    /// One `hale dna` verb other than a leg verb, run in the tree: its stdout.
+    fn query(args: String) -> String {
+        let g = self.spawn.legs;
+        let out = std::process::run_with(
+            g.hale + "\ndna\n" + args,
+            std::process::SpawnOptions { cwd: g.tree, timeout: 120s },
+        ) or { return ""; };
+        return if out.code == 0 { std::str::trim(out.stdout) } else { "" };
+    }
+
+    /// The positions to claim for. Under an operator the org chart decides:
+    /// the roots are the subtree named, else every position the operator
+    /// holds, and every position under a root belongs; without a chart to
+    /// read, the positions named stand in.
+    // @unbounded: one pass over the chart's positions per root found
+    @unbounded
+    fn resolve_positions() {
+        let g = self.spawn.legs;
+        if len(std::str::trim(g.operator)) == 0 {
+            self.positions = g.positions;
+            return;
+        }
+        let graph = std::json::find_field_raw(self.query("show\norg\n--json"), "graph");
+        let found = subtree_positions(graph, std::str::trim(g.operator), g.subtree);
+        if len(found) == 0 {
+            if self.positions != g.positions {
+                self.say(
+                    "the chart names no position for " + g.operator
+                        + (if len(g.positions) > 0 { "; claiming for " + g.positions } else { "" }),
+                );
+            }
+            self.positions = g.positions;
+            return;
+        }
+        if found != self.positions {
+            self.say("claiming for " + g.operator + ": " + found);
+        }
+        self.positions = found;
     }
 
     /// One leg verb, run in the organism's tree with its toolchain.
@@ -97,7 +144,7 @@ locus Legs {
 
     /// Ask once for each position that has no agent working for it.
     fn ask_for_work() {
-        for position in std::str::split(self.spawn.legs.positions, ",") {
+        for position in std::str::split(self.positions, ",") {
             let p = std::str::trim(position);
             if len(p) == 0 || self.claim_index(p) >= 0 {
                 continue;
@@ -287,13 +334,15 @@ locus Legs {
             dir + "/calls.json",
             evidence(base + "/calls/" + rec.session),
         ) or discard;
+        let op = self.spawn.legs.operator;
         let s = self.verb(
             "submit\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token
                 + "\n--disposition\ndone\n--result-file\n"
                 + dir + "/result.txt" + "\n--evidence-file\n" + dir + "/calls.json"
                 + "\n--narrative\n"
-                + "done by wand-agent " + c.agent + "; its record is " + base + "/conversations/"
-                + rec.session + ".jsonl",
+                + "done by wand-agent " + c.agent + " as " + c.position
+                + (if len(op) > 0 { " for " + op } else { "" }) + "; its record is " + base
+                + "/conversations/" + rec.session + ".jsonl",
         );
         if !s.ok {
             self.say(c.attempt + ": submit refused (" + s.reason + ")");
@@ -318,15 +367,28 @@ locus Legs {
     }
 
     run() {
-        if len(self.spawn.legs.positions) == 0 {
-            println("legs: no positions to claim as (--positions position:<name>,…)");
+        let g = self.spawn.legs;
+        if len(g.positions) == 0 && len(std::str::trim(g.operator)) == 0 {
+            println(
+                "legs: nobody to claim for (--operator person:<name>, or --positions position:<name>,…)",
+            );
             std::process::exit(2);
         }
+        self.resolve_positions();
         self.say(
-            "legs up: " + self.spawn.legs.positions + " in " + self.spawn.legs.tree + ", every "
-                + to_string(self.spawn.legs.poll_s) + "s",
+            "legs up"
+                + (if len(g.operator) > 0 { " as " + g.operator } else { "" }) + ": "
+                + (if len(self.positions) > 0 { self.positions } else { "no position yet" })
+                + " in "
+                + g.tree + ", every " + to_string(g.poll_s) + "s",
         );
         while !self.draining {
+            // the chart moves: every twentieth poll reads it again
+            self.polls = self.polls + 1;
+            if self.polls >= 20 {
+                self.polls = 0;
+                self.resolve_positions();
+            }
             self.ask_for_work();
             self.tend();
             let mut waited = 0;
@@ -339,6 +401,100 @@ locus Legs {
 }
 
 /// The last line of a verb's output that is a JSON object; "" when none.
+/// The positions of an operator's subtree in the org chart, as `position:<name>`
+/// comma-separated: the roots are the positions named in `subtree`, else the
+/// ones whose holders include the operator; a position belongs when its
+/// `under` chain reaches a root. The chart is `hale dna show org --json`'s
+/// graph: an array of positions with `id`, `name`, `under` and `holders`.
+// @unbounded: one pass per position over the chart, which is small
+@unbounded
+fn subtree_positions(graph: String, operator: String, subtree: String) -> String {
+    let mut roots = "";
+    for part in std::str::split(subtree, ",") {
+        let name = std::str::trim_prefix(std::str::trim(part), "position:");
+        if len(name) > 0 {
+            roots = roots + " " + name;
+        }
+    }
+    if len(roots) == 0 {
+        let mut it = std::json::array_first(graph);
+        while !it.done {
+            if holds(std::json::find_field_raw(it.element, "holders"), operator) {
+                roots = roots + " " + position_name(it.element);
+            }
+            it = std::json::array_next(it);
+        }
+    }
+    if len(std::str::trim(roots)) == 0 {
+        return "";
+    }
+    let mut out = "";
+    let mut it = std::json::array_first(graph);
+    while !it.done {
+        let name = position_name(it.element);
+        if len(name) > 0 && under_root(graph, it.element, roots, 0) {
+            out = out + (if len(out) > 0 { "," } else { "" }) + "position:" + name;
+        }
+        it = std::json::array_next(it);
+    }
+    return out;
+}
+
+/// A position's name: its `name`, else its `id` without the `position/` kind.
+fn position_name(e: String) -> String {
+    let name = std::json::find_string_field(e, "name");
+    if len(name) > 0 {
+        return name;
+    }
+    let id = std::json::find_string_field(e, "id");
+    return if std::str::starts_with(id, "position/") {
+        std::str::trim_prefix(id, "position/")
+    } else {
+        ""
+    };
+}
+
+/// Whether a position is a root, or sits under one through its `under` chain.
+fn under_root(graph: String, e: String, roots: String, depth: Int) -> Bool {
+    let name = position_name(e);
+    if std::str::contains(roots + " ", " " + name + " ") {
+        return true;
+    }
+    if depth > 16 {
+        return false;
+    }
+    let under = std::json::find_string_field(e, "under");
+    let parent = std::str::trim_prefix(under, "position/");
+    if len(parent) == 0 || !std::str::starts_with(under, "position") {
+        return false;
+    }
+    let mut it = std::json::array_first(graph);
+    while !it.done {
+        if position_name(it.element) == parent {
+            return under_root(graph, it.element, roots, depth + 1);
+        }
+        it = std::json::array_next(it);
+    }
+    return false;
+}
+
+/// Whether a holders array names the operator, by principal or bare name.
+fn holds(holders: String, operator: String) -> Bool {
+    let bare = std::str::trim_prefix(std::str::trim_prefix(operator, "person:"), "user:");
+    let mut it = std::json::array_first(holders);
+    while !it.done {
+        let h = std::str::trim_suffix(
+            std::str::trim_prefix(std::str::trim(it.element), "\""),
+            "\"",
+        );
+        if h == operator || h == bare || h == "person:" + bare {
+            return true;
+        }
+        it = std::json::array_next(it);
+    }
+    return false;
+}
+
 fn last_json_line(text: String) -> String {
     let mut found = "";
     for line in std::str::lines(text) {

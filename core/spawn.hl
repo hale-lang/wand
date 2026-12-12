@@ -44,8 +44,16 @@ type Launch {
 /// What a host's legs need beyond an agent's launch: who it claims as, where
 /// the organism's tree and toolchain are, and how often it asks.
 type LegsConfig {
-    /// The positions the legs claim work for, comma-separated (`position:<name>`).
+    /// The positions the legs claim work for, comma-separated (`position:<name>`);
+    /// with an operator set, the chart decides and this list is the fallback.
     positions: String = "";
+    /// Who the legs act for: a person (`person:<name>`). The legs claim for
+    /// every position in that person's subtree of the org chart, performing
+    /// each task as the position it belongs to.
+    operator: String = "";
+    /// The subtree's roots, comma-separated positions; "" takes every
+    /// position the operator holds.
+    subtree: String = "";
     /// The organism's tree on this host: where `hale dna work` runs.
     tree: String = "";
     /// The toolchain's `hale`, the one that grafted the tree.
@@ -128,17 +136,31 @@ fn apply_flags(sp: Spawn) -> Spawn {
     let mut s = sp.settings;
     let mut l = sp.launch;
     let v_backend = flag_value("--backend");
-    if len(v_backend) > 0 {
-        s = backend_defaults(v_backend, s);
-        s.backend = v_backend;
-    }
     let v_base = flag_value("--base");
-    if len(v_base) > 0 {
-        s.base = v_base;
-    }
     let v_slot = flag_value("--key-slot");
-    if len(v_slot) > 0 {
-        s.key_slot = v_slot;
+    if len(v_backend) > 0 || len(v_base) > 0 || len(v_slot) > 0 {
+        // the flags are a gateway of this process's own, `cli`, over the roles' one
+        let g = default_endpoint(s);
+        let mut e = Endpoint {
+            name: "cli",
+            backend: g.backend,
+            base: g.base,
+            key_slot: g.key_slot,
+        };
+        if len(v_backend) > 0 {
+            e.backend = v_backend;
+            e = endpoint_defaults(e);
+        }
+        if len(v_base) > 0 {
+            e.base = v_base;
+        }
+        if len(v_slot) > 0 {
+            e.key_slot = v_slot;
+        }
+        s.gateway = "cli";
+        s.backend = e.backend;
+        s.base = e.base;
+        s.key_slot = e.key_slot;
     }
     let v_model = flag_value("--model");
     if len(v_model) > 0 {
@@ -240,6 +262,14 @@ fn apply_flags(sp: Spawn) -> Spawn {
     let v_pos = flag_value("--positions");
     if len(v_pos) > 0 {
         g.positions = v_pos;
+    }
+    let v_op = flag_value("--operator");
+    if len(v_op) > 0 {
+        g.operator = v_op;
+    }
+    let v_sub = flag_value("--subtree");
+    if len(v_sub) > 0 {
+        g.subtree = v_sub;
     }
     let v_tree = flag_value("--tree");
     if len(v_tree) > 0 {

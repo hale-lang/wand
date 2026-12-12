@@ -134,11 +134,18 @@ locus Admin {
                 };
             }
             s = core::backend_defaults(v, s);
-            s.backend = v;
         } else if f == "base" {
-            s.base = v;
+            s = core::with_gateway_base(s, v);
         } else if f == "key_slot" {
-            s.key_slot = v;
+            s = core::with_gateway_key_slot(s, v);
+        } else if f == "gateway" {
+            if !core::has_endpoint(s, v) {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "gateway names one of the endpoints: " + endpoints_text(s),
+                };
+            }
+            s = core::with_gateway(s, v);
         } else if f == "model" {
             s.model = v;
         } else if f == "default_workflow" {
@@ -178,6 +185,13 @@ locus Admin {
             }
         } else if f == "endpoint" {
             if core::word_count(v) == 1 {
+                if v == s.gateway {
+                    fail hands::HandError {
+                        kind: "refused",
+                        reason: "the roles use the gateway " + v
+                            + "; set `gateway` to another first",
+                    };
+                }
                 s = core::without_endpoint(s, v);
             } else {
                 let e = core::endpoint_from_words(v);
@@ -194,7 +208,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at, endpoint",
+                    + "; the settings are gateway, endpoint, backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
             };
         }
         let why = core::save_settings(s);
@@ -743,16 +757,17 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "read_roots" -> s.read_roots,
         "compact_at" -> to_string(s.compact_at),
         "endpoint" -> endpoints_text(s),
+        "gateway" -> s.gateway,
         _ -> "",
     };
 }
 
-/// The endpoints as one line: `name: backend base key_slot; …`.
+/// The gateways as one line: `name: backend base key_slot; …`, the roles' one marked.
 fn endpoints_text(s: core::Settings) -> String {
     let mut out = "";
     for e in s.endpoints {
-        out = out + (if len(out) > 0 { "; " } else { "" }) + e.name + ": "
-            + core::endpoint_words(e);
+        out = out + (if len(out) > 0 { "; " } else { "" }) + e.name
+            + (if e.name == s.gateway { " (roles)" } else { "" }) + ": " + core::endpoint_words(e);
     }
     return out;
 }

@@ -7,7 +7,12 @@
 
 /// The backend and how to reach it. The key is a vault slot, never a value.
 type Settings {
-    backend: String = "none"; // none | voice | openrouter | openai
+    /// The gateway roles use when their row names none, by its name in
+    /// `endpoints`; "" takes the first. The three fields below are that
+    /// gateway's own words, kept for older readers and the flags, and a file
+    /// holding only them is read as one gateway named after its backend.
+    gateway: String = "";
+    backend: String = "none"; // none | voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp
     base: String = "";
     key_slot: String = "";
     /// The model id the backend serves; "" takes the backend's default.
@@ -45,8 +50,9 @@ type Settings {
     flows: bounded[Flow; 16] indexed_by name;
     /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
     mcp: bounded[McpServer; 8] indexed_by name;
-    /// Gateways beside the default one, by name; a role's row written
-    /// `model@name` answers from that one.
+    /// The gateways, by name, as many as wanted (two voices, a voice and an
+    /// OpenRouter, …): a role's row written `model@name` answers from that
+    /// one, a bare `model` from the one `gateway` names.
     endpoints: bounded[Endpoint; 8] indexed_by name;
     /// Saved screen profiles: a theme, a layout, a side and a column width under a name.
     profiles: bounded[UiProfile; 16] indexed_by name;
@@ -207,51 +213,159 @@ fn backend_known(name: String) -> Bool {
     return false;
 }
 
-/// What a backend needs when it is chosen and nothing is set yet.
-fn backend_defaults(name: String, s: Settings) -> Settings {
-    let mut out = s;
-    out.backend = name;
+/// What a backend needs when it is chosen and nothing is set yet, on one gateway.
+fn endpoint_defaults(given: Endpoint) -> Endpoint {
+    let mut e = given;
+    let name = e.backend;
     if name == "voice" {
-        if len(out.key_slot) == 0 || out.key_slot == "openrouter-key" {
-            out.key_slot = "voice-key";
+        if len(e.key_slot) == 0 || e.key_slot == "openrouter-key" {
+            e.key_slot = "voice-key";
         }
-        if out.base == "https://openrouter.ai/api/v1" || out.base == "https://api.openai.com/v1" {
-            out.base = "";
+        if e.base == "https://openrouter.ai/api/v1" || e.base == "https://api.openai.com/v1" {
+            e.base = "";
         }
     }
     if name == "openrouter" {
-        out.base = "https://openrouter.ai/api/v1";
-        out.key_slot = "openrouter-key";
+        e.base = "https://openrouter.ai/api/v1";
+        e.key_slot = "openrouter-key";
     }
     if name == "openai" {
-        out.base = "https://api.openai.com/v1";
-        if len(out.key_slot) == 0
-            || out.key_slot == "voice-key"
-            || out.key_slot == "openrouter-key"
+        e.base = "https://api.openai.com/v1";
+        if len(e.key_slot) == 0
+            || e.key_slot == "voice-key"
+            || e.key_slot == "openrouter-key"
         {
-            out.key_slot = "openai-key";
+            e.key_slot = "openai-key";
         }
     }
     if name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp" {
         // local servers on the same wire; the key is a placeholder they ignore
-        out.base = match name {
+        e.base = match name {
             "ollama" -> "http://127.0.0.1:11434/v1",
             "lmstudio" -> "http://127.0.0.1:1234/v1",
             "vllm" -> "http://127.0.0.1:8000/v1",
             _ -> "http://127.0.0.1:8080/v1",
         };
-        if len(out.key_slot) == 0
-            || out.key_slot == "voice-key"
-            || out.key_slot == "openrouter-key"
-            || out.key_slot == "openai-key"
+        if len(e.key_slot) == 0
+            || e.key_slot == "voice-key"
+            || e.key_slot == "openrouter-key"
+            || e.key_slot == "openai-key"
         {
-            out.key_slot = "local-key";
+            e.key_slot = "local-key";
         }
     }
     if name == "none" {
-        out.base = "";
-        out.key_slot = "";
+        e.base = "";
+        e.key_slot = "";
     }
+    return e;
+}
+
+/// The roles' gateway switched to a backend, with that backend's defaults;
+/// a settings with no gateway yet gets one named after the backend.
+fn backend_defaults(name: String, s: Settings) -> Settings {
+    let g = default_endpoint(s);
+    let gname = if len(g.name) > 0 && g.name != "cli" { g.name } else { name };
+    let e = endpoint_defaults(
+        Endpoint { name: gname, backend: name, base: g.base, key_slot: g.key_slot },
+    );
+    let mut out = with_endpoint(s, e);
+    out.gateway = gname;
+    return normalize_settings(out);
+}
+
+/// The roles' gateway with its address changed; a gateway is made when there is none.
+fn with_gateway_base(s: Settings, base: String) -> Settings {
+    let mut e = default_endpoint(s);
+    if len(e.name) == 0 || e.name == "cli" {
+        e.name = if len(e.backend) > 0 && e.backend != "none" { e.backend } else { "gateway" };
+    }
+    e.base = base;
+    let mut out = with_endpoint(s, e);
+    out.gateway = e.name;
+    return normalize_settings(out);
+}
+
+/// The roles' gateway with its key slot changed; a gateway is made when there is none.
+fn with_gateway_key_slot(s: Settings, slot: String) -> Settings {
+    let mut e = default_endpoint(s);
+    if len(e.name) == 0 || e.name == "cli" {
+        e.name = if len(e.backend) > 0 && e.backend != "none" { e.backend } else { "gateway" };
+    }
+    e.key_slot = slot;
+    let mut out = with_endpoint(s, e);
+    out.gateway = e.name;
+    return normalize_settings(out);
+}
+
+/// The settings with another of the gateways chosen for the roles.
+fn with_gateway(s: Settings, name: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.gateway = name;
+    return normalize_settings(out);
+}
+
+/// A gateway renamed: its rows, the roles that name it (`model@old`), and the
+/// roles' gateway when it was this one.
+fn rename_gateway(s: Settings, old: String, new: String) -> Settings {
+    let e = endpoint_named(s, old);
+    let mut out = without_endpoint(s, old);
+    out = with_endpoint(
+        out,
+        Endpoint { name: new, backend: e.backend, base: e.base, key_slot: e.key_slot },
+    );
+    if s.gateway == old {
+        out.gateway = new;
+    }
+    for r in s.roles {
+        let (model, at) = role_parts(r.model);
+        if at == old {
+            out = with_role(out, r.role, model + "@" + new);
+        }
+    }
+    return normalize_settings(out);
+}
+
+fn has_endpoint(s: Settings, name: String) -> Bool {
+    for e in s.endpoints {
+        if e.name == name {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The settings made whole: a file with only the three gateway fields is
+/// read as one gateway named after its backend; `gateway` names one that
+/// exists, else the first; and the three fields mirror the one it names.
+/// Under the flags' gateway (`cli`) the three fields stand on their own.
+fn normalize_settings(s: Settings) -> Settings {
+    let mut out = copy_settings(s);
+    if out.gateway == "cli" {
+        return out;
+    }
+    if out.endpoints.count() == 0 {
+        if out.backend == "none" || len(out.backend) == 0 {
+            return out;
+        }
+        out = with_endpoint(
+            out,
+            Endpoint {
+                name: out.backend,
+                backend: out.backend,
+                base: out.base,
+                key_slot: out.key_slot,
+            },
+        );
+        out.gateway = out.backend;
+    }
+    if len(out.gateway) == 0 || !has_endpoint(out, out.gateway) {
+        out.gateway = (out.endpoints.at(0) or Endpoint { }).name;
+    }
+    let g = endpoint_named(out, out.gateway);
+    out.backend = g.backend;
+    out.base = g.base;
+    out.key_slot = g.key_slot;
     return out;
 }
 
@@ -273,7 +387,7 @@ fn load_settings() -> Settings {
         return Settings { };
     }
     let text = std::io::fs::read_file(path) or "";
-    return Settings::api_decode(text) or Settings { };
+    return normalize_settings(Settings::api_decode(text) or Settings { });
 }
 
 /// Write the settings; "" when written, else why not.
@@ -282,7 +396,10 @@ fn save_settings(s: Settings) -> String {
     if !std::io::fs::file_exists(dir) {
         std::io::fs::mkdir(dir) or { return "cannot create " + dir + ": " + err.kind; };
     }
-    std::io::fs::write_file(settings_path(), Settings::api_encode(s) + "\n") or {
+    std::io::fs::write_file(
+        settings_path(),
+        Settings::api_encode(normalize_settings(s)) + "\n",
+    ) or {
         return "cannot write " + settings_path() + ": " + err.kind;
     };
     return "";
@@ -508,6 +625,7 @@ fn with_ui(s: Settings, layout: String, orientation: String, theme: String) -> S
 /// Every scalar, the roles and the tools; the themes are the caller's.
 fn copy_settings(s: Settings) -> Settings {
     let mut out = Settings {
+        gateway: s.gateway,
         backend: s.backend,
         base: s.base,
         key_slot: s.key_slot,
@@ -597,13 +715,28 @@ fn endpoint_copy(e: Endpoint) -> Endpoint {
     return Endpoint { name: e.name, backend: e.backend, base: e.base, key_slot: e.key_slot };
 }
 
-/// The default gateway as an endpoint: the top-level backend, address and key slot.
+/// The gateway roles use when they name none: the one `gateway` names, else
+/// the first; under the flags (`cli`), or with no gateways at all, the three
+/// top-level fields as they stand.
 fn default_endpoint(s: Settings) -> Endpoint {
-    return Endpoint { name: "", backend: s.backend, base: s.base, key_slot: s.key_slot };
+    if s.gateway != "cli" {
+        for e in s.endpoints {
+            if e.name == s.gateway {
+                return endpoint_copy(e);
+            }
+        }
+        for e in s.endpoints {
+            return endpoint_copy(e);
+        }
+    }
+    return Endpoint { name: s.gateway, backend: s.backend, base: s.base, key_slot: s.key_slot };
 }
 
-/// An endpoint by name; the default when the name is "" or names none.
+/// A gateway by name; the roles' one when the name is "" or names none.
 fn endpoint_named(s: Settings, name: String) -> Endpoint {
+    if len(name) == 0 {
+        return default_endpoint(s);
+    }
     for e in s.endpoints {
         if e.name == name {
             return endpoint_copy(e);
@@ -612,7 +745,7 @@ fn endpoint_named(s: Settings, name: String) -> Endpoint {
     return default_endpoint(s);
 }
 
-/// A role's row split at `@`: the model, and the endpoint's name ("" for the default).
+/// A role's row split at `@`: the model, and the gateway's name ("" for the roles' one).
 fn role_parts(text: String) -> (String, String) {
     let (model, at) = std::str::cut(text, "@") or { (text, "") };
     return (std::str::trim(model), std::str::trim(at));
@@ -639,7 +772,7 @@ fn role_text(s: Settings, role: String) -> String {
     return model_for(s, role);
 }
 
-/// The settings with one endpoint set by name.
+/// The settings with one gateway set by name.
 fn with_endpoint(s: Settings, e: Endpoint) -> Settings {
     let mut out = copy_settings(s);
     out.endpoints.clear();
@@ -679,11 +812,7 @@ fn endpoint_from_words(text: String) -> Endpoint {
         return Endpoint { name: "" };
     }
     let mut e = Endpoint { name: word_at(text, 0), backend: backend, base: word_at(text, 2) };
-    e.key_slot = if n > 3 {
-        word_at(text, 3)
-    } else {
-        backend_defaults(backend, Settings { }).key_slot
-    };
+    e.key_slot = if n > 3 { word_at(text, 3) } else { endpoint_defaults(e).key_slot };
     return e;
 }
 
