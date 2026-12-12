@@ -5,8 +5,6 @@
 
 A coding harness in a terminal, written in [Hale](https://hale-lang.org).
 
-![A session in flight: a Hale task answered with tool rows, the events and the toolset live, and a participant added mid-conversation](docs/gifs/session.gif)
-
 ## What you get
 
 - **An agent and a screen, apart.** `wand-agent` runs one session headless;
@@ -218,7 +216,7 @@ plan. The strip across the screen shows the stages, and under a goal the
 side column draws the plan as a graph with each step's state and result.
 The main thread holds two plan rows under the ask policy, to read its plan
 and to amend it; the admin holds them too.
-Under a goal the side column stacks the events, the plan, the participants
+Under a goal the side column stacks the events, the plan, the participants, the hats
 and the tools; the participants pane lists the session's threads with the same
 scoreboard as the toolset, how many turns each has spoken and how long ago,
 its name cooling with the time, lit while it speaks; enter asks the
@@ -243,8 +241,6 @@ queue their asks oldest first, and every answer names the ask it is for.
 The planner fans a stage out by giving a step `"with": "<Step>"`; the main
 thread does the same through its plan rows, with `|` between the members.
 The strip and the plan pane light every member that runs.
-
-![A team defined as a flow and run as a goal: the stages across the top, the plan as a graph, one member handed to a child agent](docs/gifs/team.gif)
 
 **A model not placed yet.** When the gateway answers a call with `503` or
 `429` and a `Retry-After`, the turn is not failed: the row says "waiting for
@@ -284,8 +280,6 @@ brief and cadence, with space cycling the hats kept; `:hats` and
 `:participants` are the catalogs, each with a page per item and two rows of
 `:settings`.
 
-![A tour: a session attached to an organization wearing a hat, a participant's page, a goal as a card on the board, then the usage, gateways, hats, participants and MCP pages](docs/gifs/tour.gif)
-
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
 is there, a listing from the gateway that proves both, the roles bound from
@@ -316,7 +310,7 @@ chat, `goal >` a running goal, `admin >` the admin position.
 | enter | send; while a turn runs, queue the prompt |
 | esc | back to the prompt; on an empty line while a turn runs, cancel it |
 | tab | accept the planner's suggested next prompt (also →) |
-| ctrl-w | cycle the panes: prompt, events, toolset, plan, participants, transcript |
+| ctrl-w | cycle the panes: prompt, events, toolset, plan, participants, hats, transcript |
 | y / n | allow or decline the call waiting in the status bar |
 | ctrl-a | admin on or off; the prompt line reads `admin >` while it is on |
 | ctrl-e | this session's config |
@@ -357,7 +351,7 @@ panes sit, and which side (each alone says the setting and its choices); the sam
 and a theme can be defined on the fly as `key=value;…` over the dark
 defaults (`Admin::theme_define`), then applied by name; a key written
 `events.tool=136` colours one pane alone (transcript, events, tools, flow,
-people, strip). `:ui save <name>` keeps the
+people, hat, strip). `:ui save <name>` keeps the
 screen as it is, column width included, as a profile; `:ui load <name>`
 brings it back; `:ui profiles` lists them.
 

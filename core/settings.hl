@@ -1086,7 +1086,7 @@ fn palette_for(s: Settings, pane: String) -> Palette {
 }
 
 /// The panes a theme may colour on their own.
-const PANES: String = "transcript,events,tools,flow,people,strip";
+const PANES: String = "transcript,events,tools,flow,people,hat,strip";
 
 /// Nothing yet: the screen fills one palette per pane at adopt.
 fn empty_palettes() -> bounded[Palette; 8] {
