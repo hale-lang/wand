@@ -158,7 +158,10 @@ names no gateways but a backend, an address and a key slot is read as one
 gateway named after its backend. One kind of gateway is not a server at
 all: a `cli` gateway's address is a command line (`claude -p`, `codex exec
 -`), run once per call in the session's tree with the conversation on its
-stdin, its stdout the answer. A role bound to it works through that
+stdin, its stdout the answer; `{model}` in the command takes the role's
+model (`claude -p --model {model}`, `codex exec -m {model}`), and a role
+written `@name` names none, so the slot and the flag before it go and the
+command keeps its own default. A role bound to it works through that
 harness's own hands, so wand offers it no tools; the guard still reads what
 comes back, and the decision role stays on a voice gateway.
 
@@ -168,7 +171,10 @@ person's settings say: `max_agents` live at once, `max_turns` running at
 once across them, and `parallel_max` for how wide any session fans out.
 An agent past the cap refuses to start and says so; a prompt past the turns
 cap is declined with the count, to try again when one ends. With no file,
-nothing is capped.
+nothing is capped. The host
+file may also name `endpoints`: gateways every user on the box may use,
+read beneath each user's own (a user's of the same name wins) and never
+written into a user's file.
 
 A bare screen starts a new session; `./tui/tui c7` reopens one, as does
 `:resume <id>` from inside; `:resume` alone lists the sessions. `:agents`

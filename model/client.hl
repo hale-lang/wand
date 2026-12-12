@@ -183,7 +183,7 @@ locus Model {
         turn: Int
     ) -> Answer {
         if self.kind == "cli" {
-            return run_cli(self.base, transcript_text(messages_json(turns)));
+            return run_cli(self.base, model, transcript_text(messages_json(turns)));
         }
         let mut req = VoiceChatCompletionRequest {
             model: model,
@@ -214,7 +214,7 @@ locus Model {
     /// the whole is returned once the stream ends.
     fn stream(model: String, turns: bounded[Turn; 256], max_tokens: Int) -> Answer {
         if self.kind == "cli" {
-            return run_cli(self.base, transcript_text(messages_json(turns)));
+            return run_cli(self.base, model, transcript_text(messages_json(turns)));
         }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             return Answer { error: "bad url: " + err.detail };
@@ -332,7 +332,7 @@ locus Model {
         keep: String
     ) -> StreamEnd {
         if self.kind == "cli" {
-            return self.cli_to_bus(messages, tag, turn, thread, purpose, keep);
+            return self.cli_to_bus(model, messages, tag, turn, thread, purpose, keep);
         }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             DeltaArrived <- StreamDelta {
@@ -485,6 +485,7 @@ locus Model {
     /// A cli gateway's turn on the bus: the command runs once with the
     /// conversation on its stdin, its stdout is the one piece, then the end.
     fn cli_to_bus(
+        model: String,
         messages: String,
         tag: String,
         turn: Int,
@@ -493,7 +494,7 @@ locus Model {
         keep: String
     ) -> StreamEnd {
         let prompt = transcript_text(messages);
-        let a = run_cli(self.base, prompt);
+        let a = run_cli(self.base, model, prompt);
         if len(a.error) == 0 && len(a.text) > 0 {
             DeltaArrived <- StreamDelta {
                 tag: tag,
@@ -517,7 +518,7 @@ locus Model {
             let b = std::json::Builder { };
             b.begin_object();
             b.begin_object_field("request");
-            b.string_field("cli", self.base);
+            b.string_field("cli", cli_command(self.base, model));
             b.string_field("stdin", prompt);
             b.end_object();
             b.begin_object_field("response");
@@ -551,9 +552,49 @@ fn transcript_text(messages: String) -> String {
     return std::str::builder_finish(out);
 }
 
+/// The command line with the role's model in its `{model}` slot, quoted for
+/// the shell. A role that names no model (`@name`, or the `cli` label) leaves
+/// the command to its own default: the slot goes, and with it the flag word
+/// before it (`--model {model}`, `-m {model}`, `--model={model}`).
+fn cli_command(command: String, model: String) -> String {
+    let named = len(model) > 0 && model != "cli";
+    let mut out = "";
+    let mut held = ""; // the word before, kept back in case the slot follows
+    for word in std::str::split(command, " ") {
+        if len(word) == 0 {
+            continue;
+        }
+        if !std::str::contains(word, "{model}") {
+            if len(held) > 0 {
+                out = out + (if len(out) > 0 { " " } else { "" }) + held;
+            }
+            held = word;
+            continue;
+        }
+        if named {
+            if len(held) > 0 {
+                out = out + (if len(out) > 0 { " " } else { "" }) + held;
+            }
+            out = out + (if len(out) > 0 { " " } else { "" })
+                + std::str::replace(word, "{model}", shell_word(model));
+        } else if !(std::str::starts_with(held, "-") && !std::str::contains(held, "=")) {
+            // no flag word to drop with the slot: the word before stays
+            if len(held) > 0 {
+                out = out + (if len(out) > 0 { " " } else { "" }) + held;
+            }
+        }
+        held = "";
+    }
+    if len(held) > 0 {
+        out = out + (if len(out) > 0 { " " } else { "" }) + held;
+    }
+    return out;
+}
+
 /// The command run once, in the working directory, the prompt on its stdin
 /// through a file, with the stream's timeout; its stdout is the answer.
-fn run_cli(command: String, prompt: String) -> Answer {
+fn run_cli(template: String, model: String, prompt: String) -> Answer {
+    let command = cli_command(template, model);
     let dir = if std::env::var_exists("TMPDIR") { std::env::var("TMPDIR") } else { "/tmp" };
     let path = std::str::trim_suffix(dir, "/") + "/wand-cli-" + to_string(std::process::pid()) + "-"
         + to_string(std::time::now()) + ".txt";

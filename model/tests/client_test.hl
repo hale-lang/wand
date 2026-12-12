@@ -34,6 +34,27 @@ fn main() {
         "transcript_text renders each message under its role, for a cli gateway",
     );
 
+    std::test::assert_eq_str(
+        app::cli_command("claude -p --model {model}", "claude-fable-5.1"),
+        "claude -p --model 'claude-fable-5.1'",
+        "cli_command fills the model slot, quoted",
+    );
+    std::test::assert_eq_str(
+        app::cli_command("claude -p --model {model}", ""),
+        "claude -p",
+        "cli_command drops the slot and its flag when no model is named",
+    );
+    std::test::assert_eq_str(
+        app::cli_command("codex exec -m {model} -", "cli"),
+        "codex exec -",
+        "cli_command keeps the words after a dropped slot",
+    );
+    std::test::assert_eq_str(
+        app::cli_command("agy -p --model={model}", "o3"),
+        "agy -p --model='o3'",
+        "cli_command fills a slot inside a word",
+    );
+
     let chunk = "{\"id\":\"resp_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\",\"reasoning_content\":null},\"finish_reason\":null}]}";
     let d = app::delta_of(chunk);
     std::test::assert_eq_str(d.text, "Hel", "delta_of reads the content delta");

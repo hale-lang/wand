@@ -333,6 +333,17 @@ fn rename_gateway(s: Settings, old: String, new: String) -> Settings {
     return normalize_settings(out);
 }
 
+/// The model the first role row bound to a gateway names; "" when none does.
+fn model_bound_to(s: Settings, gateway: String) -> String {
+    for r in s.roles {
+        let (model, at) = role_parts(r.model);
+        if at == gateway && len(model) > 0 {
+            return model;
+        }
+    }
+    return "";
+}
+
 fn has_endpoint(s: Settings, name: String) -> Bool {
     for e in s.endpoints {
         if e.name == name {
@@ -394,7 +405,7 @@ fn load_settings() -> Settings {
         return Settings { };
     }
     let text = std::io::fs::read_file(path) or "";
-    return normalize_settings(Settings::api_decode(text) or Settings { });
+    return normalize_settings(with_host_gateways(Settings::api_decode(text) or Settings { }));
 }
 
 /// Write the settings; "" when written, else why not.
@@ -405,7 +416,7 @@ fn save_settings(s: Settings) -> String {
     }
     std::io::fs::write_file(
         settings_path(),
-        Settings::api_encode(normalize_settings(s)) + "\n",
+        Settings::api_encode(without_host_gateways(normalize_settings(s))) + "\n",
     ) or {
         return "cannot write " + settings_path() + ": " + err.kind;
     };

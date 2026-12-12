@@ -557,7 +557,9 @@ locus Wand {
 
     /// The gateway and model behind a role, for a label.
     fn target(role: String) -> String {
-        return self.settings.backend + "/" + core::model_for(self.settings, role);
+        let ep = core::endpoint_for(self.settings, role);
+        let m = core::model_for(self.settings, role);
+        return ep.backend + "/" + (if len(m) > 0 { m } else { ep.name });
     }
 
     /// The screen wrote the settings file: the session reads it again.
@@ -3378,7 +3380,8 @@ locus Wand {
         }
         self.gw_test = "asking…";
         if g.backend == "cli" {
-            self.send("", "probe " + g.base);
+            // the model a role row names for this gateway rides along; none means the command's default
+            self.send("", "probe " + core::model_bound_to(self.settings, g.name) + "\t" + g.base);
         } else {
             self.send("", "setup " + g.base + " " + g.key_slot);
         }
@@ -3564,7 +3567,7 @@ locus Wand {
                     2,
                     y + 5 + fields,
                     fit(
-                        "cli: the command runs once per call in the session's tree, the conversation on its stdin; its stdout is the answer (e.g. `claude -p`, `codex exec -`)",
+                        "cli: the command runs once per call in the session's tree, the conversation on its stdin; its stdout is the answer. `{model}` takes the role's model (`claude -p --model {model}`); a role written `@name` leaves the command's own default",
                         w - 3,
                     ),
                         -1,

@@ -132,7 +132,8 @@ locus Streamer {
             turns.push(
                 model::Turn { role: "user", content: "Reply with the single word: ok" },
             ) or discard;
-            let ans = m.complete("cli", turns, 0, "", 0);
+            // for a probe the slot carries the model to test with; "" takes the command's default
+            let ans = m.complete(a.key_slot, turns, 0, "", 0);
             if len(ans.error) > 0 {
                 core::ModelsListed <- core::ModelsListing { base: a.base, error: ans.error };
                 return;

@@ -12,6 +12,38 @@ type HostConfig {
     max_turns: Int = 0;
     /// The most members of a stage any session here runs at once; 0 is no cap.
     parallel_max: Int = 0;
+    /// Gateways every user on this host may use, read beneath each user's own:
+    /// a user's gateway of the same name wins, and the host's are never
+    /// written into a user's file.
+    endpoints: bounded[Endpoint; 8] indexed_by name;
+}
+
+/// The user's settings with the host's gateways beneath them.
+fn with_host_gateways(s: Settings) -> Settings {
+    let h = load_host();
+    let mut out = s;
+    for e in h.endpoints {
+        if !has_endpoint(out, e.name) {
+            out = with_endpoint(out, endpoint_copy(e));
+        }
+    }
+    return out;
+}
+
+/// The settings without the gateways that are the host's as the host has
+/// them, so a save keeps a user's file to the user's own.
+fn without_host_gateways(s: Settings) -> Settings {
+    let h = load_host();
+    let mut out = s;
+    for e in h.endpoints {
+        let mine = endpoint_named(out, e.name);
+        if has_endpoint(out, e.name) && mine.backend == e.backend && mine.base == e.base
+            && mine.key_slot == e.key_slot
+        {
+            out = without_endpoint(out, e.name);
+        }
+    }
+    return out;
 }
 
 fn host_config_path() -> String {

@@ -132,8 +132,13 @@ locus Session {
             let w = self.record.workflow_of(conv);
             let _ = self.install_workflow(conv, w.id, rest, "you");
         } else if verb == "probe" {
-            // a cli gateway's test: the command run once on a one-line prompt
-            SetupAsked <- SetupAsk { base: std::str::trim(rest), kind: "cli" };
+            // a cli gateway's test: `probe <model>\t<command>`, the command run once on a one-line prompt
+            let (model, command) = std::str::cut(rest, "\t") or { ("", rest) };
+            SetupAsked <- SetupAsk {
+                base: std::str::trim(command),
+                key_slot: std::str::trim(model),
+                kind: "cli",
+            };
         } else if verb == "setup" {
             let (base, slot) = std::str::cut(std::str::trim(rest), " ") or {
                 (std::str::trim(rest), "")
@@ -2211,8 +2216,10 @@ locus Session {
     /// `backend/model` for a role, as the labels spell the target.
 
     fn target(role: String) -> String {
-        return core::endpoint_for(self.settings, role).backend + "/"
-            + core::model_for(self.settings, role);
+        let ep = core::endpoint_for(self.settings, role);
+        let m = core::model_for(self.settings, role);
+        // a cli gateway with no model named shows its name: the command's own default answers
+        return ep.backend + "/" + (if len(m) > 0 { m } else { ep.name });
     }
 
     /// Under the dynamic workflow, the Plan step is still open: the planner
