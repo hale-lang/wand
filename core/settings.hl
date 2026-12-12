@@ -205,6 +205,14 @@ fn default_model(s: Settings) -> String {
 
 const BACKENDS: String = "none voice openrouter openai ollama lmstudio vllm llamacpp cli";
 
+/// A gateway's address as the client wants it: the client appends `/v1/…`
+/// itself, so a trailing `/v1` (as most providers print their base) or `/`
+/// is taken off.
+fn gateway_base(base: String) -> String {
+    let b = std::str::trim_suffix(std::str::trim(base), "/");
+    return std::str::trim_suffix(std::str::trim_suffix(b, "/v1"), "/");
+}
+
 /// How a gateway is reached: `http` on the OpenAI wire, `cli` as a command line.
 fn gateway_kind(backend: String) -> String {
     return if backend == "cli" { "cli" } else { "http" };
@@ -227,16 +235,16 @@ fn endpoint_defaults(given: Endpoint) -> Endpoint {
         if len(e.key_slot) == 0 || e.key_slot == "openrouter-key" {
             e.key_slot = "voice-key";
         }
-        if e.base == "https://openrouter.ai/api/v1" || e.base == "https://api.openai.com/v1" {
+        if e.base == "https://openrouter.ai/api" || e.base == "https://api.openai.com" {
             e.base = "";
         }
     }
     if name == "openrouter" {
-        e.base = "https://openrouter.ai/api/v1";
+        e.base = "https://openrouter.ai/api";
         e.key_slot = "openrouter-key";
     }
     if name == "openai" {
-        e.base = "https://api.openai.com/v1";
+        e.base = "https://api.openai.com";
         if len(e.key_slot) == 0
             || e.key_slot == "voice-key"
             || e.key_slot == "openrouter-key"
@@ -247,10 +255,10 @@ fn endpoint_defaults(given: Endpoint) -> Endpoint {
     if name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp" {
         // local servers on the same wire; the key is a placeholder they ignore
         e.base = match name {
-            "ollama" -> "http://127.0.0.1:11434/v1",
-            "lmstudio" -> "http://127.0.0.1:1234/v1",
-            "vllm" -> "http://127.0.0.1:8000/v1",
-            _ -> "http://127.0.0.1:8080/v1",
+            "ollama" -> "http://127.0.0.1:11434",
+            "lmstudio" -> "http://127.0.0.1:1234",
+            "vllm" -> "http://127.0.0.1:8000",
+            _ -> "http://127.0.0.1:8080",
         };
         if len(e.key_slot) == 0
             || e.key_slot == "voice-key"
@@ -287,7 +295,7 @@ fn with_gateway_base(s: Settings, base: String) -> Settings {
     if len(e.name) == 0 || e.name == "cli" {
         e.name = if len(e.backend) > 0 && e.backend != "none" { e.backend } else { "gateway" };
     }
-    e.base = base;
+    e.base = gateway_base(base);
     let mut out = with_endpoint(s, e);
     out.gateway = e.name;
     return normalize_settings(out);
@@ -829,7 +837,11 @@ fn endpoint_from_words(text: String) -> Endpoint {
     if n < 3 || !backend_known(backend) || backend == "none" {
         return Endpoint { name: "" };
     }
-    let mut e = Endpoint { name: word_at(text, 0), backend: backend, base: word_at(text, 2) };
+    let mut e = Endpoint {
+        name: word_at(text, 0),
+        backend: backend,
+        base: gateway_base(word_at(text, 2)),
+    };
     if backend == "cli" {
         // the rest of the words are the command line
         let mut cmd = "";

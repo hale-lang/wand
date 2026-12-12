@@ -3332,7 +3332,7 @@ locus Wand {
             g.backend = v;
             g = core::endpoint_defaults(g);
         } else if self.config_field == 2 {
-            g.base = if g.backend == "cli" { v } else { std::str::trim_suffix(v, "/") };
+            g.base = if g.backend == "cli" { v } else { core::gateway_base(v) };
         } else if self.config_field == 3 {
             if g.backend == "cli" {
                 self.say_flash("a cli gateway holds its own key; wand sends none");
@@ -4897,35 +4897,81 @@ locus Wand {
             } else {
                 "settled"
             };
+            // each fact in its own colour from the strip's palette, right-aligned
+            let pal = self.pal_of("strip");
             let queued = self.queued;
-            let status = (if c.admin { "ADMIN  ·  " } else { "" })
-                + (if queued > 0 { "queued:" + to_string(queued) + "  ·  " } else { "" }) + (
-                    if self.settings.approve != "ask" {
-                        "approve:" + self.settings.approve + "  ·  "
-                    } else {
-                        ""
-                    }
-                )
-                + self.target(c.role) + "  ·  ctx " + core::size_text(c.context_used) + "/"
-                + (if c.context_length > 0 { core::size_text(c.context_length) } else { "?" })
-                + (
-                    if c.compacted > 0 {
-                        " (compacted to " + to_string(c.compacted) + ")"
-                    } else {
-                        ""
-                    }
-                )
-                + "  ·  " + wf.id + "@" + to_string(wf.revision) + " "
-                + here + "  ·  "
-                + core::size_text(self.session_tokens(self.current)) + " tok  ·  /help";
-            s.put(w - tui::str_width(status) - 1, y, status, -1, -1, DIM);
+            let mut segs: bounded[Seg; 12] = [];
+            if c.admin {
+                segs.push(Seg { text: "ADMIN", fg: pal.ops, attrs: BOLD }) or discard;
+            }
+            if queued > 0 {
+                segs.push(Seg { text: "queued:" + to_string(queued), fg: pal.prompt }) or discard;
+            }
+            if self.settings.approve != "ask" {
+                segs.push(Seg {
+                    text: "approve:" + self.settings.approve,
+                    fg: if self.settings.approve == "all" { pal.ok } else { pal.tool },
+                }) or discard;
+            }
+            segs.push(Seg { text: self.target(c.role), fg: pal.model }) or discard;
+            let used = c.context_used;
+            let room = c.context_length;
+            let ctx_fg = if room > 0 && used * 10 >= room * 8 {
+                pal.bad
+            } else if room > 0 && used * 2 >= room {
+                pal.tool
+            } else {
+                pal.quiet
+            };
+            segs.push(Seg {
+                text: "ctx " + core::size_text(used) + "/"
+                    + (if room > 0 { core::size_text(room) } else { "?" })
+                    + (
+                        if c.compacted > 0 {
+                            " (compacted to " + to_string(c.compacted) + ")"
+                        } else {
+                            ""
+                        }
+                    ),
+                fg: ctx_fg,
+            }) or discard;
+            segs.push(Seg {
+                text: wf.id + "@" + to_string(wf.revision) + " " + here,
+                fg: pal.planner,
+            }) or discard;
+            segs.push(Seg {
+                text: core::size_text(self.session_tokens(self.current)) + " tok",
+                fg: pal.quiet,
+            }) or discard;
+            segs.push(Seg { text: "/help", fg: -1, attrs: DIM }) or discard;
+            let mut width = 0;
+            let total = segs.count();
+            let mut i = 0;
+            while i < total {
+                width = width + tui::str_width((segs.at(i) or Seg { }).text)
+                    + (if i > 0 { 5 } else { 0 });
+                i = i + 1;
+            }
+            let mut x = w - width - 1;
+            i = 0;
+            while i < total {
+                let seg = segs.at(i) or Seg { };
+                if i > 0 {
+                    s.put(x, y, "  ·  ", -1, -1, DIM);
+                    x = x + 5;
+                }
+                s.put(x, y, seg.text, seg.fg, -1, seg.attrs);
+                x = x + tui::str_width(seg.text);
+                i = i + 1;
+            }
         }
+        let crumb = self.pal_of("strip").prompt;
         let mut x = 1;
         if self.view == "events" {
-            s.put(x, y, " events ", -1, -1, REVERSE);
+            s.put(x, y, " events ", crumb, -1, REVERSE);
             x = x + 9;
         } else {
-            s.put(x, y, " conversations ", -1, -1, REVERSE);
+            s.put(x, y, " conversations ", crumb, -1, REVERSE);
             x = x + 16;
         }
         if self.view == "conversation"
@@ -5227,6 +5273,13 @@ fn spark(n: Int) -> String {
         2 -> "·",
         _ -> "*",
     };
+}
+
+/// One fact of the status bar: its text, its colour and its attributes.
+type Seg {
+    text: String = "";
+    fg: Int = -1;
+    attrs: Int = 0;
 }
 
 /// A live agent's row in the plain color; a gone one dimmed.

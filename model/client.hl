@@ -137,13 +137,54 @@ locus Model {
         if self.kind == "cli" {
             return "cli";
         }
-        return match self.voice.list_models() {
+        let typed = match self.voice.list_models() {
             VoiceListModelsOutcome::Result(l) -> model_ids(l.data.text),
             VoiceListModelsOutcome::HandlerError(f) -> "error: " + failure_text(f),
             VoiceListModelsOutcome::Refusal(r) -> "refused: " + r.kind + " " + r.reason,
             VoiceListModelsOutcome::ServerError -> "error: voice failed",
             VoiceListModelsOutcome::Lost(why) -> "lost: " + why,
         };
+        if !std::str::starts_with(typed, "lost: the result did not decode") {
+            return typed;
+        }
+        // a listing too big for the typed decoder (OpenRouter names hundreds of
+        // models): the same route read raw, the ids scanned off the text
+        return self.models_raw();
+    }
+
+    /// `GET /v1/models` read as text, however long, the ids scanned off it.
+    // @unbounded: the listing's chunks, a few hundred kilobytes for the largest gateways
+    @unbounded
+    fn models_raw() -> String {
+        let url = std::http::parse_url(self.base + "/v1/models") or {
+            return "error: bad url: " + err.detail;
+        };
+        let up = std::http::SseReader {
+            req: std::http::ClientRequest {
+                method: "GET",
+                url: url,
+                headers: "Accept: application/json",
+                body: std::bytes::from_string(""),
+            },
+            bearer: self.key,
+            timeout_ms: 30000,
+        };
+        if up.body.status != 200 {
+            return "error: " + (if up.body.status == 0 { "no answer from " + self.base } else {
+                "the gateway answered " + to_string(up.body.status) + " to the listing"
+            });
+        }
+        let mut body = std::str::builder_new();
+        while true {
+            let c = up.body.chunk() or { break; };
+            if len(c) == 0 {
+                break;
+            }
+            body = std::str::builder_append(body, std::str::from_bytes(c));
+        }
+        let text = std::str::builder_finish(body);
+        let ids = model_ids(std::json::find_field_raw(text, "data"));
+        return if len(ids) > 0 { ids } else { "error: the listing named no models" };
     }
 
     /// The context length the gateway lists for a model; 0 when unknown.
