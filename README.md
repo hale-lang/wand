@@ -97,7 +97,6 @@ To build from source instead:
 ```sh
 curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain (hale.toml names the release)
 hale fetch                                         # vendors the pinned deps
-git -C vendor/pond apply ../../vendor-patches/pond-nats-ca.patch   # until pond carries it
 hale build ./agent && hale build ./tui && hale build ./legs
 ./tui/tui                                          # a screen, and the agent it starts
 ```
@@ -469,7 +468,6 @@ legs/         wand-legs: a host's claims against an organism's head, one agent p
 tui/          wand-tui: the screen
 link/         the link to an agent: the hub ear and caller, and the ear on the nerves
 fleet/        the three programs named together, for `hale fleet check`
-vendor-patches/  patches over the pinned dependencies until they land upstream
 .github/      the install action, ci, build-binaries, release and nightly
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
