@@ -262,6 +262,23 @@ another role, so the admin or the planner speaks through a different model
 than the settings bind to `think.deep`. A check-in holds no hands, lands in the transcript
 in its own colour, and stays out of what main reads.
 
+**Hats.** A hat is the context a speaker wears: who it is speaking as and
+its standing instructions, and, when the hat names one, the role it speaks
+in. Every speaker wears one, the main thread included, and the default hat
+is empty. `/hat define <name>: <text>` keeps a hat in the settings, `/hat
+<name>` puts it on the main thread of the session, `/hat off` takes it off,
+`/hat role <name> think.deep` binds its role, `/hat drop <name>` forgets it.
+A participant wears one with `/meta hat <who> <name>`; `/meta brief <who>:
+<text>` reshapes its perspective and `/meta save <who>` keeps it, so `/meta
+add <who>` brings the same participant, hat and cadence into any later
+session. In the prompt a hat is one layer, under wand's own words and
+before the task, the same shape as an organism's hat layers, so a hat that
+works here can be promoted into a record unchanged. On screen, enter on a
+row of the participants pane opens that participant's page, its hat, role,
+brief and cadence, with space cycling the hats kept; `:hats` and
+`:participants` are the catalogs, each with a page per item and two rows of
+`:settings`.
+
 ![The admin answering under the admin prompt, with meta's check-in above it](docs/screenshots/participants.png)
 
 **Legs.** `wand-legs` is the host's end of an organism: one per host, it
@@ -275,7 +292,9 @@ position in the person's subtree, the positions they hold and everything
 under them (`--subtree position:<root>,…` narrows it), performing each
 task as the position it belongs to and naming the person on the outcome;
 the chart is read again every twentieth poll, and `--positions` stands in
-when it cannot be read. For each claim it starts
+when it cannot be read. `--key-slot <slot>` names the vault slot holding the
+person's delegate key, which every verb presents to the head; without it the
+verbs use the signed-in session. For each claim it starts
 one `wand-agent` on the brief in goal mode, with the hands the work allows
 (`--allow`) and approve set to all, so nothing waits on a person; it renews
 the lease while the agent works, and settles when the agent has: the

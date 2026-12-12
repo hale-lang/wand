@@ -11,6 +11,8 @@ type Participant {
     role: String = "think.deep";
     /// What the participant is for: a builtin's purpose, an added one's perspective.
     brief: String = "";
+    /// The hat it wears (a name in the settings' hats); "" is the empty hat.
+    hat: String = "";
     /// Born with the session and never dropped, with no cadence of its own.
     builtin: Bool = false;
     on: Bool = true;

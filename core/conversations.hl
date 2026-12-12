@@ -17,6 +17,8 @@ type Conversation {
     /// holds a plan and runs it step by step; your prompts are notes to it.
     mode: String = "chat";
     goal: String = "";
+    /// The hat the main thread wears in this conversation; "" is the empty hat.
+    hat: String = "";
     /// The turn performing the active step; 0 when none is running.
     step_turn: Int = 0;
     /// Members of a stage running at once under a goal; 0 takes the settings' default.

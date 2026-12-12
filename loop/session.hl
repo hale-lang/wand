@@ -118,6 +118,8 @@ locus Session {
             self.parallel_command(conv, rest);
         } else if verb == "meta" {
             self.meta_command(conv, rest);
+        } else if verb == "hat" {
+            self.hat_command(conv, rest);
         } else if verb == "flow" {
             self.flow_command(conv, rest);
         } else if verb == "workflow" {
@@ -303,6 +305,175 @@ locus Session {
     /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
     /// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
     /// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
+    /// A hat's text as a layer of a system prompt; nothing for the empty hat.
+    fn hat_layer(name: String) -> String {
+        let h = core::hat_named(self.settings, name);
+        if len(h.text) == 0 {
+            return "";
+        }
+        return "\n\nYou wear the hat `" + h.name + "`: " + h.text;
+    }
+
+    /// The role a speaker answers in under a hat: the hat's when it names one.
+    fn role_under(hat: String, role: String) -> String {
+        let h = core::hat_named(self.settings, hat);
+        return if len(h.role) > 0 { h.role } else { role };
+    }
+
+    /// The main thread's history under its hat: the hat as the system turn
+    /// before everything, when one is worn.
+    fn with_hat(hat: String, history: bounded[model::Turn; 256]) -> bounded[model::Turn; 256] {
+        let layer = self.hat_layer(hat);
+        if len(layer) == 0 {
+            return history;
+        }
+        let mut out: bounded[model::Turn; 256] = [];
+        out.push(model::Turn {
+            role: "system",
+            content: "You are the main thread of a coding harness, talking to the person who runs it."
+                + layer,
+        }) or discard;
+        for t in history {
+            out.push(t) or { break; };
+        }
+        return out;
+    }
+
+    /// `/hat`: the main thread's hat in this conversation, and the hats kept.
+    fn hat_command(conv: String, rest: String) {
+        if len(conv) == 0 {
+            self.say("no session selected");
+            return;
+        }
+        let t = std::str::trim(rest);
+        let (verb, arg0) = std::str::cut(t, " ") or { (t, "") };
+        let arg = std::str::trim(arg0);
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        if len(t) == 0 || verb == "list" {
+            let mut names = "";
+            for h in self.settings.hats {
+                names = names + (if len(names) > 0 { ", " } else { "" }) + h.name
+                    + (if len(h.role) > 0 { " (" + h.role + ")" } else { "" });
+            }
+            self.say(
+                "hat: " + (if len(c.hat) > 0 { c.hat } else { "none" })
+                    + "; hats kept: " + (if len(names) > 0 { names } else { "none" })
+                    + "  ·  /hat <name> wears one, /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>",
+            );
+            return;
+        }
+        if verb == "define" {
+            let (name0, text0) = std::str::cut(arg, ":") or { (arg, "") };
+            let name = std::str::lower(std::str::trim(name0));
+            let text = std::str::trim(text0);
+            if len(name) == 0 || std::str::contains(name, " ") || len(text) == 0 {
+                self.say("/hat define <name>: <text>  (one word for the name)");
+                return;
+            }
+            let was = core::hat_named(self.settings, name);
+            let s = core::with_hat(
+                self.settings,
+                core::Hat { name: name, text: text, role: was.role },
+            );
+            let why = core::save_settings(s);
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            self.adopt(core::load_layers().settings);
+            self.say("hat " + name + " defined; /hat " + name + " wears it");
+            return;
+        }
+        if verb == "role" {
+            let (name0, role0) = std::str::cut(arg, " ") or { (arg, "") };
+            let name = std::str::lower(std::str::trim(name0));
+            let role = std::str::trim(role0);
+            let was = core::hat_named(self.settings, name);
+            if len(was.name) == 0 {
+                self.say("no hat named " + name);
+                return;
+            }
+            let s = core::with_hat(
+                self.settings,
+                core::Hat { name: name, text: was.text, role: role },
+            );
+            let why = core::save_settings(s);
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            self.adopt(core::load_layers().settings);
+            self.say(
+                "hat " + name
+                    + (
+                        if len(role) > 0 {
+                            " speaks as " + role
+                        } else {
+                            " keeps the wearer's role"
+                        }
+                    ),
+            );
+            return;
+        }
+        if verb == "drop" {
+            let name = std::str::lower(arg);
+            if len(core::hat_named(self.settings, name).name) == 0 {
+                self.say("no hat named " + name);
+                return;
+            }
+            let why = core::save_settings(core::without_hat(self.settings, name));
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            self.adopt(core::load_layers().settings);
+            self.say(
+                "hat " + name + " dropped"
+                    + (
+                        if c.hat == name {
+                            "; this session's main thread is bare again"
+                        } else {
+                            ""
+                        }
+                    ),
+            );
+            if c.hat == name {
+                c.hat = "";
+                self.record.conversations.set(i, c) or discard;
+                self.save_conversation(c);
+            }
+            return;
+        }
+        let name = std::str::lower(verb);
+        if name == "off" || name == "none" {
+            c.hat = "";
+            self.record.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+            self.plan_event(conv, "hat", "the main thread takes its hat off");
+            self.say("hat off");
+            return;
+        }
+        let h = core::hat_named(self.settings, name);
+        if len(h.name) == 0 {
+            self.say("no hat named " + name + "; /hat define " + name + ": <text>");
+            return;
+        }
+        c.hat = name;
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.plan_event(
+            conv,
+            "hat",
+            "the main thread wears the hat " + name
+                + (if len(h.role) > 0 { ", as " + h.role } else { "" }),
+        );
+        self.say(
+            "wearing " + name + (if len(h.role) > 0 { " (" + h.role + ")" } else { "" }) + ": "
+                + core::head_text(h.text, 120),
+        );
+    }
+
     fn meta_command(conv: String, rest: String) {
         if len(conv) == 0 {
             self.say("no session selected");
@@ -345,6 +516,78 @@ locus Session {
             self.say(name + (if p.on { " is on, " + core::cadence_text(p) } else { " is off" }));
             return;
         }
+        if verb == "hat" || verb == "brief" || verb == "save" {
+            let (name0, rest0) = std::str::cut(arg, if verb == "brief" { ":" } else { " " }) or {
+                (arg, "")
+            };
+            let name = std::str::lower(std::str::trim(name0));
+            let value = std::str::trim(rest0);
+            let i = self.record.participant_index(conv, name);
+            if i < 0 {
+                self.say("no participant named " + name + "; " + self.participants_line(conv));
+                return;
+            }
+            let mut p = self.record.participants.get(i) or core::Participant { };
+            if verb == "hat" {
+                if len(value) == 0 || value == "off" || value == "none" {
+                    p.hat = "";
+                } else if len(core::hat_named(self.settings, value).name) == 0 {
+                    self.say("no hat named " + value + "; /hat define " + value + ": <text>");
+                    return;
+                } else {
+                    p.hat = value;
+                }
+                self.save_participant(p);
+                let said = name
+                    + (
+                        if len(p.hat) > 0 {
+                            " wears the hat " + p.hat
+                        } else {
+                            " takes its hat off"
+                        }
+                    );
+                self.plan_event(conv, "meta", said);
+                self.say(said);
+                return;
+            }
+            if verb == "brief" {
+                if p.builtin {
+                    self.say(name + " is built in; its brief is fixed");
+                    return;
+                }
+                if len(value) == 0 {
+                    self.say("/meta brief <name>: <text>");
+                    return;
+                }
+                p.brief = value;
+                self.save_participant(p);
+                self.say(name + ": " + value);
+                return;
+            }
+            if p.builtin {
+                self.say(name + " is built in; nothing to save");
+                return;
+            }
+            let s = core::with_participant(
+                self.settings,
+                core::SavedParticipant {
+                    name: p.name,
+                    role: p.role,
+                    brief: p.brief,
+                    every_turns: p.every_turns,
+                    every_min: p.every_min,
+                    hat: p.hat,
+                },
+            );
+            let why = core::save_settings(s);
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            self.adopt(core::load_layers().settings);
+            self.say(name + " saved; /meta add " + name + " brings it into any session");
+            return;
+        }
         if verb == "add" {
             let (name0, brief0) = std::str::cut(arg, ":") or { (arg, "") };
             let name = std::str::lower(std::str::trim(name0));
@@ -364,8 +607,16 @@ locus Session {
             }
             let mut p = core::meta_default(conv);
             p.name = name;
+            let saved = core::participant_named(self.settings, name);
             if len(brief) > 0 {
                 p.brief = brief;
+            } else if len(saved.name) > 0 {
+                // a saved participant, as kept
+                p.role = saved.role;
+                p.brief = saved.brief;
+                p.every_turns = saved.every_turns;
+                p.every_min = saved.every_min;
+                p.hat = saved.hat;
             }
             p.last_turn = self.record.turn_count(conv);
             p.last_at = core::clock();
@@ -431,7 +682,7 @@ locus Session {
             return;
         }
         self.say(
-            "/meta [list | on|off [name] | add <name>: <brief> | every <name> <turns> [<min>] | role <name> <role> | now [name] | drop <name>]",
+            "/meta [list | on|off [name] | add <name>[: <brief>] | every <name> <turns> [<min>] | role <name> <role> | hat <name> <hat>|off | brief <name>: <text> | save <name> | now [name] | drop <name>]",
         );
     }
 
@@ -456,7 +707,8 @@ locus Session {
                         ""
                     } else {
                         " (" + (if p.on { "on, " + core::cadence_text(p) } else { "off" }) + ")"
-                    }),
+                    })
+                    + (if len(p.hat) > 0 { " [" + p.hat + "]" } else { "" }),
             );
         }
         out = std::str::builder_append(out, "  ·  /meta on adds a second perspective");
@@ -525,7 +777,7 @@ locus Session {
                 + p.brief + ". "
                 + "You are not the main thread and do not continue its answers: you read the conversation "
                 + "the person has had with it and speak to the person in your own voice. "
-                + "You hold no tools; do not write code.",
+                + "You hold no tools; do not write code." + self.hat_layer(p.hat),
         }) or discard;
         history.push(model::Turn {
             role: "user",
@@ -993,6 +1245,7 @@ locus Session {
         history.push(model::Turn {
             role: "system",
             content: "You are the admin position of this coding harness, talking to the person who runs it. "
+                + self.hat_layer(self.record.participant(id, "admin").hat)
                 + "What follows is the harness's own design, generated from its tree.\n\n"
                 + core::DESIGN
                 + "\n\n"
@@ -1992,7 +2245,7 @@ locus Session {
                 + ".\n" + kind_brief(w, r, st, k)
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
-                + "The turn ends with that call; do not stop without one.",
+                + "The turn ends with that call; do not stop without one." + self.hat_layer(c.hat),
         }) or discard;
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
@@ -2323,13 +2576,14 @@ locus Session {
     fn start_answer(id: String, n: Int) {
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
         let now = core::clock();
-        let history = self.history_main(id, n);
+        let role = self.role_under(c.hat, c.role);
+        let history = self.with_hat(c.hat, self.history_main(id, n));
         let call = core::TurnEvent {
             conv: id,
             turn: n,
             seq: 3,
             kind: "model",
-            label: c.role + " → " + self.target(c.role),
+            label: role + " → " + self.target(role),
             thread: "main",
             purpose: "answer", status: "streaming",
             detail: "chat completion, " + to_string(history.count()) + " messages, no tools yet",
@@ -2350,7 +2604,7 @@ locus Session {
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        self.ask_thread(id, n, "main", "answer", c.role, history);
+        self.ask_thread(id, n, "main", "answer", role, history);
     }
 
     /// One streamed call by a thread in a role, through the streamer's pool.

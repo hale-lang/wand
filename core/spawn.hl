@@ -54,6 +54,9 @@ type LegsConfig {
     /// The subtree's roots, comma-separated positions; "" takes every
     /// position the operator holds.
     subtree: String = "";
+    /// The vault slot holding the person's delegate key, which every leg verb
+    /// presents to the head (`--key-slot`); "" uses the signed-in session.
+    key_slot: String = "";
     /// The organism's tree on this host: where `hale dna work` runs.
     tree: String = "";
     /// The toolchain's `hale`, the one that grafted the tree.
@@ -270,6 +273,10 @@ fn apply_flags(sp: Spawn) -> Spawn {
     let v_sub = flag_value("--subtree");
     if len(v_sub) > 0 {
         g.subtree = v_sub;
+    }
+    let v_key = flag_value("--key-slot");
+    if len(v_key) > 0 {
+        g.key_slot = v_key;
     }
     let v_tree = flag_value("--tree");
     if len(v_tree) > 0 {

@@ -113,8 +113,11 @@ locus Legs {
     /// One leg verb, run in the organism's tree with its toolchain.
     fn verb(args: String) -> Said {
         let g = self.spawn.legs;
+        // the delegate key by its vault slot's name: the verbs read the slot
+        // themselves, so the key is never on argv or in the environment
         let argv = g.hale + "\ndna\nwork\n" + args
-            + (if len(g.api) > 0 { "\n--api\n" + g.api } else { "" });
+            + (if len(g.api) > 0 { "\n--api\n" + g.api } else { "" })
+            + (if len(g.key_slot) > 0 { "\n--key-slot\n" + g.key_slot } else { "" });
         let out = std::process::run_with(
             argv,
             std::process::SpawnOptions { cwd: g.tree, timeout: 120s },

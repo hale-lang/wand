@@ -267,6 +267,23 @@ const DESIGN: String = """
     than the settings bind to `think.deep`. A check-in holds no hands, lands in the transcript
     in its own colour, and stays out of what main reads.
 
+    **Hats.** A hat is the context a speaker wears: who it is speaking as and
+    its standing instructions, and, when the hat names one, the role it speaks
+    in. Every speaker wears one, the main thread included, and the default hat
+    is empty. `/hat define <name>: <text>` keeps a hat in the settings, `/hat
+    <name>` puts it on the main thread of the session, `/hat off` takes it off,
+    `/hat role <name> think.deep` binds its role, `/hat drop <name>` forgets it.
+    A participant wears one with `/meta hat <who> <name>`; `/meta brief <who>:
+    <text>` reshapes its perspective and `/meta save <who>` keeps it, so `/meta
+    add <who>` brings the same participant, hat and cadence into any later
+    session. In the prompt a hat is one layer, under wand's own words and
+    before the task, the same shape as an organism's hat layers, so a hat that
+    works here can be promoted into a record unchanged. On screen, enter on a
+    row of the participants pane opens that participant's page, its hat, role,
+    brief and cadence, with space cycling the hats kept; `:hats` and
+    `:participants` are the catalogs, each with a page per item and two rows of
+    `:settings`.
+
     ![The admin answering under the admin prompt, with meta's check-in above it](docs/screenshots/participants.png)
 
     **Legs.** `wand-legs` is the host's end of an organism: one per host, it
@@ -280,7 +297,9 @@ const DESIGN: String = """
     under them (`--subtree position:<root>,…` narrows it), performing each
     task as the position it belongs to and naming the person on the outcome;
     the chart is read again every twentieth poll, and `--positions` stands in
-    when it cannot be read. For each claim it starts
+    when it cannot be read. `--key-slot <slot>` names the vault slot holding the
+    person's delegate key, which every verb presents to the head; without it the
+    verbs use the signed-in session. For each claim it starts
     one `wand-agent` on the brief in goal mode, with the hands the work allows
     (`--allow`) and approve set to all, so nothing waits on a person; it renews
     the lease while the agent works, and settles when the agent has: the
@@ -566,6 +585,8 @@ const DESIGN: String = """
     - `ui` (default UiSettings { }): How the screen is laid out and colored.
     - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).
     - `flows` (default (table)): Workflows the person defined, by name, in the grammar (`/flow define`).
+    - `hats` (default (table)): The hats kept, by name, and the participants kept to add to a session.
+    - `participants` (default (table))
     - `mcp` (default (table)): MCP servers whose tools the main thread is offered as hands, under the ask policy.
     - `endpoints` (default (table)): The gateways, by name, as many as wanted (two voices, a voice and an OpenRouter, …): a role's row written `model@name` answers from that one, a bare `model` from the one `gateway` names.
     - `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.

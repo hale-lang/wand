@@ -57,6 +57,8 @@ const WAND_COMMANDS: String = """
     usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
     gateways	the gateways, each with a page of its own: backend, address or command, key slot, a test; also a row of :settings
     mcp	the MCP servers whose tools the main thread is offered, each with a page: url, token file, the tools listed; also a row of :settings
+    hats	the hats kept: the context a speaker wears, one layer of its system prompt; a page each, and w puts one on this session's main thread
+    participants	the participants kept to bring into any session (/meta add <name>): role, brief, cadence, hat; a page each
     attach	follow another agent: `attach <id>`; the agent this screen started keeps running
     help	keys and commands
     detach	leave: the screen goes, the agent it started keeps running (:agents lists it, a screen attaches again)
@@ -200,6 +202,13 @@ locus Wand {
         gw_sel: Int = 0;
         mcp_sel: Int = 0;
         open_mcp: String = "";
+        /// The hats and the saved participants: the row selected on each list,
+        /// the item open on its page; and the participant open from the pane.
+        hat_sel: Int = 0;
+        open_hat: String = "";
+        roster_sel: Int = 0;
+        open_rostered: String = "";
+        open_person: String = "";
         tool_sel: Int = 0;
         /// Hands marked in the toolset pane, by name, comma-separated; a policy
         /// key applies to all of them at once.
@@ -754,6 +763,8 @@ locus Wand {
     }
 
     fn on_notice(n: core::Said) {
+        // the agent may have written the settings (a hat defined, a participant saved)
+        self.adopt(core::load_settings());
         self.say_flash(n.text);
     }
 
@@ -947,9 +958,18 @@ locus Wand {
             "agents" -> self.agents_key(e),
             "usage" -> self.usage_key(e),
             "event" -> self.event_view_key(e),
-            "config" | "settings" | "tool" | "gateway" | "mcp" -> self.config_key(e),
+            "config"
+                | "settings"
+                | "tool"
+                | "gateway"
+                | "mcp"
+                | "hat"
+                | "rostered"
+                | "person" -> self.config_key(e),
             "gateways" -> self.gateways_key(e),
             "mcps" -> self.mcps_key(e),
+            "hats" -> self.hats_key(e),
+            "roster" -> self.roster_key(e),
             "setup" -> self.setup_key(e),
             _ -> self.list_key(e, s),
         };
@@ -1208,6 +1228,20 @@ locus Wand {
                 self.mcp_sel = 0;
                 false
             },
+            "hats" -> {
+                self.adopt(core::load_settings());
+                self.back = self.view;
+                self.view = "hats";
+                self.hat_sel = 0;
+                false
+            },
+            "participants" -> {
+                self.adopt(core::load_settings());
+                self.back = self.view;
+                self.view = "roster";
+                self.roster_sel = 0;
+                false
+            },
             "attach" -> {
                 let id = std::str::trim(rest);
                 if self.nerves {
@@ -1249,6 +1283,10 @@ locus Wand {
             },
             "meta" -> {
                 self.send(self.target_id(), "meta " + rest);
+                false
+            },
+            "hat" -> {
+                self.send(self.target_id(), "hat " + rest);
                 false
             },
             "compact" -> {
@@ -3038,7 +3076,11 @@ locus Wand {
     @unbounded
 
     fn target_id() -> String {
-        if self.view == "conversation" || self.view == "config" {
+        // a page opened from a session acts on that session, not on the list's row
+        if self.view == "conversation" || self.view == "config" || self.view == "person"
+            || self.view == "hat" || self.view == "hats" || self.view == "rostered"
+            || self.view == "roster"
+        {
             return self.current;
         }
         return self.visible_id(self.selected);
@@ -3076,9 +3118,18 @@ locus Wand {
         if self.view == "mcp" {
             return 4;
         }
+        if self.view == "hat" {
+            return 4;
+        }
+        if self.view == "rostered" {
+            return 7;
+        }
+        if self.view == "person" {
+            return if self.person().builtin { 1 } else { 8 };
+        }
         if self.view == "settings" {
-            // the two pages' rows, then the fixed rows
-            return 2 + 15;
+            // the four pages' rows, then the fixed rows
+            return 4 + 15;
         }
         if self.view == "tool" {
             return 2;
@@ -3114,6 +3165,21 @@ locus Wand {
                 self.mcp_sel = self.mcp_row_of(self.open_mcp);
                 return false;
             }
+            if self.view == "hat" {
+                self.view = "hats";
+                self.hat_sel = self.hat_row_of(self.open_hat);
+                return false;
+            }
+            if self.view == "rostered" {
+                self.view = "roster";
+                self.roster_sel = self.roster_row_of(self.open_rostered);
+                return false;
+            }
+            if self.view == "person" {
+                self.view = self.back;
+                self.focus = "people";
+                return false;
+            }
             self.view = self.back;
             if self.back == "conversation" {
                 self.focus = "ask";
@@ -3122,16 +3188,96 @@ locus Wand {
             self.back = "conversations";
             return false;
         }
-        if self.view == "settings" && e.key == "enter" && self.config_field < 2 {
-            // the two rows open their pages: the gateways list, the MCP servers list
+        if self.view == "settings" && e.key == "enter" && self.config_field < 4 {
+            // the four rows open their pages: gateways, MCP servers, hats, participants
             if self.config_field == 0 {
                 self.view = "gateways";
                 self.gw_sel = 0;
-            } else {
+            } else if self.config_field == 1 {
                 self.view = "mcps";
                 self.mcp_sel = 0;
+            } else if self.config_field == 2 {
+                self.view = "hats";
+                self.hat_sel = 0;
+            } else {
+                self.view = "roster";
+                self.roster_sel = 0;
             }
             return false;
+        }
+        if self.view == "hat" {
+            if e.key == "enter" && self.config_field == 3 {
+                self.wear_hat(self.open_hat);
+                return false;
+            }
+            if e.key == "char" && e.ch == 100 {
+                self.remove_hat(self.open_hat);
+                return false;
+            }
+        }
+        if self.view == "rostered" {
+            if self.config_field == 5
+                && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
+            {
+                let r = self.rostered_edit();
+                if len(r.name) > 0 {
+                    let mut next = r;
+                    next.hat = self.next_hat(r.hat, e.key == "left");
+                    self.save_and_adopt(core::with_participant(self.settings, next));
+                }
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 6 {
+                if len(self.open_rostered) > 0 {
+                    self.send(self.target_id(), "meta add " + self.open_rostered);
+                    self.say_flash(self.open_rostered + " joins this session");
+                }
+                return false;
+            }
+            if e.key == "char" && e.ch == 100 {
+                self.remove_rostered(self.open_rostered);
+                return false;
+            }
+        }
+        if self.view == "person" {
+            let q = self.person();
+            if self.config_field == 0
+                && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
+            {
+                let cur = if q.name == "main" { self.main_hat() } else { q.hat };
+                let next = self.next_hat(cur, e.key == "left");
+                if q.name == "main" {
+                    self.send(
+                        self.target_id(),
+                        "hat " + (if len(next) > 0 { next } else { "off" }),
+                    );
+                } else {
+                    self.send(
+                        self.target_id(),
+                        "meta hat " + q.name + " " + (if len(next) > 0 { next } else { "off" }),
+                    );
+                }
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 5 {
+                self.send(self.target_id(), "meta " + (if q.on { "off " } else { "on " }) + q.name);
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 6 {
+                self.send(self.target_id(), "meta now " + q.name);
+                self.say_flash("asked " + q.name + " to check in");
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 7 {
+                self.send(self.target_id(), "meta save " + q.name);
+                return false;
+            }
+            if e.key == "char" && e.ch == 100 && !q.builtin {
+                self.send(self.target_id(), "meta drop " + q.name);
+                self.view = self.back;
+                self.focus = "people";
+                return false;
+            }
         }
         if self.view == "mcp" {
             if e.key == "enter" && self.config_field == 3 {
@@ -3175,6 +3321,12 @@ locus Wand {
                     self.gateway_raw(self.config_field)
                 } else if self.view == "mcp" {
                     self.mcp_raw(self.config_field)
+                } else if self.view == "hat" {
+                    self.hat_raw(self.config_field)
+                } else if self.view == "rostered" {
+                    self.rostered_raw(self.config_field)
+                } else if self.view == "person" {
+                    self.person_raw(self.config_field)
                 } else {
                     self.field_value(self.config_field)
                 },
@@ -3227,6 +3379,40 @@ locus Wand {
                 _ -> "",
             };
         }
+        if self.view == "hat" {
+            return match i {
+                0 -> "name",
+                1 -> "role",
+                2 -> "text",
+                3 -> "wear it",
+                _ -> "",
+            };
+        }
+        if self.view == "rostered" {
+            return match i {
+                0 -> "name",
+                1 -> "role",
+                2 -> "brief",
+                3 -> "every (turns)",
+                4 -> "every (minutes)",
+                5 -> "hat",
+                6 -> "add to this session",
+                _ -> "",
+            };
+        }
+        if self.view == "person" {
+            return match i {
+                0 -> "hat",
+                1 -> "role",
+                2 -> "brief",
+                3 -> "every (turns)",
+                4 -> "every (minutes)",
+                5 -> "on",
+                6 -> "check in now",
+                7 -> "save to the roster",
+                _ -> "",
+            };
+        }
         if self.view == "settings" {
             if i == 0 {
                 return "gateways";
@@ -3234,7 +3420,13 @@ locus Wand {
             if i == 1 {
                 return "mcp servers";
             }
-            return match i - 2 {
+            if i == 2 {
+                return "hats";
+            }
+            if i == 3 {
+                return "participants";
+            }
+            return match i - 4 {
                 0 -> "roles' gateway",
                 1 -> "model (fallback)",
                 2 -> "default workflow",
@@ -3298,6 +3490,74 @@ locus Wand {
                 _ -> "",
             };
         }
+        if self.view == "hat" {
+            let h = self.hat_edit();
+            return match i {
+                0 -> if len(h.name) > 0 { h.name } else { "(enter to name it)" },
+                1 -> if len(h.role) > 0 {
+                    h.role
+                } else {
+                    "(the wearer's own; enter sets one, like think.deep)"
+                },
+                2 -> if len(h.text) > 0 {
+                    h.text
+                } else {
+                    "(enter to write it: who the wearer is, its standing instructions)"
+                },
+                3 -> if len(h.name) == 0 {
+                    "name it first"
+                } else if self.main_hat() == h.name {
+                    "the main thread of this session wears it  (enter takes it off)"
+                } else {
+                    "enter puts it on the main thread of this session"
+                },
+                _ -> "",
+            };
+        }
+        if self.view == "rostered" {
+            let r = self.rostered_edit();
+            return match i {
+                0 -> if len(r.name) > 0 { r.name } else { "(enter to name it)" },
+                1 -> r.role,
+                2 -> if len(r.brief) > 0 {
+                    r.brief
+                } else {
+                    "(enter to write it: what this participant watches for)"
+                },
+                3 -> to_string(r.every_turns)
+                    + (if r.every_turns == 0 { "  (never by turns)" } else { "" }),
+                4 -> to_string(r.every_min)
+                    + (if r.every_min == 0 { "  (never by the clock)" } else { "" }),
+                5 -> if len(r.hat) > 0 { r.hat } else { "none  (space cycles the hats kept)" },
+                6 -> if len(r.name) == 0 {
+                    "name it first"
+                } else {
+                    "enter adds " + r.name + " to this session"
+                },
+                _ -> "",
+            };
+        }
+        if self.view == "person" {
+            let q = self.person();
+            let hat = if q.name == "main" { self.main_hat() } else { q.hat };
+            return match i {
+                0 -> if len(hat) > 0 {
+                    hat
+                } else {
+                    "none  (space cycles the hats kept; :hats defines them)"
+                },
+                1 -> q.role,
+                2 -> q.brief,
+                3 -> to_string(q.every_turns)
+                    + (if q.every_turns == 0 { "  (never by turns)" } else { "" }),
+                4 -> to_string(q.every_min)
+                    + (if q.every_min == 0 { "  (never by the clock)" } else { "" }),
+                5 -> if q.on { "yes  (enter turns it off)" } else { "no  (enter turns it on)" },
+                6 -> "enter asks " + q.name + " to check in now",
+                7 -> "enter keeps " + q.name + " for any session (:participants)",
+                _ -> "",
+            };
+        }
         if self.view == "mcp" {
             let m = self.mcp_edit();
             return match i {
@@ -3335,7 +3595,25 @@ locus Wand {
                 return to_string(n) + (if n == 1 { " server" } else { " servers" })
                     + "   (enter opens the page)";
             }
-            return match i - 2 {
+            if i == 2 {
+                let n = self.settings.hats.count();
+                return to_string(n) + (if n == 1 { " hat" } else { " hats" })
+                    + (
+                        if len(self.main_hat()) > 0 {
+                            ", this session wears " + self.main_hat()
+                        } else {
+                            ""
+                        }
+                    )
+                    + "   (enter opens the page)";
+            }
+            if i == 3 {
+                let n = self.settings.participants.count();
+                return to_string(n)
+                    + (if n == 1 { " participant kept" } else { " participants kept" })
+                    + "   (enter opens the page)";
+            }
+            return match i - 4 {
                 0 -> if len(self.settings.gateway) > 0 {
                     self.settings.gateway
                 } else {
@@ -3381,6 +3659,18 @@ locus Wand {
         }
         if self.view == "mcp" {
             self.save_mcp_field(value);
+            return;
+        }
+        if self.view == "hat" {
+            self.save_hat_field(value);
+            return;
+        }
+        if self.view == "rostered" {
+            self.save_rostered_field(value);
+            return;
+        }
+        if self.view == "person" {
+            self.save_person_field(value);
             return;
         }
         if self.view == "settings" {
@@ -3898,10 +4188,10 @@ locus Wand {
     }
 
     fn save_setting(value: String) {
-        if self.config_field < 2 {
-            return; // the two pages' rows open their pages instead
+        if self.config_field < 4 {
+            return; // the four pages' rows open their pages instead
         }
-        let k = self.config_field - 2;
+        let k = self.config_field - 4;
         let mut next = self.settings;
         if k == 0 {
             let name = std::str::trim(value);
@@ -4001,6 +4291,36 @@ locus Wand {
                     + ")   a backend, its address and its key slot, kept in "
                     + core::settings_path(),
             );
+        } else if self.view == "hat" {
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "Hat(" + (if len(self.open_hat) > 0 { self.open_hat } else { "new" })
+                    + ")   the context a speaker wears: who it is, its standing instructions, kept in "
+                    + core::settings_path(),
+            );
+        } else if self.view == "rostered" {
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "Participant("
+                    + (if len(self.open_rostered) > 0 { self.open_rostered } else { "new" })
+                    + ")   kept to add to any session, in " + core::settings_path(),
+            );
+        } else if self.view == "person" {
+            let q = self.person();
+            draw_title(
+                s,
+                0,
+                y,
+                w,
+                "Participant(" + q.name + ")   in session " + self.current
+                    + (if q.builtin { "   built in: " + q.brief } else { "" }),
+            );
         } else if self.view == "mcp" {
             draw_title(
                 s,
@@ -4055,12 +4375,36 @@ locus Wand {
             "enter edit (or act)  ·  space cycles the backend  ·  d removes this gateway  ·  esc back"
         } else if self.view == "mcp" {
             "enter edit (or act)  ·  d removes this server  ·  esc back"
-        } else if self.view == "settings" && self.config_field < 2 {
+        } else if self.view == "hat" {
+            "enter edit (or act)  ·  d drops this hat  ·  esc back"
+        } else if self.view == "rostered" {
+            "enter edit (or act)  ·  space cycles the hat  ·  d removes from the roster  ·  esc back"
+        } else if self.view == "person" {
+            if self.person().builtin {
+                "space cycles the hat  ·  esc back"
+            } else {
+                "enter edit (or act)  ·  space cycles the hat  ·  d drops it from this session  ·  esc back"
+            }
+        } else if self.view == "settings" && self.config_field < 4 {
             "enter opens the page  ·  esc back"
         } else {
             "enter edit  ·  esc back"
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
+        if self.view == "hat" || self.view == "person" || self.view == "rostered" {
+            s.put(
+                2,
+                y + 5 + fields,
+                fit(
+                    "a hat is one layer of its wearer's system prompt, under wand's own and before the task; "
+                        + "the empty hat adds nothing. /hat <name> and /meta hat <who> <name> do the same from the prompt",
+                    w - 3,
+                ),
+                    -1,
+                    -1,
+                DIM,
+            );
+        }
         if self.view == "mcp" {
             let m = self.mcp_edit();
             if len(m.token_file) > 0 {
@@ -4269,8 +4613,13 @@ locus Wand {
             self.draw_gateways(s, body_y, w, body_h);
         } else if self.view == "mcps" {
             self.draw_mcps(s, body_y, w, body_h);
+        } else if self.view == "hats" {
+            self.draw_hats(s, body_y, w, body_h);
+        } else if self.view == "roster" {
+            self.draw_roster(s, body_y, w, body_h);
         } else if self.view == "config" || self.view == "settings" || self.view == "tool"
-            || self.view == "gateway" || self.view == "mcp"
+            || self.view == "gateway" || self.view == "mcp" || self.view == "hat"
+            || self.view == "rostered" || self.view == "person"
         {
             self.draw_config(s, body_y, w, body_h);
         } else {
@@ -4893,10 +5242,12 @@ locus Wand {
             } else {
                 "○ "
             };
+            let worn = if p.name == "main" { self.main_hat() } else { p.hat };
+            let hat = if len(worn) > 0 { "  ⌂ " + worn } else { "" };
             let line = if p.builtin {
-                mark + p.name + "  " + p.role
+                mark + p.name + "  " + p.role + hat
             } else {
-                mark + p.name + "  " + p.role + "  " + core::cadence_text(p)
+                mark + p.name + "  " + p.role + hat + "  " + core::cadence_text(p)
                     + (if p.last_turn > 0 { "  · last turn " + to_string(p.last_turn) } else { "" })
             };
             let focused = self.focus == "people" && k == sel;
@@ -4941,22 +5292,471 @@ locus Wand {
             self.people_sel = self.people_sel - 1;
         } else if e.key == "down" && self.people_sel + 1 < n {
             self.people_sel = self.people_sel + 1;
-        } else if e.key == "enter" || (e.key == "char" && e.ch == 32) {
+        } else if e.key == "enter" {
+            // the participant's page: its hat, role, brief and cadence
+            let p = list.at(self.people_sel) or core::Participant { };
+            self.adopt(core::load_settings());
+            self.open_person = p.name;
+            self.back = self.view;
+            self.view = "person";
+            self.config_field = 0;
+        } else if e.key == "char" && e.ch == 32 {
             let p = list.at(self.people_sel) or core::Participant { };
             if p.builtin {
                 self.say_flash(p.name + " is built in: " + p.brief);
                 return false;
             }
-            if e.key == "enter" {
-                self.send(self.target_id(), "meta now " + p.name);
-            } else {
-                self.send(
-                    self.target_id(),
-                    "meta " + (if p.on { "off " } else { "on " }) + p.name,
-                );
-            }
+            self.send(
+                self.target_id(),
+                "meta " + (if p.on { "off " } else { "on " }) + p.name,
+            );
         }
         return false;
+    }
+
+    // ---- hats and the roster ---------------------------------------------------------
+
+    /// The hat the main thread wears in the current session.
+    fn main_hat() -> String {
+        let c = self.record.conversations.get(
+            self.record.index_of(self.current),
+        ) or core::Conversation { };
+        return c.hat;
+    }
+
+    /// The participant open from the pane, as the session has it now.
+    fn person() -> core::Participant {
+        for q in self.people(self.current) {
+            if q.name == self.open_person {
+                return q;
+            }
+        }
+        return core::Participant { name: self.open_person, builtin: true };
+    }
+
+    /// The hat after `cur` among the hats kept, the empty hat between the last and the first.
+    fn next_hat(cur: String, back: Bool) -> String {
+        let n = self.settings.hats.count();
+        if n == 0 {
+            return "";
+        }
+        let mut at = -1;
+        let mut i = 0;
+        while i < n {
+            if (self.settings.hats.at(i) or core::Hat { }).name == cur {
+                at = i;
+            }
+            i = i + 1;
+        }
+        // -1 is the empty hat, 0..n-1 the hats kept
+        let next = if back {
+            if at <= -1 { n - 1 } else { at - 1 }
+        } else {
+            if at >= n - 1 { -1 } else { at + 1 }
+        };
+        if next < 0 {
+            return "";
+        }
+        return (self.settings.hats.at(next) or core::Hat { }).name;
+    }
+
+    fn hat_edit() -> core::Hat {
+        return core::hat_named(self.settings, self.open_hat);
+    }
+
+    fn hat_raw(i: Int) -> String {
+        let h = self.hat_edit();
+        return match i {
+            0 -> h.name,
+            1 -> h.role,
+            2 -> h.text,
+            _ -> "",
+        };
+    }
+
+    fn hat_row_of(name: String) -> Int {
+        let n = self.settings.hats.count();
+        let mut i = 0;
+        while i < n {
+            if (self.settings.hats.at(i) or core::Hat { }).name == name {
+                return i;
+            }
+            i = i + 1;
+        }
+        return n;
+    }
+
+    fn open_hat_page(name: String) {
+        self.open_hat = name;
+        self.view = "hat";
+        self.config_field = if len(name) > 0 { 2 } else { 0 };
+    }
+
+    /// A field of the hat page saved: the name first, then the role and the text.
+    fn save_hat_field(value: String) {
+        let v = std::str::trim(value);
+        let h = self.hat_edit();
+        if self.config_field == 0 {
+            let name = std::str::lower(v);
+            if len(name) == 0 || std::str::contains(name, " ") {
+                self.say_flash("a hat's name is one word");
+                return;
+            }
+            if name == self.open_hat {
+                return;
+            }
+            let mut next = self.settings;
+            if len(self.open_hat) > 0 {
+                next = core::without_hat(self.settings, self.open_hat);
+                next = core::with_hat(next, core::Hat { name: name, text: h.text, role: h.role });
+            } else {
+                next = core::with_hat(self.settings, core::Hat { name: name });
+            }
+            self.open_hat = name;
+            self.save_and_adopt(next);
+            self.config_field = 2;
+            return;
+        }
+        if len(self.open_hat) == 0 {
+            self.say_flash("name the hat first");
+            self.config_field = 0;
+            return;
+        }
+        let mut m = h;
+        if self.config_field == 1 {
+            m.role = v;
+        } else if self.config_field == 2 {
+            m.text = v;
+        } else {
+            return;
+        }
+        self.save_and_adopt(core::with_hat(self.settings, m));
+    }
+
+    /// The main thread of the current session puts the hat on, or takes it off when it wears it.
+    fn wear_hat(name: String) {
+        if len(name) == 0 {
+            self.say_flash("name the hat first");
+            return;
+        }
+        if self.main_hat() == name {
+            self.send(self.target_id(), "hat off");
+            self.say_flash("hat off");
+        } else {
+            self.send(self.target_id(), "hat " + name);
+            self.say_flash("the main thread wears " + name);
+        }
+    }
+
+    fn remove_hat(name: String) {
+        if len(name) == 0 {
+            return;
+        }
+        self.save_and_adopt(core::without_hat(self.settings, name));
+        if self.main_hat() == name {
+            self.send(self.target_id(), "hat off");
+        }
+        self.say_flash("hat " + name + " dropped");
+        if self.view == "hat" {
+            self.view = "hats";
+        }
+        if self.hat_sel > self.settings.hats.count() {
+            self.hat_sel = self.settings.hats.count();
+        }
+    }
+
+    /// The hats kept, one row each, and a row to add one; enter opens a hat's page.
+    fn draw_hats(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.settings.hats.count();
+        draw_title(s, 0, y, w, "Hats[" + to_string(n) + "]   kept in " + core::settings_path());
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(18) or discard;
+        widths.push(14) or discard;
+        widths.push(0) or discard;
+        draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tTEXT", widths, -1, -1, BOLD);
+        let worn = self.main_hat();
+        let mut i = 0;
+        while i <= n && i < h - 4 {
+            let row_y = y + 3 + i;
+            let selected = i == self.hat_sel;
+            let bg = if selected { self.pal.selected_bg } else { -1 };
+            if selected {
+                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
+            }
+            if i < n {
+                let g = self.settings.hats.at(i) or core::Hat { };
+                let cells = g.name + (if g.name == worn { " ◂ worn" } else { "" }) + "\t"
+                    + (if len(g.role) > 0 { g.role } else { "-" }) + "\t" + g.text;
+                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+            } else {
+                s.put(2, row_y, "+ add a hat", -1, bg, DIM);
+            }
+            i = i + 1;
+        }
+        s.put(
+            1,
+            y + h - 1,
+            "enter opens  ·  w wears / takes off  ·  d drops  ·  esc back to the settings",
+                -1,
+                -1,
+            DIM,
+        );
+    }
+
+    fn hats_key(e: tui::Event) -> Bool {
+        let n = self.settings.hats.count();
+        if e.key == "esc" {
+            self.view = "settings";
+            self.config_field = 2;
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.hat_sel < n {
+            self.hat_sel = self.hat_sel + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.hat_sel > 0 {
+            self.hat_sel = self.hat_sel - 1;
+        }
+        if e.key == "enter" {
+            self.open_hat_page(
+                if self.hat_sel < n {
+                    (self.settings.hats.at(self.hat_sel) or core::Hat { }).name
+                } else {
+                    ""
+                },
+            );
+        }
+        if e.key == "char" && e.ch == 119 && self.hat_sel < n {
+            self.wear_hat((self.settings.hats.at(self.hat_sel) or core::Hat { }).name);
+        }
+        if e.key == "char" && e.ch == 100 && self.hat_sel < n {
+            self.remove_hat((self.settings.hats.at(self.hat_sel) or core::Hat { }).name);
+        }
+        return false;
+    }
+
+    fn rostered_edit() -> core::SavedParticipant {
+        return core::participant_named(self.settings, self.open_rostered);
+    }
+
+    fn rostered_raw(i: Int) -> String {
+        let r = self.rostered_edit();
+        return match i {
+            0 -> r.name,
+            1 -> r.role,
+            2 -> r.brief,
+            3 -> to_string(r.every_turns),
+            4 -> to_string(r.every_min),
+            5 -> r.hat,
+            _ -> "",
+        };
+    }
+
+    fn roster_row_of(name: String) -> Int {
+        let n = self.settings.participants.count();
+        let mut i = 0;
+        while i < n {
+            if (self.settings.participants.at(i) or core::SavedParticipant { }).name == name {
+                return i;
+            }
+            i = i + 1;
+        }
+        return n;
+    }
+
+    fn open_rostered_page(name: String) {
+        self.open_rostered = name;
+        self.view = "rostered";
+        self.config_field = if len(name) > 0 { 1 } else { 0 };
+    }
+
+    /// A field of a kept participant saved: the name first, then the rest.
+    fn save_rostered_field(value: String) {
+        let v = std::str::trim(value);
+        let r = self.rostered_edit();
+        if self.config_field == 0 {
+            let name = std::str::lower(v);
+            if len(name) == 0 || std::str::contains(name, " ") {
+                self.say_flash("a participant's name is one word");
+                return;
+            }
+            if name == self.open_rostered {
+                return;
+            }
+            let mut next = self.settings;
+            if len(self.open_rostered) > 0 {
+                let mut moved = r;
+                moved.name = name;
+                next = core::without_participant(self.settings, self.open_rostered);
+                next = core::with_participant(next, moved);
+            } else {
+                next = core::with_participant(self.settings, core::SavedParticipant { name: name });
+            }
+            self.open_rostered = name;
+            self.save_and_adopt(next);
+            self.config_field = 1;
+            return;
+        }
+        if len(self.open_rostered) == 0 {
+            self.say_flash("name the participant first");
+            self.config_field = 0;
+            return;
+        }
+        let mut m = r;
+        if self.config_field == 1 {
+            m.role = v;
+        } else if self.config_field == 2 {
+            m.brief = v;
+        } else if self.config_field == 3 {
+            m.every_turns = std::str::parse_int(v) or 0;
+        } else if self.config_field == 4 {
+            m.every_min = std::str::parse_int(v) or 0;
+        } else if self.config_field == 5 {
+            if len(v) > 0 && len(core::hat_named(self.settings, v).name) == 0 {
+                self.say_flash("no hat named " + v + "; :hats defines one");
+                return;
+            }
+            m.hat = v;
+        } else {
+            return;
+        }
+        self.save_and_adopt(core::with_participant(self.settings, m));
+    }
+
+    fn remove_rostered(name: String) {
+        if len(name) == 0 {
+            return;
+        }
+        self.save_and_adopt(core::without_participant(self.settings, name));
+        self.say_flash(name + " removed from the roster");
+        if self.view == "rostered" {
+            self.view = "roster";
+        }
+        if self.roster_sel > self.settings.participants.count() {
+            self.roster_sel = self.settings.participants.count();
+        }
+    }
+
+    /// The participants kept, one row each, and a row to add one; enter opens a page.
+    fn draw_roster(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.settings.participants.count();
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Participants[" + to_string(n) + "]   kept in " + core::settings_path()
+                + "; /meta add <name> brings one into a session",
+        );
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(16) or discard;
+        widths.push(13) or discard;
+        widths.push(16) or discard;
+        widths.push(14) or discard;
+        widths.push(0) or discard;
+        draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tEVERY\tHAT\tBRIEF", widths, -1, -1, BOLD);
+        let mut i = 0;
+        while i <= n && i < h - 4 {
+            let row_y = y + 3 + i;
+            let selected = i == self.roster_sel;
+            let bg = if selected { self.pal.selected_bg } else { -1 };
+            if selected {
+                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
+            }
+            if i < n {
+                let r = self.settings.participants.at(i) or core::SavedParticipant { };
+                let cells = r.name + "\t" + r.role + "\t" + to_string(r.every_turns) + " turns/"
+                    + to_string(r.every_min) + " min\t" + (if len(r.hat) > 0 { r.hat } else { "-" })
+                    + "\t"
+                    + r.brief;
+                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+            } else {
+                s.put(2, row_y, "+ add a participant", -1, bg, DIM);
+            }
+            i = i + 1;
+        }
+        s.put(
+            1,
+            y + h - 1,
+            "enter opens  ·  a adds to this session  ·  d removes  ·  esc back to the settings",
+                -1,
+                -1,
+            DIM,
+        );
+    }
+
+    fn roster_key(e: tui::Event) -> Bool {
+        let n = self.settings.participants.count();
+        if e.key == "esc" {
+            self.view = "settings";
+            self.config_field = 3;
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.roster_sel < n {
+            self.roster_sel = self.roster_sel + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.roster_sel > 0 {
+            self.roster_sel = self.roster_sel - 1;
+        }
+        if e.key == "enter" {
+            self.open_rostered_page(
+                if self.roster_sel < n {
+                    (
+                        self.settings.participants.at(self.roster_sel) or core::SavedParticipant { }
+                    ).name
+                } else {
+                    ""
+                },
+            );
+        }
+        if e.key == "char" && e.ch == 97 && self.roster_sel < n {
+            let name = (
+                self.settings.participants.at(self.roster_sel) or core::SavedParticipant { }
+            ).name;
+            self.send(self.target_id(), "meta add " + name);
+            self.say_flash(name + " joins this session");
+        }
+        if e.key == "char" && e.ch == 100 && self.roster_sel < n {
+            self.remove_rostered(
+                (self.settings.participants.at(self.roster_sel) or core::SavedParticipant { }).name,
+            );
+        }
+        return false;
+    }
+
+    fn person_raw(i: Int) -> String {
+        let q = self.person();
+        return match i {
+            1 -> q.role,
+            2 -> q.brief,
+            3 -> to_string(q.every_turns),
+            4 -> to_string(q.every_min),
+            _ -> "",
+        };
+    }
+
+    /// A field of a session participant's page saved: each goes to the agent as its /meta verb.
+    fn save_person_field(value: String) {
+        let v = std::str::trim(value);
+        let q = self.person();
+        if q.builtin && self.config_field != 0 {
+            self.say_flash(q.name + " is built in; only its hat changes");
+            return;
+        }
+        if self.config_field == 1 {
+            self.send(self.target_id(), "meta role " + q.name + " " + v);
+        } else if self.config_field == 2 {
+            self.send(self.target_id(), "meta brief " + q.name + ": " + v);
+        } else if self.config_field == 3 {
+            self.send(
+                self.target_id(),
+                "meta every " + q.name + " " + v + " " + to_string(q.every_min),
+            );
+        } else if self.config_field == 4 {
+            self.send(
+                self.target_id(),
+                "meta every " + q.name + " " + to_string(q.every_turns) + " " + v,
+            );
+        }
     }
 
     fn flow_pane_key(e: tui::Event) -> Bool {

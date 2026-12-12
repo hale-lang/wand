@@ -48,6 +48,9 @@ type Settings {
     themes: bounded[Theme; 16] indexed_by name;
     /// Workflows the person defined, by name, in the grammar (`/flow define`).
     flows: bounded[Flow; 16] indexed_by name;
+    /// The hats kept, by name, and the participants kept to add to a session.
+    hats: bounded[Hat; 16] indexed_by name;
+    participants: bounded[SavedParticipant; 16] indexed_by name;
     /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
     mcp: bounded[McpServer; 8] indexed_by name;
     /// The gateways, by name, as many as wanted (two voices, a voice and an
@@ -594,6 +597,122 @@ type Flow {
     text: String = "";
 }
 
+/// A hat: the context a speaker wears. Who it speaks as and its standing
+/// instructions, and, when set, the role it speaks in. The empty hat is
+/// the default, and adds nothing.
+type Hat {
+    name: String = "";
+    text: String = "";
+    role: String = "";
+}
+
+/// A participant kept to bring into any session by name (`/meta add <name>`).
+type SavedParticipant {
+    name: String = "";
+    role: String = "think.deep";
+    brief: String = "";
+    every_turns: Int = 4;
+    every_min: Int = 20;
+    hat: String = "";
+}
+
+fn hat_copy(h: Hat) -> Hat {
+    return Hat { name: h.name, text: h.text, role: h.role };
+}
+
+fn participant_copy(p: SavedParticipant) -> SavedParticipant {
+    return SavedParticipant {
+        name: p.name,
+        role: p.role,
+        brief: p.brief,
+        every_turns: p.every_turns,
+        every_min: p.every_min,
+        hat: p.hat,
+    };
+}
+
+/// The hat named; an empty one when there is none.
+fn hat_named(s: Settings, name: String) -> Hat {
+    for h in s.hats {
+        if h.name == name && len(name) > 0 {
+            return hat_copy(h);
+        }
+    }
+    return Hat { };
+}
+
+/// The saved participant named; an empty one when there is none.
+fn participant_named(s: Settings, name: String) -> SavedParticipant {
+    for p in s.participants {
+        if p.name == name && len(name) > 0 {
+            return participant_copy(p);
+        }
+    }
+    return SavedParticipant { name: "" };
+}
+
+/// The settings with one hat defined or replaced.
+fn with_hat(s: Settings, h: Hat) -> Settings {
+    let mut out = copy_settings(s);
+    out.hats.clear();
+    let mut placed = false;
+    for g in s.hats {
+        if g.name == h.name {
+            out.hats.push(hat_copy(h)) or discard;
+            placed = true;
+        } else {
+            out.hats.push(hat_copy(g)) or discard;
+        }
+    }
+    if !placed {
+        out.hats.push(hat_copy(h)) or discard;
+    }
+    return out;
+}
+
+/// The settings without the hat named.
+fn without_hat(s: Settings, name: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.hats.clear();
+    for g in s.hats {
+        if g.name != name {
+            out.hats.push(hat_copy(g)) or discard;
+        }
+    }
+    return out;
+}
+
+/// The settings with one saved participant defined or replaced.
+fn with_participant(s: Settings, p: SavedParticipant) -> Settings {
+    let mut out = copy_settings(s);
+    out.participants.clear();
+    let mut placed = false;
+    for g in s.participants {
+        if g.name == p.name {
+            out.participants.push(participant_copy(p)) or discard;
+            placed = true;
+        } else {
+            out.participants.push(participant_copy(g)) or discard;
+        }
+    }
+    if !placed {
+        out.participants.push(participant_copy(p)) or discard;
+    }
+    return out;
+}
+
+/// The settings without the saved participant named.
+fn without_participant(s: Settings, name: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.participants.clear();
+    for g in s.participants {
+        if g.name != name {
+            out.participants.push(participant_copy(g)) or discard;
+        }
+    }
+    return out;
+}
+
 /// The settings with one flow defined or replaced.
 fn with_flow(s: Settings, f: Flow) -> Settings {
     let mut out = copy_settings(s);
@@ -676,6 +795,12 @@ fn copy_settings(s: Settings) -> Settings {
     }
     for f in s.flows {
         out.flows.push(Flow { name: f.name, text: f.text }) or discard;
+    }
+    for h in s.hats {
+        out.hats.push(hat_copy(h)) or discard;
+    }
+    for sp in s.participants {
+        out.participants.push(participant_copy(sp)) or discard;
     }
     for t in s.themes {
         out.themes.push(Theme { name: t.name, colors: t.colors }) or discard;
