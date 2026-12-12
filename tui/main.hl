@@ -3871,12 +3871,36 @@ locus Wand {
         }
         self.draw_crumbs(s, h - 1, w);
         if len(self.prompt) > 0 {
-            s.fill(0, HEADER_ROWS, w, 1, -1);
-            s.put(1, HEADER_ROWS, self.prompt, self.pal.prompt, -1, BOLD);
+            // the command line wraps and grows downward too, up to three rows, over
+            // the top of the body; the palette follows under it
             let px = 2 + tui::str_width(self.prompt);
-            self.prompt_input.draw(s, px, HEADER_ROWS, w - px - 1);
+            let avail = w - px - 1;
+            let text = self.prompt_input.value;
+            let lines = if len(text) == 0 { 1 } else { wrapped_count(text, avail) };
+            let rows = if lines > 3 { 3 } else { lines };
+            s.fill(0, HEADER_ROWS, w, rows, -1);
+            s.put(1, HEADER_ROWS, self.prompt, self.pal.prompt, -1, BOLD);
+            if len(text) == 0 {
+                self.prompt_input.draw(s, px, HEADER_ROWS, avail);
+            } else {
+                let _ = draw_wrapped_bg(
+                    s,
+                    px,
+                    HEADER_ROWS,
+                    avail,
+                    text,
+                    lines - rows,
+                    rows,
+                        -1,
+                        -1,
+                    0,
+                );
+                if self.prompt_input.focus {
+                    s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
+                }
+            }
             if self.prompt != "filter:" {
-                self.draw_palette(s, HEADER_ROWS + 1, w);
+                self.draw_palette(s, HEADER_ROWS + rows, w);
             }
         }
     }
