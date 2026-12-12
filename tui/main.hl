@@ -207,6 +207,8 @@ locus Wand {
         tools_rows: Int = 0;
         tools_first: Int = 0;
         ask_row: Int = 0;
+        /// How many rows the prompt takes: it wraps and grows, up to five.
+        ask_rows: Int = 1;
         event_sel: Int = 0;
         /// The turn open in the turn view (its number), 0 when none.
         open_turn: Int = 0;
@@ -974,7 +976,7 @@ locus Wand {
     fn click(e: tui::Event, sep: Int, side: Int) {
         let x0 = e.x - 1;
         let y0 = e.y - 1;
-        if y0 == self.ask_row {
+        if y0 >= self.ask_row && y0 < self.ask_row + self.ask_rows {
             self.focus = "ask";
             self.ask.set_focus(true);
             return;
@@ -4077,7 +4079,18 @@ locus Wand {
                 ));
         self.draw_workflow_strip(s, y + 1, w);
         let top = y + 4; // title, two strip lines, one blank
-        let ask_y = y + h - 1;
+        // the prompt wraps and grows downward as it is typed, up to five rows; the
+        // panes above give the room
+        let prefix = if c.admin { " ADMIN " } else if c.mode == "goal" { "goal >" } else { ">" };
+        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
+        let avail = w - px - 1;
+        let ask_lines = if len(self.ask.value) == 0 {
+            1
+        } else {
+            wrapped_count(self.ask.value, avail)
+        };
+        let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
+        let ask_y = y + h - ask_rows;
         let pane_h = ask_y - top - 1;
         let stack = self.settings.ui.layout == "stack";
         let left = self.settings.ui.orientation == "left";
@@ -4157,12 +4170,12 @@ locus Wand {
         }
 
         self.ask_row = ask_y;
+        self.ask_rows = ask_rows;
         self.ask.placeholder = self.offer;
         // the prompt line says which thread is listening; admin is unmistakable: a
-        // reversed band in the bad color across the whole line, whatever the theme
-        let prefix = if c.admin { " ADMIN " } else if c.mode == "goal" { "goal >" } else { ">" };
+        // reversed band in the bad color across the whole box, whatever the theme
         if c.admin {
-            s.fill(0, ask_y, w, 1, self.pal.bad);
+            s.fill(0, ask_y, w, ask_rows, self.pal.bad);
             s.put(1, ask_y, prefix, 231, self.pal.bad, BOLD);
             s.put(1 + tui::str_width(prefix) + 1, ask_y, ">", 231, self.pal.bad, BOLD);
         } else {
@@ -4175,8 +4188,18 @@ locus Wand {
                 BOLD,
             );
         }
-        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
-        self.ask.draw(s, px, ask_y, w - px - 1);
+        if len(self.ask.value) == 0 {
+            self.ask.draw(s, px, ask_y, avail);
+        } else {
+            // the last rows of the wrapped prompt, so the cursor's line is always on screen
+            let skip = ask_lines - ask_rows;
+            let fg = if c.admin { 231 } else { -1 };
+            let bg = if c.admin { self.pal.bad } else { -1 };
+            let _ = draw_wrapped_bg(s, px, ask_y, avail, self.ask.value, skip, ask_rows, fg, bg, 0);
+            if self.ask.focus {
+                s.set_cursor(px + last_line_width(self.ask.value, avail), ask_y + ask_rows - 1);
+            }
+        }
     }
 
     /// The workflow as a pipeline across the screen: every step in order with
@@ -5394,6 +5417,32 @@ fn spark(n: Int) -> String {
         2 -> "·",
         _ -> "*",
     };
+}
+
+/// The width of the last line a text wraps to at `w` columns, the way the
+/// table wraps it: where the cursor goes after the text.
+fn last_line_width(text: String, w: Int) -> Int {
+    let width = if w < 1 { 1 } else { w };
+    let mut col = 0;
+    for para in std::str::lines(text) {
+        col = 0;
+        let mut first = true;
+        for word in std::str::words(para) {
+            let ww = tui::str_width(word);
+            if first {
+                col = ww;
+                first = false;
+            } else if col + 1 + ww <= width {
+                col = col + 1 + ww;
+            } else {
+                col = ww;
+            }
+        }
+    }
+    if std::str::ends_with(text, " ") {
+        col = col + 1;
+    }
+    return if col > width { width } else { col };
 }
 
 /// One fact of the status bar: its text, its colour and its attributes.

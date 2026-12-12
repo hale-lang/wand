@@ -347,7 +347,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: HEADER_ROWS, DIM, BOLD, REVERSE, CONFIG_FIELDS, DONE_FG, SESSION_COMMANDS, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, Seg, live_fg, kind_mark, dir_of, agent_binary, spawn_agent, main"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: HEADER_ROWS, DIM, BOLD, REVERSE, CONFIG_FIELDS, DONE_FG, SESSION_COMMANDS, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, last_line_width, Seg, live_fg, kind_mark, dir_of, agent_binary, spawn_agent, main"
      },
      {
       "topic": "module/tui/program.hl",
