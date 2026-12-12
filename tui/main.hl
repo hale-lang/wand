@@ -1492,7 +1492,8 @@ locus Wand {
                 "events" -> "tools",
                 "tools" -> "flow",
                 "flow" -> "people",
-                "people" -> "log",
+                "people" -> "hat",
+                "hat" -> "log",
                 _ -> "ask",
             };
             self.ask.set_focus(self.focus == "ask");
@@ -1520,6 +1521,7 @@ locus Wand {
             "tools" -> self.tools_pane_key(e),
             "flow" -> self.flow_pane_key(e),
             "people" -> self.people_key(e),
+            "hat" -> self.hat_pane_key(e),
             "log" -> self.log_pane_key(e, s),
             _ -> self.ask_key(e, s),
         };
@@ -4930,6 +4932,8 @@ locus Wand {
                     && self.record.workflow_of(self.current).steps.count() > 0;
                 // the participants take a row each, under the plan when there is one
                 let people_h = if pane_h >= 14 { self.people_rows() } else { 0 };
+                // the hats worn, under the participants, when the column is tall enough
+                let hat_h = if pane_h >= 20 { self.hat_rows() } else { 0 };
                 if goal && pane_h >= 18 {
                     // under a goal: the events, the plan as a graph, the participants, then the tools
                     let turns_h = pane_h * 2 / 5;
@@ -4937,21 +4941,23 @@ locus Wand {
                     self.draw_events_pane(s, x, top, side_w - 2, turns_h);
                     self.draw_flow_pane(s, x, top + turns_h, side_w - 2, flow_h);
                     self.draw_people_pane(s, x, top + turns_h + flow_h, side_w - 2, people_h);
+                    self.draw_hat_pane(s, x, top + turns_h + flow_h + people_h, side_w - 2, hat_h);
                     self.draw_tools_pane(
                         s,
                         x,
-                        top + turns_h + flow_h + people_h,
+                        top + turns_h + flow_h + people_h + hat_h,
                         side_w - 2,
-                        pane_h - turns_h - flow_h - people_h,
+                        pane_h - turns_h - flow_h - people_h - hat_h,
                     );
                 } else {
                     let turns_h = pane_h / 2;
                     self.draw_events_pane(s, x, top, side_w - 2, turns_h);
                     self.draw_people_pane(s, x, top + turns_h, side_w - 2, people_h);
+                    self.draw_hat_pane(s, x, top + turns_h + people_h, side_w - 2, hat_h);
                     self.draw_tools_pane(
                         s,
                         x,
-                        top + turns_h + people_h,
+                        top + turns_h + people_h + hat_h,
                         side_w - 2,
                         pane_h - turns_h - people_h,
                     );
@@ -5159,14 +5165,20 @@ locus Wand {
     /// The participants of the session, present and not gone, in the record's order.
     fn people(conv: String) -> bounded[core::Participant; 16] {
         let mut out: bounded[core::Participant; 16] = [];
+        let bare = core::is_bare(self.record.workflow_of(conv).id);
         let n = self.record.participants.len();
         let mut i = 0;
         while i < n {
             let p = self.record.participants.get(i) or core::Participant { };
             i = i + 1;
-            if p.conv == conv && !p.gone {
-                out.push(p) or { break; };
+            if p.conv != conv || p.gone {
+                continue;
             }
+            // a bare session shows the threads it uses: main, admin, and what you added
+            if bare && (p.name == "planner" || p.name == "guard" || p.name == "ops") {
+                continue;
+            }
+            out.push(p) or { break; };
         }
         return out;
     }
@@ -5178,6 +5190,89 @@ locus Wand {
             return 0;
         }
         return 1 + (if n > 7 { 7 } else { n });
+    }
+
+    /// Rows the hats pane takes: a title, main's line and its hat's words, a line per participant with a hat.
+    fn hat_rows() -> Int {
+        let mut n = 2;
+        if len(self.main_hat()) > 0 || len(self.main_worn()) > 0 {
+            n = n + 1;
+        }
+        for p in self.people(self.current) {
+            if p.name != "main" && len(p.hat) > 0 && n < 7 {
+                n = n + 1;
+            }
+        }
+        return n;
+    }
+
+    /// The hats worn in this session: main's, with its words, then every participant's.
+    fn draw_hat_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("hat");
+        if h <= 0 {
+            return;
+        }
+        let focused = self.focus == "hat";
+        self.draw_pane_title(s, x, y, w, "Hats", focused);
+        let worn = self.main_worn();
+        let mut row = y + 1;
+        if len(worn) == 0 {
+            s.put(
+                x,
+                row,
+                fit("main  bare: no hat on  (space puts one on; :hats keeps them)", w),
+                    -1,
+                if focused { pal.selected_bg } else { -1 },
+                DIM,
+            );
+            return;
+        }
+        s.put(
+            x,
+            row,
+            fit("⌂ main  " + worn, w),
+            pal.prompt,
+            if focused { pal.selected_bg } else { -1 },
+            BOLD,
+        );
+        row = row + 1;
+        if row < y + h {
+            let h0 = core::hat_named(self.settings, self.main_hat());
+            let words = if len(h0.text) > 0 {
+                h0.text
+            } else if std::str::starts_with(worn, "position:") {
+                "acts as the position, with its charter from the chart"
+            } else {
+                ""
+            };
+            if len(words) > 0 {
+                s.put(x, row, fit("  " + words, w), -1, -1, DIM);
+                row = row + 1;
+            }
+        }
+        for p in self.people(self.current) {
+            if row >= y + h {
+                break;
+            }
+            if p.name != "main" && len(p.hat) > 0 {
+                s.put(x, row, fit("⌂ " + p.name + "  " + p.hat, w), -1, -1, 0);
+                row = row + 1;
+            }
+        }
+    }
+
+    /// In the hats pane: space cycles main's hat, enter opens the hats kept.
+    fn hat_pane_key(e: tui::Event) -> Bool {
+        if e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left" {
+            let next = self.next_hat(self.main_hat(), e.key == "left");
+            self.send(self.target_id(), "hat " + (if len(next) > 0 { next } else { "off" }));
+        } else if e.key == "enter" {
+            self.adopt(core::load_settings());
+            self.back = self.view;
+            self.view = "hats";
+            self.hat_sel = self.hat_row_of(self.main_hat());
+        }
+        return false;
     }
 
     /// Participants: the builtins dim, an added one lit with its cadence and its last check-in.

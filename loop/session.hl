@@ -1295,7 +1295,7 @@ locus Session {
             self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
             return;
         }
-        if n == 1 && core::untitled(c.title) && !c.admin {
+        if n == 1 && core::untitled(c.title) && !c.admin && !self.bare(id) {
             self.start_title(id, n, prompt);
         }
         if c.admin {
@@ -2652,6 +2652,11 @@ locus Session {
     /// Under the dynamic workflow, the Plan step is still open: the planner
     /// reads the ask first and picks the workflow.
 
+    /// A bare session: the main thread alone, nothing else asked.
+    fn bare(id: String) -> Bool {
+        return core::is_bare(self.record.workflow_of(id).id);
+    }
+
     fn needs_plan(id: String) -> Bool {
         let wf = self.record.workflow_of(id);
         let r = self.record.run_of(id);
@@ -2820,12 +2825,18 @@ locus Session {
                     if len(self.allowed) > 0 { "," + hands::names_except(self.allowed) } else { "" }
                 ),
             asked: self.asked_tools(),
-            ops_model: core::model_for(self.settings, "think.deep"),
+            ops_model: if self.bare(id) {
+                ""
+            } else {
+                core::model_for(self.settings, "think.deep")
+            },
             auto: self.settings.approve,
             read_roots: self.settings.read_roots,
             web_deny: core::tool_option(self.settings, "Web::fetch", "deny"),
             root: self.root,
-            guard_model: if gp.backend == "voice" {
+            guard_model: if self.bare(id) {
+                ""
+            } else if gp.backend == "voice" {
                 core::model_for(self.settings, "decision")
             } else {
                 ""
@@ -3396,7 +3407,7 @@ locus Session {
             );
             return;
         }
-        if !failed && !cut_off && d.purpose != "meta" {
+        if !failed && !cut_off && d.purpose != "meta" && !self.bare(d.tag) {
             self.ask_planner_for_next(d.tag, d.turn);
         }
         self.send_queued();
