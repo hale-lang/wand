@@ -35,16 +35,16 @@ const DESIGN: String = """
       hand at a time, with an approve mode on top (`ask`, `auto`, `all`).
     - **Goals and workflows.** `/goal` runs a plan of steps, written by the
       planner or chosen from a catalog (`/flow use research`). Stages,
-      parallel members, verdicts, routes and loops, in the same grammar the
-      toolchain uses for durable workflows. The plan is a live graph on screen.
+      parallel members, verdicts, routes and loops, in one small grammar. The
+      plan is a live graph on screen.
     - **Parallel members.** The members of a stage run at once, up to a limit,
       each a turn of its own; a failed member fences its stage.
     - **One event log.** Prompts, model calls, tool calls, verdicts, plan
       changes and asks are rows of one log; every pane is a view of it, and it
       persists under `.wand/` in the tree.
     - **Attach from anywhere.** `:agents` lists the agents on a host; a screen
-      follows a live one, or opens a gone one's record. Over an organism's
-      nerves the same works across hosts.
+      follows a live one, or opens a gone one's record. With the legs (see Under an
+      organization) the same works across hosts.
     - **MCP.** The agent serves its session commands and its admin surface as
       MCP servers on loopback, so an outside agent can read, steer or
       reconfigure a session under the same policy.
@@ -89,15 +89,17 @@ const DESIGN: String = """
 
     ## Running it
 
-    You need the Hale toolchain and a gateway that speaks OpenAI chat
-    completions with tools and streaming. wand is developed against
-    [voice](https://github.com/hale-lang/voice), whose model listing and
-    decision contract it also uses; OpenRouter, OpenAI, and the local servers
-    on the same wire (Ollama, LM Studio, vLLM, llama.cpp) serve for the main
-    roles, and without a decision model the guard is off and the ops position
-    asks you about every command.
+    You need a gateway that speaks OpenAI chat completions with tools and
+    streaming: OpenRouter, OpenAI, or a local server on the same wire (Ollama,
+    LM Studio, vLLM, llama.cpp), and a key for it where one is needed. Any of
+    them serves every role. One gateway, [voice](https://github.com/hale-lang/voice),
+    also offers a decision model and a model listing wand knows how to read;
+    without a decision model the guard is off and the ops position asks you
+    about every shell command, which is a fine way to start. A command-line
+    coding tool you already have (claude, codex, and others) can stand in for
+    a gateway too; see the gateways below.
 
-    To build from source instead:
+    The installed binaries need no toolchain. To build from source instead:
 
     ```sh
     curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain (hale.toml names the release)
@@ -134,13 +136,14 @@ const DESIGN: String = """
     overriding the one below: the settings file, `--config <file>` (a spawn
     record with the same field names), then individual flags.
 
-    The gateway key lives in a Hale vault slot, never in a file wand reads as
-    text: write the raw key, with no trailing newline, to
-    `~/.cache/hale/vault/voice-key` with mode 600 (or under `$HALE_VAULT_DIR`).
-    The gateway URL, the model per role and everything else configurable is in
-    `~/.config/wand/settings.json`, which `/settings` edits from inside the
-    TUI. `hale run . <model> <prompt>` is a smoke test of the model client
-    alone; it reads the gateway from `WAND_VOICE` (see `.envrc.example`).
+    The gateway key lives in a vault slot, a file wand never reads as text:
+    write the raw key, with no trailing newline, to
+    `~/.cache/hale/vault/<slot>` with mode 600 (or under `$HALE_VAULT_DIR`),
+    where `<slot>` is the name the gateway's page shows, such as
+    `openrouter-key`. A slot that ends in a newline is refused with a message
+    saying so. The gateway URL, the model per role and everything else
+    configurable is in `~/.config/wand/settings.json`, which `:settings` edits
+    from inside the screen.
 
     **More than one gateway.** `endpoints` in the settings names the gateways,
     as many as you like and whatever you call them (`keep`, `home`,
@@ -151,12 +154,14 @@ const DESIGN: String = """
     while `do.standard` stays on the roles' gateway. So two voices, or a voice
     and an OpenRouter, serve one session, and a person with spare capacity
     lends their decision and reasoning models to another user by sharing an
-    address and a key. The settings page lists every gateway as a row of the
-    same words, the roles' one marked, with one more row to add one; enter on
-    a row opens the gateway's page, where the name, the backend (space cycles
-    the list), the address and the key slot are set one at a time, the vault is
-    checked for the key, a switch makes it the gateway bare roles use, and a
-    test lists the models it serves; `d` removes one. The admin sets them with
+    address and a key. The settings page keeps a row
+    per catalog, `gateways`, `mcp servers`, `hats` and `participants`, each
+    opening a page: every gateway as a row of the same words, the roles' one
+    marked, with a row to add one; enter on a row opens the gateway's page,
+    where the name, the backend (space cycles the list), the address or
+    command and the key slot are set one at a time, the vault is checked for
+    the key, a switch makes it the gateway bare roles use, and a test lists the
+    models it serves; `d` removes one. `:gateways` goes there directly. The admin sets them with
     the `endpoint` and `gateway` settings. A settings file that
     names no gateways but a backend, an address and a key slot is read as one
     gateway named after its backend. One kind of gateway is not a server at
@@ -202,15 +207,16 @@ const DESIGN: String = """
     that is the whole exchange, every message sent and what came back, kept
     under `.wand/calls/`.
 
-    **Flows.** A session's workflow is written in DNA's board grammar, with
-    the engine's members: `Step @who kind: brief; …`, where `;` separates
-    stages and `|` the members of one stage, which is done when every member
-    is. A member's kind is `work` or `verdict`, or one of three for plans on
+    **Flows.** A session's workflow is written in one small grammar:
+    `Step @who kind: brief; …`, where `;` separates stages and `|` the members
+    of one stage, which is done when every member is. (It is the grammar
+    Hale's organizations use for durable workflows, so a flow that worked
+    here can be kept there unchanged.) A member's kind is `work` or `verdict`, or one of three for plans on
     the fly: `aggregate` reads what the previous stage's members found,
     `route` names the step that runs next (`next: <Step>` at the head of its
     `Work::done`), and `loop` runs again while its `Work::done` begins with
     `again`. `/flow list` names the catalog (`research`, `review` and `triage`
-    join DNA's pack), `/flow use <name>` installs one, `/flow define <name>:
+    among them), `/flow use <name>` installs one, `/flow define <name>:
     <steps>` keeps your own in the settings. `/goal <objective>` then runs the
     chosen flow stage by stage; with no flow chosen, the planner writes the
     plan. The strip across the screen shows the stages, and under a goal the
@@ -249,10 +255,9 @@ const DESIGN: String = """
     `429` and a `Retry-After`, the turn is not failed: the row says "waiting for
     the model: the gateway says try again in N s", the worker waits as asked,
     up to half an hour at a time, and asks again, four times before the turn
-    fails plainly (voice asks for a quarter of a placement's tenure, fifteen
-    minutes by default). A side call (the planner, a title) does not wait; it ends saying
-    so. This is wand's half of voice's open interest: wand names a role, and a
-    model that is not warm is a wait, not an error.
+    fails plainly. A side call (the planner, a title) does not wait; it ends
+    saying so. A gateway that loads models on demand (voice does) can thus
+    answer a cold model with a wait rather than an error.
 
     **Participants.** A session is born with five threads behind its one
     transcript: main, planner, guard, ops and admin, each a role and a purpose.
@@ -277,50 +282,14 @@ const DESIGN: String = """
     <text>` reshapes its perspective and `/meta save <who>` keeps it, so `/meta
     add <who>` brings the same participant, hat and cadence into any later
     session. In the prompt a hat is one layer, under wand's own words and
-    before the task, the same shape as an organism's hat layers, so a hat that
-    works here can be promoted into a record unchanged. On screen, enter on a
+    before the task (the same shape Hale's organizations give their hats, so a
+    hat written here carries over). On screen, enter on a
     row of the participants pane opens that participant's page, its hat, role,
     brief and cadence, with space cycling the hats kept; `:hats` and
     `:participants` are the catalogs, each with a page per item and two rows of
     `:settings`.
 
     ![The admin answering under the admin prompt, with meta's check-in above it](docs/screenshots/participants.png)
-
-    **Legs.** `wand-legs` is the host's end of an organism: one per host, it
-    asks the head for work as the positions it holds (`--positions
-    position:<name>,…`), running the toolchain's leg verbs (`hale dna work
-    next|brief|allowance|renew|submit|settle|release`) in the organism's tree
-    (`--tree`, with that tree's toolchain, `--hale`). Run for an operator
-    (`--operator person:<name>`), the legs are that person's delegate: they
-    read the org chart (`hale dna show org --json`) and claim for every
-    position in the person's subtree, the positions they hold and everything
-    under them (`--subtree position:<root>,…` narrows it), performing each
-    task as the position it belongs to and naming the person on the outcome;
-    the chart is read again every twentieth poll, and `--positions` stands in
-    when it cannot be read. `--key-slot <slot>` names the vault slot holding the
-    person's delegate key, which every verb presents to the head; without it the
-    verbs use the signed-in session. For each claim it starts
-    one `wand-agent` on the brief in goal mode, with the hands the work allows
-    (`--allow`) and approve set to all, so nothing waits on a person; it renews
-    the lease while the agent works, and settles when the agent has: the
-    agent's last reply as the result, its model calls as evidence, or the lease
-    handed back when a step failed. The agents it starts are ordinary agents:
-    `:agents` lists them, a screen attaches to them, and their records stay
-    after they end.
-
-    **Nerves.** Under an organism, the legs are also the host's bridge to its
-    nerves (NATS with JetStream): started with `--nerves <url>` (and
-    `--nerves-slot <vault slot>` for the credential, and `--nerves-root` for
-    the subjects' root, `wand` unless the nerves confine wand to a heart's
-    space such as `heart.<id>.wand`), they follow every agent
-    they start and put its frames on the nerves under the host's and the
-    agent's name, the record rows and the agents' presence durably in the
-    stream `WAND`, the deltas as they pass; and they carry a screen's commands
-    back to the agent. The agents themselves link no broker. A screen started
-    with `wand-tui --nerves <url> [host/agent]` lists the agents of every host
-    from the stream (`:agents`), attaches to one across hosts (its record
-    replays from the stream, then it follows live), and commands it as if it
-    were local.
 
     **First run.** With no backend set, wand opens a guided walk instead of a
     session: the backend, its address, the key slot and whether the vault file
@@ -472,6 +441,50 @@ const DESIGN: String = """
     and rules run, rewrite, ask or refuse. The rails under that judgment do not
     depend on it.
 
+    ## Under an organization
+
+    Everything above runs on its own. wand also plugs into a Hale
+    organization, an *organism*: a board of work, an org chart of positions
+    and the people and agents holding them, and a *head* that hands tasks out
+    and takes outcomes back. One program in this tree, the legs, is for that,
+    and the screen follows it.
+
+    **Legs.** `wand-legs` is the host's end of an organism: one per host, it
+    asks the head for work as the positions it holds (`--positions
+    position:<name>,…`), running the toolchain's leg verbs (`hale dna work
+    next|brief|allowance|renew|submit|settle|release`) in the organism's tree
+    (`--tree`, with that tree's toolchain, `--hale`). Run for an operator
+    (`--operator person:<name>`), the legs are that person's delegate: they
+    read the org chart (`hale dna show org --json`) and claim for every
+    position in the person's subtree, the positions they hold and everything
+    under them (`--subtree position:<root>,…` narrows it), performing each
+    task as the position it belongs to and naming the person on the outcome;
+    the chart is read again every twentieth poll, and `--positions` stands in
+    when it cannot be read. `--key-slot <slot>` names the vault slot holding the
+    person's delegate key, which every verb presents to the head; without it the
+    verbs use the signed-in session. For each claim it starts
+    one `wand-agent` on the brief in goal mode, with the hands the work allows
+    (`--allow`) and approve set to all, so nothing waits on a person; it renews
+    the lease while the agent works, and settles when the agent has: the
+    agent's last reply as the result, its model calls as evidence, or the lease
+    handed back when a step failed. The agents it starts are ordinary agents:
+    `:agents` lists them, a screen attaches to them, and their records stay
+    after they end.
+
+    **Nerves.** Under an organism, the legs are also the host's bridge to its
+    nerves (NATS with JetStream): started with `--nerves <url>` (and
+    `--nerves-slot <vault slot>` for the credential, and `--nerves-root` for
+    the subjects' root, `wand` unless the nerves confine wand to a heart's
+    space such as `heart.<id>.wand`), they follow every agent
+    they start and put its frames on the nerves under the host's and the
+    agent's name, the record rows and the agents' presence durably in the
+    stream `WAND`, the deltas as they pass; and they carry a screen's commands
+    back to the agent. The agents themselves link no broker. A screen started
+    with `wand-tui --nerves <url> [host/agent]` lists the agents of every host
+    from the stream (`:agents`), attaches to one across hosts (its record
+    replays from the stream, then it follows live), and commands it as if it
+    were local.
+
     ## Layout
 
     ```
@@ -496,6 +509,9 @@ const DESIGN: String = """
     FRICTION.md   what the language or toolchain made awkward, and the shape
                   that worked; read before the next task
     ```
+
+    `hale run . <model> <prompt>` is a smoke test of the model client alone; it
+    reads the gateway from `WAND_VOICE` (see `.envrc.example`).
 
     Generated files and their generators: `hands/tools_gen.hl` from
     `hands/tools.sh`, `core/admin_tools_gen.hl` from `core/admin.sh` (the surface is in `loop/admin.hl`), and
@@ -524,7 +540,7 @@ const DESIGN: String = """
     `nightly-YYYY-MM-DD` pre-release, keeping fourteen, and once a day builds
     wand against hale's own newest nightly to see the next toolchain coming.
     `.github/actions/hale` installs the release `hale.toml` names, checksum
-    verified, with the pinned dependencies and wand's patches over them.
+    verified, with the pinned dependencies.
 
     ## Where it is going
 
@@ -534,8 +550,10 @@ const DESIGN: String = """
       is in; next the planner prefers roles whose models are warm and registers
       interest for the ones it will need.
     - **Attached mode.** A person's session as a card on the board of the
-      organism whose tree it runs in, its trace in the record.
-    - A second gateway kind (OpenRouter) end to end.
+      organization whose tree it runs in, its trace in the record, and the
+      position's hat from that record on the main thread.
+    - **A proximate layer.** The tree's outline, the files touched and the
+      last receipts as one more layer of the prompt, under the hat.
 
     ## License
 
