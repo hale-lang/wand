@@ -182,7 +182,7 @@ locus Model {
             timeout_ms: 30000,
         };
         if up.body.status != 200 {
-            return "error: " + (if up.body.status == 0 { "no answer from " + self.base } else {
+            return "error: " + (if up.body.status == 0 { no_answer(up, self.base) } else {
                 "the gateway answered " + to_string(up.body.status) + " to the listing"
             });
         }
@@ -285,8 +285,10 @@ locus Model {
         };
         if up.body.status != 200 {
             return Answer {
-                error: "voice answered " + to_string(up.body.status) + " to the stream"
-                    + error_body(up),
+                error: if up.body.status == 0 { no_answer(up, self.base) } else {
+                    "voice answered " + to_string(up.body.status) + " to the stream"
+                        + error_body(up)
+                },
             };
         }
         let mut text = std::str::builder_new();
@@ -437,7 +439,7 @@ locus Model {
                     return StreamEnd { retry_after_s: wait, note: wait_note(err, voice) };
                 }
             }
-            let why = if up.body.status == 0 { "no answer from " + self.base } else {
+            let why = if up.body.status == 0 { no_answer(up, self.base) } else {
                 "voice answered " + to_string(up.body.status) + " to the stream"
                     + (if len(said) > 0 { ": " + head_of(said, 400) } else { "" })
             };
@@ -774,6 +776,17 @@ fn cli_answer(stdout: String, prompt: String) -> Answer {
         a.estimated = true;
     }
     return a;
+}
+
+/// Why a request got no answer: the reader's own reason when it has one (a
+/// bearer holding a line break, a refused connection, a name that does not
+/// resolve), after the address; the address alone when it says nothing.
+fn no_answer(up: std::http::SseReader, base: String) -> String {
+    let _ = up.event() or {
+        return "no answer from " + base + " (" + err.kind
+            + (if len(err.detail) > 0 { ": " + err.detail } else { "" }) + ")";
+    };
+    return "no answer from " + base;
 }
 
 /// A path as one shell word.
