@@ -1,0 +1,227 @@
+// Attached mode: a person's own session in a tree grafted into a Hale
+// organization shows on that organization's board. The probe reads the
+// tree (`vendor/dna`), the head's address and the org chart, and finds the
+// position the person holds; a goal opens a card for that position, settles
+// it when every step has, or hands it back when the goal is stopped; and
+// the main thread wears the position as its hat unless it wears one of its
+// own. Everything goes through the toolchain's verbs (`hale dna …`), run in
+// the tree; the signed-in session authenticates, as for a person.
+
+/// What the session is attached to; `on` false says why not.
+type Attached {
+    on: Bool = false;
+    org: String = "";
+    person: String = "";
+    position: String = "";
+    /// The position's own words from the chart, when it has any.
+    charter: String = "";
+    api: String = "";
+    hale: String = "hale";
+    tree: String = "";
+    why: String = "";
+}
+
+/// What a verb said: its last JSON line, and why it failed.
+type HeadSaid {
+    ok: Bool = false;
+    json: String = "";
+    reason: String = "";
+}
+
+/// Run one `hale dna …` verb in the tree against the head.
+fn head_verb(a: Attached, args: String) -> HeadSaid {
+    let argv = a.hale + "\ndna\n" + args + (if len(a.api) > 0 { "\n--api\n" + a.api } else { "" });
+    let out = std::process::run_with(
+        argv,
+        std::process::SpawnOptions { cwd: a.tree, timeout: 60s },
+    ) or {
+        return HeadSaid { reason: "cannot run " + a.hale + ": " + err.kind };
+    };
+    let line = last_json_line(std::str::trim(out.stdout));
+    let said = std::json::find_string_field(line, "reason");
+    let reason = if len(said) > 0 { said } else { std::json::find_string_field(line, "error") };
+    if out.code != 0 {
+        let why = if len(reason) > 0 { reason } else { std::str::trim(out.stderr) };
+        return HeadSaid {
+            json: line,
+            reason: if len(why) > 0 { why } else { "exit " + to_string(out.code) },
+        };
+    }
+    return HeadSaid { ok: true, json: line, reason: reason };
+}
+
+/// Whether the tree is grafted into an organization.
+fn grafted(tree: String) -> Bool {
+    return std::io::fs::file_exists(tree + "/vendor/dna")
+        || std::io::fs::file_exists(tree + "/.hale/dna/embedded.digest");
+}
+
+/// The head's address: the flag, else the environment; "" leaves the toolchain its default.
+fn head_api(flag: String) -> String {
+    if len(flag) > 0 {
+        return flag;
+    }
+    if std::env::var_exists("HALE_DNA_API") {
+        return std::env::var("HALE_DNA_API");
+    }
+    if std::env::var_exists("HALE_DNA_HEAD_URL") {
+        return std::env::var("HALE_DNA_HEAD_URL");
+    }
+    return "";
+}
+
+/// Who the session acts as: the launch's `--as`, else `WAND_PERSON`.
+fn person_named(l: core::Launch) -> String {
+    if len(l.person) > 0 {
+        return l.person;
+    }
+    if std::env::var_exists("WAND_PERSON") {
+        return std::env::var("WAND_PERSON");
+    }
+    return "";
+}
+
+/// The probe: a grafted tree, a person, a position they hold in the chart.
+// @unbounded: one pass over the chart's positions
+@unbounded
+fn probe_attach(tree: String, l: core::Launch) -> Attached {
+    let mut a = Attached {
+        tree: tree,
+        api: head_api(l.api),
+        hale: if len(l.hale) > 0 && l.hale != "hale" {
+            l.hale
+        } else if std::env::var_exists("WAND_HALE") {
+            std::env::var("WAND_HALE")
+        } else {
+            "hale"
+        },
+        person: person_named(l),
+    };
+    if l.attach == "off" {
+        a.why = "attach is off";
+        return a;
+    }
+    if !grafted(tree) {
+        a.why = "no organization is grafted in this tree (no vendor/dna)";
+        return a;
+    }
+    if len(a.person) == 0 {
+        a.why = "no person to act as: --as person:<name>, or WAND_PERSON";
+        return a;
+    }
+    let said = head_verb(a, "show\norg\n--json");
+    if !said.ok {
+        a.why = "the chart could not be read: " + said.reason;
+        return a;
+    }
+    let graph = said.json;
+    a.org = std::json::find_string_field(graph, "org");
+    if len(a.org) == 0 {
+        a.org = std::json::find_string_field(graph, "name");
+    }
+    let positions = std::json::find_field_raw(graph, "positions");
+    let mut it = std::json::array_first(if len(positions) > 1 { positions } else { graph });
+    while !it.done {
+        let e = it.element;
+        it = std::json::array_next(it);
+        if holds(std::json::find_field_raw(e, "holders"), a.person) {
+            a.position = position_name(e);
+            let charter = std::json::find_string_field(e, "charter");
+            a.charter = if len(charter) > 0 {
+                charter
+            } else {
+                std::json::find_string_field(e, "brief")
+            };
+            a.on = true;
+            return a;
+        }
+    }
+    a.why = a.person + " holds no position in the chart";
+    return a;
+}
+
+/// A card for the position, titled with the goal; its id comes back.
+fn open_card(a: Attached, title: String) -> HeadSaid {
+    return head_verb(
+        a,
+        "task\ncreate\n" + title + "\n--to\nposition:" + a.position + "\n--as\n" + a.person
+            + "\n--no-wait",
+    );
+}
+
+/// The card's id as the head names it.
+fn card_id(said: HeadSaid) -> String {
+    let id = std::json::find_string_field(said.json, "id");
+    if len(id) > 0 {
+        return id;
+    }
+    let task = std::json::find_string_field(said.json, "task");
+    return if len(task) > 0 { task } else { std::json::find_string_field(said.json, "card") };
+}
+
+/// The card settled, with the session's note.
+fn close_card(a: Attached, id: String, note: String) -> HeadSaid {
+    return head_verb(a, "task\ndone\n" + id + "\n--as\n" + a.person + "\n--note\n" + note);
+}
+
+/// The card handed back to the position's queue.
+fn hand_back(a: Attached, id: String) -> HeadSaid {
+    return head_verb(
+        a,
+        "task\nreassign\n" + id + "\n--to\nposition:" + a.position + "\n--as\n" + a.person,
+    );
+}
+
+/// The position as a hat layer, until the record renders hats for a position.
+fn position_layer(a: Attached) -> String {
+    if !a.on {
+        return "";
+    }
+    return "\n\nYou act as the position `" + a.position + "`"
+        + (if len(a.org) > 0 { " of the organization `" + a.org + "`" } else { "" })
+        + ", for " + a.person + "." + (if len(a.charter) > 0 { " " + a.charter } else { "" });
+}
+
+fn position_name(e: String) -> String {
+    let name = std::json::find_string_field(e, "name");
+    if len(name) > 0 {
+        return name;
+    }
+    let id = std::json::find_string_field(e, "id");
+    return if std::str::starts_with(id, "position/") {
+        std::str::trim_prefix(id, "position/")
+    } else {
+        id
+    };
+}
+
+// @unbounded: one pass over a position's holders
+@unbounded
+fn holds(holders: String, person: String) -> Bool {
+    let bare = std::str::trim_prefix(std::str::trim_prefix(person, "person:"), "user:");
+    let mut it = std::json::array_first(holders);
+    while !it.done {
+        let h = std::str::trim_suffix(
+            std::str::trim_prefix(std::str::trim(it.element), "\""),
+            "\"",
+        );
+        if h == person || h == bare || h == "person:" + bare {
+            return true;
+        }
+        it = std::json::array_next(it);
+    }
+    return false;
+}
+
+// @unbounded: one pass over a verb's output lines
+@unbounded
+fn last_json_line(text: String) -> String {
+    let mut found = "";
+    for line in std::str::lines(text) {
+        let t = std::str::trim(line);
+        if std::str::starts_with(t, "{") || std::str::starts_with(t, "[") {
+            found = t;
+        }
+    }
+    return found;
+}

@@ -23,6 +23,8 @@ locus Session {
         admin_allowed: Bool = true;
         /// Where agents register, for a screen's `:agents`.
         agents_root: String = "";
+        /// The organization this session is attached to, when the tree is grafted.
+        attached: Attached = Attached { };
         /// A call waiting for a yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
         /// The MCP servers' tools as the wire wants them, once listed.
@@ -61,7 +63,10 @@ locus Session {
         if len(self.root) == 0 {
             self.root = std::env::var("PWD");
         }
-        self.adopt(core::load_layers().settings);
+        let layers = core::load_layers();
+        self.adopt(layers.settings);
+        // nothing is said at birth: no screen listens yet; the first turn notes it
+        self.attached = probe_attach(self.root, layers.launch);
         core::default_tools(self.tools);
         let why = core::ensure_wand_dir();
         if len(why) > 0 {
@@ -120,6 +125,8 @@ locus Session {
             self.meta_command(conv, rest);
         } else if verb == "hat" {
             self.hat_command(conv, rest);
+        } else if verb == "attach" {
+            self.attach_command(conv, rest);
         } else if verb == "flow" {
             self.flow_command(conv, rest);
         } else if verb == "workflow" {
@@ -305,6 +312,118 @@ locus Session {
     /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
     /// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
     /// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
+    /// `/attach`: what the session is attached to; `on` probes again, `off`
+    /// detaches, `as person:<name>` names who the session acts as.
+    fn attach_command(conv: String, rest: String) {
+        let t = std::str::trim(rest);
+        let (verb, arg0) = std::str::cut(t, " ") or { (t, "") };
+        let arg = std::str::trim(arg0);
+        if len(t) == 0 {
+            self.say(
+                if self.attached.on {
+                    "attached to " + self.attached.org + " as position " + self.attached.position
+                        + " for "
+                        + self.attached.person + "  ·  /attach off detaches"
+                } else {
+                    "not attached: " + self.attached.why
+                        + "  ·  /attach on, /attach as person:<name>"
+                },
+            );
+            return;
+        }
+        if verb == "off" {
+            self.attached.on = false;
+            self.attached.why = "turned off with /attach off";
+            self.say("detached; goals stay off the board");
+            return;
+        }
+        let mut l = core::load_layers().launch;
+        l.attach = "on";
+        if verb == "as" {
+            l.person = arg;
+        } else if verb != "on" {
+            self.say("/attach [on | off | as person:<name>]");
+            return;
+        }
+        self.attached = probe_attach(self.root, l);
+        self.say(
+            if self.attached.on {
+                "attached to " + self.attached.org + " as position " + self.attached.position
+                    + " for "
+                    + self.attached.person
+            } else {
+                "not attached: " + self.attached.why
+            },
+        );
+    }
+
+    /// A goal in an attached session is a card on the board, at the position.
+    fn open_card_for(conv: String, title: String) {
+        if !self.attached.on {
+            return;
+        }
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        if len(c.card) > 0 {
+            return;
+        }
+        let said = open_card(self.attached, title);
+        if !said.ok {
+            self.say("the board did not take the card: " + said.reason);
+            return;
+        }
+        c.card = card_id(said);
+        c.position = self.attached.position;
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.plan_event(conv, "card", "on the board as " + c.card + " at position " + c.position);
+    }
+
+    /// The card settled with a note, when every step has.
+    fn close_card_for(conv: String, note: String) {
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        if len(c.card) == 0 {
+            return;
+        }
+        let said = close_card(self.attached, c.card, note);
+        if !said.ok {
+            self.say("the card stays open: " + said.reason);
+            return;
+        }
+        self.plan_event(conv, "card", c.card + " done on the board: " + core::head_text(note, 120));
+        c.card = "";
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+    }
+
+    /// The card handed back when a goal is stopped.
+    fn hand_back_card(conv: String) {
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        if len(c.card) == 0 {
+            return;
+        }
+        let said = hand_back(self.attached, c.card);
+        if !said.ok {
+            self.say("the card stays with this session: " + said.reason);
+            return;
+        }
+        self.plan_event(conv, "card", c.card + " handed back to position " + c.position);
+        c.card = "";
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+    }
+
+    /// The main thread's layer: its own hat, else the position it acts as.
+    fn main_hat_layer(c: core::Conversation) -> String {
+        let own = self.hat_layer(c.hat);
+        if len(own) > 0 {
+            return own;
+        }
+        return position_layer(self.attached);
+    }
+
     /// A hat's text as a layer of a system prompt; nothing for the empty hat.
     fn hat_layer(name: String) -> String {
         let h = core::hat_named(self.settings, name);
@@ -322,8 +441,11 @@ locus Session {
 
     /// The main thread's history under its hat: the hat as the system turn
     /// before everything, when one is worn.
-    fn with_hat(hat: String, history: bounded[model::Turn; 256]) -> bounded[model::Turn; 256] {
-        let layer = self.hat_layer(hat);
+    fn with_hat(
+        c: core::Conversation,
+        history: bounded[model::Turn; 256]
+    ) -> bounded[model::Turn; 256] {
+        let layer = self.main_hat_layer(c);
         if len(layer) == 0 {
             return history;
         }
@@ -1434,6 +1556,7 @@ locus Session {
             self.record.conversations.set(i, c) or discard;
             self.save_conversation(c);
             self.plan_event(conv, "goal", "stopped by you; back to chat");
+            self.hand_back_card(conv);
             self.say("goal stopped; prompts go to the main thread again");
             return;
         }
@@ -1447,6 +1570,7 @@ locus Session {
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.plan_event(conv, "goal", "set by you: " + t);
+        self.open_card_for(conv, t);
         // the objective is the entry of a turn, so it is in the transcript and the history
         let n = self.begin_turn(conv, "you", "you", "goal", t);
         let w = self.record.workflow_of(conv);
@@ -2176,7 +2300,14 @@ locus Session {
         let r = self.record.run_of(id);
         let n = w.steps.count();
         if r.step >= n {
-            // nothing left: the planner gets the last word
+            // nothing left: the card settles, and the planner gets the last word
+            let c0 = self.record.conversations.get(
+                self.record.index_of(id),
+            ) or core::Conversation { };
+            self.close_card_for(
+                id,
+                "every step settled. goal: " + c0.goal + "; steps: " + core::steps_text(w.steps),
+            );
             let m = self.begin_turn(id, "plan", "planner", "boundary", "every step has settled");
             self.start_replan(id, m, "boundary");
             return;
@@ -2245,7 +2376,7 @@ locus Session {
                 + ".\n" + kind_brief(w, r, st, k)
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
-                + "The turn ends with that call; do not stop without one." + self.hat_layer(c.hat),
+                + "The turn ends with that call; do not stop without one." + self.main_hat_layer(c),
         }) or discard;
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
@@ -2577,7 +2708,21 @@ locus Session {
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
         let now = core::clock();
         let role = self.role_under(c.hat, c.role);
-        let history = self.with_hat(c.hat, self.history_main(id, n));
+        if self.attached.on && len(c.position) == 0 {
+            // the position shows on the pane from the first turn
+            let mut cc = c;
+            cc.position = self.attached.position;
+            self.record.conversations.set(self.record.index_of(id), cc) or discard;
+            self.save_conversation(cc);
+            self.plan_event(
+                id,
+                "card",
+                "attached to " + self.attached.org + " as position " + self.attached.position
+                    + " for "
+                    + self.attached.person + "; a goal opens a card on the board",
+            );
+        }
+        let history = self.with_hat(c, self.history_main(id, n));
         let call = core::TurnEvent {
             conv: id,
             turn: n,

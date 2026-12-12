@@ -30,6 +30,14 @@ type Launch {
     nerves_root: String = "wand";
     /// The org, under habitat.
     org: String = "";
+    /// Attached mode: whether a session in a grafted tree shows on the
+    /// organization's board (`auto` when the tree is grafted and a person is
+    /// known, `on`, `off`), the person it acts as (`person:<name>`), the
+    /// head's address and the toolchain's `hale` to reach it with.
+    attach: String = "auto";
+    person: String = "";
+    api: String = "";
+    hale: String = "hale";
     /// Where agents register (`WAND_AGENTS_DIR`); "" is the default below.
     agents_dir: String = "";
     /// The hands the agent may hold, comma-separated; "" is every hand. A rail:
@@ -55,7 +63,7 @@ type LegsConfig {
     /// position the operator holds.
     subtree: String = "";
     /// The vault slot holding the person's delegate key, which every leg verb
-    /// presents to the head (`--key-slot`); "" uses the signed-in session.
+    /// presents to the head (`--delegate-slot`); "" uses the signed-in session.
     key_slot: String = "";
     /// The organism's tree on this host: where `hale dna work` runs.
     tree: String = "";
@@ -243,6 +251,22 @@ fn apply_flags(sp: Spawn) -> Spawn {
     if len(v_nroot) > 0 {
         l.nerves_root = v_nroot;
     }
+    let v_attach = flag_value("--attach");
+    if len(v_attach) > 0 {
+        l.attach = v_attach;
+    }
+    let v_as = flag_value("--as");
+    if len(v_as) > 0 {
+        l.person = v_as;
+    }
+    let v_head = flag_value("--api");
+    if len(v_head) > 0 {
+        l.api = v_head;
+    }
+    let v_hale = flag_value("--hale");
+    if len(v_hale) > 0 {
+        l.hale = v_hale;
+    }
     let v_org = flag_value("--org");
     if len(v_org) > 0 {
         l.org = v_org;
@@ -274,7 +298,7 @@ fn apply_flags(sp: Spawn) -> Spawn {
     if len(v_sub) > 0 {
         g.subtree = v_sub;
     }
-    let v_key = flag_value("--key-slot");
+    let v_key = flag_value("--delegate-slot");
     if len(v_key) > 0 {
         g.key_slot = v_key;
     }

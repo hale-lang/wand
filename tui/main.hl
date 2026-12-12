@@ -1289,6 +1289,10 @@ locus Wand {
                 self.send(self.target_id(), "hat " + rest);
                 false
             },
+            "attach" -> {
+                self.send(self.target_id(), "attach " + rest);
+                false
+            },
             "compact" -> {
                 self.send(self.target_id(), "compact");
                 false
@@ -4784,7 +4788,7 @@ locus Wand {
         s.put(
             10,
             1,
-            fit(backend, avail),
+            fit(backend + self.position_note(), avail),
                 -1,
                 -1,
             if self.settings.backend == "none" { DIM } else { 0 },
@@ -5242,7 +5246,7 @@ locus Wand {
             } else {
                 "○ "
             };
-            let worn = if p.name == "main" { self.main_hat() } else { p.hat };
+            let worn = if p.name == "main" { self.main_worn() } else { p.hat };
             let hat = if len(worn) > 0 { "  ⌂ " + worn } else { "" };
             let line = if p.builtin {
                 mark + p.name + "  " + p.role + hat
@@ -5315,6 +5319,29 @@ locus Wand {
     }
 
     // ---- hats and the roster ---------------------------------------------------------
+
+    /// `  ·  as position:<p> (card <id>)` on the header while the session is attached.
+    fn position_note() -> String {
+        let c = self.record.conversations.get(
+            self.record.index_of(self.current),
+        ) or core::Conversation { };
+        if len(c.position) == 0 {
+            return "";
+        }
+        return "  ·  as position:" + c.position
+            + (if len(c.card) > 0 { " (card " + c.card + ")" } else { "" });
+    }
+
+    /// What the main thread shows as worn: its hat, else the position it acts as.
+    fn main_worn() -> String {
+        let c = self.record.conversations.get(
+            self.record.index_of(self.current),
+        ) or core::Conversation { };
+        if len(c.hat) > 0 {
+            return c.hat;
+        }
+        return if len(c.position) > 0 { "position:" + c.position } else { "" };
+    }
 
     /// The hat the main thread wears in the current session.
     fn main_hat() -> String {

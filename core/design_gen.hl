@@ -460,9 +460,9 @@ const DESIGN: String = """
     under them (`--subtree position:<root>,…` narrows it), performing each
     task as the position it belongs to and naming the person on the outcome;
     the chart is read again every twentieth poll, and `--positions` stands in
-    when it cannot be read. `--key-slot <slot>` names the vault slot holding the
-    person's delegate key, which every verb presents to the head; without it the
-    verbs use the signed-in session. For each claim it starts
+    when it cannot be read. `--delegate-slot <slot>` names the vault slot holding
+    the person's delegate key, which every verb presents to the head (as its
+    `--key-slot`); without it the verbs use the signed-in session. For each claim it starts
     one `wand-agent` on the brief in goal mode, with the hands the work allows
     (`--allow`) and approve set to all, so nothing waits on a person; it renews
     the lease while the agent works, and settles when the agent has: the
@@ -470,6 +470,22 @@ const DESIGN: String = """
     handed back when a step failed. The agents it starts are ordinary agents:
     `:agents` lists them, a screen attaches to them, and their records stay
     after they end.
+
+    **Attached.** A person's own session in a grafted tree shows on the
+    organization's board. At start `wand-agent` looks for `vendor/dna`, the
+    head (`--api`, else `HALE_DNA_API`) and the person it acts as (`--as
+    person:<name>`, else `WAND_PERSON`), reads the org chart (`hale dna show
+    org --json`) and takes the first position that person holds; the header
+    and the participants pane then say `as position:<name>`. `/attach` says
+    where it stands, `/attach off` detaches, `/attach as person:<name>` names
+    someone else. While attached, `/goal` opens a card for the position (`hale
+    dna task create`), every step settled closes it with a note of the goal
+    and its steps (`task done --note`), and `/goal stop` hands it back (`task
+    reassign`); the events pane shows each as a `card` row. The main thread
+    wears the position as its hat, the chart's charter included, unless it
+    wears a hat of its own. `--attach off` keeps a grafted tree local;
+    `--attach on` says why it could not attach. The signed-in session
+    authenticates the verbs, as for any person.
 
     **Nerves.** Under an organism, the legs are also the host's bridge to its
     nerves (NATS with JetStream): started with `--nerves <url>` (and

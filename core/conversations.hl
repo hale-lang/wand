@@ -19,6 +19,10 @@ type Conversation {
     goal: String = "";
     /// The hat the main thread wears in this conversation; "" is the empty hat.
     hat: String = "";
+    /// Attached to an organization: the position the session acts as, and
+    /// the card this conversation is on the board while a goal runs.
+    position: String = "";
+    card: String = "";
     /// The turn performing the active step; 0 when none is running.
     step_turn: Int = 0;
     /// Members of a stage running at once under a goal; 0 takes the settings' default.
