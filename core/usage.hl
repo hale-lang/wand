@@ -209,10 +209,15 @@ fn count_text(n: Int) -> String {
     return size_text(n);
 }
 
-/// Micros as money, two places: `$1.23`; "-" for none.
+/// Micros as money: two places (`$1.23`), four under a cent (`$0.0030`) so
+/// a small call still shows; "-" for none.
 fn money_text(micros: Int) -> String {
     if micros <= 0 {
         return "-";
+    }
+    let hundredths = (micros + 50) / 100;
+    if hundredths < 100 {
+        return "$0.00" + (if hundredths < 10 { "0" } else { "" }) + to_string(hundredths);
     }
     let cents = (micros + 5000) / 10000;
     let whole = cents / 100;
