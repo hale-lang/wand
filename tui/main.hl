@@ -3977,8 +3977,20 @@ locus Wand {
 
     fn draw_header(s: tui::Screen, w: Int) {
         let cwd = std::env::var("PWD");
+        // the key hints sit at the right, and the context and the gateway are cut to
+        // the room before them, so a long path or address never runs under them
+        let hint1 = "</> this session   <:> wand   <?> help   <ctrl-a> admin   <e> config";
+        let hint2 = "<enter> open   <esc> back/cancel   <ctrl-w> panes   <ctrl-c ctrl-c> quit";
+        let hint_w = if tui::str_width(hint1) > tui::str_width(hint2) {
+            tui::str_width(hint1)
+        } else {
+            tui::str_width(hint2)
+        };
+        let hints_x = w - 6 - hint_w;
+        let hints = hints_x > 40;
+        let avail = (if hints { hints_x } else { w - 6 }) - 11;
         s.put(1, 0, "Context:", -1, -1, DIM);
-        s.put(10, 0, cwd, self.pal.prompt, -1, 0);
+        s.put(10, 0, fit(cwd, avail), self.pal.prompt, -1, 0);
         s.put(1, 1, "Backend:", -1, -1, DIM);
         let backend = if self.settings.backend == "none" {
             "none  (:settings)"
@@ -3989,25 +4001,17 @@ locus Wand {
                 ""
             }) + self.settings.backend + "  " + self.settings.base
         };
-        s.put(10, 1, backend, -1, -1, if self.settings.backend == "none" { DIM } else { 0 });
-        let hints_x = w / 2 - 6;
-        if hints_x > 36 {
-            s.put(
-                hints_x,
-                0,
-                "</> this session   <:> wand   <?> help   <ctrl-a> admin   <e> config",
-                    -1,
-                    -1,
-                DIM,
-            );
-            s.put(
-                hints_x,
-                1,
-                "<enter> open   <esc> back/cancel   <ctrl-w> panes   <ctrl-c ctrl-c> quit",
-                    -1,
-                    -1,
-                DIM,
-            );
+        s.put(
+            10,
+            1,
+            fit(backend, avail),
+                -1,
+                -1,
+            if self.settings.backend == "none" { DIM } else { 0 },
+        );
+        if hints {
+            s.put(hints_x, 0, hint1, -1, -1, DIM);
+            s.put(hints_x, 1, hint2, -1, -1, DIM);
         }
         s.put(w - 5, 0, "wand", -1, -1, BOLD);
     }
