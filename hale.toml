@@ -13,4 +13,4 @@ host = "fleet"
 
 # the hale release wand is built and tested with; CI installs this one
 [dna]
-toolchain = "v0.41.0"
+toolchain = "v0.42.0"
