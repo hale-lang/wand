@@ -18,6 +18,8 @@ type UsageRow {
     tokens_out: Int = 0;
     /// Millionths of the gateway's currency unit; 0 when it states none.
     cost_micros: Int = 0;
+    /// The counts are a guess from the text's size: a wrapped command stated none.
+    estimated: Bool = false;
 }
 
 fn usage_dir() -> String {
@@ -61,6 +63,8 @@ type GatewayUsage {
     total_tokens: Int = 0;
     total_cost: Int = 0;
     calls: Int = 0;
+    /// Some of the counts are guesses: a wrapped command stated none.
+    estimated: Bool = false;
 }
 
 /// The last seven days, per gateway, with the days' labels (`MM-DD`).
@@ -111,6 +115,9 @@ fn week_usage(now: Time) -> WeekUsage {
             g.total_tokens = g.total_tokens + n;
             g.total_cost = g.total_cost + r.cost_micros;
             g.calls = g.calls + 1;
+            if r.estimated {
+                g.estimated = true;
+            }
             if r.cost_micros > 0 {
                 out.priced = true;
             }
@@ -137,6 +144,7 @@ fn copy_gateway_usage(g: GatewayUsage) -> GatewayUsage {
         total_tokens: g.total_tokens,
         total_cost: g.total_cost,
         calls: g.calls,
+        estimated: g.estimated,
     };
     for t in g.tokens {
         out.tokens.push(t) or discard;
@@ -186,8 +194,19 @@ fn all_usage(w: WeekUsage) -> GatewayUsage {
         out.total_tokens = out.total_tokens + g.total_tokens;
         out.total_cost = out.total_cost + g.total_cost;
         out.calls = out.calls + g.calls;
+        if g.estimated {
+            out.estimated = true;
+        }
     }
     return out;
+}
+
+/// A token count as the view shows it: the number under a thousand, `22.3k` above.
+fn count_text(n: Int) -> String {
+    if n < 1000 {
+        return to_string(n);
+    }
+    return size_text(n);
 }
 
 /// Micros as money, two places: `$1.23`; "-" for none.

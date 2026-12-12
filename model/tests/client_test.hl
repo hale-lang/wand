@@ -123,4 +123,66 @@ fn main() {
         "coder\ngeneral\n",
         "model_ids lists one id per line",
     );
+
+    // a wrapped command's output: claude's result object, with its counts and cost
+    let claude = app::cli_answer(
+        "{\"type\":\"result\",\"is_error\":false,\"result\":\"ok\",\"total_cost_usd\":0.0197696,\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":9090,\"cache_read_input_tokens\":13696,\"output_tokens\":42}}",
+        "say ok",
+    );
+    std::test::assert_eq_str(claude.text, "ok", "cli_answer reads claude's result");
+    std::test::assert_eq_int(
+        claude.input_tokens,
+        22796,
+        "cli_answer counts claude's input with its cache reads and writes",
+    );
+    std::test::assert_eq_int(claude.output_tokens, 42, "cli_answer reads claude's output count");
+    std::test::assert_eq_int(claude.cost_micros, 19769, "cli_answer reads claude's cost in micros");
+    std::test::assert_eq_str(
+        if claude.estimated { "guessed" } else { "stated" },
+        "stated",
+        "cli_answer takes stated counts as stated",
+    );
+    // codex: one event per line
+    let codex = app::cli_answer(
+        "{\"type\":\"thread.started\",\"thread_id\":\"t\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"ok\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":16273,\"cached_input_tokens\":12672,\"output_tokens\":5}}",
+        "say ok",
+    );
+    std::test::assert_eq_str(codex.text, "ok", "cli_answer reads codex's agent message");
+    std::test::assert_eq_int(codex.input_tokens, 16273, "cli_answer reads codex's input count");
+    std::test::assert_eq_int(codex.output_tokens, 5, "cli_answer reads codex's output count");
+    // agy: a response object
+    let agy = app::cli_answer(
+        "{\"status\":\"SUCCESS\",\"response\":\"ok\\n\",\"usage\":{\"input_tokens\":9883,\"output_tokens\":24,\"cache_read_tokens\":0}}",
+        "say ok",
+    );
+    std::test::assert_eq_str(agy.text, "ok", "cli_answer reads agy's response");
+    std::test::assert_eq_int(agy.input_tokens, 9883, "cli_answer reads agy's input count");
+    // vibe: the session's entries, no counts: guessed from the text
+    let vibe = app::cli_answer(
+        "[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"say ok\"}]},{\"type\":\"reasoning\",\"text\":\"short\"},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}]",
+        "say ok",
+    );
+    std::test::assert_eq_str(
+        vibe.text,
+        "ok",
+        "cli_answer reads the assistant's message from vibe's entries",
+    );
+    std::test::assert_eq_str(
+        if vibe.estimated { "guessed" } else { "stated" },
+        "guessed",
+        "cli_answer guesses the counts a command does not state",
+    );
+    std::test::assert_eq_int(
+        vibe.input_tokens,
+        2,
+        "cli_answer guesses four bytes a token for the prompt",
+    );
+    // plain text
+    let plain = app::cli_answer("ok\n", "say ok");
+    std::test::assert_eq_str(plain.text, "ok", "cli_answer keeps plain text as the answer");
+    std::test::assert_eq_int(
+        plain.output_tokens,
+        1,
+        "cli_answer guesses the answer's tokens from its size",
+    );
 }

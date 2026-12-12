@@ -164,20 +164,23 @@ const DESIGN: String = """
     all: a `cli` gateway's address is a command line (`claude -p`, `codex exec
     -`), run once per call in the session's tree with the conversation on its
     stdin, its stdout the answer; `{model}` in the command takes the role's
-    model (`claude -p --model {model}`, `codex exec -m {model}`), and a role
+    model (`claude -p --output-format json --model {model}`, `codex exec --json
+    -m {model}`), and a role
     written `@name` names none, so the slot and the flag before it go and the
     command keeps its own default. A role bound to it works through that
     harness's own hands, so wand offers it no tools; the guard still reads what
-    comes back, and the decision role stays on a voice gateway.
+    comes back, and the decision role stays on a voice gateway. A command that prints JSON with its usage (`claude -p --output-format json`, `codex exec --json`, `agy --output-format json -p`) has its tokens, and its cost where it states one, counted in the usage ledger; one that prints plain text is counted by calls, its tokens guessed from the text's size and marked `~`.
 
     **Usage.** Every model call appends one line to a ledger under
     `~/.local/share/wand/usage/<day>.jsonl` (`WAND_USAGE_DIR` names another
     place, so a shared box can pool its users'): the gateway, the model, the
     thread, tokens in and out, and the cost where the gateway states one
-    (voice's `price_micros`, OpenRouter's `cost`). `:usage` shows the last
-    seven days per gateway side by side, a bar a day against the row's busiest
-    day with the tokens under it, then tokens, calls and cost for the week,
-    with every gateway summed in an `all` row on top.
+    (voice's `price_micros`, OpenRouter's `cost`, claude's `total_cost_usd`).
+    A wrapped command is counted too: its JSON usage when it prints one, else
+    calls with the tokens guessed from the text's size, marked `~`. `:usage`
+    shows the last seven days per gateway side by side, a bar a day against
+    the row's busiest day with the tokens under it, then tokens, calls and
+    cost for the week, with every gateway summed in an `all` row on top.
 
     **Host-wide limits.** A shared machine holds every agent on it to
     `/etc/wand/host.json` (or the file `WAND_HOST_CONFIG` names), whatever a

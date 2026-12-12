@@ -497,7 +497,19 @@ locus Wand {
             }
             row = row + 1;
         }
-        s.put(1, y + h - 1, "r reload  ·  esc back", -1, -1, DIM);
+        s.put(
+            1,
+            y + h - 1,
+            "r reload  ·  esc back"
+                + (if core::all_usage(self.usage).estimated {
+                    "  ·  ~ counts guessed from the text's size: the command states none"
+                } else {
+                    ""
+                }),
+                -1,
+                -1,
+            DIM,
+        );
     }
 
     fn draw_usage_row(
@@ -524,14 +536,21 @@ locus Wand {
             s.put(
                 x + 2,
                 y,
-                fit(if t > 0 { core::size_text(t) } else { "" }, cell_w - 3),
+                fit(if t > 0 { core::count_text(t) } else { "" }, cell_w - 3),
                     -1,
                     -1,
                 if t > 0 { 0 } else { DIM },
             );
             x = x + cell_w;
         }
-        s.put(x, y, fit(core::size_text(g.total_tokens), 9), fg, -1, attrs);
+        s.put(
+            x,
+            y,
+            fit((if g.estimated { "~" } else { "" }) + core::count_text(g.total_tokens), 9),
+            fg,
+                -1,
+            attrs,
+        );
         s.put(x + 10, y, fit(to_string(g.calls), 7), -1, -1, attrs);
         s.put(
             x + 18,

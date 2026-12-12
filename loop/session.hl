@@ -2801,6 +2801,7 @@ locus Session {
             tokens_in: d.input_tokens,
             tokens_out: d.output_tokens,
             cost_micros: d.cost_micros,
+            estimated: d.estimated,
         });
     }
 
