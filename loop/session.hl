@@ -27,6 +27,7 @@ locus Session {
         agents_root: String = "";
         /// The organization this session is attached to, when the tree is grafted.
         attached: Attached = Attached { };
+        probed: Bool = false;
         /// A call waiting for a yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
         /// The MCP servers' tools as the wire wants them, once listed.
@@ -67,8 +68,8 @@ locus Session {
         }
         let layers = core::load_layers();
         self.adopt(layers.settings);
-        // nothing is said at birth: no screen listens yet; the first turn notes it
-        self.attached = probe_attach(self.root, layers.launch);
+        // the organization probe waits for the first tick: a subprocess at birth
+        // delays the desk, and a screen's first command would be lost
         core::default_tools(self.tools);
         let why = core::ensure_wand_dir();
         if len(why) > 0 {
@@ -2462,6 +2463,10 @@ locus Session {
     /// The clock's beat: every member delegated to a child agent is looked at,
     /// and settled from the child's record once the child has.
     fn on_tick(b: Beat) {
+        if !self.probed {
+            self.probed = true;
+            self.attached = probe_attach(self.root, core::load_layers().launch);
+        }
         if !self.mcp_asked {
             self.ask_mcp();
         }

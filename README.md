@@ -5,7 +5,7 @@
 
 A coding harness in a terminal, written in [Hale](https://hale-lang.org).
 
-![A session at work: the transcript with tool rows, the events, the participants and the toolset](docs/screenshots/session.png)
+![A session in flight: a Hale task answered with tool rows, the events and the toolset live, and a participant added mid-conversation](docs/gifs/session.gif)
 
 ## What you get
 
@@ -244,7 +244,7 @@ The planner fans a stage out by giving a step `"with": "<Step>"`; the main
 thread does the same through its plan rows, with `|` between the members.
 The strip and the plan pane light every member that runs.
 
-![A goal on the research flow: the stages across the top, the plan as a graph, two members done and the planner reviewing](docs/screenshots/workflow.png)
+![A team defined as a flow and run as a goal: the stages across the top, the plan as a graph, one member handed to a child agent](docs/gifs/team.gif)
 
 **A model not placed yet.** When the gateway answers a call with `503` or
 `429` and a `Retry-After`, the turn is not failed: the row says "waiting for
@@ -284,7 +284,7 @@ brief and cadence, with space cycling the hats kept; `:hats` and
 `:participants` are the catalogs, each with a page per item and two rows of
 `:settings`.
 
-![The admin answering under the admin prompt, with meta's check-in above it](docs/screenshots/participants.png)
+![A tour: a session attached to an organization wearing a hat, a participant's page, a goal as a card on the board, then the usage, gateways, hats, participants and MCP pages](docs/gifs/tour.gif)
 
 **First run.** With no backend set, wand opens a guided walk instead of a
 session: the backend, its address, the key slot and whether the vault file
