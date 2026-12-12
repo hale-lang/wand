@@ -114,6 +114,11 @@ locus Model {
         cancel_path: String = "";
         base: String = "http://127.0.0.1:8080";
         key_slot: String = "voice-key";
+        /// `http`: a gateway on the OpenAI wire at `base`. `cli`: `base` is a
+        /// command line, run per call in the working tree with the
+        /// conversation on its stdin; its stdout is the answer. A wrapped
+        /// harness brings its own hands, so no tools go to it.
+        kind: String = "http";
         creds: std::api::VaultPrincipals = std::api::VaultPrincipals {
             slots: "*=" + self.key_slot,
         };
@@ -129,6 +134,9 @@ locus Model {
 
     /// The models this key may call, one id per line; or one line saying why not.
     fn models() -> String {
+        if self.kind == "cli" {
+            return "cli";
+        }
         return match self.voice.list_models() {
             VoiceListModelsOutcome::Result(l) -> model_ids(l.data.text),
             VoiceListModelsOutcome::HandlerError(f) -> "error: " + failure_text(f),
@@ -174,6 +182,9 @@ locus Model {
         cache_key: String,
         turn: Int
     ) -> Answer {
+        if self.kind == "cli" {
+            return run_cli(self.base, transcript_text(messages_json(turns)));
+        }
         let mut req = VoiceChatCompletionRequest {
             model: model,
             messages: std::json::Value::parse(messages_json(turns)) or std::json::Value::null(),
@@ -202,6 +213,9 @@ locus Model {
     /// smoke test's reader; the harness will hand deltas on instead), and
     /// the whole is returned once the stream ends.
     fn stream(model: String, turns: bounded[Turn; 256], max_tokens: Int) -> Answer {
+        if self.kind == "cli" {
+            return run_cli(self.base, transcript_text(messages_json(turns)));
+        }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             return Answer { error: "bad url: " + err.detail };
         };
@@ -277,6 +291,11 @@ locus Model {
     /// contract): no length, no sampling, no stream. `schema` is the JSON
     /// schema object whose every property is a question.
     fn decide(model: String, turns: bounded[Turn; 256], schema: String) -> Decision {
+        if self.kind == "cli" {
+            return Decision {
+                error: "a cli gateway decides nothing; bind the decision role to a voice gateway",
+            };
+        }
         let req = VoiceChatCompletionRequest {
             model: model,
             messages: std::json::Value::parse(messages_json(turns)) or std::json::Value::null(),
@@ -312,6 +331,9 @@ locus Model {
         /// A file to keep the exchange in, request then response; "" keeps none.
         keep: String
     ) -> StreamEnd {
+        if self.kind == "cli" {
+            return self.cli_to_bus(messages, tag, turn, thread, purpose, keep);
+        }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             DeltaArrived <- StreamDelta {
                 tag: tag,
@@ -459,6 +481,109 @@ locus Model {
         }
         return end;
     }
+
+    /// A cli gateway's turn on the bus: the command runs once with the
+    /// conversation on its stdin, its stdout is the one piece, then the end.
+    fn cli_to_bus(
+        messages: String,
+        tag: String,
+        turn: Int,
+        thread: String,
+        purpose: String,
+        keep: String
+    ) -> StreamEnd {
+        let prompt = transcript_text(messages);
+        let a = run_cli(self.base, prompt);
+        if len(a.error) == 0 && len(a.text) > 0 {
+            DeltaArrived <- StreamDelta {
+                tag: tag,
+                turn: turn,
+                thread: thread,
+                purpose: purpose,
+                text: a.text,
+            };
+        }
+        DeltaArrived <- StreamDelta {
+            tag: tag,
+            turn: turn,
+            thread: thread,
+            purpose: purpose,
+            done: true,
+            finish: a.finish,
+            error: a.error,
+        };
+        let end = StreamEnd { finish: a.finish, text: a.text, error: a.error };
+        if len(keep) > 0 {
+            let b = std::json::Builder { };
+            b.begin_object();
+            b.begin_object_field("request");
+            b.string_field("cli", self.base);
+            b.string_field("stdin", prompt);
+            b.end_object();
+            b.begin_object_field("response");
+            b.string_field("text", a.text);
+            b.string_field("error", a.error);
+            b.end_object();
+            b.bool_field("answered", true);
+            b.end_object();
+            std::io::fs::write_file(keep, b.result()) or discard;
+        }
+        return end;
+    }
+}
+
+/// The conversation as text for a wrapped harness: each message under its
+/// role, in order. Tool definitions and calls are not rendered; a cli
+/// gateway holds no tools of wand's.
+// @unbounded: one pass over the messages of a call
+@unbounded
+fn transcript_text(messages: String) -> String {
+    let mut out = std::str::builder_new();
+    let mut it = std::json::array_first(messages);
+    while !it.done {
+        let role = std::json::find_string_field(it.element, "role");
+        let content = std::json::find_string_field(it.element, "content");
+        if len(content) > 0 {
+            out = std::str::builder_append(out, "## " + role + "\n\n" + content + "\n\n");
+        }
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+/// The command run once, in the working directory, the prompt on its stdin
+/// through a file, with the stream's timeout; its stdout is the answer.
+fn run_cli(command: String, prompt: String) -> Answer {
+    let dir = if std::env::var_exists("TMPDIR") { std::env::var("TMPDIR") } else { "/tmp" };
+    let path = std::str::trim_suffix(dir, "/") + "/wand-cli-" + to_string(std::process::pid()) + "-"
+        + to_string(std::time::now()) + ".txt";
+    std::io::fs::write_file(path, prompt) or {
+        return Answer { error: "cannot write the prompt for the command: " + err.kind };
+    };
+    let out = std::process::run_with(
+        // a subshell, so the prompt feeds the whole command line, pipes included
+        "sh\n-c\n( " + command + " ) < " + shell_word(path),
+        std::process::SpawnOptions { timeout: 600s },
+    ) or {
+        std::io::fs::unlink(path) or discard;
+        return Answer { error: "cannot run `" + command + "`: " + err.kind };
+    };
+    std::io::fs::unlink(path) or discard;
+    let text = std::str::trim(out.stdout);
+    if out.code != 0 {
+        let why = std::str::trim(out.stderr);
+        return Answer {
+            text: text,
+            error: "`" + command + "` exited " + to_string(out.code)
+                + (if len(why) > 0 { ": " + why } else { "" }),
+        };
+    }
+    return Answer { text: text, finish: "stop" };
+}
+
+/// A path as one shell word.
+fn shell_word(s: String) -> String {
+    return "'" + std::str::replace(s, "'", "'\\''") + "'";
 }
 
 /// One exchange with the model as a file: what was sent, and what came

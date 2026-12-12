@@ -14,6 +14,10 @@ type StreamAsk {
     guard_key_slot: String = "";
     ops_base: String = "";
     ops_key_slot: String = "";
+    /// Each gateway's kind: `http` on the OpenAI wire, `cli` a command line.
+    kind: String = "http";
+    guard_kind: String = "http";
+    ops_kind: String = "http";
     /// The `messages` array, as JSON.
     messages: String = "";
     /// The tools the model may call, as JSON; "" offers none.
@@ -66,6 +70,8 @@ topic SideAsked {
 type SetupAsk {
     base: String = "";
     key_slot: String = "";
+    /// `http` lists the gateway's models; `cli` runs the command once on a probe.
+    kind: String = "http";
 }
 
 topic SetupAsked {

@@ -2529,6 +2529,9 @@ locus Wand {
             // the gateway page's test: what the gateway serves, nothing bound
             self.gw_test = if len(l.error) > 0 {
                 l.error
+            } else if self.gateway_edit().backend == "cli" {
+                let (first, _) = std::str::cut(l.lines, "\t") or { (l.lines, "") };
+                "ok: the command answered: " + first
             } else {
                 "ok: " + to_string(core::word_count(core::listed_ids(l.lines))) + " models  "
                     + core::listed_ids(l.lines)
@@ -3006,10 +3009,11 @@ locus Wand {
 
     fn field_name(i: Int) -> String {
         if self.view == "gateway" {
+            let cli = self.gateway_edit().backend == "cli";
             return match i {
                 0 -> "name",
                 1 -> "backend",
-                2 -> "base url",
+                2 -> if cli { "command" } else { "base url" },
                 3 -> "key slot",
                 4 -> "bare roles use it",
                 5 -> "test",
@@ -3062,7 +3066,11 @@ locus Wand {
                 0 -> if len(g.name) > 0 { g.name } else { "(enter to name it)" },
                 1 -> g.backend,
                 2 -> if len(g.base) > 0 { g.base } else { "(enter to set it)" },
-                3 -> g.key_slot,
+                3 -> if g.backend == "cli" {
+                    "(none: the command holds its own)"
+                } else {
+                    g.key_slot
+                },
                 4 -> if len(g.name) > 0 && g.name == self.settings.gateway {
                     "yes  (a bare `model` in a role row answers here)"
                 } else {
@@ -3311,8 +3319,12 @@ locus Wand {
             g.backend = v;
             g = core::endpoint_defaults(g);
         } else if self.config_field == 2 {
-            g.base = std::str::trim_suffix(v, "/");
+            g.base = if g.backend == "cli" { v } else { std::str::trim_suffix(v, "/") };
         } else if self.config_field == 3 {
+            if g.backend == "cli" {
+                self.say_flash("a cli gateway holds its own key; wand sends none");
+                return;
+            }
             g.key_slot = v;
         } else {
             return;
@@ -3365,7 +3377,11 @@ locus Wand {
             return;
         }
         self.gw_test = "asking…";
-        self.send("", "setup " + g.base + " " + g.key_slot);
+        if g.backend == "cli" {
+            self.send("", "probe " + g.base);
+        } else {
+            self.send("", "setup " + g.base + " " + g.key_slot);
+        }
     }
 
     /// A gateway removed, unless bare roles answer from it.
@@ -3543,7 +3559,20 @@ locus Wand {
         if self.view == "gateway" {
             let g = self.gateway_edit();
             s.put(2, y + 4 + fields, "backends: " + core::SETUP_BACKENDS, -1, -1, DIM);
-            if len(g.key_slot) > 0 {
+            if g.backend == "cli" {
+                s.put(
+                    2,
+                    y + 5 + fields,
+                    fit(
+                        "cli: the command runs once per call in the session's tree, the conversation on its stdin; its stdout is the answer (e.g. `claude -p`, `codex exec -`)",
+                        w - 3,
+                    ),
+                        -1,
+                        -1,
+                    DIM,
+                );
+            }
+            if len(g.key_slot) > 0 && g.backend != "cli" {
                 let path = core::vault_slot_path(g.key_slot);
                 s.put(
                     2,

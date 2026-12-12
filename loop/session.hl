@@ -131,6 +131,9 @@ locus Session {
         } else if verb == "steps" {
             let w = self.record.workflow_of(conv);
             let _ = self.install_workflow(conv, w.id, rest, "you");
+        } else if verb == "probe" {
+            // a cli gateway's test: the command run once on a one-line prompt
+            SetupAsked <- SetupAsk { base: std::str::trim(rest), kind: "cli" };
         } else if verb == "setup" {
             let (base, slot) = std::str::cut(std::str::trim(rest), " ") or {
                 (std::str::trim(rest), "")
@@ -2330,6 +2333,9 @@ locus Session {
             guard_key_slot: gp.key_slot,
             ops_base: op.base,
             ops_key_slot: op.key_slot,
+            kind: core::gateway_kind(ep.backend),
+            guard_kind: core::gateway_kind(gp.backend),
+            ops_kind: core::gateway_kind(op.backend),
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,

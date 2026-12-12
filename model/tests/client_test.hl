@@ -28,6 +28,12 @@ fn main() {
     );
     std::test::assert(std::json::valid_object(req), "request_json is one well-formed object");
 
+    std::test::assert_eq_str(
+        app::transcript_text(app::messages_json(turns)),
+        "## system\n\nBe terse.\n\n## user\n\nsay \"hi\"\n\n\n",
+        "transcript_text renders each message under its role, for a cli gateway",
+    );
+
     let chunk = "{\"id\":\"resp_1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\",\"reasoning_content\":null},\"finish_reason\":null}]}";
     let d = app::delta_of(chunk);
     std::test::assert_eq_str(d.text, "Hel", "delta_of reads the content delta");

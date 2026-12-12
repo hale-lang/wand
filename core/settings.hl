@@ -198,11 +198,17 @@ fn default_model(s: Settings) -> String {
     return match s.backend {
         "voice" -> "coder",
         "openai" -> "gpt-4o-mini",
+        "cli" -> "cli",
         _ -> "",
     };
 }
 
-const BACKENDS: String = "none voice openrouter openai ollama lmstudio vllm llamacpp";
+const BACKENDS: String = "none voice openrouter openai ollama lmstudio vllm llamacpp cli";
+
+/// How a gateway is reached: `http` on the OpenAI wire, `cli` as a command line.
+fn gateway_kind(backend: String) -> String {
+    return if backend == "cli" { "cli" } else { "http" };
+}
 
 fn backend_known(name: String) -> Bool {
     for b in std::str::words(BACKENDS) {
@@ -254,7 +260,8 @@ fn endpoint_defaults(given: Endpoint) -> Endpoint {
             e.key_slot = "local-key";
         }
     }
-    if name == "none" {
+    if name == "none" || name == "cli" {
+        // a cli gateway's base is the command line, and it holds its own key
         e.base = "";
         e.key_slot = "";
     }
@@ -812,6 +819,17 @@ fn endpoint_from_words(text: String) -> Endpoint {
         return Endpoint { name: "" };
     }
     let mut e = Endpoint { name: word_at(text, 0), backend: backend, base: word_at(text, 2) };
+    if backend == "cli" {
+        // the rest of the words are the command line
+        let mut cmd = "";
+        let mut i = 2;
+        while i < n {
+            cmd = cmd + (if len(cmd) > 0 { " " } else { "" }) + word_at(text, i);
+            i = i + 1;
+        }
+        e.base = cmd;
+        return e;
+    }
     e.key_slot = if n > 3 { word_at(text, 3) } else { endpoint_defaults(e).key_slot };
     return e;
 }

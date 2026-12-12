@@ -21,7 +21,7 @@ locus Sidecar {
     }
 
     fn on_ask(a: StreamAsk) {
-        let m = model::Model { base: a.base, key_slot: a.key_slot };
+        let m = model::Model { base: a.base, key_slot: a.key_slot, kind: a.kind };
         let end = m.stream_to_bus(
             a.model,
             a.messages,
@@ -125,6 +125,22 @@ locus Streamer {
     // @unbounded: one line per model the gateway lists
     @unbounded
     fn on_setup(a: SetupAsk) {
+        if a.kind == "cli" {
+            // the command run once on a probe: its first line of output is the proof
+            let m = model::Model { base: a.base, kind: "cli" };
+            let mut turns: bounded[model::Turn; 256] = [];
+            turns.push(
+                model::Turn { role: "user", content: "Reply with the single word: ok" },
+            ) or discard;
+            let ans = m.complete("cli", turns, 0, "", 0);
+            if len(ans.error) > 0 {
+                core::ModelsListed <- core::ModelsListing { base: a.base, error: ans.error };
+                return;
+            }
+            let (first, _) = std::str::cut(ans.text, "\n") or { (ans.text, "") };
+            core::ModelsListed <- core::ModelsListing { base: a.base, lines: first + "\tcli\t?\n" };
+            return;
+        }
         let m = model::Model { base: a.base, key_slot: a.key_slot };
         let ids = m.models();
         if std::str::starts_with(ids, "error")
@@ -195,9 +211,14 @@ locus Worker {
         if std::io::fs::file_exists(cancel) {
             std::io::fs::unlink(cancel) or discard; // a stale one from before this turn
         }
-        let m = model::Model { base: a.base, key_slot: a.key_slot, cancel_path: cancel };
+        let m = model::Model {
+            base: a.base,
+            key_slot: a.key_slot,
+            cancel_path: cancel,
+            kind: a.kind,
+        };
         // the decision model may live on another gateway than the role's
-        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a) };
+        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a), kind: guard_kind(a) };
         if a.purpose == "analyze" && len(a.guard_model) > 0 {
             self.classify(gm, a);
             return;
@@ -745,7 +766,7 @@ locus Worker {
                 + "directory, anything whose effect reaches beyond this tree or this machine.",
         }) or discard;
         let mut options: bounded[String; 255] = [];
-        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a) };
+        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a), kind: guard_kind(a) };
         let d = gm.decide(
             a.guard_model,
             turns,
@@ -817,7 +838,7 @@ locus Worker {
                 + "\n\nThe decision model's probability that it is safe: " + to_string(p)
                 + (if len(scripts) > 0 { "\n\nScripts it names:\n\n" + scripts } else { "" }),
         }) or discard;
-        let om = model::Model { base: ops_base(a), key_slot: ops_slot(a) };
+        let om = model::Model { base: ops_base(a), key_slot: ops_slot(a), kind: a.ops_kind };
         let ans = om.complete(a.ops_model, think, 0, a.cache_key + "-ops", a.turn);
         if len(ans.error) > 0 {
             return OpsVerdict {
@@ -1160,6 +1181,12 @@ fn ask_file(root: String, conv: String, turn: Int, round: Int, index: Int) -> St
     }
     return dir + "/" + conv + "-" + to_string(turn) + "-" + to_string(round) + "-"
         + to_string(index) + ".ask";
+}
+
+/// The decision model's gateway's kind: as its role's, which is never cli
+/// when the guard is on, since only a voice gateway decides.
+fn guard_kind(a: StreamAsk) -> String {
+    return if len(a.guard_base) > 0 { a.guard_kind } else { a.kind };
 }
 
 /// The decision model's gateway: the one its role names, else the ask's.

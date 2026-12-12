@@ -155,7 +155,12 @@ checked for the key, a switch makes it the gateway bare roles use, and a
 test lists the models it serves; `d` removes one. The admin sets them with
 the `endpoint` and `gateway` settings. A settings file that
 names no gateways but a backend, an address and a key slot is read as one
-gateway named after its backend.
+gateway named after its backend. One kind of gateway is not a server at
+all: a `cli` gateway's address is a command line (`claude -p`, `codex exec
+-`), run once per call in the session's tree with the conversation on its
+stdin, its stdout the answer. A role bound to it works through that
+harness's own hands, so wand offers it no tools; the guard still reads what
+comes back, and the decision role stays on a voice gateway.
 
 **Host-wide limits.** A shared machine holds every agent on it to
 `/etc/wand/host.json` (or the file `WAND_HOST_CONFIG` names), whatever a
