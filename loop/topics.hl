@@ -18,6 +18,10 @@ type StreamAsk {
     kind: String = "http";
     guard_kind: String = "http";
     ops_kind: String = "http";
+    /// The gateways' names in the settings, for the usage ledger.
+    gateway: String = "";
+    guard_gateway: String = "";
+    ops_gateway: String = "";
     /// The `messages` array, as JSON.
     messages: String = "";
     /// The tools the model may call, as JSON; "" offers none.

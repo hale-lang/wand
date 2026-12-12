@@ -23,6 +23,8 @@ type Answer {
     finish: String = "";
     input_tokens: Int = 0;
     output_tokens: Int = 0;
+    /// What the gateway said the call cost, in millionths; 0 when it said nothing.
+    cost_micros: Int = 0;
     error: String = "";
 }
 
@@ -66,6 +68,10 @@ type StreamDelta {
     wait_s: Int = 0;
     input_tokens: Int = 0;
     output_tokens: Int = 0;
+    /// Which gateway and model answered, and what it cost, for the usage ledger.
+    gateway: String = "";
+    model: String = "";
+    cost_micros: Int = 0;
 }
 
 topic DeltaArrived {
@@ -88,6 +94,7 @@ type StreamEnd {
     error: String = "";
     input_tokens: Int = 0;
     output_tokens: Int = 0;
+    cost_micros: Int = 0;
 }
 
 /// One tool call as the stream assembles it: the deltas give an index, an
@@ -119,6 +126,8 @@ locus Model {
         /// conversation on its stdin; its stdout is the answer. A wrapped
         /// harness brings its own hands, so no tools go to it.
         kind: String = "http";
+        /// The gateway's name in the settings, for the usage ledger.
+        gateway: String = "";
         creds: std::api::VaultPrincipals = std::api::VaultPrincipals {
             slots: "*=" + self.key_slot,
         };
@@ -444,6 +453,7 @@ locus Model {
         let mut end_detail = "";
         let mut tin = 0;
         let mut tout = 0;
+        let mut cost = 0;
         let mut text = std::str::builder_new();
         let mut reasoning = std::str::builder_new();
         let calls = Calls { };
@@ -476,6 +486,7 @@ locus Model {
             if u.input_tokens > 0 || u.output_tokens > 0 {
                 tin = u.input_tokens;
                 tout = u.output_tokens;
+                cost = u.cost_micros;
             }
             if len(d.text) > 0 || len(d.reasoning) > 0 {
                 DeltaArrived <- StreamDelta {
@@ -503,6 +514,9 @@ locus Model {
                 finish: finish,
                 input_tokens: tin,
                 output_tokens: tout,
+                gateway: self.gateway,
+                model: model,
+                cost_micros: cost,
                 error: error,
             };
         }
@@ -513,6 +527,7 @@ locus Model {
             error: error,
             input_tokens: tin,
             output_tokens: tout,
+            cost_micros: cost,
         };
         if len(keep) > 0 {
             std::io::fs::write_file(
@@ -552,6 +567,8 @@ locus Model {
             purpose: purpose,
             done: true,
             finish: a.finish,
+            gateway: self.gateway,
+            model: model,
             error: a.error,
         };
         let end = StreamEnd { finish: a.finish, text: a.text, error: a.error };
@@ -910,10 +927,35 @@ fn usage_of(chunk: String) -> Answer {
     if len(u) < 2 {
         return Answer { };
     }
+    // the cost, where a gateway states one: voice as price_micros, OpenRouter as a cost in dollars
+    let mut cost = std::json::find_int_field(u, "price_micros");
+    if cost == 0 {
+        cost = std::json::find_int_field(std::json::find_field_raw(u, "voice"), "price_micros");
+    }
+    if cost == 0 {
+        cost = micros_of(std::json::find_field_raw(u, "cost"));
+    }
     return Answer {
         input_tokens: std::json::find_int_field(u, "prompt_tokens"),
         output_tokens: std::json::find_int_field(u, "completion_tokens"),
+        cost_micros: cost,
     };
+}
+
+/// A cost text read as micros without floating point: `0.001234` → 1234.
+fn micros_of(text: String) -> Int {
+    let t = std::str::trim(text);
+    if len(t) == 0 || t == "null" {
+        return 0;
+    }
+    let (whole, frac) = std::str::cut(t, ".") or { (t, "") };
+    let w = std::str::parse_int(whole) or 0;
+    let mut f = frac;
+    while len(f) < 6 {
+        f = f + "0";
+    }
+    let m = std::str::parse_int(f[0..6]) or 0;
+    return w * 1000000 + m;
 }
 
 /// The ids in a `/v1/models` answer's `data`, one per line.

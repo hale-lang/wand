@@ -170,6 +170,15 @@ const DESIGN: String = """
     harness's own hands, so wand offers it no tools; the guard still reads what
     comes back, and the decision role stays on a voice gateway.
 
+    **Usage.** Every model call appends one line to a ledger under
+    `~/.local/share/wand/usage/<day>.jsonl` (`WAND_USAGE_DIR` names another
+    place, so a shared box can pool its users'): the gateway, the model, the
+    thread, tokens in and out, and the cost where the gateway states one
+    (voice's `price_micros`, OpenRouter's `cost`). `:usage` shows the last
+    seven days per gateway side by side, a bar a day against the row's busiest
+    day with the tokens under it, then tokens, calls and cost for the week,
+    with every gateway summed in an `all` row on top.
+
     **Host-wide limits.** A shared machine holds every agent on it to
     `/etc/wand/host.json` (or the file `WAND_HOST_CONFIG` names), whatever a
     person's settings say: `max_agents` live at once, `max_turns` running at

@@ -1143,6 +1143,7 @@ locus Session {
         }
         self.record.events.set(at, ev) or discard;
         self.save_event(ev);
+        self.note_usage(d);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
     }
 
@@ -1665,6 +1666,7 @@ locus Session {
         c.compacted = d.turn;
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
+        self.note_usage(d);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
         self.say(
             "compacted turns 1–" + to_string(d.turn) + " into " + core::size_text(len(ev.detail))
@@ -1770,6 +1772,7 @@ locus Session {
             return;
         }
         self.close_reasoning(d.tag, d.turn, 9);
+        self.note_usage(d);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
         let turn_at = self.record.turn_index(d.tag, d.turn);
         if len(d.error) > 0 {
@@ -2376,6 +2379,9 @@ locus Session {
             kind: core::gateway_kind(ep.backend),
             guard_kind: core::gateway_kind(gp.backend),
             ops_kind: core::gateway_kind(op.backend),
+            gateway: ep.name,
+            guard_gateway: gp.name,
+            ops_gateway: op.name,
             messages: model::messages_json(history),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
@@ -2631,6 +2637,7 @@ locus Session {
         ev.detail = why;
         self.record.events.set(at, ev) or discard;
         self.save_event(ev);
+        self.note_usage(d);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
         self.install_workflow(
             d.tag,
@@ -2693,6 +2700,7 @@ locus Session {
             + to_string(d.output_tokens);
         self.record.events.set(at, e) or discard;
         self.save_event(e);
+        self.note_usage(d);
         self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
     }
 
@@ -2778,6 +2786,23 @@ locus Session {
     }
 
     /// A round's spend, added to its turn as it happens.
+
+    /// A call's spend written to the usage ledger, by gateway and model.
+    fn note_usage(d: model::StreamDelta) {
+        core::note_usage(core::UsageRow {
+            at: core::clock(),
+            gateway: d.gateway,
+            backend: core::endpoint_named(self.settings, d.gateway).backend,
+            model: d.model,
+            thread: d.thread,
+            purpose: d.purpose,
+            conv: d.tag,
+            turn: d.turn,
+            tokens_in: d.input_tokens,
+            tokens_out: d.output_tokens,
+            cost_micros: d.cost_micros,
+        });
+    }
 
     fn add_tokens(id: String, n: Int, tin: Int, tout: Int) {
         let turn_at = self.record.turn_index(id, n);
@@ -2865,6 +2890,8 @@ locus Session {
             self.record.events.set(exit_at, exit) or discard;
             self.record.events.set(call_at, call) or discard;
             if d.input_tokens > 0 || d.output_tokens > 0 {
+                self.note_usage(d);
+                self.note_usage(d);
                 self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
             }
             return;
@@ -2931,6 +2958,7 @@ locus Session {
         self.save_event(call);
         self.save_event(exit);
         t.state = if failed { "failed" } else if cancelled { "cancelled" } else { "done" };
+        self.note_usage(d); // the main thread's call, to the ledger
         t.calls = t.calls + 1;
         t.tokens_in = t.tokens_in + d.input_tokens;
         t.tokens_out = t.tokens_out + d.output_tokens;
@@ -3058,6 +3086,7 @@ locus Session {
         }
         self.record.events.set(at, ev) or discard;
         self.save_event(ev);
+        self.note_usage(d);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);

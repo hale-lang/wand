@@ -54,6 +54,7 @@ const WAND_COMMANDS: String = """
     ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
     events	the event log, every session
     agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
+    usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
     attach	follow another agent: `attach <id>`; the agent this screen started keeps running
     help	keys and commands
     detach	leave: the screen goes, the agent it started keeps running (:agents lists it, a screen attaches again)
@@ -174,6 +175,8 @@ locus Wand {
         /// The agents listed, and the one under the cursor.
         agents: core::Agents = core::Agents { };
         agent_sel: Int = 0;
+        /// The last seven days of spend per gateway, for the usage view.
+        usage: core::WeekUsage = core::WeekUsage { };
         /// No agent behind this screen: a gone agent's record, read-only.
         offline: Bool = false;
         /// Following over an organism's nerves: records come as rows, not from files.
@@ -422,6 +425,115 @@ locus Wand {
     }
 
     /// Enter follows a live agent, or opens a gone one's record in place.
+    fn usage_key(e: tui::Event) -> Bool {
+        if e.key == "esc" {
+            self.view = self.back;
+            return false;
+        }
+        if e.key == "char" && e.ch == 114 {
+            self.usage = core::week_usage(core::clock());
+        }
+        return false;
+    }
+
+    /// The week per gateway: a bar a day against the row's own busiest day,
+    /// the tokens under it, then the totals; `all` first.
+    fn draw_usage(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let u = self.usage;
+        draw_title(s, 0, y, w, "Usage(last 7 days)  " + core::usage_dir());
+        let name_w = 14;
+        let cell_w = 11;
+        let mut x = 1;
+        s.put(x, y + 2, fit("GATEWAY", name_w), -1, -1, BOLD);
+        x = x + name_w;
+        for d in u.days {
+            s.put(x, y + 2, fit(d, cell_w), -1, -1, BOLD);
+            x = x + cell_w;
+        }
+        s.put(x, y + 2, "TOKENS", -1, -1, BOLD);
+        s.put(x + 10, y + 2, "CALLS", -1, -1, BOLD);
+        s.put(x + 18, y + 2, "COST", -1, -1, BOLD);
+        if u.gateways.count() == 0 {
+            s.put(
+                1,
+                y + 4,
+                "no calls in the last seven days (" + core::usage_dir() + ")",
+                    -1,
+                    -1,
+                DIM,
+            );
+            return;
+        }
+        let pal = self.pal_of("strip");
+        let mut row = 0;
+        self.draw_usage_row(s, y + 4, core::all_usage(u), -1, BOLD, name_w, cell_w, u.priced);
+        for g in u.gateways {
+            let fg = match row - (row / 4) * 4 {
+                0 -> pal.model,
+                1 -> pal.planner,
+                2 -> pal.tool,
+                _ -> pal.ops,
+            };
+            if y + 6 + row < y + h - 1 {
+                self.draw_usage_row(
+                    s,
+                    y + 6 + row,
+                    core::copy_gateway_usage(g),
+                    fg,
+                    0,
+                    name_w,
+                    cell_w,
+                    u.priced,
+                );
+            }
+            row = row + 1;
+        }
+        s.put(1, y + h - 1, "r reload  ·  esc back", -1, -1, DIM);
+    }
+
+    fn draw_usage_row(
+        s: tui::Screen,
+        y: Int,
+        g: core::GatewayUsage,
+        fg: Int,
+        attrs: Int,
+        name_w: Int,
+        cell_w: Int,
+        priced: Bool
+    ) {
+        let mut top = 0;
+        for t in g.tokens {
+            if t > top {
+                top = t;
+            }
+        }
+        let mut x = 1;
+        s.put(x, y, fit(g.name, name_w), fg, -1, attrs);
+        x = x + name_w;
+        for t in g.tokens {
+            s.put(x, y, core::bar_glyph(t, top), fg, -1, 0);
+            s.put(
+                x + 2,
+                y,
+                fit(if t > 0 { core::size_text(t) } else { "" }, cell_w - 3),
+                    -1,
+                    -1,
+                if t > 0 { 0 } else { DIM },
+            );
+            x = x + cell_w;
+        }
+        s.put(x, y, fit(core::size_text(g.total_tokens), 9), fg, -1, attrs);
+        s.put(x + 10, y, fit(to_string(g.calls), 7), -1, -1, attrs);
+        s.put(
+            x + 18,
+            y,
+            if priced { core::money_text(g.total_cost) } else { "n/a  (the gateway states none)" },
+                -1,
+                -1,
+            if priced { attrs } else { DIM },
+        );
+    }
+
     fn agents_key(e: tui::Event) -> Bool {
         let n = self.agents.len();
         if e.key == "esc" {
@@ -805,6 +917,7 @@ locus Wand {
             "review" -> self.review_key(e),
             "help" -> self.help_key(e),
             "agents" -> self.agents_key(e),
+            "usage" -> self.usage_key(e),
             "event" -> self.event_view_key(e),
             "config" | "settings" | "tool" | "gateway" -> self.config_key(e),
             "setup" -> self.setup_key(e),
@@ -1045,6 +1158,12 @@ locus Wand {
                 self.agent_sel = 0;
                 self.back = self.view;
                 self.view = "agents";
+                false
+            },
+            "usage" -> {
+                self.usage = core::week_usage(core::clock());
+                self.back = self.view;
+                self.view = "usage";
                 false
             },
             "attach" -> {
@@ -3735,6 +3854,8 @@ locus Wand {
             self.draw_help(s, body_y, w, body_h);
         } else if self.view == "agents" {
             self.draw_agents(s, body_y, w, body_h);
+        } else if self.view == "usage" {
+            self.draw_usage(s, body_y, w, body_h);
         } else if self.view == "event" {
             self.draw_event_view(s, body_y, w, body_h);
         } else if self.view == "setup" {

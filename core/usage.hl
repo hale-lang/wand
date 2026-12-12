@@ -1,0 +1,236 @@
+// Usage: what every model call cost, kept per user as one JSON line per
+// call under `$XDG_DATA_HOME/wand/usage/<day>.jsonl` (`WAND_USAGE_DIR`
+// names another place, so a shared host can pool its users'), and read back
+// as the last seven days per gateway: tokens in and out, and the cost where
+// the gateway states one (voice's `price_micros`, OpenRouter's `cost`).
+
+/// One model call's spend, as the ledger keeps it.
+type UsageRow {
+    at: Time = `1970-01-01T00:00:00Z`;
+    gateway: String = "";
+    backend: String = "";
+    model: String = "";
+    thread: String = "";
+    purpose: String = "";
+    conv: String = "";
+    turn: Int = 0;
+    tokens_in: Int = 0;
+    tokens_out: Int = 0;
+    /// Millionths of the gateway's currency unit; 0 when it states none.
+    cost_micros: Int = 0;
+}
+
+fn usage_dir() -> String {
+    if std::env::var_exists("WAND_USAGE_DIR") {
+        return std::env::var("WAND_USAGE_DIR");
+    }
+    let base = if std::env::var_exists("XDG_DATA_HOME") {
+        std::env::var("XDG_DATA_HOME")
+    } else {
+        std::env::var("HOME") + "/.local/share"
+    };
+    return base + "/wand/usage";
+}
+
+/// The day a time falls on, `YYYY-MM-DD`.
+fn day_of(t: Time) -> String {
+    return std::time::iso8601(t)[0..10];
+}
+
+/// One call written to the day's ledger.
+fn note_usage(row: UsageRow) {
+    if row.tokens_in + row.tokens_out == 0 && row.cost_micros == 0 {
+        return;
+    }
+    let dir = usage_dir();
+    if !std::io::fs::file_exists(dir) {
+        std::io::fs::mkdir(dir) or { return; };
+    }
+    std::io::fs::write_file_append(
+        dir + "/" + day_of(row.at) + ".jsonl",
+        UsageRow::api_encode(row) + "\n",
+    )
+    or discard;
+}
+
+/// One gateway's week: a cell per day, oldest first, and the totals.
+type GatewayUsage {
+    name: String = "";
+    tokens: bounded[Int; 7];
+    cost: bounded[Int; 7];
+    total_tokens: Int = 0;
+    total_cost: Int = 0;
+    calls: Int = 0;
+}
+
+/// The last seven days, per gateway, with the days' labels (`MM-DD`).
+type WeekUsage {
+    days: bounded[String; 7];
+    gateways: bounded[GatewayUsage; 16] indexed_by name;
+    /// Whether any gateway stated a cost; else the cost column says so.
+    priced: Bool = false;
+}
+
+/// The ledger of the last seven days folded per gateway.
+// @unbounded: one pass over a week of rows, a few per model call
+@unbounded
+fn week_usage(now: Time) -> WeekUsage {
+    let mut out = WeekUsage { };
+    let mut k = 6;
+    while k >= 0 {
+        let day = day_of(now - (24 * k) * 1h);
+        out.days.push(day[5..10]) or discard;
+        k = k - 1;
+    }
+    let dir = usage_dir();
+    let mut slot = 0;
+    k = 6;
+    while k >= 0 {
+        let day = day_of(now - (24 * k) * 1h);
+        let text = std::io::fs::read_file(dir + "/" + day + ".jsonl") or "";
+        for line in std::str::lines(text) {
+            if len(std::str::trim(line)) == 0 {
+                continue;
+            }
+            let r = UsageRow::api_decode(line) or { continue; };
+            let name = if len(r.gateway) > 0 { r.gateway } else { "?" };
+            let mut g = gateway_usage(out, name);
+            let was = len(g.name) > 0;
+            if !was {
+                g.name = name;
+                let mut d = 0;
+                while d < 7 {
+                    g.tokens.push(0) or discard;
+                    g.cost.push(0) or discard;
+                    d = d + 1;
+                }
+            }
+            let n = r.tokens_in + r.tokens_out;
+            g.tokens.set(slot, (g.tokens.at(slot) or 0) + n) or discard;
+            g.cost.set(slot, (g.cost.at(slot) or 0) + r.cost_micros) or discard;
+            g.total_tokens = g.total_tokens + n;
+            g.total_cost = g.total_cost + r.cost_micros;
+            g.calls = g.calls + 1;
+            if r.cost_micros > 0 {
+                out.priced = true;
+            }
+            out = with_gateway_usage(out, g);
+        }
+        slot = slot + 1;
+        k = k - 1;
+    }
+    return out;
+}
+
+fn gateway_usage(w: WeekUsage, name: String) -> GatewayUsage {
+    for g in w.gateways {
+        if g.name == name {
+            return copy_gateway_usage(g);
+        }
+    }
+    return GatewayUsage { };
+}
+
+fn copy_gateway_usage(g: GatewayUsage) -> GatewayUsage {
+    let mut out = GatewayUsage {
+        name: g.name,
+        total_tokens: g.total_tokens,
+        total_cost: g.total_cost,
+        calls: g.calls,
+    };
+    for t in g.tokens {
+        out.tokens.push(t) or discard;
+    }
+    for c in g.cost {
+        out.cost.push(c) or discard;
+    }
+    return out;
+}
+
+fn with_gateway_usage(w: WeekUsage, g: GatewayUsage) -> WeekUsage {
+    let mut out = WeekUsage { priced: w.priced };
+    for d in w.days {
+        out.days.push(d) or discard;
+    }
+    let mut placed = false;
+    for h in w.gateways {
+        if h.name == g.name {
+            out.gateways.push(copy_gateway_usage(g)) or discard;
+            placed = true;
+        } else {
+            out.gateways.push(copy_gateway_usage(h)) or discard;
+        }
+    }
+    if !placed {
+        out.gateways.push(copy_gateway_usage(g)) or discard;
+    }
+    return out;
+}
+
+/// Every gateway's week summed into one row named `all`.
+fn all_usage(w: WeekUsage) -> GatewayUsage {
+    let mut out = GatewayUsage { name: "all" };
+    let mut d = 0;
+    while d < 7 {
+        out.tokens.push(0) or discard;
+        out.cost.push(0) or discard;
+        d = d + 1;
+    }
+    for g in w.gateways {
+        d = 0;
+        while d < 7 {
+            out.tokens.set(d, (out.tokens.at(d) or 0) + (g.tokens.at(d) or 0)) or discard;
+            out.cost.set(d, (out.cost.at(d) or 0) + (g.cost.at(d) or 0)) or discard;
+            d = d + 1;
+        }
+        out.total_tokens = out.total_tokens + g.total_tokens;
+        out.total_cost = out.total_cost + g.total_cost;
+        out.calls = out.calls + g.calls;
+    }
+    return out;
+}
+
+/// Micros as money, two places: `$1.23`; "-" for none.
+fn money_text(micros: Int) -> String {
+    if micros <= 0 {
+        return "-";
+    }
+    let cents = (micros + 5000) / 10000;
+    let whole = cents / 100;
+    let part = cents - whole * 100;
+    return "$" + to_string(whole) + "." + (if part < 10 { "0" } else { "" }) + to_string(part);
+}
+
+/// A bar glyph for a share of the row's largest day.
+fn bar_glyph(n: Int, top: Int) -> String {
+    if n <= 0 || top <= 0 {
+        return "·";
+    }
+    let step = (n * 8 + top - 1) / top;
+    return match step {
+        1 -> "▁",
+        2 -> "▂",
+        3 -> "▃",
+        4 -> "▄",
+        5 -> "▅",
+        6 -> "▆",
+        7 -> "▇",
+        _ -> "█",
+    };
+}
+
+/// A cost text read as micros without floating point: `0.001234` → 1234.
+fn micros_of(text: String) -> Int {
+    let t = std::str::trim(text);
+    if len(t) == 0 {
+        return 0;
+    }
+    let (whole, frac) = std::str::cut(t, ".") or { (t, "") };
+    let w = std::str::parse_int(whole) or 0;
+    let mut f = frac;
+    while len(f) < 6 {
+        f = f + "0";
+    }
+    let m = std::str::parse_int(f[0..6]) or 0;
+    return w * 1000000 + m;
+}
