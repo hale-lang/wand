@@ -182,6 +182,10 @@ locus Wand {
         event_scroll: Int = 0;
         /// The hand open in the tool view.
         open_tool: String = "";
+        /// The spell cast on a bare start: a wand raised, sparks off its tip
+        /// drawing in to spell the name; over in a moment, or at the first key.
+        splash: Bool = true;
+        splash_turn: Int = -1;
         /// The gateway page: the gateway open ("" while a new one has no name yet),
         /// and what its last test said.
         open_gateway: String = "";
@@ -237,6 +241,9 @@ locus Wand {
 
     fn init(s: tui::Screen) {
         self.started = core::clock();
+        if std::env::var_exists("WAND_NO_SPLASH") || self.offline || self.nerves {
+            self.splash = false;
+        }
         self.adopt(core::load_settings());
         core::default_tools(self.tools);
         core::admin_tool_list(self.admin_tools, self.tools);
@@ -705,6 +712,10 @@ locus Wand {
     }
 
     fn update(e: tui::Event, s: tui::Screen) -> Bool {
+        if self.splash && e.kind == "key" {
+            self.splash = false; // a key ends the spell early; the key itself is kept out of the prompt
+            return false;
+        }
         if e.kind == "quit" {
             // the last event on every way out: an agent asked to quit is seen off
             self.await_agent_end();
@@ -3700,6 +3711,13 @@ locus Wand {
             s.print(0, 0, "wand: terminal too small");
             return;
         }
+        if self.splash {
+            if core::clock() - self.started < 1600ms {
+                self.draw_splash(s, w, h);
+                return;
+            }
+            self.splash = false;
+        }
         self.draw_header(s, w);
         let body_y = HEADER_ROWS + 1;
         let body_h = h - body_y - 1;
@@ -3742,6 +3760,97 @@ locus Wand {
 
     /// Two lines of context on the left, key hints in the middle, the name
     /// on the right, as k9s lays its header out.
+
+    /// The spell: the wand rises from the lower left for a few frames, sparks
+    /// fly off its tip, then draw in to the middle where the name appears a
+    /// letter at a time, with a word under it; all from the tick count and
+    /// the clock, so a slow terminal still sees the whole of it.
+    fn draw_splash(s: tui::Screen, w: Int, h: Int) {
+        let since = core::clock() - self.started;
+        let frame = self.ticks;
+        let cx = w / 2;
+        let cy = h / 2;
+        let gold = 220;
+        let rose = 213;
+        let sky = 75;
+        // the wand, raised over the first frames
+        let hx = cx - 19;
+        let hy = cy + 4;
+        let reach = if frame < 7 { frame } else { 7 };
+        let mut i = 0;
+        while i < reach {
+            s.put(hx + i, hy - i, "╱", -1, -1, if i == 0 { BOLD } else { 0 });
+            i = i + 1;
+        }
+        s.put(hx - 1, hy + 1, "●", rose, -1, 0);
+        let tx = hx + reach;
+        let ty = hy - reach;
+        s.put(tx, ty, "✦", gold, -1, BOLD);
+        if since < 700ms {
+            // sparks off the tip
+            let mut k = 0;
+            while k < 12 {
+                let dx = glint(frame, k, 19) - 9;
+                let dy = glint(frame + 3, k, 7) - 3;
+                let x = tx + 1 + dx;
+                let y = ty - 1 + dy;
+                if x > 0 && x < w - 1 && y > 0 && y < h - 1 {
+                    s.put(
+                        x,
+                        y,
+                        spark(frame + k),
+                        if glint(k, frame, 2) == 0 { gold } else { rose },
+                            -1,
+                        0,
+                    );
+                }
+                k = k + 1;
+            }
+            return;
+        }
+        // the sparks draw in to the middle, and the name comes a letter at a time
+        if self.splash_turn < 0 {
+            self.splash_turn = frame;
+        }
+        let gone = frame - self.splash_turn;
+        let close = if gone > 10 { 10 } else { gone };
+        let mut k = 0;
+        while k < 12 {
+            let dx = (glint(frame / 2, k, 25) - 12) * (10 - close) / 10;
+            let dy = (glint(frame / 2 + 3, k, 9) - 4) * (10 - close) / 10;
+            let x = cx + dx;
+            let y = cy + dy;
+            if close < 10
+                && x > 0
+                && x < w - 1
+                && y > 0
+                && y < h - 1
+                && !(y == cy && dx > -4 && dx < 4)
+            {
+                s.put(
+                    x,
+                    y,
+                    spark(frame + k),
+                    if glint(k, frame, 3) == 0 { sky } else { gold },
+                        -1,
+                    0,
+                );
+            }
+            k = k + 1;
+        }
+        let shown = if gone / 2 > 4 { 4 } else { gone / 2 };
+        let name = "wand";
+        let mut j = 0;
+        while j < shown {
+            s.put(cx - 2 + j, cy, name[j..(j + 1)], rose, -1, BOLD);
+            j = j + 1;
+        }
+        if since > 1100ms {
+            s.put(cx - 4, cy, "✧", gold, -1, 0);
+            s.put(cx + 3, cy, "✧", gold, -1, 0);
+            s.put(cx - 12, cy + 2, "a coding harness, in Hale", -1, -1, DIM);
+        }
+    }
 
     fn draw_header(s: tui::Screen, w: Int) {
         let cwd = std::env::var("PWD");
@@ -5100,6 +5209,24 @@ main locus App {
         sayer: cooperative(pool = say); // decodes frames off the screen's thread
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
+}
+
+/// A number in [0, m) from a seed and an index, the same every frame it is
+/// asked for: enough randomness for sparks, none of it needing a source.
+fn glint(seed: Int, i: Int, m: Int) -> Int {
+    let x = (seed + 1) * 7919 + (i + 1) * 104729 + 17;
+    let y = (x / 64) + (x / 4096) * 31;
+    return y - (y / m) * m;
+}
+
+/// A spark's glyph, by turn.
+fn spark(n: Int) -> String {
+    return match n - (n / 4) * 4 {
+        0 -> "✦",
+        1 -> "✧",
+        2 -> "·",
+        _ -> "*",
+    };
 }
 
 /// A live agent's row in the plain color; a gone one dimmed.

@@ -304,7 +304,9 @@ const DESIGN: String = """
 
     ## Using it
 
-    The TUI is chat-first: type a prompt and press enter. Two command lines,
+    A bare start casts a short spell before the first frame; a key skips it,
+    and `WAND_NO_SPLASH` in the environment leaves it out. The TUI is
+    chat-first: type a prompt and press enter. Two command lines,
     both with tab completion: `/` for the session you are in (`/goal`,
     `/admin`, `/compact`, `/title`, `/config`, `/workflow`, `/review`), and
     `:` for wand and the other sessions, k9s-style (`:conversations`, `:new`,
