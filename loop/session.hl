@@ -3154,12 +3154,6 @@ locus Session {
         self.start_answer(d.tag, d.turn);
     }
 
-    /// One call to the model inside the tool loop, as a row of its own: it
-    /// appears when the call starts and settles when the model asks for tools.
-    /// The final round settles when the answer does.
-    // @unbounded: one event per round of the tool loop
-    @unbounded
-
     /// The role and model a turn's call went to, as its call row says; the session's own when there is none.
     fn call_label(conv: String, turn: Int, role: String) -> String {
         let at = self.record.event_index(conv, turn, 3);
@@ -3181,6 +3175,11 @@ locus Session {
         return " · " + (self.record.workflow_of(conv).steps.at(k) or core::Step { }).name;
     }
 
+    /// One call to the model inside the tool loop, as a row of its own: it
+    /// appears when the call starts and settles when the model asks for tools.
+    /// The final round settles when the answer does.
+    // @unbounded: one event per round of the tool loop
+    @unbounded
     fn on_round(d: model::StreamDelta) {
         let seq = 1000 + d.round * 100 + 90;
         let at = self.record.event_index(d.tag, d.turn, seq);
