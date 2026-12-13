@@ -337,7 +337,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/session.hl",
       "title": "module loop/session.hl",
-      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, kind_brief, route_target, with_language"
+      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, kind_brief, route_target, with_language, newlines_off"
      },
      {
       "topic": "module/loop/streamer.hl",
