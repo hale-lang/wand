@@ -388,12 +388,19 @@ const DESIGN: String = """
     that take an argument: `log[words]`, a view of the event log holding only
     the events whose kind, thread, purpose or status has one of the words
     (`log[ops guard]`, `log[reviewer]`, `log[failed]`), and `file[path]`, the
-    tail of a file in the tree, read again every few seconds. After a pane or
+    tail of a file in the tree, read again every few seconds, and
+    `watch[name]`, which the agent keeps fresh: `/watch plan 5 Admin::plan_show
+    {"conv":"c1"}` asks an admin read row every five seconds and the pane shows
+    the answer (`/watch` lists them, `/watch drop <name>` ends one). Focused
+    with ctrl-w, a log, file or watch pane scrolls with the arrows and the page
+    keys. After a pane or
     a `)` comes `:size` along the split (cells `12`, a share `40%`, `auto` for
     the rows the pane asks for, `side` for the width the divider is dragged
     to; none shares what is left) and `?when` (`goal`, `chat`, `wide` for 180
     columns and up, `narrow`). `:ui spec <spec>` sets it, `:ui spec` shows the
-    one in force, `:ui spec default` goes back; `Admin::layout_set` does the
+    one in force, `:ui spec default` goes back; `:ui here <spec>` lays out this
+    screen alone, unsaved, so two screens on one agent can differ;
+    `Admin::layout_set` does the
     same from the admin thread or over MCP, on every screen at once, and
     profiles keep it. ctrl-w walks the panes in the layout's order, a faint
     rule runs after each pane's title, and in a crowded column the `auto`

@@ -131,6 +131,16 @@ topic McpListed {
     subject: "wand.mcp.tools";
 }
 
+/// Something the agent keeps fresh for a `watch[name]` pane: an admin read row,
+/// asked again every so many seconds, its answer kept under `.wand/watch/`.
+type Watch {
+    name: String = "";
+    every_s: Int = 5;
+    row: String = "";
+    args: String = "{}";
+    last: Time = `1970-01-01T00:00:00Z`;
+}
+
 /// Who performs a step: the thread it runs as, the role it speaks in, how its
 /// system prompt opens, and the hat layer under it.
 type StepActor {

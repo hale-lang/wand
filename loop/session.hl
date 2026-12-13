@@ -28,6 +28,7 @@ locus Session {
         /// The organization this session is attached to, when the tree is grafted.
         attached: Attached = Attached { };
         probed: Bool = false;
+        watches: bounded[Watch; 8];
         /// A call waiting for a yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
         /// The MCP servers' tools as the wire wants them, once listed.
@@ -130,6 +131,8 @@ locus Session {
             self.hat_command(conv, rest);
         } else if verb == "attach" {
             self.attach_command(conv, rest);
+        } else if verb == "watch" {
+            self.watch_command(rest);
         } else if verb == "flow" {
             self.flow_command(conv, rest);
         } else if verb == "workflow" {
@@ -317,6 +320,98 @@ locus Session {
     /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
     /// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
     /// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
+    /// `/watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's
+    /// answer fresh for a `watch[name]` pane; `/watch drop <name>`; alone it lists.
+    // @unbounded: at most eight watches
+    @unbounded
+    fn watch_command(rest: String) {
+        let t = std::str::trim(rest);
+        if len(t) == 0 {
+            let mut out = "";
+            for wt in self.watches {
+                out = out + (if len(out) > 0 { "; " } else { "" }) + wt.name + " every "
+                    + to_string(wt.every_s) + "s: " + wt.row + " " + wt.args;
+            }
+            self.say(
+                (if len(out) > 0 { "watches: " + out } else { "no watches" })
+                    + "  ·  /watch <name> <seconds> <Admin::row> [json], /watch drop <name>; a layout shows one as watch[name]",
+            );
+            return;
+        }
+        let name = core::word_at(t, 0);
+        let mut keep: bounded[Watch; 8] = [];
+        let dropping = name == "drop";
+        let target = if dropping { core::word_at(t, 1) } else { name };
+        for wt in self.watches {
+            if wt.name != target {
+                keep.push(wt) or discard;
+            }
+        }
+        if dropping {
+            self.watches = keep;
+            self.say("watch " + target + " dropped");
+            return;
+        }
+        let row = core::word_at(t, 2);
+        let secs = std::str::parse_int(core::word_at(t, 1)) or 0;
+        let known = "Admin::sessions,Admin::events,Admin::plan_show,Admin::ledger,Admin::settings_get,Admin::ui_get,Admin::kb,Admin::kb_topics,Admin::kb_search,Admin::vault_check";
+        if std::str::contains(name, "/") || secs < 1 || !hands::name_in(known, row) {
+            self.say(
+                "/watch <name> <seconds> <row> [json]; the rows a watch may ask are the admin's reads: "
+                    + known,
+            );
+            return;
+        }
+        let (_, after) = std::str::cut(t, row) or { (t, "") };
+        let args = std::str::trim(after);
+        keep.push(Watch {
+            name: name,
+            every_s: secs,
+            row: row,
+            args: if len(args) > 0 { args } else { "{}" },
+        }) or {
+            self.say("eight watches at most; /watch drop <name> frees one");
+            return;
+        };
+        self.watches = keep;
+        self.say(
+            "watching " + row + " as " + name + " every " + to_string(secs)
+                + "s; a layout shows it as watch[" + name + "]",
+        );
+    }
+
+    /// Each watch that is due asks its row and keeps the answer where the pane reads it.
+    // @unbounded: at most eight watches a beat
+    @unbounded
+    fn refresh_watches() {
+        if self.watches.count() == 0 {
+            return;
+        }
+        let now = core::clock();
+        let mut next: bounded[Watch; 8] = [];
+        let mut changed = false;
+        for wt in self.watches {
+            let mut one = wt;
+            if now - wt.last >= wt.every_s * 1s {
+                let adm = Admin { root: self.root, own: self.current };
+                let r = adm.dispatch(wt.row, wt.args);
+                let text = std::json::find_string_field(r.content, "text");
+                let body = if len(text) > 0 { text } else { r.content };
+                std::io::fs::mkdir(core::wand_dir() + "/watch") or discard;
+                std::io::fs::write_file(
+                    core::wand_dir() + "/watch/" + wt.name + ".txt",
+                    body,
+                ) or discard;
+                one.last = now;
+                changed = true;
+            }
+            next.push(one) or discard;
+        }
+        if changed {
+            self.watches = next;
+        }
+    }
+
     /// `/attach`: what the session is attached to; `on` probes again, `off`
     /// detaches, `as person:<name>` names who the session acts as.
     fn attach_command(conv: String, rest: String) {
@@ -2552,6 +2647,7 @@ locus Session {
         if !self.mcp_asked {
             self.ask_mcp();
         }
+        self.refresh_watches();
         let n = self.record.conversations.len();
         let mut i = 0;
         while i < n {
