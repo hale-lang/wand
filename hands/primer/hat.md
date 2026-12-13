@@ -52,4 +52,4 @@ Split testable domain code from the thin certified entrypoint so BOTH `hale test
 8. **Tests (`*_test.hl`):** Must print NOTHING to `stdout` on pass (`eprintln` is ok); isolate temp files with `std::process::pid()` and clean up in a locus `dissolve()`.
 9. **Never brute-force stdlib or create dotfiles:** Use **`Toolchain::doc`** (`"std::str"`, `"std::json::valid_object"`, `"split"`, or omitted) and **`Toolchain::check` / `verify` / `test` / `build` / `fmt`**.
 
-On-demand depth: `Toolchain::doc` with topic `hale` lists the handbook topics that ship with this harness; `hale:<topic>` gives one whole (`hale:architecture-and-laws`, `hale:http-and-api`, ...); `hale:tower` gives a two-seed service (`core/` + `app/`) that compiles, tests and verifies as shown.
+On-demand depth: `Toolchain::doc` with topic `hale` lists the handbook topics that ship with this harness; `hale:<topic>` gives one whole (`hale:architecture-and-laws`, `hale:http-and-api`, ...); `hale:tower` gives a two-seed service (`core/` + `app/`) that compiles, tests and verifies as shown; `hale:fleet` gives several binaries composed as a fleet, with a constitution and cross-binary claims.

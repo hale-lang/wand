@@ -115,7 +115,7 @@ locus Toolchain {
                     entries: 1,
                     text: clipped(
                         "(From the Hale handbook that ships with this harness. Where it names another topic as "
-                            + "`topics/<name>.md`, ask for `hale:<name>`; `recipes/tower/` is `hale:tower`.)\n\n"
+                            + "`topics/<name>.md`, ask for `hale:<name>`; `recipes/tower/` is `hale:tower` and `recipes/fleet/` is `hale:fleet`.)\n\n"
                             + text,
                     ),
                 };

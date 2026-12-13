@@ -553,8 +553,9 @@ const DESIGN: String = """
     program is shaped (a domain seed and a thin entrypoint, loci, the bus,
     claims), the idioms to reach for first, and what fails on a first try.
     Depth is on demand through `Toolchain::doc`: `hale` lists the handbook
-    topics that ship, `hale:<topic>` gives one, and `hale:tower` gives a
-    two-seed service whole. The tower is real code in `hands/primer/tower/`
+    topics that ship, `hale:<topic>` gives one, `hale:tower` gives a
+    two-seed service whole and `hale:fleet` several binaries composed as a
+    fleet. Both are real code under `hands/primer/`
     that CI checks, tests and verifies, so what a thread is shown is what the
     compiler takes; the hat and the topics come from the Hale handbook, which
     was measured against a raw reference on the same task before it shipped.
