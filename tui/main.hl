@@ -1457,6 +1457,18 @@ locus Wand {
                 self.selected = 0;
                 return false;
             }
+            if len(self.current) > 0 && self.record.index_of(self.current) >= 0 {
+                // back to the session that was open
+                self.view = "conversation";
+                self.focus = "ask";
+                self.ask.set_focus(true);
+                return false;
+            }
+            // nothing to go back to: leave, and see the agent this screen started off
+            if self.owns_agent {
+                self.send("", "quit");
+                self.quit_sent = true;
+            }
             return true;
         }
         return false;
