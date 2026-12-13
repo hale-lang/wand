@@ -792,6 +792,27 @@ locus Admin {
                 let out = self.ledger(req) or { return failed_admin(err, t0); };
                 core::TextOut::api_encode(out)
             },
+            "Admin::models" -> {
+                let req = core::NoReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.models(req) or { return failed_admin(err, t0); };
+                core::TextOut::api_encode(out)
+            },
+            "Admin::plan_show" -> {
+                let req = core::PlanReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.plan_show(req) or { return failed_admin(err, t0); };
+                core::TextOut::api_encode(out)
+            },
+            "Admin::plan_amend" -> {
+                let req = core::PlanAmendReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.plan_amend(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
+            },
             "Admin::goal" -> {
                 let req = core::GoalReq::api_decode(a) or {
                     return bad(name, err.kind, err.field, t0);
