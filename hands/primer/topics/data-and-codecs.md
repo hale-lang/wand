@@ -71,7 +71,7 @@ type Column = enum { Todo, Doing, Done };
 
 ## 4. Built-in Domain Types
 
-- **`Time`:** native UTC nanosecond instant (`std::time::current()`). Serializes/parses automatically as RFC 3339 (`"2026-12-13T12:00:00Z"`) in `to_json`/`from_json` and `api_encode`/`api_decode`. Format to String with **`std::time::iso8601(t)`** or `to_string(t)` (NOT `t.iso8601()` — `Time` has no method-chaining!). Arithmetic: `Time ± Duration -> Time`, `Time - Time -> Duration` (e.g., `50ms`, `2s`, `1min`).
+- **`Time`:** native UTC nanosecond instant (`std::time::current()`). Serializes/parses automatically as RFC 3339 with **microsecond precision** (`"2026-12-13T22:58:16.747946Z"`) in `to_json`/`from_json` and `api_encode`/`api_decode`. Format to String with **`std::time::iso8601(t)`** or `to_string(t)` (NOT `t.iso8601()` — `Time` has no method-chaining!). Arithmetic: `Time ± Duration -> Time`, `Time - Time -> Duration` (e.g., `50ms`, `2s`, `1min`).
 - **`Decimal<S>`:** exact fixed-scale decimal (`42.50d`), serializes without float drift.
 - **`distinct Int` / `distinct U64`:** nominal IDs (`type CardId = distinct Int;`, convert with `CardId(n)` / `Int(id)`).
 - **`@display(...)`:** declare display templates on records or enum variants (`@display("${dollars}.{cents:0>2}")`) used automatically by `println`, `to_string`, `+`, and f-strings.

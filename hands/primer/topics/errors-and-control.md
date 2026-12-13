@@ -31,10 +31,21 @@ fn load_port(raw: String) -> Int fallible(AppError) {
   type LoadErr = IoError | ParseError;       // `or raise` auto-wraps into union!
   @raise fn to_app(e: IoError) -> AppErr { return AppErr { msg: e.detail }; }
   ```
+  - **No inline error unions in signatures:** `fn f() -> T fallible(A | B)` is a parse error — always declare `type MyErr = A | B;` at top level first, then write `fallible(MyErr)`.
+- **Statement-position `or { ... };` MUST end with `;`:** Omitting the trailing `;` after `call() or { ... };` causes a confusing cascading parse error (`expected top-level declaration, got RBrace`) 30–50 lines further down!
+- **Capturing error variants in tests:**
+  ```hale
+  // Value-returning fallible:
+  let mut tag = "";
+  let _ = store.get(id) or { tag = err_tag(err); fallback_val };
+  // Unit-returning `() fallible`:
+  let mut del_tag = "";
+  store.remove(id) or { del_tag = err_tag(err); };
+  ```
 
 ## 2. `match`, String Patterns, `.Variant`, `if let`, `let ... else`
 
-`match` is an expression (produces a value directly) and uses **`->`** (NEVER `=>`):
+`match` is an expression (produces a value directly) and uses **`->`** (NEVER `=>`, and the keyword is `match`, never `matches`):
 
 ```hale
 let (status, msg) = match err {
@@ -64,5 +75,6 @@ let mime = match ext {
 - `let x = 1;` (immutable — including struct fields and array elements); `let mut x = 1;` (mutable).
 - `if` is an expression: `let next = if a > b { a } else { b };`.
 - Empty `if { }` bodies parse-fail — invert the condition or include a comment/statement.
+- Multi-line `fn` parameter lists do **not** allow a trailing comma before `)`.
 - Loops: `while i < n { ... i = i + 1; }`, `for x in xs { ... }`, or `for i in 0..n { ... }`. `break` and `continue` work normally.
 - Negative numbers work normally (`-1`, `-42`) — never write `0 - 1`.

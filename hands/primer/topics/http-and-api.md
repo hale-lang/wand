@@ -30,11 +30,14 @@ api NotesApi {
 ```
 
 - **Zero-arg `GET` RPCs:** `GET` methods with no path/query params can take zero parameters directly (`fn list() -> NoteList`) — no dummy `Empty` request parameter needed!
+- **Route `{param}` ⇄ request field law:** Every `{param}` in an `api` route string (e.g. `at "GET /api/buckets/{name}/objects"`) MUST match an actual field name on that RPC's request record (`BucketKey { name: String }`), else `hale check` fails (`the parameter {name} names no field of its request`). When the route is locked by a spec, adapt the request record type (not the route).
 - **Request assembly:** `http::Rest` automatically fills request struct fields from `{path}` params, `?query` params, and JSON body fields (including `x?: T` optional PATCH fields!).
-- **Automatic HTTP behavior:** `405 Method Not Allowed` with `Allow` header on wrong method, `404` on unknown path, `415` on non-JSON write bodies, `204` omits body, `HEAD` runs `GET`.
+- **Automatic HTTP behavior & exact error wire shapes:**
+  - `405 Method Not Allowed` with `Allow` header on wrong method, `404` on unknown path, `415` on non-JSON write bodies, `204` omits body, `HEAD` runs `GET`.
+  - **Enum error mapping:** `@not_found NotFound(String)` → **`404`** `{"NotFound":"..."}`; `@conflict Conflict(String)` → **`409`** `{"Conflict":"..."}`; **every untagged variant** (`Invalid`, `QuotaExceeded`, `BackendDown`, `Internal`) → **`422`** `{"Variant":"..."}` (NOT `400`!).
 - **Static assets / SSE on the same port (`fallback:`):** pass a `std::http::Handler` param field (`fallback: self.front`) placed on the **same `async_io` pool** as `web`. Unmatched paths reach `fallback`; paths claimed by `api` rows never do.
 - **Unauthenticated access:** use `bearer: std::api::NoBearer = std::api::NoBearer { };` with `anonymous: "public"` on `http::Rest`.
-- **Important `http::Rest` caveat for exact specs:** `http::Rest` formats its own `HandlerError` / refusal JSON (`{"refusal": ...}`) and requires `Content-Type: application/json` on writes. If a frontend/spec requires exact custom error JSON like `{"error":"<msg>"}` and HTTP `400` on validation errors, use Option B (`std::http::Server`) with `Type::api_decode` / `Type::api_encode`!
+- **When to fall back to Option B (`std::http::Server`):** If a frontend/spec requires custom `{"error":"<msg>"}` bodies or HTTP `400` on validation errors, use Option B (`std::http::Server`) with `Type::api_decode` / `Type::api_encode`!
 
 ---
 

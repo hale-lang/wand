@@ -28,6 +28,7 @@ locus Store {
 - **No `return` statements** inside `birth()`, `run()`, or `dissolve()` (put early-return logic in a helper `fn`).
 - **CQRS rule:** A locus method (`fn`) cannot return a user-declared `locus` type. Free functions CAN construct and return loci.
 - **No `pub`/`private`:** All top-level declarations in a seed are visible across the seed. Use `@sealed locus Name` when you want other code forbidden from directly reading/writing `params`.
+- **`///` doc comments:** Valid ONLY immediately before declarations (`type`, field, variant, `fn`, `locus`, `param`, `group`, `constitution`, `claim`) — **NEVER** before `birth`, `run`, `dissolve`, `bus`, or `closure` blocks (use plain `//` there).
 
 ## 2. Seeds, Imports & Project Layout
 
@@ -37,6 +38,7 @@ locus Store {
 - **Importing another seed:**
   - Stdlib needs NO import — always call via `std::*` (`std::io::fs::read_file`, `std::str::trim`, `std::time::current`).
   - Cross-seed: `import ".." as app;` (in `tests/*_test.hl`) or `import "../lib/store" as store;`. No globs.
+  - **Sibling workspace seed from inside `seed/tests/*_test.hl`:** go **two** levels up (`import "../../proto" as proto;` alongside `import ".." as catalog;`) because tests live one directory deeper than the seed!
 - **Default multi-seed layout (`core/` + `app/`) for testable `main locus` + `claims`:**
   - If a seed declares `main locus App` with `claims { ... }`, `tests/*_test.hl` importing `..` will fail certification because tests aren't the certified `main locus`.
   - **Recommended default:** Put domain types, `@sealed` store loci, `topic`s, `api` surfaces, and `tests/*_test.hl` in `core/`; put `main locus App` + `claims` + `http::Rest` + `placement` in `app/main.hl` (`import "../core" as core;`). Run `hale test ./core` and `hale verify ./app`. See [architecture-and-laws.md](architecture-and-laws.md) and [recipes/tower/](../recipes/tower/app/main.hl).
@@ -75,5 +77,5 @@ fn save(data_file: String, payload: String) fallible(IoError) {
 
 ## 4. `hale verify` Advisories (When Running Strict Verification)
 
-- `hale verify` fails on warnings as well as errors (including unbounded-allocation advisories on long-lived handlers/loops).
-- If a method intentionally accumulates bounded domain state (e.g., capped at 128 cards) and triggers an unbounded-allocation advisory under `hale verify`, annotate the fn with `@bounded_by(cards)` (or `@unbounded` if genuinely unbounded).
+- `hale verify` fails on warnings as well as errors (including unbounded-allocation advisories on long-lived handlers, **`bus` subscribers**, and `run()` loops).
+- If a handler, bus subscriber, or loop intentionally accumulates bounded domain state (e.g., capped at 128 cards or a bounded queue) and triggers an unbounded-allocation advisory under `hale verify`, annotate the fn with `@bounded_by(cards)` (or `@unbounded` if genuinely unbounded).

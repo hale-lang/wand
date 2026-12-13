@@ -131,12 +131,28 @@ locus Supervisor {
     }
 }
 ```
+- **Arithmetic expressions in `closure`:** `self.total_used ~~ self.bytes_added - self.bytes_removed within 0;` works cleanly.
 - **Inline trigger:** `closure fatal_io { captures: last_err; epoch inline; }` then `violate fatal_io;` (divergent statement; sets `self.draining = true` and routes `ClosureViolation` to the parent's `on_failure`).
 - **`@supervised`:** Annotate a parent locus to require every child in its subtree to have an `on_failure` policy.
 
-### Secret Confinement (`std::secret`)
-- Load secrets directly inside a `@sealed` locus: `token: std::secret::Credential = std::secret::Credential { vault: "api-token" };` (or `env_var: "..."` / `file: "..."`).
-- **`reveal_text()` single-statement wire rule:** Consume in the *same statement* inside outbound HTTP `headers`/`body` or `matches(...)` — never bind to `let`, log, or return.
+### Runtime Configuration of a `main locus` (Env → Nested Params)
+Partial construction of a `main locus` works in `fn main()` — name only the child loci whose params come from `std::env::var(...)` (which returns `""` when unset) and let the rest default:
+```hale
+fn main() {
+    let mut root = std::env::var("APP_DATA_ROOT");
+    if len(root) == 0 { root = "/tmp/app-data"; }
+    App {
+        store: core::Store { root_dir: root },
+    };
+}
+```
+
+### Secret Confinement (`std::secret` Taint Rule & SigV4)
+- Load secrets directly inside a `@sealed` locus: `secret: std::secret::Credential = std::secret::Credential { vault: "s3-secret" };` (or `env_var: "..."` / `file: "..."`). Check `Toolchain::doc { topic: "std::secret" }` for the exact rule.
+- **Taint rule (NOT just "same statement"):** `reveal_text()` and `@secret` params carry taint through pure transforms (`+`, `std::bytes::from_string`, `std::crypto::sha256`, `std::crypto::hmac_sha256`, `std::url::encode`, `std::json::escape_string`, `std::bytes::at`, `std::str::builder_*`). A one-way hash/HMAC is **not** a consumer — the final expression MUST flow inline in ONE statement directly into a wire write (`std::http::request(std::http::ClientRequest { headers: ..., body: ... })`), `matches(...)`, or another `@secret` param. Never `let`-bind, store, log, or `return` a tainted value!
+- **AWS SigV4 / HMAC signing note (Hale 0.41–0.43 bug `hale #2422`, fixed in PR #2423):**
+  - Keep a pure testable helper `sigv4_auth_header(..., secret_key: String)` taking a plain `String` for unit tests.
+  - Inside `S3Backend`'s live HTTP call, inline the 4-step `hmac_sha256` chain directly inside `ClientRequest { headers: ... }`. On Hale ≤0.43.0 (prior to PR #2423), `std::hex::encode` / `std::text::base64::encode` weren't whitelisted in `secret_reveal`, so render hex with a tiny pure-Hale transparent `fn hex_lower(b: Bytes) -> String` using `std::bytes::at` + `std::str::builder_*` (post-PR-#2423, `std::hex::encode` and `std::text::base64::encode` work directly!).
 
 *Note on `main locus` lifecycle:* If a `main locus` holds an `api::Exposure` (like `web` above), the compiler auto-generates `run()` waiting on the exposure — you do not need a manual sleep loop. If it holds a `ws::Hub` without an exposure, add `run() { while !self.draining { std::time::sleep(50ms); } }`.
 
@@ -170,4 +186,12 @@ fleet locus System {
 
 - **Critical multi-binary seed rule:** Keep `proto/` (Layer 0) **pure** — `type`s, `topic`s, and `constitution`s ONLY, **never** publishing loci! Put publishing loci in a separate Layer 1 seed (e.g. `gate/`) imported only by publisher binaries, otherwise subscriber binaries importing `proto/` pull publisher declarations into their fleet topology.
 - **Transport bindings must match:** A cross-binary topic declared in `fleet`'s `bindings { }` must carry the matching transport (`unix("...")`) in both the publisher binary's and subscriber binary's `bindings { }` blocks.
+- **Multi-binary `unix` bus boot order (CRITICAL!):** The **subscriber** creates the `unix` socket — booting the publisher first hard-fails its `birth()` (`bus binding ... could not be realized`)! Always:
+  ```sh
+  rm -f /tmp/app-events.sock        # clear any stale socket first
+  ./worker/worker &                 # 1. SUBSCRIBER first (creates socket)
+  # wait until [ -S /tmp/app-events.sock ]
+  ./gateway/gateway &               # 2. PUBLISHER second
+  ```
+- **Worker observability:** A bus-only binary (`run() { while !self.draining { sleep(100ms); } }`) cannot be queried by E2E tests unless it also exposes a small status `std::http::Server` or `unix::Rpc` surface.
 - **Fleet claim adequacy:** Binaries serving `api::serve(http::Rest)` withdraw whole-binary call-reachability adequacy, so prove intra-binary isolation (`forbid reaches(...) avoiding ...`) inside each `main locus` and prove cross-binary bus topology (`count publishers`, `require subscribes`) in `fleet locus`.

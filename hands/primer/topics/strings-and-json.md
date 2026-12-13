@@ -30,6 +30,7 @@ let prefix_ok = s.starts_with("/api/");
       {"title": "hello"}
       """;
   ```
+- **Escapes & binary safety:** `\"`, `\\`, `\n`, `\r`, `\t` are valid; `\u{...}` and `\xNN` are **lex errors**! `String` is NUL-terminated — hold arbitrary binary payloads in `Bytes`, not `String`.
 
 ## 3. Single-Pass Text Iteration (Never `while` + Re-Slice!)
 
@@ -53,7 +54,7 @@ let sub = bv.slice(lo, hi);                 // String slice from ByteView
 let pos = bv.find(":", start);              // -1 if not found
 ```
 
-## 5. Essential `std::str` Quick Table
+## 5. Essential `std::str`, `std::bytes` & `std::regex` Quick Table
 
 | Function | Signature | Notes |
 |---|---|---|
@@ -66,6 +67,10 @@ let pos = bv.find(":", start);              // -1 if not found
 | `index_of` / `last_index_of` | `(String, String) -> Int` | Byte offset or `-1` |
 | `cp_count` | `(String) -> Int` | UTF-8 codepoints (`-1` on invalid UTF-8) |
 | `parse_int` / `parse_float` / `parse_bool` | `(String) -> T fallible(ParseError)` | Strict parsing (`can_parse_int` for Bool) |
+| `std::bytes::from_int(n)` | `(Int) -> Bytes` | Yields **ONE byte** (low 8 bits of `n`), NOT an 8-byte int! |
+| `std::hex::decode(s)` | `(String) -> Bytes fallible(ParseError)` | Strict hex decoder (`std::hex::encode(b)` encodes non-tainted `Bytes`) |
+
+- **`std::regex` argument order & anchoring gotcha:** `std::regex::matches(pattern, text)` and `std::regex::find(pattern, text)` take **pattern FIRST, text SECOND**. `matches` is already full-match anchored — `^` and `$` are matched as **literal characters**, NOT anchors! For simple ASCII validation (slugs, bucket names, keys), prefer a `ByteView` loop over regex.
 
 ## 6. Dynamic JSON (`std::json`) — Only When Typed Codecs Don't Fit
 

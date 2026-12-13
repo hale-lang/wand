@@ -40,6 +40,10 @@ hale doc --stdlib | awk '/^## std::json$/{f=1} /^## / && !/^## std::json$/{f=0} 
 
 *Note:* `hale run` rejects path-qualified struct/locus literals (like `std::http::Request { }`); use `Toolchain::test` or `Toolchain::build` instead!
 
+- **Agent shell hygiene (when shell E2E smoke tests are genuinely needed):**
+  - Write multi-line smoke scripts to a file with `Files::write` and execute `sh smoke_e2e.sh` — avoid inline heredocs (`<<EOF`), which shell runners can truncate or swallow.
+  - Prefer `mktemp -d` and reversible `mv` (e.g., temporarily moving a mount sentinel file aside to test offline behavior) over blanket `rm -rf`.
+
 ## 3. Writing `*_test.hl` Suites
 
 - Place tests in `server/tests/*_test.hl` and import the parent seed: `import ".." as app;`.
@@ -61,4 +65,7 @@ hale doc --stdlib | awk '/^## std::json$/{f=1} /^## / && !/^## std::json$/{f=0} 
       dissolve() { std::io::fs::unlink(self.path) or discard; }
   }
   ```
+- **No `rmdir` & `std::process::run` newline-argv law:**
+  - `std::io::fs` has no `rmdir`, and `unlink` refuses directories (`EPERM`). In `dissolve()`, `unlink` the payload files you created cleanly instead of trying to delete directories.
+  - If you invoke an external command via **`std::process::run(argv)`**, separate arguments with **`\n`** (newlines), **NEVER spaces** (e.g. `"chmod\n600\n" + path`). Passing spaces like `"/bin/rm -rf " + dir` searches for an executable literally containing spaces and fails with `IoError { kind: "not_found" }`!
 - **In-process HTTP testing:** Construct `let api = app::Api { ... };` and call `api.handle(std::http::Request { method: "POST", path: "/api/...", body: r#"..."# })` directly — no ports, no sleeps, deterministic and instantaneous.

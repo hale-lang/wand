@@ -37,8 +37,9 @@ for item in self.table.entries { ... }             // O(cap) single-pass iterati
 ```
 
 - **Infallible vs fallible:** `hashmap.set(v)`, `vec.push(x)`, `heap.push(v)`, `set.insert(v)`, `lru.put(v)`, `ring.push(x) -> Bool` are **INFALLIBLE** (drop any `or` clause!). Only `*`-marked methods (`get`, `remove`, `pop`, `peek`, `vec.set(i, x)`) are `fallible` and require `or`.
-- Keys for `indexed_by` must be an `Int` (or `distinct Int`) or `String` field on the record.
-- `for x in v.items` (for `@form(vec)`) and `for e in m.entries` (for `@form(hashmap)`) ALWAYS use `.items` / `.entries` regardless of slot name.
+- **Iteration asymmetry (`@form(lru_cache)` has NO `.entries`!):** Only `@form(hashmap)` supports `for e in m.entries` and `@form(vec)` supports `for x in v.items`. Because `lru_cache` cannot be iterated, you cannot bulk-sweep by prefix — invalidate by exact key!
+- **`indexed_by` requires a key field on the stored record:** Keys must be an `Int` (or `distinct Int`) or `String` field on the stored type — wrap payloads that lack one (`type SeenPut { idempotency_key: String; object_id: String; }`).
+- **`hot-path copy` under `Toolchain::verify`:** Pushing a loop variable into a `bounded[T; N]` (`for c in self.table.entries { out.cards.push(c) or discard; }`) triggers a `hot-path copy` advisory. Fix cleanly by returning a fresh record literal via a tiny helper `fn card_copy(c: Card) -> Card { return Card { id: c.id, ... }; }` (`out.cards.push(card_copy(c)) or discard;`).
 - Never call `len(table)` or `len(vec)` — `@form` loci use **`.len()`**!
 
 ### Quick Snippets: `@form(vec)`, `@form(heap)`, `@form(lru_cache)`, `@form(ring_buffer)`
