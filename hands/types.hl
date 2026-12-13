@@ -71,7 +71,8 @@ type ToolchainReq {
 type DocReq {
     /// What to look up. For Hale: a stdlib module (`std::str`) lists its signatures; a full name
     /// (`std::str::split`) gives that entry whole; a bare word (`split`) searches every module; a
-    /// directory of the tree (`./core`) gives that seed's own API; empty lists the modules.
+    /// directory of the tree (`./core`) gives that seed's own API; empty lists the modules. `hale` lists
+    /// the handbook topics on how a Hale program is shaped, and `hale:<topic>` gives one.
     topic: String = "";
     /// For a module: every entry whole, not the signatures alone.
     full: Bool = false;

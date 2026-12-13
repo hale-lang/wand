@@ -96,6 +96,22 @@ fn main() {
         "with its members: " + b.text,
     );
 
+    // the handbook that ships: its topics by name, and the tower as it compiles
+    std::test::assert(
+        std::str::contains(hands::HALE_TOPICS, "architecture-and-laws")
+            && std::str::contains(hands::HALE_TOPICS, "tower"),
+        "the topics are listed: " + hands::HALE_TOPICS,
+    );
+    std::test::assert(
+        std::str::contains(hands::hale_topic("tower"), "main locus"),
+        "the tower shows its entrypoint",
+    );
+    std::test::assert(len(hands::hale_topic("no-such-topic")) == 0, "an unknown topic is empty");
+    std::test::assert(
+        std::str::contains(hands::HALE_PRIMER, "Toolchain::doc"),
+        "the hat says where the depth is",
+    );
+
     let none = hands::doc_card(REF, "std::str::length", false);
     std::test::assert_eq_int(none.entries, 0, "a name that does not exist");
     std::test::assert(

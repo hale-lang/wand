@@ -26,6 +26,9 @@ jobs:
           for s in core loop link agent tui legs model hands; do
             hale check "./$s" && hale verify "./$s"
           done
+          # the tower the Hale primer shows is real code: it compiles and its entrypoint verifies
+          hale check ./hands/primer/tower/core
+          hale check ./hands/primer/tower/app && hale verify ./hands/primer/tower/app
       - name: The fleet's claims hold
         run: hale fleet check
       - name: Test the hands and the model client

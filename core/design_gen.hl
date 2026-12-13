@@ -549,12 +549,16 @@ const DESIGN: String = """
     at all.
 
     **The language layer.** In a repository whose manifest is `hale.toml`, a
-    thread that holds the hands reads a short Hale primer under its hat: the
-    rules a model trained on other languages gets wrong on the first try, and
-    one small seed with its test. The seed is real code in `hands/primer/`,
-    compiled and run by the tests, so what the primer shows is what the
-    compiler takes. With `Toolchain::doc` beside it, a thread looks a name up
-    and does not probe for it. The setting `language_layer` is `auto` or `off`.
+    thread that holds the hands reads the Hale hat under its own: how a Hale
+    program is shaped (a domain seed and a thin entrypoint, loci, the bus,
+    claims), the idioms to reach for first, and what fails on a first try.
+    Depth is on demand through `Toolchain::doc`: `hale` lists the handbook
+    topics that ship, `hale:<topic>` gives one, and `hale:tower` gives a
+    two-seed service whole. The tower is real code in `hands/primer/tower/`
+    that CI checks, tests and verifies, so what a thread is shown is what the
+    compiler takes; the hat and the topics come from the Hale handbook, which
+    was measured against a raw reference on the same task before it shipped.
+    The setting `language_layer` is `auto` or `off`.
 
     ## Under an organization
 
@@ -710,9 +714,11 @@ const DESIGN: String = """
     - `Toolchain::check`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own check, by its manifest; optional `target`.
     - `Toolchain::doc`(topic?: string (What to look up. For Hale: a stdlib module (`std::str`) lists its signatures; a full name
     (`std::str::split`) gives that entry whole; a bare word (`split`) searches every module; a
-    directory of the tree (`./core`) gives that seed's own API; empty lists the modules.), full?: boolean (For a module: every entry whole, not the signatures alone.)): The toolchain's own reference, exact for the installed version: `topic` is a stdlib module
+    directory of the tree (`./core`) gives that seed's own API; empty lists the modules. `hale` lists
+    the handbook topics on how a Hale program is shaped, and `hale:<topic>` gives one.), full?: boolean (For a module: every entry whole, not the signatures alone.)): The toolchain's own reference, exact for the installed version: `topic` is a stdlib module
     (`std::str`), a full name (`std::str::split`), a bare word to search for (`split`), or a directory of
-    the tree for that seed's API; empty lists the modules. Look a name up here before using it; never guess
+    the tree for that seed's API; empty lists the modules. For Hale, `hale` lists the handbook's topics and
+    `hale:<topic>` gives one. Look a name up here before using it; never guess
     one or probe for it with scratch files.
     - `Toolchain::fmt`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own formatter, in place; optional `target`.
     - `Toolchain::test`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own tests, by its manifest; optional `target`.

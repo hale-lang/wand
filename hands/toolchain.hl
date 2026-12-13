@@ -102,6 +102,40 @@ locus Toolchain {
                 reason: "this toolchain has no reference hand (hale and go do); read its documentation another way",
             };
         }
+        if topic == "hale" || std::str::starts_with(topic, "hale:") {
+            // the handbook that ships: how a Hale program is shaped, by topic
+            let name = std::str::trim(
+                std::str::trim_prefix(std::str::trim_prefix(topic, "hale"), ":"),
+            );
+            let text = hale_topic(name);
+            if len(text) > 0 {
+                return DocOut {
+                    topic: topic,
+                    kind: "handbook",
+                    entries: 1,
+                    text: clipped(
+                        "(From the Hale handbook that ships with this harness. Where it names another topic as "
+                            + "`topics/<name>.md`, ask for `hale:<name>`; `recipes/tower/` is `hale:tower`.)\n\n"
+                            + text,
+                    ),
+                };
+            }
+            let mut list = "The Hale handbook topics, each asked for as `hale:<topic>`:\n\n";
+            let mut n = 0;
+            for t in std::str::split(HALE_TOPICS, ",") {
+                list = list + "hale:" + t + "\n";
+                n = n + 1;
+            }
+            return DocOut {
+                topic: topic,
+                kind: "handbook",
+                entries: n,
+                text: (
+                    if len(name) > 0 { "No handbook topic is named `" + name + "`. " } else { "" }
+                )
+                    + list + "\nThe standard library is asked for by module (`std::str`) or name.",
+            };
+        }
         let seed = len(topic) > 0 && !std::str::starts_with(topic, "std::")
             && (topic == "." || std::str::contains(topic, "/"));
         if seed {

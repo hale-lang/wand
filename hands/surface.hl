@@ -44,7 +44,8 @@ api Hands {
     rpc Toolchain::verify;
     /// The toolchain's own reference, exact for the installed version: `topic` is a stdlib module
     /// (`std::str`), a full name (`std::str::split`), a bare word to search for (`split`), or a directory of
-    /// the tree for that seed's API; empty lists the modules. Look a name up here before using it; never guess
+    /// the tree for that seed's API; empty lists the modules. For Hale, `hale` lists the handbook's topics and
+    /// `hale:<topic>` gives one. Look a name up here before using it; never guess
     /// one or probe for it with scratch files.
     rpc Toolchain::doc;
     /// The step's work is complete: `summary` of what was done and what the next step needs to know. Call it

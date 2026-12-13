@@ -544,12 +544,16 @@ not an injection. A receipt of a write and a one-word status are not read
 at all.
 
 **The language layer.** In a repository whose manifest is `hale.toml`, a
-thread that holds the hands reads a short Hale primer under its hat: the
-rules a model trained on other languages gets wrong on the first try, and
-one small seed with its test. The seed is real code in `hands/primer/`,
-compiled and run by the tests, so what the primer shows is what the
-compiler takes. With `Toolchain::doc` beside it, a thread looks a name up
-and does not probe for it. The setting `language_layer` is `auto` or `off`.
+thread that holds the hands reads the Hale hat under its own: how a Hale
+program is shaped (a domain seed and a thin entrypoint, loci, the bus,
+claims), the idioms to reach for first, and what fails on a first try.
+Depth is on demand through `Toolchain::doc`: `hale` lists the handbook
+topics that ship, `hale:<topic>` gives one, and `hale:tower` gives a
+two-seed service whole. The tower is real code in `hands/primer/tower/`
+that CI checks, tests and verifies, so what a thread is shown is what the
+compiler takes; the hat and the topics come from the Hale handbook, which
+was measured against a raw reference on the same task before it shipped.
+The setting `language_layer` is `auto` or `off`.
 
 ## Under an organization
 

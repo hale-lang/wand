@@ -295,13 +295,13 @@ const TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Toolchain__doc",
-          "description": "The toolchain's own reference, exact for the installed version: `topic` is a stdlib module\n(`std::str`), a full name (`std::str::split`), a bare word to search for (`split`), or a directory of\nthe tree for that seed's API; empty lists the modules. Look a name up here before using it; never guess\none or probe for it with scratch files.",
+          "description": "The toolchain's own reference, exact for the installed version: `topic` is a stdlib module\n(`std::str`), a full name (`std::str::split`), a bare word to search for (`split`), or a directory of\nthe tree for that seed's API; empty lists the modules. For Hale, `hale` lists the handbook's topics and\n`hale:<topic>` gives one. Look a name up here before using it; never guess\none or probe for it with scratch files.",
           "parameters": {
             "type": "object",
             "properties": {
               "topic": {
                 "type": "string",
-                "description": "What to look up. For Hale: a stdlib module (`std::str`) lists its signatures; a full name\n(`std::str::split`) gives that entry whole; a bare word (`split`) searches every module; a\ndirectory of the tree (`./core`) gives that seed's own API; empty lists the modules."
+                "description": "What to look up. For Hale: a stdlib module (`std::str`) lists its signatures; a full name\n(`std::str::split`) gives that entry whole; a bare word (`split`) searches every module; a\ndirectory of the tree (`./core`) gives that seed's own API; empty lists the modules. `hale` lists\nthe handbook topics on how a Hale program is shaped, and `hale:<topic>` gives one."
               },
               "full": {
                 "type": "boolean",
