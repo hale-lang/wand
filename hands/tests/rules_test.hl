@@ -64,6 +64,10 @@ fn main() {
         "a pipeline of readers",
     );
     std::test::assert(
+        hands::covered_by_hand("hale verify ./app") == "Toolchain::verify",
+        "the toolchain's strict gate",
+    );
+    std::test::assert(
         hands::covered_by_hand("hale check ./core") == "Toolchain::check",
         "the toolchain's check",
     );

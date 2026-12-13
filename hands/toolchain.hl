@@ -59,6 +59,19 @@ locus Toolchain {
         return self.run_tool(argv, 600s) or raise;
     }
 
+    /// The strictest gate the toolchain has: the check that fails on advisories too.
+    fn verify(req: ToolchainReq) -> RunOut fallible(HandError) {
+        let p = confined(self.root, req.target) or raise;
+        let argv = match self.kind() {
+            "hale" -> "hale\nverify\n" + p,
+            "go" -> "go\nvet\n./...",
+            "cargo" -> "cargo\nclippy\n--quiet\n--\n-D\nwarnings",
+            "node" -> "npm\nrun\n--silent\nlint",
+            _ -> "",
+        };
+        return self.run_tool(argv, 300s) or raise;
+    }
+
     /// The repo's formatter, writing in place: the diff is the receipt.
     fn fmt(req: ToolchainReq) -> RunOut fallible(HandError) {
         let p = confined(self.root, req.target) or raise;

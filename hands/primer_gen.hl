@@ -16,7 +16,7 @@ const HALE_PRIMER: String = """
     8. A test is `tests/<name>_test.hl` with its own `fn main()`, importing the seed with `import ".." as app;`. It passes by exiting 0 with nothing on stdout (`eprintln` is fine); assert with `std::test::assert`, `assert_eq_int`, `assert_eq_str`.
     9. HTTP: a handler is a locus with `fn handle(req: std::http::Request) -> std::http::Response`. Read `req.method`, `req.path`, `req.body`. To route inside it: `let ctx = std::http::build_context(req);`, then `std::http::is_route(ctx, "GET", "/cards/:id")`, and only after that returns true, `std::http::path_param(ctx.params, "id")`.
     10. State lives in a locus's `params { }` and is reached as `self.name`; a `let` is immutable unless `let mut`.
-    11. Check with the typed hands (Toolchain::check, test, build, fmt), not with shell `hale ...`. The compiler's messages usually carry the fix: read the hint and apply it.
+    11. Check with the typed hands (Toolchain::check, test, build, fmt, verify), not with shell `hale ...`. The compiler's messages usually carry the fix: read the hint and apply it.
     12. Do not guess a stdlib name and do not probe for it (no scratch files, no shell loops over `hale check`, no reading the toolchain's install). Ask Toolchain::doc: `std::str` lists a module's signatures, `std::str::split` gives one entry whole, a bare word such as `split` searches every module, and no topic lists the modules.
 
     A seed in the shape most work takes, as it compiles:

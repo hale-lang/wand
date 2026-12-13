@@ -716,6 +716,9 @@ const DESIGN: String = """
     one or probe for it with scratch files.
     - `Toolchain::fmt`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own formatter, in place; optional `target`.
     - `Toolchain::test`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own tests, by its manifest; optional `target`.
+    - `Toolchain::verify`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's strictest gate, where its toolchain has one: for Hale, `hale verify` (the check, failing on
+    any advisory: claims, sealing, bounds); for Go, `go vet`; for Rust, clippy with warnings denied.
+    Optional `target`.
     - `Web::fetch`(url: string (http or https.), max_bytes?: integer (At most this many bytes of text are returned (default 60000).)): A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
     - `Work::done`(summary: string (What was done and what the next step needs to know, in a few sentences.)): The step's work is complete: `summary` of what was done and what the next step needs to know. Call it
     once, last; the turn ends with it.

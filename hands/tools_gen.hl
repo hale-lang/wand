@@ -352,6 +352,24 @@ const TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Toolchain__verify",
+          "description": "The repo's strictest gate, where its toolchain has one: for Hale, `hale verify` (the check, failing on\nany advisory: claims, sealing, bounds); for Go, `go vet`; for Rust, clippy with warnings denied.\nOptional `target`.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string",
+                "description": "A path relative to the working tree; \".\" for the whole repo."
+              }
+            },
+            "required": [],
+            "description": "The repo's own check or tests, as its manifest names them."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Web__fetch",
           "description": "A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.",
           "parameters": {

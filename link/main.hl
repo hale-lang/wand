@@ -31,6 +31,9 @@ locus Streams {
 /// will be answered where it can hear.
 type Attached {
     again: Bool = false;
+    /// The other news: the ear went quiet. The agent's hub closed and has not
+    /// opened again, so it has ended or died; a later `Followed` says it is back.
+    gone: Bool = false;
 }
 
 topic Followed {
@@ -65,6 +68,10 @@ topic Retarget {
     subject: "wand.retarget";
 }
 
+/// How many tries in a row, a quarter second apart, before a hub that was
+/// open is said to be gone.
+const GONE_AFTER: Int = 8;
+
 locus Ear {
     params {
         url: String = "";
@@ -98,13 +105,20 @@ locus Ear {
             auto_reconnect: false,
             logger: ws::NoopWsLogger { }, // its trace would land on the screen
         };
+        let mut misses = 0;
         while !self.draining && !self.stopped {
             if !conn.connected {
                 // the agent may still be binding its hub, or be gone for a moment
                 if !conn.open() {
+                    misses = misses + 1;
+                    if self.followed && misses == GONE_AFTER {
+                        // it was there and has not come back: the screen is told once
+                        Followed <- Attached { again: true, gone: true };
+                    }
                     std::time::sleep(250ms);
                     continue;
                 }
+                misses = 0;
                 if self.streams.len() == 0 {
                     self.learn();
                 }

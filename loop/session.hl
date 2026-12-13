@@ -1605,11 +1605,13 @@ locus Session {
             return;
         }
         let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if len(d.text) > 0 {
-            ev.detail = ev.detail + d.text;
+        if d.closes && len(d.said) > 0 {
+            ev.detail = ev.detail + d.said; // the call's words, whole, once
         }
         if !d.done {
-            self.record.events.set(at, ev) or discard;
+            if d.closes {
+                self.record.events.set(at, ev) or discard;
+            }
             return;
         }
         let json = core::json_object_in(ev.detail);
@@ -2147,11 +2149,13 @@ locus Session {
             return;
         }
         let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if len(d.text) > 0 {
-            ev.detail = ev.detail + d.text;
+        if d.closes && len(d.said) > 0 {
+            ev.detail = ev.detail + d.said; // the call's words, whole, once
         }
         if !d.done {
-            self.record.events.set(at, ev) or discard;
+            if d.closes {
+                self.record.events.set(at, ev) or discard;
+            }
             return;
         }
         if len(d.error) > 0 || len(std::str::trim(ev.detail)) == 0 {
@@ -2265,14 +2269,16 @@ locus Session {
             return;
         }
         let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if len(d.text) > 0 {
-            ev.detail = ev.detail + d.text;
+        if d.closes && len(d.said) > 0 {
+            ev.detail = ev.detail + d.said; // the call's words, whole, once
         }
-        if len(d.reasoning) > 0 {
-            let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.reasoning);
+        if d.closes && len(d.thought) > 0 {
+            let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.thought);
         }
         if !d.done {
-            self.record.events.set(at, ev) or discard;
+            if d.closes {
+                self.record.events.set(at, ev) or discard;
+            }
             return;
         }
         self.close_reasoning(d.tag, d.turn, 9);
@@ -3276,11 +3282,13 @@ locus Session {
             return;
         }
         let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if len(d.text) > 0 {
-            ev.detail = ev.detail + d.text;
+        if d.closes && len(d.said) > 0 {
+            ev.detail = ev.detail + d.said; // the call's words, whole, once
         }
         if !d.done {
-            self.record.events.set(at, ev) or discard;
+            if d.closes {
+                self.record.events.set(at, ev) or discard;
+            }
             return;
         }
         let mut pick = "answer";
@@ -3558,49 +3566,40 @@ locus Session {
         }
         let mut exit = self.record.events.get(exit_at) or core::TurnEvent { };
         let mut call = self.record.events.get(call_at) or core::TurnEvent { };
-        if len(d.text) > 0 {
-            // a reply that opens with blank lines would print its label on an empty row
-            let piece = if len(exit.detail) == 0 {
-                std::str::trim_prefix(std::str::trim_prefix(d.text, "\n\n"), "\n")
-            } else if std::str::ends_with(exit.detail, "\n\n") {
-                // one blank line between what two rounds said, never a column of them:
-                // a round that said nothing, or opened with newlines, adds none
-                newlines_off(d.text)
-            } else if d.text == "\n\n" && std::str::ends_with(exit.detail, "\n") {
-                "\n"
-            } else {
-                d.text
-            };
-            exit.detail = exit.detail + piece;
+        // only a call's end is kept: its words whole, once. A copy of the turn's
+        // text per streamed piece is what a long answer cannot afford.
+        let mut changed = false;
+        if d.closes && len(d.said) > 0 {
+            exit.detail = core::said_after(exit.detail, d.said);
             if std::str::starts_with(exit.status, "thinking") {
                 exit.status = "streaming";
             }
-        }
-        if d.rewind > 0 && len(exit.detail) >= d.rewind {
-            // a dropped round is asked again: what it had streamed is taken back
-            exit.detail = exit.detail[0..(len(exit.detail) - d.rewind)];
+            changed = true;
         }
         if len(d.note) > 0 {
             // a wait the gateway asked for, not an error
             exit.status = d.note + " " + to_string(d.wait_s) + "s";
+            changed = true;
         }
-        if len(d.reasoning) > 0 {
-            let chars = self.add_reasoning(
+        if d.closes && len(d.thought) > 0 {
+            let _ = self.add_reasoning(
                 d.tag,
                 d.turn,
                 7,
                 if len(d.thread) > 0 { d.thread } else { "main" },
-                d.reasoning,
+                d.thought,
             );
-            if len(exit.detail) == 0 {
-                exit.status = "thinking " + to_string(chars); // nothing to show yet: how much thinking has gone by
-            }
+        }
+        if len(d.reasoning) > 0 && len(exit.detail) == 0 && exit.status != "thinking…" {
+            exit.status = "thinking…"; // nothing to show yet
+            changed = true;
         }
         if !d.done {
-            self.record.events.set(exit_at, exit) or discard;
-            self.record.events.set(call_at, call) or discard;
+            if changed {
+                self.record.events.set(exit_at, exit) or discard;
+                self.record.events.set(call_at, call) or discard;
+            }
             if d.input_tokens > 0 || d.output_tokens > 0 {
-                self.note_usage(d);
                 self.note_usage(d);
                 self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
             }
@@ -3753,14 +3752,16 @@ locus Session {
             return;
         }
         let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if len(d.text) > 0 {
-            ev.detail = ev.detail + d.text;
+        if d.closes && len(d.said) > 0 {
+            ev.detail = ev.detail + d.said; // the call's words, whole, once
         }
-        if len(d.reasoning) > 0 {
-            let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.reasoning);
+        if d.closes && len(d.thought) > 0 {
+            let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.thought);
         }
         if !d.done {
-            self.record.events.set(at, ev) or discard;
+            if d.closes {
+                self.record.events.set(at, ev) or discard;
+            }
             return;
         }
         self.close_reasoning(d.tag, d.turn, 9);
@@ -4141,14 +4142,4 @@ fn with_language(
         i = i + 1;
     }
     return out;
-}
-
-/// A piece of streamed text without the newlines it opens with.
-fn newlines_off(piece: String) -> String {
-    let view = std::str::bytes_view(piece);
-    let mut i = 0;
-    while i < len(piece) && std::str::byte_at(view, i) == 10 {
-        i = i + 1;
-    }
-    return std::str::substring(piece, i, len(piece));
 }

@@ -337,6 +337,7 @@ fn covered_by_hand(command: String) -> String {
                 "test" -> "Toolchain::test",
                 "build" -> "Toolchain::build",
                 "fmt" -> "Toolchain::fmt",
+                "verify" -> "Toolchain::verify",
                 "doc" -> "Toolchain::doc",
                 _ -> "",
             },

@@ -159,6 +159,11 @@ locus Wand {
         /// and in transcript order (per turn: entry, calls, exit). Rebuilt when
         /// the log grows or the session changes; never scanned per row.
         evs: core::Ints = core::Ints { };
+        /// The agent's hub closed and has not come back.
+        agent_down: Bool = false;
+        /// The pieces of calls still streaming, as they arrived.
+        live: core::Chunks = core::Chunks { };
+        live_n: Int = 0;
         /// Whose point of view the transcript and the events are read from: ""
         /// is the session's own (everything); a participant's name shows only
         /// the turns it performed, with its reasoning, and the events it made.
@@ -660,7 +665,19 @@ locus Wand {
 
     /// The link hears the agent: ask for the record, then for the session
     /// named, or a new one. Heard again after a reconnect, only the record.
+    /// The agent's hub closed and did not open again: nothing in flight will
+    /// move, and the screen says so and stops spinning.
+    fn on_dropped() {
+        self.agent_down = true;
+        self.say_flash("the agent is gone: its connection closed and it does not answer");
+    }
+
     fn on_followed(a: link::Attached) {
+        if a.gone {
+            self.on_dropped();
+            return;
+        }
+        self.agent_down = false;
         self.record.clear();
         if !self.nerves {
             self.record.load_at(self.workspace + "/.wand", false);
@@ -856,17 +873,101 @@ locus Wand {
         if exit_at < 0 {
             return;
         }
-        let mut exit = self.record.events.get(exit_at) or core::TurnEvent { };
+        let key = d.tag + "#" + to_string(d.turn);
         if len(d.text) > 0 && !d.done {
-            exit.detail = exit.detail + d.text;
-            if std::str::starts_with(exit.status, "thinking") {
-                exit.status = "streaming";
+            // a live piece is kept as a piece: joined to the turn's text only to be
+            // drawn, never stored as one more copy of everything said so far
+            self.live_push(key, d.text);
+        }
+        if d.rewind > 0 {
+            self.live_drop(key); // a dropped call is asked again: its pieces go
+        }
+        let mut exit = self.record.events.get(exit_at) or core::TurnEvent { };
+        let mut changed = false;
+        if d.closes {
+            // the call ended: its words whole, once, and its pieces go
+            self.live_drop(key);
+            if len(d.said) > 0 && !d.done {
+                exit.detail = core::said_after(exit.detail, d.said);
+                changed = true;
             }
         }
-        if len(d.reasoning) > 0 && len(exit.detail) == 0 {
-            exit.status = "thinking…";
+        let status = if len(d.text) > 0 || (d.closes && len(d.said) > 0) {
+            if std::str::starts_with(exit.status, "thinking") { "streaming" } else { exit.status }
+        } else if len(d.reasoning) > 0 && len(exit.detail) == 0 && !self.live_has(key) {
+            "thinking…"
+        } else {
+            exit.status
+        };
+        if status != exit.status {
+            exit.status = status;
+            changed = true;
         }
-        self.record.events.set(exit_at, exit) or discard;
+        if d.done {
+            self.live_drop(key);
+        }
+        if changed {
+            self.record.events.set(exit_at, exit) or discard;
+        }
+    }
+
+    /// One more live piece for a turn. The slots of calls that ended are used again.
+    // @unbounded: one small row per bunch of a live call, reused once every call has ended
+    @unbounded
+    fn live_push(key: String, text: String) {
+        let c = core::Chunk { key: key, text: text };
+        if self.live_n < self.live.len() {
+            self.live.set(self.live_n, c) or discard;
+        } else {
+            self.live.push(c);
+        }
+        self.live_n = self.live_n + 1;
+    }
+
+    fn live_has(key: String) -> Bool {
+        let mut i = 0;
+        while i < self.live_n {
+            let c = self.live.get(i) or core::Chunk { };
+            if c.key == key {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /// A turn's live pieces are done with; when no turn has any, the rows start over.
+    fn live_drop(key: String) {
+        let mut left = 0;
+        let mut i = 0;
+        while i < self.live_n {
+            let c = self.live.get(i) or core::Chunk { };
+            if c.key == key {
+                self.live.set(i, core::Chunk { }) or discard;
+            } else if len(c.key) > 0 {
+                left = left + 1;
+            }
+            i = i + 1;
+        }
+        if left == 0 {
+            self.live_n = 0;
+        }
+    }
+
+    /// The live pieces of a turn, joined: what its open call has said so far.
+    // @unbounded: one pass over the live rows a frame
+    @unbounded
+    fn live_text(key: String) -> String {
+        let mut out = std::str::builder_new();
+        let mut i = 0;
+        while i < self.live_n {
+            let c = self.live.get(i) or core::Chunk { };
+            if c.key == key {
+                out = std::str::builder_append(out, c.text);
+            }
+            i = i + 1;
+        }
+        return std::str::builder_finish(out);
     }
 
     /// An ask waits, or was answered: what the status bar shows.
@@ -4927,6 +5028,21 @@ locus Wand {
             s.put(hints_x, 0, hint1, -1, -1, DIM);
             s.put(hints_x, 1, hint2, -1, -1, DIM);
         }
+        if self.agent_down {
+            // over the gateway line: nothing on this screen is live any more
+            s.put(
+                1,
+                1,
+                fit(
+                    "AGENT GONE: its connection closed and it does not answer. Turns in flight are interrupted; "
+                        + "quit (ctrl-c ctrl-c) and open the session again to carry on.",
+                    if hints { hints_x - 2 } else { w - 8 },
+                ),
+                self.pal.fail,
+                    -1,
+                BOLD,
+            );
+        }
         s.put(w - 5, 0, "wand", -1, -1, BOLD);
     }
 
@@ -5490,7 +5606,11 @@ locus Wand {
         let n = list.count();
         self.draw_pane_title(s, x, y, w, "Participants", self.focus == "people");
         let sel = if self.people_sel >= n { n - 1 } else { self.people_sel };
-        let busy = "," + self.record.threads_in_flight(self.current) + ",";
+        let busy = if self.agent_down {
+            ","
+        } else {
+            "," + self.record.threads_in_flight(self.current) + ","
+        };
         // the scoreboard, as the toolset's: this session's turns per thread and when each last spoke
         let now = core::clock();
         // counted over the whole record, however long the session ran, and counted
@@ -6772,10 +6892,14 @@ locus Wand {
     /// What a reply line says before any text has arrived.
 
     fn waiting_text(e: core::TurnEvent) -> String {
+        if self.agent_down
+            && (std::str::starts_with(e.status, "thinking") || e.status == "streaming")
+        {
+            return "(interrupted: the agent is gone; open the session again to carry on)";
+        }
         if std::str::starts_with(e.status, "thinking") {
-            let (_, chars) = std::str::cut(e.status, " ") or { ("", "0") };
             let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
-            return spin + " thinking…  " + chars + " chars of reasoning so far";
+            return spin + " thinking…";
         }
         if e.status == "streaming" {
             let calls = self.turn_calls(e.conv, e.turn);
@@ -7439,7 +7563,17 @@ locus Wand {
             return core::TurnEvent { };
         }
         let at = self.order.get(i) or 0;
-        return self.record.events.get(at) or core::TurnEvent { };
+        let e = self.record.events.get(at) or core::TurnEvent { };
+        if e.kind == "exit" && self.live_n > 0 {
+            // an open call's pieces, shown after what the turn has already said
+            let more = self.live_text(e.conv + "#" + to_string(e.turn));
+            if len(more) > 0 {
+                let mut shown = e;
+                shown.detail = core::said_after(e.detail, more);
+                return shown;
+            }
+        }
+        return e;
     }
 
     fn log_rows(s: tui::Screen) -> Int {

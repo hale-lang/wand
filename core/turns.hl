@@ -126,6 +126,13 @@ fn default_tools(tools: Tools) {
     tools.push(Tool { name: "Toolchain::build", family: "toolchain", about: "the repo's build" });
     tools.push(
         Tool {
+            name: "Toolchain::verify",
+            family: "toolchain",
+            about: "the repo's strictest gate: hale verify, go vet, clippy",
+        },
+    );
+    tools.push(
+        Tool {
             name: "Toolchain::doc",
             family: "toolchain",
             about: "the toolchain's own reference: a module, a name, a search",
@@ -305,7 +312,11 @@ fn call_label(name: String, args: String) -> String {
             | "Git::status"
             | "Git::diff" -> "path",
         "Files::search" -> "pattern",
-        "Toolchain::check" | "Toolchain::test" | "Toolchain::build" | "Toolchain::fmt" -> "target",
+        "Toolchain::check"
+            | "Toolchain::test"
+            | "Toolchain::build"
+            | "Toolchain::fmt"
+            | "Toolchain::verify" -> "target",
         "Toolchain::doc" -> "topic",
         "Web::fetch" -> "url",
         "Sources::search" -> "query",
@@ -775,4 +786,42 @@ fn waiting_ask(events: Events, turns: Turns, conv: String) -> ToolCalled {
         return ToolCalled { };
     }
     return ToolCalled { };
+}
+
+/// One live piece of a stream a screen is showing: the text of a call that
+/// has not ended yet, kept as it arrived and joined only to be drawn.
+type Chunk {
+    key: String = "";
+    text: String = "";
+}
+
+@form(vec)
+locus Chunks {
+    capacity { heap items of Chunk; }
+}
+
+/// A piece of streamed text without the newlines it opens with.
+fn newlines_off(piece: String) -> String {
+    let view = std::str::bytes_view(piece);
+    let mut i = 0;
+    while i < len(piece) && std::str::byte_at(view, i) == 10 {
+        i = i + 1;
+    }
+    return std::str::substring(piece, i, len(piece));
+}
+
+/// What a call said, joined to what the turn has said so far: nothing blank
+/// at the head of a reply, and one blank line between what two calls said,
+/// never a column of them.
+fn said_after(sofar: String, said: String) -> String {
+    if len(sofar) == 0 {
+        return newlines_off(said);
+    }
+    if std::str::ends_with(sofar, "\n\n") {
+        return sofar + newlines_off(said);
+    }
+    if said == "\n\n" && std::str::ends_with(sofar, "\n") {
+        return sofar + "\n";
+    }
+    return sofar + said;
 }

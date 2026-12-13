@@ -77,7 +77,20 @@ type StreamDelta {
     estimated: Bool = false;
     /// Bytes of this turn's streamed text to take back: a dropped round is asked again.
     rewind: Int = 0;
+    /// The end of one call's words: `said` is everything the call answered and
+    /// `thought` everything it reasoned, whole. The pieces before it (`text`,
+    /// `reasoning`) are for a screen that shows them as they come; whoever keeps
+    /// the record keeps these, once, and never a copy per piece.
+    closes: Bool = false;
+    said: String = "";
+    thought: String = "";
 }
+
+/// A stream's pieces are told on in bunches: at this many bytes, or after
+/// this long, whichever is first. A screen reads no faster, and every
+/// listener does one piece of work a bunch in place of one a token.
+const BUNCH_BYTES: Int = 256;
+const BUNCH_MS: Int = 100;
 
 topic DeltaArrived {
     payload: StreamDelta;
@@ -93,6 +106,8 @@ type StreamEnd {
     retry_after_s: Int = 0;
     /// The gateway dropped the call; nothing was told to the screen, and asking again may work.
     transient: Bool = false;
+    /// The stream stopped in plain words and its end was not told on: the caller's to tell.
+    held: Bool = false;
     /// What the gateway said of the wait, worded for a status line; empty when it said nothing.
     note: String = "";
     finish: String = "";
@@ -139,6 +154,10 @@ locus Model {
         /// body cut off, a bad gateway): the caller hears `transient` and may ask
         /// again before anyone is told the turn failed.
         hold_transient: Bool = false;
+        /// Hold back the end of a stream that stopped in plain words (no tool
+        /// call, no error): the caller hears `held` and either tells the end on
+        /// itself or asks the thread to go on.
+        hold_stop: Bool = false;
         creds: std::api::VaultPrincipals = std::api::VaultPrincipals {
             slots: "*=" + self.key_slot,
         };
@@ -560,8 +579,29 @@ locus Model {
         let mut text = std::str::builder_new();
         let mut reasoning = std::str::builder_new();
         let calls = Calls { };
+        // what has arrived and not been told on yet
+        let mut held = std::str::builder_new();
+        let mut held_thought = std::str::builder_new();
+        let mut told = std::time::monotonic();
         while true {
-            let e = up.event() or {
+            let waiting = std::str::builder_len(held) > 0
+                || std::str::builder_len(held_thought) > 0;
+            let e = up.event_within(if waiting { BUNCH_MS } else { STREAM_TIMEOUT_MS }) or {
+                if err.kind == "idle" && waiting {
+                    // the model paused: what is held is told now
+                    DeltaArrived <- StreamDelta {
+                        tag: tag,
+                        turn: turn,
+                        thread: thread,
+                        purpose: purpose,
+                        text: std::str::builder_finish(held),
+                        reasoning: std::str::builder_finish(held_thought),
+                    };
+                    held = std::str::builder_new();
+                    held_thought = std::str::builder_new();
+                    told = std::time::monotonic();
+                    continue;
+                }
                 end_kind = err.kind;
                 end_detail = err.detail;
                 break;
@@ -581,7 +621,7 @@ locus Model {
             if len(d.text) > 0 {
                 text = std::str::builder_append(text, d.text);
             }
-            if len(d.reasoning) > 0 && len(keep) > 0 {
+            if len(d.reasoning) > 0 {
                 reasoning = std::str::builder_append(reasoning, d.reasoning);
             }
             fold_tool_calls(calls, e.data);
@@ -591,21 +631,44 @@ locus Model {
                 tout = u.output_tokens;
                 cost = u.cost_micros;
             }
-            if len(d.text) > 0 || len(d.reasoning) > 0 {
+            if len(d.text) > 0 {
+                held = std::str::builder_append(held, d.text);
+            }
+            if len(d.reasoning) > 0 {
+                held_thought = std::str::builder_append(held_thought, d.reasoning);
+            }
+            if (std::str::builder_len(held) > 0 || std::str::builder_len(held_thought) > 0)
+                && (std::str::builder_len(held) + std::str::builder_len(held_thought) >= BUNCH_BYTES
+                        || (std::time::monotonic() - told) / 1ms >= BUNCH_MS)
+            {
                 DeltaArrived <- StreamDelta {
                     tag: tag,
                     turn: turn,
                     thread: thread,
                     purpose: purpose,
-                    text: d.text,
-                    reasoning: d.reasoning,
+                    text: std::str::builder_finish(held),
+                    reasoning: std::str::builder_finish(held_thought),
                 };
+                held = std::str::builder_new();
+                held_thought = std::str::builder_new();
+                told = std::time::monotonic();
             }
+        }
+        if std::str::builder_len(held) > 0 || std::str::builder_len(held_thought) > 0 {
+            DeltaArrived <- StreamDelta {
+                tag: tag,
+                turn: turn,
+                thread: thread,
+                purpose: purpose,
+                text: std::str::builder_finish(held),
+                reasoning: std::str::builder_finish(held_thought),
+            };
         }
         let error = if end_kind == "end" { "" } else { end_kind + ": " + end_detail };
         let calls_json = calls_json(calls);
         // a builder is finished once: every reader below takes this
         let whole = std::str::builder_finish(text);
+        let thought = std::str::builder_finish(reasoning);
         if self.hold_transient && len(error) > 0 && finish != "cancelled" {
             // the body was cut off or came back broken: the caller decides whether to ask again
             return StreamEnd {
@@ -617,7 +680,16 @@ locus Model {
                 cost_micros: cost,
             };
         }
-        if finish != "tool_calls" || len(error) > 0 {
+        if len(whole) > 0 || len(thought) > 0 {
+            // the call's words, whole, for whoever keeps the record
+            DeltaArrived <- StreamDelta {
+                tag: tag, turn: turn, thread: thread, purpose: purpose, closes: true, said: whole,
+                thought: thought,
+            };
+        }
+        let held = self.hold_stop && finish != "tool_calls" && finish != "cancelled"
+            && len(error) == 0;
+        if (finish != "tool_calls" || len(error) > 0) && !held {
             // a turn that ends in tool calls is not over: the caller continues it,
             // and the screen hears the end only when an answer comes; a stream
             // that failed is over whatever it had said, and the screen hears that
@@ -644,6 +716,7 @@ locus Model {
             };
         }
         let end = StreamEnd {
+            held: held,
             finish: finish,
             calls: calls_json,
             text: whole,
@@ -655,7 +728,7 @@ locus Model {
         if len(keep) > 0 {
             std::io::fs::write_file(
                 keep,
-                exchange_json(body, end, std::str::builder_finish(reasoning), true),
+                exchange_json(body, end, thought, true),
             ) or discard;
         }
         return end;
@@ -681,6 +754,9 @@ locus Model {
                 thread: thread,
                 purpose: purpose,
                 text: a.text,
+            };
+            DeltaArrived <- StreamDelta {
+                tag: tag, turn: turn, thread: thread, purpose: purpose, closes: true, said: a.text,
             };
         }
         DeltaArrived <- StreamDelta {
@@ -1006,6 +1082,16 @@ fn request_body_with_tools(
     }
     // splice `"tools": [...]` in before the closing brace
     return base[0..(len(base) - 1)] + ", \"tools\": " + tools + "}";
+}
+
+/// What the assistant said, as a message of its own with no calls.
+fn assistant_message(text: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("role", "assistant");
+    b.string_field("content", text);
+    b.end_object();
+    return b.result();
 }
 
 /// Tool-call deltas folded into the calls so far: a chunk's
