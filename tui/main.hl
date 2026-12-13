@@ -207,6 +207,25 @@ locus Wand {
         /// take focus, in the order the layout shows them.
         lay: core::Layout = core::Layout { };
         lay_src: String = "";
+        /// Sizes a drag has given nodes of the layout (cells; negative for none),
+        /// and this frame's boundaries between neighbours: the axis (0 across, 1
+        /// down), where the boundary is, the span it runs along, the two nodes it
+        /// parts, and where the first starts and the second ends.
+        size_over: bounded[Int; 48];
+        b_axis: bounded[Int; 32];
+        b_pos: bounded[Int; 32];
+        b_lo: bounded[Int; 32];
+        b_hi: bounded[Int; 32];
+        b_prev: bounded[Int; 32];
+        b_next: bounded[Int; 32];
+        b_start: bounded[Int; 32];
+        b_end: bounded[Int; 32];
+        /// The boundary being dragged, copied when the drag starts; drag_axis is negative for none.
+        drag_axis: Int = -1;
+        drag_prev: Int = 0;
+        drag_next: Int = 0;
+        drag_start: Int = 0;
+        drag_end: Int = 0;
         sep_x: Int = -1;
         sep_left: Bool = false;
         focus_order: String = "";
@@ -1008,8 +1027,18 @@ locus Wand {
             self.dragging = true;
             return;
         }
+        if e.btn == "left" && self.grab_boundary(e.x - 1, e.y - 1) {
+            return;
+        }
+        if e.btn == "move" && self.drag_axis >= 0 {
+            self.drag_boundary(e.x - 1, e.y - 1);
+            return;
+        }
         if e.btn == "release" {
             self.dragging = false;
+            if self.drag_axis >= 0 {
+                self.drop_boundary();
+            }
             return;
         }
         if e.btn == "move" && self.dragging {
@@ -4960,6 +4989,12 @@ locus Wand {
                 core::parse_layout(core::preset_layout("side", "right"))
             };
             self.lay_src = src;
+            self.size_over.clear();
+            let mut z = 0;
+            while z < 48 {
+                self.size_over.push(0 - 1) or discard;
+                z = z + 1;
+            }
         }
         // when the layout shows the plan (the flow pane, or the strip as a pane of its
         // own), the strip across the top would say it twice: one line says where the
@@ -4991,6 +5026,14 @@ locus Wand {
         self.tools_x1 = 0;
         self.sep_x = -1;
         self.focus_order = "";
+        self.b_axis.clear();
+        self.b_pos.clear();
+        self.b_lo.clear();
+        self.b_hi.clear();
+        self.b_prev.clear();
+        self.b_next.clear();
+        self.b_start.clear();
+        self.b_end.clear();
         let goal = c.mode == "goal" && self.record.workflow_of(self.current).steps.count() > 0;
         if w < 100 {
             // too narrow for splits: the transcript alone
@@ -5998,6 +6041,74 @@ locus Wand {
         return false;
     }
 
+    /// A press on a boundary between two panes starts dragging it: a divider's
+    /// column between neighbours side by side, a pane's title row between
+    /// neighbours stacked.
+    // @unbounded: at most 32 boundaries a frame
+    @unbounded
+    fn grab_boundary(ex: Int, ey: Int) -> Bool {
+        let n = self.b_axis.count();
+        let mut i = 0;
+        while i < n {
+            let axis = self.b_axis.at(i) or 0;
+            let pos = self.b_pos.at(i) or 0;
+            let lo = self.b_lo.at(i) or 0;
+            let hi = self.b_hi.at(i) or 0;
+            let hit = if axis == 0 {
+                ex == pos && ey >= lo && ey < hi
+            } else {
+                ey == pos && ex >= lo && ex < hi
+            };
+            if hit {
+                self.drag_axis = axis;
+                self.drag_prev = self.b_prev.at(i) or 0;
+                self.drag_next = self.b_next.at(i) or 0;
+                self.drag_start = self.b_start.at(i) or 0;
+                self.drag_end = self.b_end.at(i) or 0;
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /// The dragged boundary follows the pointer: the pane before it takes the
+    /// cells up to it, and the one after takes the rest unless it shares.
+    fn drag_boundary(ex: Int, ey: Int) {
+        let least = if self.drag_axis == 0 { 12 } else { 3 };
+        let mut p = if self.drag_axis == 0 { ex } else { ey };
+        if p < self.drag_start + least {
+            p = self.drag_start + least;
+        }
+        if p > self.drag_end - least {
+            p = self.drag_end - least;
+        }
+        let gap = if self.drag_axis == 0 { 1 } else { 0 };
+        self.size_over.set(self.drag_prev, p - self.drag_start) or discard;
+        let after = self.lay.nodes.at(self.drag_next) or core::LayoutNode { };
+        if len(after.size) > 0 || (self.size_over.at(self.drag_next) or - 1) >= 0 {
+            self.size_over.set(self.drag_next, self.drag_end - p - gap) or discard;
+        }
+        self.dragging = true;
+    }
+
+    /// The drag ends: the sizes go into the layout's spec, for this screen when
+    /// it has a layout of its own, else into the settings, so they stay.
+    fn drop_boundary() {
+        self.drag_axis = 0 - 1;
+        let spec = core::layout_text(self.lay, self.size_over, 0, 0);
+        if len(core::parse_layout(spec).why) > 0 {
+            return;
+        }
+        if len(self.local_spec) > 0 {
+            self.local_spec = spec;
+            return;
+        }
+        let mut next = self.settings;
+        next.ui.spec = spec;
+        self.save_and_adopt(next);
+    }
+
     /// Whether a layout node shows now.
     fn node_shown(n: core::LayoutNode, total_w: Int, goal: Bool) -> Bool {
         return match n.when {
@@ -6055,7 +6166,10 @@ locus Wand {
             let ch = self.lay.nodes.at(k) or core::LayoutNode { };
             if ch.parent == i && self.node_shown(ch, total_w, goal) {
                 let mut want = -1; // -1 shares what is left
-                if ch.size == "side" {
+                let dragged = self.size_over.at(k) or - 1;
+                if dragged >= 0 {
+                    want = dragged; // a boundary dragged here set it
+                } else if ch.size == "side" {
                     want = self.side_width(total_w);
                 } else if ch.size == "auto" {
                     want = if across || ch.kind != "pane" { -1 } else { self.pane_wants(ch, w) };
@@ -6105,6 +6219,8 @@ locus Wand {
         let mut at = 0;
         let mut j = 0;
         let mut flex_seen = 0;
+        let mut prev_kid = 0 - 1;
+        let mut prev_from = 0;
         while j < nk {
             let child = kids.at(j) or 0;
             let want = sizes.at(j) or - 1;
@@ -6124,6 +6240,19 @@ locus Wand {
                 size = 0;
             }
             let ch = self.lay.nodes.at(child) or core::LayoutNode { };
+            if j > 0 && prev_kid >= 0 {
+                // the boundary before this child, for the mouse to drag
+                self.b_axis.push(if across { 0 } else { 1 }) or discard;
+                self.b_pos.push(if across { x + at + j - 1 } else { y + at }) or discard;
+                self.b_lo.push(if across { y } else { x }) or discard;
+                self.b_hi.push(if across { y + h } else { x + w }) or discard;
+                self.b_prev.push(prev_kid) or discard;
+                self.b_next.push(child) or discard;
+                self.b_start.push(prev_from) or discard;
+                self.b_end.push(if across { x + at + j + size } else { y + at + size }) or discard;
+            }
+            prev_kid = child;
+            prev_from = if across { x + at + j } else { y + at };
             if across {
                 let cx = x + at + j;
                 if j > 0 {

@@ -69,4 +69,17 @@ fn main() {
         len(core::parse_layout("row(transcript, log)").why) > 0,
         "log without words is refused",
     );
+    // a layout written back, a dragged size in place of the parsed one
+    let mut over: bounded[Int; 48] = [];
+    let mut z = 0;
+    while z < 48 {
+        over.push(0 - 1) or discard;
+        z = z + 1;
+    }
+    over.set(3, 14) or discard;
+    std::test::assert_eq_str(
+        core::layout_text(a, over, 0, 0),
+        "row(transcript, col(events:14, people:auto, log[ops guard]:8, tools):side?narrow)",
+        "layout_text writes the spec back with a dragged size",
+    );
 }

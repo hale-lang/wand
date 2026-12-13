@@ -403,7 +403,11 @@ const DESIGN: String = """
     screen alone, unsaved, so two screens on one agent can differ;
     `Admin::layout_set` does the
     same from the admin thread or over MCP, on every screen at once, and
-    profiles keep it. ctrl-w walks the panes in the layout's order, a faint
+    profiles keep it. Any boundary between two panes drags with the mouse: the
+    divider between neighbours side by side, a pane's title row between
+    neighbours stacked; on release the sizes are written into the spec, this
+    screen's own when it has one, else the settings', so they stay (`:ui spec
+    default` undoes them). ctrl-w walks the panes in the layout's order, a faint
     rule runs after each pane's title, and in a crowded column the `auto`
     panes give way first. On a wide screen the shipped side layout uses two
     columns beside the transcript. When the layout shows the plan, as the flow
