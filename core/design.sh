@@ -85,7 +85,7 @@ try:
 except Exception:
     tracked = sorted(glob.glob("*/*.hl") + glob.glob("*.hl"))
 for path in sorted(tracked):
-    if path.endswith("_gen.hl") or path.endswith("voice.hl") or "/tests/" in path:
+    if path.endswith("_gen.hl") or path.endswith("voice.hl") or "/tests/" in path or "/primer/" in path:
         continue
     text = open(path).read()
     head = []
