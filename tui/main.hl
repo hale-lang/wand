@@ -14,6 +14,8 @@ import "../model" as model;
 import "../hands" as hands;
 import "../link" as link;
 
+/// The transcript's speaker column: a name of ten cells and the space after it.
+const GUTTER: Int = 11;
 const HEADER_ROWS: Int = 3; // two lines of context and hints, one blank
 const DIM: Int = 2;
 const BOLD: Int = 1;
@@ -55,6 +57,7 @@ const WAND_COMMANDS: String = """
     auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
     roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
     ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
+    pov	read the session as one participant: `pov backend` shows its briefs, its thinking, its calls and its answers, and only its events; `pov off` is everyone. `v` in the participants pane does the same
     events	the event log, every session
     agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
     usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
@@ -139,6 +142,11 @@ locus Wand {
         asks: bounded[core::ToolCalled; 8];
         /// The participant selected in its pane.
         people_sel: Int = 0;
+        /// The participants pane's scoreboard as last counted, and what it was counted over.
+        people_counts: bounded[Int; 16];
+        people_last: bounded[Time; 16];
+        people_seen: Int = -1;
+        people_conv: String = "";
         /// Prompts the screen sent while a turn was running, not yet started.
         queued: Int = 0;
         /// The colors of the theme in the settings.
@@ -151,6 +159,13 @@ locus Wand {
         /// and in transcript order (per turn: entry, calls, exit). Rebuilt when
         /// the log grows or the session changes; never scanned per row.
         evs: core::Ints = core::Ints { };
+        /// Whose point of view the transcript and the events are read from: ""
+        /// is the session's own (everything); a participant's name shows only
+        /// the turns it performed, with its reasoning, and the events it made.
+        pov: String = "";
+        index_pov: String = "";
+        /// Per turn, 1 when the point of view performed it.
+        owned: core::Ints = core::Ints { };
         evs_n: Int = 0;
         order: core::Ints = core::Ints { };
         order_n: Int = 0;
@@ -1355,6 +1370,10 @@ locus Wand {
                 self.ui_command(rest);
                 false
             },
+            "pov" | "as" -> {
+                self.set_pov(std::str::trim(rest));
+                false
+            },
             "roots" -> {
                 self.set_roots(rest);
                 false
@@ -1918,7 +1937,9 @@ locus Wand {
     /// How many events a session has, every turn and the plan.
 
     fn conv_event_count(id: String) -> Int {
-        if id != self.index_conv || self.index_len != self.record.events.len() {
+        if id != self.index_conv || self.index_len != self.record.events.len()
+            || self.pov != self.index_pov
+        {
             if id != self.current {
                 // another session than the current one: the slow way, rarely
                 let total = self.record.events.len();
@@ -1939,7 +1960,9 @@ locus Wand {
     }
 
     fn conv_event_at(id: String, i: Int) -> core::TurnEvent {
-        if id == self.index_conv && self.index_len == self.record.events.len() {
+        if id == self.index_conv && self.index_len == self.record.events.len()
+            && self.pov == self.index_pov
+        {
             if i < 0 || i >= self.evs_n {
                 return core::TurnEvent { };
             }
@@ -5351,9 +5374,9 @@ locus Wand {
 
     /// What the main thread's hat says, for the pane.
     fn main_hat_words() -> String {
-        let h0 = core::hat_named(self.settings, self.main_hat());
-        if len(h0.text) > 0 {
-            return h0.text;
+        let said = core::hats_words(self.settings, self.main_hat());
+        if len(said) > 0 {
+            return said;
         }
         return if std::str::starts_with(self.main_worn(), "position:") {
             "acts as the position, with its charter from the chart"
@@ -5381,18 +5404,18 @@ locus Wand {
                 if focused { pal.selected_bg } else { -1 },
                 DIM,
             );
-            return;
+        } else {
+            s.put(
+                x,
+                row,
+                fit("⌂ main  " + worn, w),
+                pal.prompt,
+                if focused { pal.selected_bg } else { -1 },
+                BOLD,
+            );
         }
-        s.put(
-            x,
-            row,
-            fit("⌂ main  " + worn, w),
-            pal.prompt,
-            if focused { pal.selected_bg } else { -1 },
-            BOLD,
-        );
         row = row + 1;
-        let words = self.main_hat_words();
+        let words = if len(worn) > 0 { self.main_hat_words() } else { "" };
         if row < y + h && len(words) > 0 {
             let lines = wrapped_count(words, w - 2);
             let show = if lines > 3 { 3 } else { lines };
@@ -5411,6 +5434,36 @@ locus Wand {
         }
     }
 
+    /// The point of view: a participant's name, or nothing for the whole
+    /// session. The transcript then reads as that participant's own chat (the
+    /// briefs it was given, what it thought, its calls, what it answered) and
+    /// the events are the ones it made or that happened in its turns.
+    fn set_pov(name: String) {
+        let who = if name == "off" || name == "all" || name == "none" { "" } else { name };
+        if len(who) > 0 {
+            let mut known = false;
+            for p in self.people(self.current) {
+                if p.name == who {
+                    known = true;
+                }
+            }
+            if !known {
+                self.say_flash("no participant named " + who + " in this session");
+                return;
+            }
+        }
+        self.pov = who;
+        self.offset = -1;
+        self.ev_sel = -1;
+        self.say_flash(
+            if len(who) > 0 {
+                "reading the session as " + who + "  (:pov off, or v on it again, for everything)"
+            } else {
+                "reading the whole session"
+            },
+        );
+    }
+
     /// In the hats pane: space cycles main's hat, enter opens the hats kept.
     fn hat_pane_key(e: tui::Event) -> Bool {
         if e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left" {
@@ -5426,6 +5479,8 @@ locus Wand {
     }
 
     /// Participants: the builtins dim, an added one lit with its cadence and its last check-in.
+    // @unbounded: two lists of at most sixteen a frame
+    @unbounded
     fn draw_people_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
         let pal = self.pal_of("people");
         if h <= 0 {
@@ -5438,20 +5493,23 @@ locus Wand {
         let busy = "," + self.record.threads_in_flight(self.current) + ",";
         // the scoreboard, as the toolset's: this session's turns per thread and when each last spoke
         let now = core::clock();
+        // counted over the whole record, however long the session ran, and counted
+        // again only when the record grew or another session is shown
+        let total = self.record.events.len();
+        let fresh = total == self.people_seen && self.people_conv == self.current
+            && self.people_counts.count() == n;
         let mut counts: bounded[Int; 16] = [];
         let mut last: bounded[Time; 16] = [];
         let mut k0 = 0;
         while k0 < n {
-            counts.push(0) or discard;
-            last.push(core::EPOCH) or discard;
+            counts.push(if fresh { self.people_counts.at(k0) or 0 } else { 0 }) or discard;
+            last.push(if fresh { self.people_last.at(k0) or core::EPOCH } else { core::EPOCH })
+            or discard;
             k0 = k0 + 1;
         }
-        let total = self.record.events.len();
-        let mut e_at = total;
-        let mut looked = 0;
-        while e_at > 0 && looked < 2000 {
+        let mut e_at = if fresh { 0 } else { total };
+        while e_at > 0 {
             e_at = e_at - 1;
-            looked = looked + 1;
             let e = self.record.events.get(e_at) or core::TurnEvent { };
             if e.conv != self.current
                 || e.kind == "entry"
@@ -5477,6 +5535,12 @@ locus Wand {
                 }
                 j = j + 1;
             }
+        }
+        if !fresh {
+            self.people_counts = counts;
+            self.people_last = last;
+            self.people_seen = total;
+            self.people_conv = self.current;
         }
         let mut row = y + 1;
         let mut k = 0;
@@ -5543,6 +5607,10 @@ locus Wand {
             self.people_sel = self.people_sel - 1;
         } else if e.key == "down" && self.people_sel + 1 < n {
             self.people_sel = self.people_sel + 1;
+        } else if e.key == "char" && (e.ch == 118 || e.ch == 86) {
+            // v: see the session as this participant does; again, the whole session
+            let p = list.at(self.people_sel) or core::Participant { };
+            self.set_pov(if self.pov == p.name { "" } else { p.name });
         } else if e.key == "enter" {
             // the participant's page: its hat, role, brief and cadence
             let p = list.at(self.people_sel) or core::Participant { };
@@ -5885,8 +5953,10 @@ locus Wand {
         } else if self.config_field == 4 {
             m.every_min = std::str::parse_int(v) or 0;
         } else if self.config_field == 5 {
-            if len(v) > 0 && len(core::hat_named(self.settings, v).name) == 0 {
-                self.say_flash("no hat named " + v + "; :hats defines one");
+            if len(core::hats_unknown(self.settings, v)) > 0 {
+                self.say_flash(
+                    "no hat named " + core::hats_unknown(self.settings, v) + "; :hats defines one",
+                );
                 return;
             }
             m.hat = v;
@@ -6305,7 +6375,18 @@ locus Wand {
         }
         if n.name == "transcript" {
             self.log_x = x;
-            self.draw_pane_title(s, x, y, w, "Transcript", self.focus == "log");
+            self.draw_pane_title(
+                s,
+                x,
+                y,
+                w,
+                if len(self.pov) > 0 {
+                    "Transcript · as " + self.pov + "  (:pov off for the whole session)"
+                } else {
+                    "Transcript"
+                },
+                self.focus == "log",
+            );
             self.draw_transcript(s, y + 1, w, h - 1);
         } else if n.name == "events" {
             self.draw_events_pane(s, x, y, w, h);
@@ -6544,7 +6625,7 @@ locus Wand {
     fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {
         let pal = self.pal_of("transcript");
         let n = self.transcript_count(self.current);
-        let width = w - 9;
+        let width = w - 2 - GUTTER;
         let total = self.transcript_lines(self.current, width);
         let mut top = self.offset;
         if top < 0 {
@@ -6575,14 +6656,23 @@ locus Wand {
                     visible = rows - drawn;
                 }
                 if visible > 0 {
-                    s.fill(self.log_x - 1, y + drawn, width + 8, visible, pal.entry_bg);
+                    s.fill(self.log_x - 1, y + drawn, width + GUTTER + 1, visible, pal.entry_bg);
                 }
             }
             if skip < lines && e.kind != "call" {
                 s.put(
                     self.log_x,
                     y + drawn,
-                    e.label,
+                    fit(
+                        if e.kind == "reasoning" {
+                            "thinks"
+                        } else if e.kind != "entry" && e.kind != "exit" && len(self.pov) > 0 {
+                            e.kind // a ruling, a check, a guess: named for what it is
+                        } else {
+                            e.label
+                        },
+                        GUTTER - 1,
+                    ),
                     if mine && (e.purpose == "admin" || e.thread == "admin") {
                         pal.ops
                     } else if e.purpose == "meta" {
@@ -6600,9 +6690,9 @@ locus Wand {
             }
             if e.kind == "call" {
                 if skip == 0 {
-                    s.put(self.log_x + 4, y + drawn, "⚙", pal.tool, -1, 0);
+                    s.put(self.log_x + GUTTER - 3, y + drawn, "⚙", pal.tool, -1, 0);
                     s.put(
-                        self.log_x + 7,
+                        self.log_x + GUTTER,
                         y + drawn,
                         fit(e.label + "   " + e.status, width),
                             -1,
@@ -6614,7 +6704,7 @@ locus Wand {
             } else if e.kind == "exit" && len(e.detail) == 0 {
                 if skip == 0 {
                     s.put(
-                        self.log_x + 7,
+                        self.log_x + GUTTER,
                         y + drawn,
                         fit(self.waiting_text(e), width),
                             -1,
@@ -6626,7 +6716,7 @@ locus Wand {
             } else {
                 let d = draw_wrapped_bg(
                     s,
-                    self.log_x + 7,
+                    self.log_x + GUTTER,
                     y + drawn,
                     width,
                     e.detail,
@@ -6713,12 +6803,14 @@ locus Wand {
         let rows_here = h - 1;
         let pinned = self.ev_sel >= 0 && self.ev_sel < n - 1;
         let newer = if pinned { n - 1 - self.ev_sel } else { 0 };
+        let whose = if len(self.pov) > 0 { " · " + self.pov } else { "" };
         let title = if pinned {
-            "Events[" + to_string(n) + "]  pinned on #" + to_string(self.ev_sel + 1) + " · "
+            "Events[" + to_string(n) + "]" + whose + "  pinned on #" + to_string(self.ev_sel + 1)
+                + " · "
                 + to_string(newer)
                 + " newer below · end follows"
         } else {
-            "Events[" + to_string(n) + "]"
+            "Events[" + to_string(n) + "]" + whose
         };
         self.draw_pane_title(s, x, y, w, title, self.focus == "events" || pinned);
         if n == 0 {
@@ -7171,7 +7263,7 @@ locus Wand {
     fn transcript_width(s: tui::Screen) -> Int {
         let w = s.w;
         let log_w = w - self.side_width(w);
-        return log_w - 1 - 9;
+        return log_w - 3 - GUTTER;
     }
 
     /// The transcript's height in visual lines once every entry is wrapped
@@ -7214,18 +7306,46 @@ locus Wand {
 
     fn refresh_index() {
         let total = self.record.events.len();
-        if total == self.index_len && self.current == self.index_conv {
+        if total == self.index_len && self.current == self.index_conv
+            && self.pov == self.index_pov
+        {
             return;
         }
         self.index_len = total;
         self.index_conv = self.current;
+        self.index_pov = self.pov;
         let id = self.current;
+        let pov = self.pov;
+        let all_turns = self.record.turn_count(id);
+        if len(pov) > 0 {
+            // whose turn each one is: the thread its exit speaks as
+            let mut t0 = 0;
+            while t0 <= all_turns {
+                self.put_int(self.owned, t0, 0);
+                t0 = t0 + 1;
+            }
+            let mut k0 = 0;
+            while k0 < total {
+                let e = self.record.events.get(k0) or core::TurnEvent { };
+                if e.conv == id && e.kind == "exit" && e.thread == pov && e.turn <= all_turns {
+                    self.put_int(self.owned, e.turn, 1);
+                }
+                k0 = k0 + 1;
+            }
+        }
         // log order
         let mut n = 0;
         let mut k = 0;
         while k < total {
             let e = self.record.events.get(k) or core::TurnEvent { };
-            if e.conv == id {
+            // its own events, and in a turn it performed, the turn's own rows (the
+            // calls are filed under main whoever made them); never another thread's
+            let own_turn = len(pov) > 0 && (self.owned.get(e.turn) or 0) == 1
+                && (e.thread == "main" || e.thread == "you" || len(e.thread) == 0)
+                && (e.kind == "call" || e.kind == "result" || e.kind == "round" || e.kind == "model"
+                        || e.kind == "entry"
+                        || e.kind == "ask");
+            if e.conv == id && (len(pov) == 0 || e.thread == pov || own_turn) {
                 self.put_int(self.evs, n, k);
                 n = n + 1;
             }
@@ -7252,6 +7372,13 @@ locus Wand {
                 }
                 i = i + 1;
             }
+            let mine = len(pov) > 0 && (self.owned.get(t) or 0) == 1;
+            if len(pov) > 0 && !mine {
+                // another's turn: only what the point of view itself did in it (a
+                // ruling, a check, a guess), as entries of their own
+                entry = -1;
+                exit = -1;
+            }
             if entry >= 0 {
                 self.put_int(self.order, m, entry);
                 m = m + 1;
@@ -7260,7 +7387,15 @@ locus Wand {
             while i < n {
                 let at = self.evs.get(i) or 0;
                 let e = self.record.events.get(at) or core::TurnEvent { };
-                if e.turn == t && e.kind == "call" {
+                let shown = if len(pov) == 0 {
+                    e.kind == "call"
+                } else if mine {
+                    e.kind == "call" || (e.kind == "reasoning" && e.thread == pov)
+                } else {
+                    e.thread == pov && e.kind != "entry" && e.kind != "exit" && e.kind != "round"
+                        && e.kind != "model"
+                };
+                if e.turn == t && shown {
                     self.put_int(self.order, m, at);
                     m = m + 1;
                 }
@@ -7290,7 +7425,9 @@ locus Wand {
     /// then the tool calls as they were made, then the reply.
 
     fn transcript_count(id: String) -> Int {
-        if id == self.index_conv && self.index_len == self.record.events.len() {
+        if id == self.index_conv && self.index_len == self.record.events.len()
+            && self.pov == self.index_pov
+        {
             return self.order_n;
         }
         self.refresh_index();

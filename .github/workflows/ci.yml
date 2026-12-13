@@ -34,10 +34,11 @@ jobs:
         run: |
           bash hands/tools.sh >/dev/null
           bash core/admin.sh >/dev/null
+          bash hands/primer.sh >/dev/null
           bash core/design.sh >/dev/null
           hale fmt ./core ./hands >/dev/null
-          git diff --exit-code -- hands/tools_gen.hl core/admin_tools_gen.hl core/design_gen.hl core/kb_gen.hl \
-            || { echo "a generated file is stale: rerun hands/tools.sh, core/admin.sh or core/design.sh and commit"; exit 1; }
+          git diff --exit-code -- hands/tools_gen.hl hands/primer_gen.hl core/admin_tools_gen.hl core/design_gen.hl core/kb_gen.hl \
+            || { echo "a generated file is stale: rerun hands/tools.sh, hands/primer.sh, core/admin.sh or core/design.sh and commit"; exit 1; }
 
   agent:
     name: agent

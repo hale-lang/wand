@@ -270,6 +270,91 @@ locus Model {
         };
     }
 
+    /// One whole answer, gathered off a stream nobody watches. What bounds the
+    /// wait is silence, not the answer's length: the call fails only when no
+    /// piece arrives for `idle_ms`, so a slow model that is still talking is
+    /// never cut off and a dead socket is noticed soon. The usage comes back
+    /// with the text.
+    // @unbounded: one answer's pieces, bounded by the stream's own deadline
+    @unbounded
+    fn gather(
+        model: String,
+        turns: bounded[Turn; 256],
+        max_tokens: Int,
+        cache_key: String,
+        turn: Int,
+        idle_ms: Int
+    ) -> Answer {
+        if self.kind == "cli" {
+            return run_cli(self.base, model, transcript_text(messages_json(turns)));
+        }
+        let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
+            return Answer { error: "bad url: " + err.detail };
+        };
+        let body = request_body(model, messages_json(turns), max_tokens, true, cache_key, turn);
+        let up = std::http::SseReader {
+            req: std::http::ClientRequest {
+                method: "POST",
+                url: url,
+                headers: "Content-Type: application/json",
+                body: std::bytes::from_string(body),
+            },
+            bearer: self.key,
+            timeout_ms: STREAM_TIMEOUT_MS,
+        };
+        if up.body.status != 200 {
+            return Answer {
+                error: if up.body.status == 0 { no_answer(up, self.base) } else {
+                    "the gateway answered " + to_string(up.body.status) + error_body(up)
+                },
+            };
+        }
+        let mut text = std::str::builder_new();
+        let mut finish = "";
+        let mut error = "";
+        let mut tin = 0;
+        let mut tout = 0;
+        let mut cost = 0;
+        while true {
+            let e = up.event_within(idle_ms) or {
+                if err.kind == "idle" {
+                    error = "the model went silent for " + to_string(idle_ms / 1000) + "s";
+                } else if err.kind != "end" {
+                    error = err.kind + ": " + err.detail;
+                }
+                break;
+            };
+            if e.data == "[DONE]" {
+                break;
+            }
+            if len(self.cancel_path) > 0 && std::io::fs::file_exists(self.cancel_path) {
+                error = "cancelled";
+                break;
+            }
+            let d = delta_of(e.data);
+            if len(d.text) > 0 {
+                text = std::str::builder_append(text, d.text);
+            }
+            if len(d.finish) > 0 {
+                finish = d.finish;
+            }
+            let u = usage_of(e.data);
+            if u.input_tokens > 0 || u.output_tokens > 0 {
+                tin = u.input_tokens;
+                tout = u.output_tokens;
+                cost = u.cost_micros;
+            }
+        }
+        return Answer {
+            text: std::str::builder_finish(text),
+            finish: finish,
+            error: error,
+            input_tokens: tin,
+            output_tokens: tout,
+            cost_micros: cost,
+        };
+    }
+
     /// The same answer as events: each delta is printed as it arrives (the
     /// smoke test's reader; the harness will hand deltas on instead), and
     /// the whole is returned once the stream ends.
@@ -541,6 +626,13 @@ locus Model {
                 purpose: purpose,
                 done: true,
                 finish: finish,
+                // a work that ends in plain words has said its result in this last
+                // call: that, not everything the turn streamed, is what it hands on
+                verdict: if purpose == "work" && len(error) == 0 && finish != "cancelled" {
+                    std::str::trim(std::str::builder_finish(text))
+                } else {
+                    ""
+                },
                 input_tokens: tin,
                 output_tokens: tout,
                 gateway: self.gateway,

@@ -126,6 +126,13 @@ fn default_tools(tools: Tools) {
     tools.push(Tool { name: "Toolchain::build", family: "toolchain", about: "the repo's build" });
     tools.push(
         Tool {
+            name: "Toolchain::doc",
+            family: "toolchain",
+            about: "the toolchain's own reference: a module, a name, a search",
+        },
+    );
+    tools.push(
+        Tool {
             name: "Toolchain::fmt",
             family: "toolchain",
             about: "the repo's formatter, in place",
@@ -299,6 +306,7 @@ fn call_label(name: String, args: String) -> String {
             | "Git::diff" -> "path",
         "Files::search" -> "pattern",
         "Toolchain::check" | "Toolchain::test" | "Toolchain::build" | "Toolchain::fmt" -> "target",
+        "Toolchain::doc" -> "topic",
         "Web::fetch" -> "url",
         "Sources::search" -> "query",
         "Ops::exec" -> "command",

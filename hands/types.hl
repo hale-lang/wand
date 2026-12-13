@@ -67,6 +67,24 @@ type ToolchainReq {
     target: String = ".";
 }
 
+/// A question for the toolchain's own reference.
+type DocReq {
+    /// What to look up. For Hale: a stdlib module (`std::str`) lists its signatures; a full name
+    /// (`std::str::split`) gives that entry whole; a bare word (`split`) searches every module; a
+    /// directory of the tree (`./core`) gives that seed's own API; empty lists the modules.
+    topic: String = "";
+    /// For a module: every entry whole, not the signatures alone.
+    full: Bool = false;
+}
+
+type DocOut {
+    topic: String = "";
+    /// How the topic was read: index | module | entry | search | seed.
+    kind: String = "";
+    entries: Int = 0;
+    text: String = "";
+}
+
 type RunOut {
     command: String = "";
     code: Int = 0;

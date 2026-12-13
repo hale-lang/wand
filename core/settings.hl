@@ -39,6 +39,10 @@ type Settings {
     compact_at: Int = 70;
     /// How many members of a stage run at once under a goal, unless a session says otherwise.
     parallel: Int = 2;
+    /// The language layer: auto | off. On `auto`, a thread that holds the hands in
+    /// a repository whose manifest names a language wand has a primer for (Hale,
+    /// by `hale.toml`) reads that primer under its hat.
+    language_layer: String = "auto";
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
     resume_within: Int = 15;
@@ -634,6 +638,10 @@ fn participant_copy(p: SavedParticipant) -> SavedParticipant {
     };
 }
 
+/// The hats that ship: worn by name like any other, and a hat of the same
+/// name that the person defines takes its place.
+const BUILTIN_HATS: String = "hale";
+
 /// The hat named; an empty one when there is none.
 fn hat_named(s: Settings, name: String) -> Hat {
     for h in s.hats {
@@ -641,7 +649,74 @@ fn hat_named(s: Settings, name: String) -> Hat {
             return hat_copy(h);
         }
     }
+    if name == "hale" {
+        return Hat { name: "hale", text: hands::HALE_PRIMER };
+    }
     return Hat { };
+}
+
+/// The first hat of a wearer's `hat` that does not exist, or "". A wearer's
+/// hat is one name or several stacked with `+` (`backend+hale`): a role
+/// hat and a language hat are worn together.
+fn hats_unknown(s: Settings, names: String) -> String {
+    for part in std::str::split(names, "+") {
+        let name = std::str::trim(part);
+        if len(name) > 0 && len(hat_named(s, name).name) == 0 {
+            return name;
+        }
+    }
+    return "";
+}
+
+/// The hats a wearer has on, as layers of its system prompt, in the order worn.
+// @unbounded: a few hats' text
+@unbounded
+fn hats_layer(s: Settings, names: String) -> String {
+    let mut out = "";
+    for part in std::str::split(names, "+") {
+        let h = hat_named(s, std::str::trim(part));
+        if len(h.text) > 0 {
+            out = out + "\n\nYou wear the hat `" + h.name + "`: " + h.text;
+        }
+    }
+    return out;
+}
+
+/// What the hats say, without the framing, for a screen.
+// @unbounded: a few hats' text
+@unbounded
+fn hats_words(s: Settings, names: String) -> String {
+    let mut out = "";
+    for part in std::str::split(names, "+") {
+        let h = hat_named(s, std::str::trim(part));
+        if len(h.text) > 0 {
+            out = out + (if len(out) > 0 { "  ·  " } else { "" }) + h.text;
+        }
+    }
+    return out;
+}
+
+/// The role a wearer answers in under its hats: the first hat that names one, else its own.
+fn hats_role(s: Settings, names: String, role: String) -> String {
+    for part in std::str::split(names, "+") {
+        let h = hat_named(s, std::str::trim(part));
+        if len(h.role) > 0 {
+            return h.role;
+        }
+    }
+    return role;
+}
+
+/// The language layer for a working tree: the primer of the language its
+/// manifest names, "" when the setting is off or there is none for it.
+fn language_layer(s: Settings, root: String) -> String {
+    if s.language_layer == "off" {
+        return "";
+    }
+    if std::io::fs::file_exists(root + "/hale.toml") {
+        return hands::HALE_PRIMER;
+    }
+    return "";
 }
 
 /// The saved participant named; an empty one when there is none.
@@ -823,6 +898,7 @@ fn copy_settings(s: Settings) -> Settings {
         out.endpoints.push(endpoint_copy(e)) or discard;
     }
     out.parallel = s.parallel;
+    out.language_layer = s.language_layer;
     return out;
 }
 

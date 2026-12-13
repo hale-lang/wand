@@ -526,17 +526,12 @@ locus Session {
 
     /// A hat's text as a layer of a system prompt; nothing for the empty hat.
     fn hat_layer(name: String) -> String {
-        let h = core::hat_named(self.settings, name);
-        if len(h.text) == 0 {
-            return "";
-        }
-        return "\n\nYou wear the hat `" + h.name + "`: " + h.text;
+        return core::hats_layer(self.settings, name);
     }
 
     /// The role a speaker answers in under a hat: the hat's when it names one.
     fn role_under(hat: String, role: String) -> String {
-        let h = core::hat_named(self.settings, hat);
-        return if len(h.role) > 0 { h.role } else { role };
+        return core::hats_role(self.settings, hat, role);
     }
 
     /// The main thread's history under its hat: the hat as the system turn
@@ -581,7 +576,8 @@ locus Session {
             self.say(
                 "hat: " + (if len(c.hat) > 0 { c.hat } else { "none" })
                     + "; hats kept: " + (if len(names) > 0 { names } else { "none" })
-                    + "  ·  /hat <name> wears one, /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>",
+                    + "; built in: " + core::BUILTIN_HATS
+                    + "  ·  /hat <name> wears one (a+b wears two), /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>",
             );
             return;
         }
@@ -676,11 +672,16 @@ locus Session {
             self.say("hat off");
             return;
         }
-        let h = core::hat_named(self.settings, name);
-        if len(h.name) == 0 {
-            self.say("no hat named " + name + "; /hat define " + name + ": <text>");
+        let missing = core::hats_unknown(self.settings, name);
+        if len(missing) > 0 {
+            self.say("no hat named " + missing + "; /hat define " + missing + ": <text>");
             return;
         }
+        let h = core::Hat {
+            name: name,
+            text: core::hats_words(self.settings, name),
+            role: core::hats_role(self.settings, name, ""),
+        };
         c.hat = name;
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
@@ -753,8 +754,9 @@ locus Session {
             if verb == "hat" {
                 if len(value) == 0 || value == "off" || value == "none" {
                     p.hat = "";
-                } else if len(core::hat_named(self.settings, value).name) == 0 {
-                    self.say("no hat named " + value + "; /hat define " + value + ": <text>");
+                } else if len(core::hats_unknown(self.settings, value)) > 0 {
+                    let missing = core::hats_unknown(self.settings, value);
+                    self.say("no hat named " + missing + "; /hat define " + missing + ": <text>");
                     return;
                 } else {
                     p.hat = value;
@@ -906,6 +908,22 @@ locus Session {
         self.say(
             "/meta [list | on|off [name] | add <name>[: <brief>] | every <name> <turns> [<min>] | role <name> <role> | hat <name> <hat>|off | brief <name>: <text> | save <name> | now [name] | drop <name>]",
         );
+    }
+
+    /// The role the ops position rules in, for one conversation: its
+    /// participant's, so `/meta role ops think.deep` buys a deeper ruling. A
+    /// ruling is a short tactical answer, and the quick thinker is the default.
+    fn ops_role(conv: String) -> String {
+        let n = self.record.participants.len();
+        let mut i = 0;
+        while i < n {
+            let p = self.record.participants.get(i) or core::Participant { };
+            i = i + 1;
+            if p.conv == conv && p.name == "ops" && !p.gone && len(p.role) > 0 {
+                return p.role;
+            }
+        }
+        return "think.quick";
     }
 
     /// The participants in one line: the builtins by name, the added ones with their state.
@@ -2981,7 +2999,8 @@ locus Session {
     ) {
         let ep = core::endpoint_for(self.settings, role);
         let gp = core::endpoint_for(self.settings, "decision");
-        let op = core::endpoint_for(self.settings, "think.deep");
+        let ops_role = self.ops_role(id);
+        let op = core::endpoint_for(self.settings, ops_role);
         let ask = StreamAsk {
             conv: id,
             turn: n,
@@ -2999,7 +3018,16 @@ locus Session {
             gateway: ep.name,
             guard_gateway: gp.name,
             ops_gateway: op.name,
-            messages: model::messages_json(history),
+            // a thread that holds the hands reads the tree's language under its hat
+            messages: model::messages_json(
+                if purpose != "meta" && purpose != "admin"
+                    && (std::str::starts_with(role, "do.") || purpose == "work")
+                {
+                    with_language(history, core::language_layer(self.settings, self.root))
+                } else {
+                    history
+                },
+            ),
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
             mcp: servers_json(self.settings.mcp),
@@ -3034,7 +3062,7 @@ locus Session {
             ops_model: if self.bare(id) {
                 ""
             } else {
-                core::model_for(self.settings, "think.deep")
+                core::model_for(self.settings, ops_role)
             },
             auto: self.settings.approve,
             read_roots: self.settings.read_roots,
@@ -3111,6 +3139,22 @@ locus Session {
             self.record.events.push(ev);
         }
         if t.status == "running" || t.status == "asking" {
+            if t.judge_in > 0 || t.judge_out > 0 {
+                // the ops position thought about this one: its spend is the session's too
+                core::note_usage(core::UsageRow {
+                    at: core::clock(),
+                    gateway: t.judge_gateway,
+                    backend: core::endpoint_named(self.settings, t.judge_gateway).backend,
+                    model: t.judge_model,
+                    thread: "ops",
+                    purpose: "ops",
+                    conv: t.conv,
+                    turn: t.turn,
+                    tokens_in: t.judge_in,
+                    tokens_out: t.judge_out,
+                    cost_micros: t.judge_cost,
+                });
+            }
             if len(t.verdict) > 0 {
                 let o = core::TurnEvent {
                     conv: t.conv,
@@ -3513,6 +3557,12 @@ locus Session {
             // a reply that opens with blank lines would print its label on an empty row
             let piece = if len(exit.detail) == 0 {
                 std::str::trim_prefix(std::str::trim_prefix(d.text, "\n\n"), "\n")
+            } else if std::str::ends_with(exit.detail, "\n\n") {
+                // one blank line between what two rounds said, never a column of them:
+                // a round that said nothing, or opened with newlines, adds none
+                newlines_off(d.text)
+            } else if d.text == "\n\n" && std::str::ends_with(exit.detail, "\n") {
+                "\n"
             } else {
                 d.text
             };
@@ -3608,6 +3658,7 @@ locus Session {
         if failed && len(exit.detail) == 0 {
             exit.detail = d.error;
         }
+        exit.at = now; // an exit is when the thread finished speaking, not when it began
         self.record.events.set(exit_at, exit) or discard;
         self.record.events.set(call_at, call) or discard;
         self.save_event(call);
@@ -4055,4 +4106,44 @@ fn route_target(text: String) -> String {
     let (line, _) = std::str::cut(std::str::trim(named), "\n") or { (std::str::trim(named), "") };
     let (first, _) = std::str::cut(std::str::trim(line), " ") or { (std::str::trim(line), "") };
     return std::str::trim_suffix(std::str::trim_suffix(std::str::trim(first), "."), ",");
+}
+
+/// A history with the language layer under whatever the system turn already
+/// says: after the hat, so the role is read first and the language's rules
+/// stand closest to the work. A thread already wearing the same text as a
+/// hat is not told twice.
+fn with_language(
+    history: bounded[model::Turn; 256],
+    layer: String
+) -> bounded[model::Turn; 256] {
+    if len(layer) == 0 {
+        return history;
+    }
+    let mut out: bounded[model::Turn; 256] = [];
+    let first = history.at(0) or model::Turn { role: "", content: "" };
+    if first.role != "system" {
+        out.push(model::Turn { role: "system", content: layer }) or discard;
+    }
+    let mut i = 0;
+    for t in history {
+        if i == 0 && t.role == "system" && !std::str::contains(t.content, layer) {
+            let mut sys = t;
+            sys.content = t.content + "\n\n" + layer;
+            out.push(sys) or { break; };
+        } else {
+            out.push(t) or { break; };
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// A piece of streamed text without the newlines it opens with.
+fn newlines_off(piece: String) -> String {
+    let view = std::str::bytes_view(piece);
+    let mut i = 0;
+    while i < len(piece) && std::str::byte_at(view, i) == 10 {
+        i = i + 1;
+    }
+    return std::str::substring(piece, i, len(piece));
 }

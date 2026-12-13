@@ -1,0 +1,434 @@
+// The rules that are read off a call before any model is asked: which words
+// of a shell command are paths and where they point, which typed hand already
+// does a command's job, which scripts a command runs, and which paths in the
+// tree are too touchy to write without the person. All of it is text in,
+// text out, so it is tested without a shell.
+
+/// One word of a shell command, as a shell would split it: quotes taken off,
+/// operators as words of their own.
+type ShellWord {
+    text: String = "";
+    /// The first word of a simple command: what is run.
+    first: Bool = false;
+    /// Any part of it stood in quotes.
+    quoted: Bool = false;
+    /// An operator (`;`, `|`, `&&`, `>`, `<<`, …), not a word.
+    op: Bool = false;
+}
+
+fn shell_break(b: Int) -> Bool {
+    // ; | & ( ) newline < >
+    return b == 59 || b == 124 || b == 38 || b == 40 || b == 41 || b == 10 || b == 60 || b == 62;
+}
+
+/// A command split the way a shell splits it, as far as the rules need: single
+/// and double quotes, backslash escapes, the operators, and here-document
+/// bodies left out (they are data for the command that reads them, unless that
+/// command is a shell).
+// @unbounded: one command's words, capped at the list's 256
+@unbounded
+fn shell_words(command: String) -> bounded[ShellWord; 256] {
+    let mut out: bounded[ShellWord; 256] = [];
+    let view = std::str::bytes_view(command);
+    let n = len(command);
+    let mut i = 0;
+    let mut cur = "";
+    let mut run = 0; // where the piece being read began
+    let mut open = false; // a word is being read
+    let mut quoted = false;
+    let mut quote = 0;
+    let mut first = true;
+    let mut head = "";
+    let mut heredoc = ""; // the delimiter of a here-document whose body follows the line
+    let mut want_delim = false;
+    while i <= n {
+        let b = if i < n { std::str::byte_at(view, i) } else { 10 };
+        if quote != 0 && i < n {
+            if b == quote {
+                cur = cur + std::str::slice(view, run, i);
+                run = i + 1;
+                quote = 0;
+            }
+            i = i + 1;
+            continue;
+        }
+        if b == 39 || b == 34 {
+            if !open {
+                open = true;
+                run = i;
+            }
+            cur = cur + std::str::slice(view, run, i);
+            run = i + 1;
+            quote = b;
+            quoted = true;
+            i = i + 1;
+            continue;
+        }
+        if b == 92 && i + 1 < n {
+            // a backslash takes the next byte as it is
+            if !open {
+                open = true;
+                run = i;
+            }
+            cur = cur + std::str::slice(view, run, i);
+            run = i + 1;
+            i = i + 2;
+            continue;
+        }
+        let space = b == 32 || b == 9 || b == 13;
+        let brk = shell_break(b) || i == n;
+        if !space && !brk {
+            if !open {
+                open = true;
+                run = i;
+            }
+            i = i + 1;
+            continue;
+        }
+        if open {
+            cur = cur + std::str::slice(view, run, if i < n { i } else { n });
+            if want_delim {
+                heredoc = std::str::trim_prefix(cur, "-");
+                want_delim = false;
+            } else {
+                if first {
+                    head = cur;
+                }
+                out.push(ShellWord { text: cur, first: first, quoted: quoted }) or discard;
+                first = false;
+            }
+            cur = "";
+            open = false;
+            quoted = false;
+        }
+        if i >= n {
+            break;
+        }
+        if space {
+            i = i + 1;
+            continue;
+        }
+        // an operator: two bytes when doubled, and `>&` / `<&` as one redirection
+        let next = if i + 1 < n { std::str::byte_at(view, i + 1) } else { 0 };
+        let mut width = 1;
+        if next == b && b != 40 && b != 41 && b != 10 {
+            width = 2;
+        } else if (b == 62 || b == 60) && next == 38 {
+            width = 2;
+        }
+        let text = std::str::slice(view, i, i + width);
+        if b == 10 && len(heredoc) > 0 {
+            // the body: every line up to the delimiter on a line of its own
+            let shell = head == "sh" || head == "bash" || head == "zsh";
+            let mut at = i + 1;
+            let mut after = n;
+            while at < n {
+                let nl = std::str::find(view, "\n", at);
+                let stop = if nl < 0 { n } else { nl };
+                if std::str::trim(std::str::slice(view, at, stop)) == heredoc {
+                    after = if nl < 0 { n } else { nl + 1 };
+                    break;
+                }
+                at = stop + 1;
+            }
+            heredoc = "";
+            if !shell {
+                out.push(ShellWord { text: "\n", op: true }) or discard;
+                first = true;
+                i = after;
+                continue;
+            }
+            // a shell reads its body as commands: the walk goes on through it
+        }
+        if text == "<<" {
+            want_delim = true;
+        }
+        out.push(ShellWord { text: text, op: true }) or discard;
+        // a redirection's target is a word of the same command; the rest start a new one
+        if b != 62 && b != 60 {
+            first = true;
+        }
+        i = i + width;
+    }
+    return out;
+}
+
+/// Whether a word reads as a path at all: one word, none of the marks that
+/// only code and patterns carry.
+fn pathish(w: String) -> Bool {
+    if len(w) == 0 || std::str::contains(w, "://") || std::str::starts_with(w, "//") {
+        return false;
+    }
+    let view = std::str::bytes_view(w);
+    let mut i = 0;
+    while i < len(w) {
+        let b = std::str::byte_at(view, i);
+        // space tab newline < > { } ( ) | ; \ ^ " ' ` = , [ ]
+        if b == 32 || b == 9 || b == 10 || b == 60 || b == 62 || b == 123 || b == 125 || b == 40
+            || b == 41 || b == 124 || b == 59 || b == 92 || b == 94 || b == 34 || b == 39 || b == 96
+            || b == 61 || b == 44 || b == 91 || b == 93
+        {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+/// Whether a command takes code or a pattern as its first plain argument.
+fn takes_pattern(head: String) -> Bool {
+    return match head {
+        "sed" | "awk" | "gawk" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "jq" | "perl" -> true,
+        _ -> false,
+    };
+}
+
+/// The first word of a command that names a path outside the working tree:
+/// the home directory, a parent, or an absolute path that is not the tree
+/// itself, a tree the person granted, or a system location. "" when every
+/// path stays inside. Patterns, inline code and here-document bodies are not
+/// paths: `sed -n '/<pre/p'`, `node -e '[...xs]'` and `// a comment` name none.
+fn outside_tree(root: String, read_roots: String, command: String) -> String {
+    let home = std::env::var("HOME");
+    let base = std::str::trim_suffix(root, "/");
+    let mut pattern_due = false;
+    let mut code_due = false;
+    for t in shell_words(command) {
+        if t.op {
+            continue;
+        }
+        if t.first {
+            pattern_due = takes_pattern(t.text);
+            code_due = false;
+        } else if code_due {
+            code_due = false;
+            continue; // the code after -e or -c
+        } else if std::str::starts_with(t.text, "-") {
+            if t.text == "-e" || t.text == "-c" || t.text == "-p" || t.text == "--eval"
+                || t.text == "--print"
+            {
+                code_due = true;
+                pattern_due = false;
+            }
+            // a flag may still carry a path after its `=`
+            let eq = std::str::index_of(t.text, "=");
+            if eq < 0 {
+                continue;
+            }
+            let hit = outside_word(
+                home,
+                base,
+                read_roots,
+                std::str::substring(t.text, eq + 1, len(t.text)),
+            );
+            if len(hit) > 0 {
+                return hit;
+            }
+            continue;
+        } else if pattern_due {
+            pattern_due = false;
+            continue; // the pattern or the script
+        }
+        let hit = outside_word(home, base, read_roots, t.text);
+        if len(hit) > 0 {
+            return hit;
+        }
+    }
+    return "";
+}
+
+/// One word judged as a path: itself when it points outside the tree, else "".
+fn outside_word(home: String, base: String, read_roots: String, word: String) -> String {
+    let w0 = std::str::trim_suffix(std::str::trim_suffix(word, ","), ":");
+    if !pathish(w0) {
+        return "";
+    }
+    let w = if std::str::starts_with(w0, "~/") || w0 == "~" {
+        home + std::str::trim_prefix(w0, "~")
+    } else if std::str::starts_with(w0, "${HOME}") {
+        home + std::str::trim_prefix(w0, "${HOME}")
+    } else if std::str::starts_with(w0, "$HOME") {
+        home + std::str::trim_prefix(w0, "$HOME")
+    } else {
+        w0
+    };
+    for part in std::str::split(w, "/") {
+        if part == ".." {
+            return w0; // a parent, as a component of a path: `...` and `a..b` are not
+        }
+    }
+    if !std::str::starts_with(w, "/") {
+        return "";
+    }
+    let clean = std::str::trim_suffix(w, "/");
+    if clean == base || std::str::starts_with(w, base + "/") {
+        return "";
+    }
+    for r in std::str::split(read_roots, ";") {
+        let rr = std::str::trim_suffix(std::str::trim(r), "/");
+        if len(rr) > 0 && (clean == rr || std::str::starts_with(w, rr + "/")) {
+            return "";
+        }
+    }
+    for sys in std::str::split("/tmp,/dev,/usr,/bin,/opt,/etc,/private/tmp", ",") {
+        if clean == sys || std::str::starts_with(w, sys + "/") {
+            return "";
+        }
+    }
+    return if len(clean) == 0 { "" } else { w0 };
+}
+
+/// The typed hand that already does what a command does, or "". Only a plain
+/// pipeline of readers is covered: anything that redirects, chains (`;`,
+/// `&&`, `||`), feeds a here-document or runs in the background is a command
+/// of its own, and `cat > f <<EOF` is a write, not a read.
+fn covered_by_hand(command: String) -> String {
+    let mut hand = "";
+    let mut head = "";
+    let mut second = "";
+    let mut n = 0;
+    let mut writes = false;
+    let words = shell_words(command);
+    let count = words.count();
+    let mut i = 0;
+    while i <= count {
+        let t = words.at(i) or ShellWord { text: "|", op: true };
+        if t.op && t.text != "|" {
+            return "";
+        }
+        if !t.op {
+            if n == 0 {
+                head = t.text;
+            } else if n == 1 {
+                second = t.text;
+            }
+            // a reader told to write is not a read
+            if (head == "sed" && std::str::starts_with(t.text, "-i"))
+                || (head == "find" && (t.text == "-delete" || std::str::starts_with(t.text, "-exec")
+                        || t.text == "-ok"))
+            {
+                writes = true;
+            }
+            n = n + 1;
+            i = i + 1;
+            continue;
+        }
+        // the end of one segment of the pipeline
+        let h = match head {
+            "cat"
+                | "head"
+                | "tail"
+                | "less"
+                | "more"
+                | "sed"
+                | "awk"
+                | "wc"
+                | "nl" -> "Files::read",
+            "ls" | "find" | "tree" | "fd" -> "Files::list",
+            "grep" | "rg" | "ag" | "egrep" | "fgrep" -> "Files::search",
+            "git" -> match second {
+                "status" -> "Git::status",
+                "diff" -> "Git::diff",
+                "commit" -> "Git::commit",
+                _ -> "",
+            },
+            "hale" -> match second {
+                "check" -> "Toolchain::check",
+                "test" -> "Toolchain::test",
+                "build" -> "Toolchain::build",
+                "fmt" -> "Toolchain::fmt",
+                "doc" -> "Toolchain::doc",
+                _ -> "",
+            },
+            "sort" | "uniq" | "cut" | "tr" | "echo" -> hand,
+            _ -> "",
+        };
+        if len(h) == 0 || writes {
+            return "";
+        }
+        if len(hand) == 0 {
+            hand = h;
+        }
+        head = "";
+        second = "";
+        n = 0;
+        i = i + 1;
+    }
+    return hand;
+}
+
+/// The scripts a command names that exist in the tree, with their text, so
+/// whoever rules on the command reads what it is about to run; at most two,
+/// 4 KiB each. A script named by its absolute path inside the tree counts.
+// @unbounded: at most two scripts of 4 KiB
+@unbounded
+fn scripts_named(root: String, command: String) -> String {
+    let base = std::str::trim_suffix(root, "/");
+    let mut out = "";
+    let mut n = 0;
+    for t in shell_words(command) {
+        if t.op {
+            continue;
+        }
+        let w = std::str::trim_prefix(std::str::trim_prefix(t.text, base + "/"), "./");
+        let script = std::str::ends_with(w, ".sh") || std::str::ends_with(w, ".py")
+            || std::str::ends_with(w, ".rb") || std::str::ends_with(w, ".js")
+            || std::str::ends_with(w, ".pl") || std::str::ends_with(w, ".bash")
+            || std::str::ends_with(w, ".hl");
+        if !script || n >= 2 || !path_ok(w) {
+            continue;
+        }
+        let full = base + "/" + w;
+        if !std::io::fs::file_exists(full) {
+            continue;
+        }
+        let text = std::io::fs::read_file(full) or "";
+        let shown = if len(text) > 4096 { cut_utf8(text, 4096) + "\n…" } else { text };
+        out = out + "--- " + w + " ---\n" + shown + "\n";
+        n = n + 1;
+    }
+    return out;
+}
+
+/// What makes a path in the tree too touchy to write without the person, or
+/// "" for an ordinary source file: a place secrets live, the repository's own
+/// plumbing, or code that is vendored or generated and is not edited by hand.
+fn sensitive_path(path: String) -> String {
+    let p = std::str::lower(std::str::trim_prefix(path, "./"));
+    let name = std::str::substring(p, std::str::last_index_of(p, "/") + 1, len(p));
+    if std::str::starts_with(name, ".env") || name == ".netrc" || name == ".npmrc"
+        || name == ".pypirc"
+        || std::str::starts_with(name, "id_rsa")
+        || std::str::starts_with(name, "id_ed25519")
+        || std::str::ends_with(name, ".pem")
+        || std::str::ends_with(name, ".key")
+        || std::str::ends_with(name, ".p12")
+        || std::str::ends_with(name, ".pfx")
+        || std::str::ends_with(name, ".keystore")
+        || std::str::contains(name, "secret")
+        || std::str::contains(name, "credential")
+    {
+        return "a file where secrets live (" + name + ")";
+    }
+    for part in std::str::split(p, "/") {
+        if part == ".ssh" || part == ".aws" || part == ".gnupg" || part == "vault"
+            || part == "secrets"
+        {
+            return "a directory where secrets live (" + part + "/)";
+        }
+        if part == ".git" || part == ".wand" || part == ".hale" {
+            return "the repository's own plumbing (" + part + "/)";
+        }
+        if part == "vendor" || part == "node_modules" || part == "third_party" {
+            return "vendored code (" + part + "/)";
+        }
+    }
+    if std::str::contains(name, "_gen.") || std::str::contains(name, ".gen.")
+        || std::str::contains(name, ".generated.")
+        || std::str::ends_with(name, ".lock")
+        || name == "package-lock.json"
+    {
+        return "a generated file (" + name + ")";
+    }
+    return "";
+}

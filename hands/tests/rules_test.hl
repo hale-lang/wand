@@ -1,0 +1,102 @@
+// The rules read off a shell command and a path before any model is asked:
+// every case here was a wrong ruling in a real run, or the right one beside it.
+
+import ".." as hands;
+
+fn outside(command: String) -> String {
+    return hands::outside_tree("/work/repo", "/granted/docs", command);
+}
+
+fn main() {
+    // patterns, inline code and comments are not paths
+    std::test::assert(
+        outside("sed -n '/<pre id=\"probe\">/,/<\\/pre>/p' index.html") == "",
+        "a sed address",
+    );
+    std::test::assert(
+        outside("node -e 'const m = [...body.matchAll(/\\{([^{}]*)\\}/g)]; console.log(m)'") == "",
+        "a spread and a regex in inline code",
+    );
+    std::test::assert(
+        outside("node <<'EOF'\n// a comment\nconst a = '../x';\nEOF") == "",
+        "a here-document body",
+    );
+    std::test::assert(outside("grep -rn '/api/cards' server") == "", "a grep pattern");
+    std::test::assert(outside("cd /tmp; ls") == "", "/tmp with a semicolon after it");
+    std::test::assert(outside("echo a...b && ls src/..hidden") == "", "dots that are not a parent");
+    std::test::assert(outside("curl -s https://example.org/a/../b") == "", "a URL");
+    std::test::assert(
+        outside("sh /work/repo/scratch/smoke.sh") == "",
+        "an absolute path inside the tree",
+    );
+    std::test::assert(outside("cat /granted/docs/a.md") == "", "a tree the person granted");
+    std::test::assert(outside("ls /work/repo") == "", "the tree itself");
+
+    // and what does point outside still does
+    std::test::assert(outside("cat ../secrets.txt") == "../secrets.txt", "a parent");
+    std::test::assert(
+        outside("ls ~/.local/share/hale") == "~/.local/share/hale",
+        "the home directory",
+    );
+    std::test::assert(
+        outside("ls \"$HOME/.ssh\"") == "$HOME/.ssh",
+        "the home directory by its variable",
+    );
+    std::test::assert(
+        outside("strings /Users/kim/.local/bin/hale") == "/Users/kim/.local/bin/hale",
+        "an absolute path elsewhere",
+    );
+    std::test::assert(
+        outside("ls /work/repo2") == "/work/repo2",
+        "a sibling whose name starts like the tree's",
+    );
+    std::test::assert(outside("cp a.txt /srv/x;") == "/srv/x", "a path before a semicolon");
+    std::test::assert(outside("tool --out=/srv/x") == "/srv/x", "a path after a flag's =");
+    std::test::assert(
+        outside("bash <<EOF\nrm -rf ~/x\nEOF") == "~/x",
+        "a here-document a shell runs",
+    );
+
+    // a typed hand covers a plain read, and nothing that writes or chains
+    std::test::assert(hands::covered_by_hand("cat a.txt") == "Files::read", "cat is a read");
+    std::test::assert(
+        hands::covered_by_hand("grep -rn foo src | sort | uniq") == "Files::search",
+        "a pipeline of readers",
+    );
+    std::test::assert(
+        hands::covered_by_hand("hale check ./core") == "Toolchain::check",
+        "the toolchain's check",
+    );
+    std::test::assert(
+        hands::covered_by_hand("cat > tmp.txt <<'EOF'\nhello\nEOF") == "",
+        "cat into a file is a write",
+    );
+    std::test::assert(
+        hands::covered_by_hand("ls -la /tmp/x.pid 2>&1; ps aux | grep y") == "",
+        "two commands",
+    );
+    std::test::assert(hands::covered_by_hand("ls src && rm -rf src") == "", "a chain");
+    std::test::assert(hands::covered_by_hand("sed -i s/a/b/ a.txt") == "", "sed in place");
+    std::test::assert(
+        hands::covered_by_hand("find . -name '*.o' -delete") == "",
+        "find that deletes",
+    );
+    std::test::assert(
+        hands::covered_by_hand("grep 'a|b' x") == "Files::search",
+        "a bar inside quotes is not a pipe",
+    );
+    std::test::assert(hands::covered_by_hand("cat a.txt | sh") == "", "a pipe into a shell");
+
+    // which paths in the tree need the person
+    std::test::assert(hands::sensitive_path("server/main.hl") == "", "ordinary source");
+    std::test::assert(hands::sensitive_path("docs/SPEC.md") == "", "a document");
+    std::test::assert(
+        hands::sensitive_path("web/keyboard.js") == "",
+        "a name that only contains key",
+    );
+    std::test::assert(len(hands::sensitive_path(".env.local")) > 0, "an env file");
+    std::test::assert(len(hands::sensitive_path("deploy/server.pem")) > 0, "a private key");
+    std::test::assert(len(hands::sensitive_path("vendor/pond/term.hl")) > 0, "vendored code");
+    std::test::assert(len(hands::sensitive_path("core/kb_gen.hl")) > 0, "generated code");
+    std::test::assert(len(hands::sensitive_path(".git/config")) > 0, "the repository's plumbing");
+}

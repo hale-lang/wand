@@ -72,6 +72,44 @@ locus Toolchain {
         return self.run_tool(argv, 120s) or raise;
     }
 
+    /// The toolchain's own reference, so a name is looked up and never
+    /// guessed: for Hale, the stdlib as the installed compiler documents it
+    /// (`hale doc --stdlib`), cut down to what was asked; for a seed of the
+    /// tree, that seed's API.
+    fn doc(req: DocReq) -> DocOut fallible(HandError) {
+        let kind = self.kind();
+        let topic = std::str::trim(req.topic);
+        if kind == "go" && len(topic) > 0 {
+            let out = run_cmd("go\ndoc\n" + topic, self.root, 60s) or raise;
+            return DocOut { topic: topic, kind: "entry", text: clipped(out.stdout + out.stderr) };
+        }
+        if kind != "hale" {
+            fail HandError {
+                kind: "refused",
+                reason: "this toolchain has no reference hand (hale and go do); read its documentation another way",
+            };
+        }
+        let seed = len(topic) > 0 && !std::str::starts_with(topic, "std::")
+            && (topic == "." || std::str::contains(topic, "/"));
+        if seed {
+            let p = confined(self.root, topic) or raise;
+            let out = run_cmd("hale\ndoc\n" + p, self.root, 60s) or raise;
+            return DocOut {
+                topic: topic,
+                kind: "seed",
+                text: clipped(out.stdout + (if out.code != 0 { out.stderr } else { "" })),
+            };
+        }
+        let out = run_cmd("hale\ndoc\n--stdlib", self.root, 60s) or raise;
+        if out.code != 0 || len(out.stdout) == 0 {
+            fail HandError {
+                kind: "failed",
+                reason: "`hale doc --stdlib` gave nothing: " + clipped(out.stderr),
+            };
+        }
+        return doc_card(out.stdout, topic, req.full);
+    }
+
     fn run_tool(argv: String, timeout: Duration) -> RunOut fallible(HandError) {
         if len(argv) == 0 {
             fail HandError {
@@ -98,4 +136,150 @@ locus Toolchain {
             ms: ms,
         };
     }
+}
+
+/// How many entries a search lists before it says to narrow the word.
+const DOC_SEARCH_MAX: Int = 60;
+
+/// One entry of a card: its signature, the first line of what it says, and
+/// a locus's members under it.
+fn doc_line(name: String, sig: String, said: String, members: String, named: Bool) -> String {
+    if len(sig) == 0 {
+        return "";
+    }
+    let about = if len(said) > 110 { cut_utf8(said, 110) + "…" } else { said };
+    return (if named { name + ":  " } else { "" }) + sig
+        + (if len(about) > 0 { "   // " + about } else { "" }) + members + "\n";
+}
+
+/// The reference cut down to a topic. `text` is `hale doc --stdlib`: a `## `
+/// heading per module, a `### ` heading per entry, the signature in a code
+/// fence, then the prose. No topic lists the modules; a module lists its
+/// signatures (or everything, with `full`); a full name gives one entry
+/// whole; any other word searches the entry names.
+// @unbounded: one pass over the reference, the card capped by `clipped`
+@unbounded
+fn doc_card(text: String, asked: String, full: Bool) -> DocOut {
+    let mut topic = asked;
+    if len(topic) > 0 && !std::str::starts_with(topic, "std::")
+        && std::str::contains(text, "\n## std::" + topic + "\n")
+    {
+        topic = "std::" + topic; // `str` for `std::str`
+    }
+    let mode = if len(topic) == 0 {
+        "index"
+    } else if std::str::contains(text, "\n## " + topic + "\n") {
+        "module"
+    } else if std::str::contains(text, "\n### " + topic + "\n") {
+        "entry"
+    } else {
+        "search"
+    };
+    let needle = std::str::lower(topic);
+    let whole = mode == "entry" || (mode == "module" && full);
+    let mut out = std::str::builder_new();
+    let mut module = "";
+    let mut in_module = 0;
+    let mut entry = "";
+    let mut take = false;
+    let mut fence = false;
+    let mut sig = "";
+    let mut said = "";
+    let mut members = "";
+    let mut n = 0;
+    for line in std::str::lines(text + "\n## \n") {
+        let h2 = std::str::starts_with(line, "## ");
+        let h3 = std::str::starts_with(line, "### ");
+        if h2 || h3 {
+            // the entry before this heading, said in its one line
+            if take && !whole && mode != "index" {
+                let one = doc_line(entry, sig, said, members, mode == "search");
+                if len(one) > 0 && (mode != "search" || n < DOC_SEARCH_MAX) {
+                    out = std::str::builder_append(out, one);
+                }
+                if len(one) > 0 {
+                    n = n + 1;
+                }
+            }
+            sig = "";
+            said = "";
+            members = "";
+            fence = false;
+        }
+        if h2 {
+            if mode == "index" && len(module) > 0 {
+                out = std::str::builder_append(
+                    out,
+                    module + "  (" + to_string(in_module) + ")\n",
+                );
+                n = n + 1;
+            }
+            module = std::str::trim(std::str::substring(line, 3, len(line)));
+            in_module = 0;
+            entry = "";
+            take = false;
+            continue;
+        }
+        if h3 {
+            entry = std::str::trim(std::str::substring(line, 4, len(line)));
+            in_module = in_module + 1;
+            take = match mode {
+                "module" -> module == topic,
+                "entry" -> entry == topic,
+                "search" -> std::str::contains(std::str::lower(entry), needle),
+                _ -> false,
+            };
+            if take && whole {
+                out = std::str::builder_append(out, line + "\n");
+                n = n + 1;
+            }
+            continue;
+        }
+        if !take {
+            continue;
+        }
+        if whole {
+            out = std::str::builder_append(out, line + "\n");
+            continue;
+        }
+        if std::str::starts_with(line, "```") {
+            fence = !fence;
+            continue;
+        }
+        let t = std::str::trim(line);
+        if fence {
+            sig = sig + (if len(sig) > 0 { " " } else { "" }) + t;
+        } else if std::str::starts_with(t, "- `") {
+            members = members + "\n    "
+                + std::str::replace(std::str::trim_prefix(t, "- "), "`", "");
+        } else if len(said) == 0 && len(t) > 0 && !std::str::starts_with(t, "**Effects") {
+            said = t;
+        }
+    }
+    let body = std::str::builder_finish(out);
+    let head = match mode {
+        "index" -> "The standard library's modules, with how many entries each has. Ask for one by name (`std::str`), "
+            + "for one entry by its full name (`std::str::split`), or search with a bare word (`split`).\n\n",
+        "module" -> if whole { "" } else {
+            topic + ": " + to_string(n)
+                + " entries, signature and first line each. A full name (`" + topic
+                + "::<name>`) gives one entry whole.\n\n"
+        },
+        "search" -> if n == 0 {
+            "Nothing in the standard library is named like `" + asked
+                + "`. Ask with no topic for the modules; what is not listed there does not exist.\n"
+        } else {
+            to_string(n) + " entries named like `" + asked + "`"
+                + (
+                    if n > DOC_SEARCH_MAX {
+                        ", the first " + to_string(DOC_SEARCH_MAX) + " shown; narrow the word"
+                    } else {
+                        ""
+                    }
+                )
+                + ". A full name gives one entry whole.\n\n"
+        },
+        _ -> "",
+    };
+    return DocOut { topic: topic, kind: mode, entries: n, text: clipped(head + body) };
 }

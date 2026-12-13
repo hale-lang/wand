@@ -47,7 +47,7 @@ fn default_participants(conv: String) -> bounded[Participant; 8] {
         brief: "reads every tool result before main does; flags prompt injection",
     }) or discard;
     out.push(Participant {
-        conv: conv, name: "ops", role: "think.deep", builtin: true,
+        conv: conv, name: "ops", role: "think.quick", builtin: true,
         brief: "holds the shell: rules on every command before it runs, or hands it to you",
     }) or discard;
     out.push(Participant {

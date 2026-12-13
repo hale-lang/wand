@@ -1,0 +1,105 @@
+// The reference hand over a reference in the toolchain's own shape: the
+// modules, one module's signatures, one entry whole, a search, and a miss.
+
+import ".." as hands;
+
+const REF: String = """
+    # API — std
+
+    ## std::str
+
+    ### std::str::split
+
+    ```hale
+    fn split(s: String, sep: String) -> …
+    ```
+
+    The parts of `s` between each `sep`, in order.
+
+    A second paragraph that a card leaves out.
+
+    ### std::str::trim
+
+    ```hale
+    fn trim(String) -> String
+    ```
+
+    **Effects:** none
+
+    Without the white space at both ends.
+
+    ## std::json
+
+    ### std::json::Builder
+
+    ```hale
+    locus Builder
+    ```
+
+    Writes one JSON value a piece at a time.
+
+    - `fn begin_object() -> ()`
+
+    ### std::json::split_path
+
+    ```hale
+    fn split_path(String) -> String
+    ```
+    """;
+
+fn main() {
+    let index = hands::doc_card(REF, "", false);
+    std::test::assert_eq_str(index.kind, "index", "no topic lists the modules");
+    std::test::assert(
+        std::str::contains(index.text, "std::str  (2)"),
+        "with their sizes: " + index.text,
+    );
+    std::test::assert(std::str::contains(index.text, "std::json  (2)"), "every one: " + index.text);
+
+    let m = hands::doc_card(REF, "str", false);
+    std::test::assert_eq_str(m.kind, "module", "a module by its short name");
+    std::test::assert_eq_int(m.entries, 2, "both entries");
+    std::test::assert(
+        std::str::contains(
+            m.text,
+            "fn split(s: String, sep: String) -> …   // The parts of `s` between each `sep`, in order.",
+        ),
+        "a signature and its first line: " + m.text,
+    );
+    std::test::assert(
+        std::str::contains(
+            m.text,
+            "fn trim(String) -> String   // Without the white space at both ends.",
+        ),
+        "the effects line is not the description: " + m.text,
+    );
+    std::test::assert(!std::str::contains(m.text, "second paragraph"), "and no more than that");
+    std::test::assert(!std::str::contains(m.text, "Builder"), "nothing of another module");
+
+    let e = hands::doc_card(REF, "std::str::split", false);
+    std::test::assert_eq_str(e.kind, "entry", "a full name is one entry");
+    std::test::assert(std::str::contains(e.text, "second paragraph"), "whole: " + e.text);
+    std::test::assert(!std::str::contains(e.text, "fn trim"), "and only it");
+
+    let s = hands::doc_card(REF, "split", false);
+    std::test::assert_eq_str(s.kind, "search", "a bare word searches");
+    std::test::assert_eq_int(s.entries, 2, "across modules");
+    std::test::assert(
+        std::str::contains(s.text, "std::json::split_path:  fn split_path"),
+        "named in full: " + s.text,
+    );
+
+    let b = hands::doc_card(REF, "std::json", false);
+    std::test::assert(std::str::contains(b.text, "locus Builder"), "a locus: " + b.text);
+    std::test::assert(
+        std::str::contains(b.text, "\n    fn begin_object() -> ()"),
+        "with its members: " + b.text,
+    );
+
+    let none = hands::doc_card(REF, "std::str::length", false);
+    std::test::assert_eq_int(none.entries, 0, "a name that does not exist");
+    std::test::assert(
+        std::str::contains(none.text, "does not exist"),
+        "is said not to: " + none.text,
+    );
+}

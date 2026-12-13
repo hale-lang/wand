@@ -14,7 +14,7 @@ api Admin {
     /// The settings file as it is.
     rpc Admin::settings_get;
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
-    /// suggest_strength, approve, read_roots, compact_at) and `value`.
+    /// suggest_strength, approve, read_roots, language_layer, compact_at) and `value`.
     rpc Admin::settings_set;
     /// Bind a role to a model: `role` (do.standard, think.deep, think.quick, decision), `model` (a gateway model id).
     rpc Admin::role_bind;
@@ -199,6 +199,14 @@ locus Admin {
             s.approve = v;
         } else if f == "read_roots" {
             s.read_roots = v;
+        } else if f == "language_layer" {
+            if v != "auto" && v != "off" {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "language_layer is one of: auto, off",
+                };
+            }
+            s.language_layer = v;
         } else if f == "max_tokens"
             || f == "max_rounds"
             || f == "suggest_strength"
@@ -278,7 +286,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, compact_at",
+                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, compact_at",
             };
         }
         let why = core::save_settings(s);
@@ -938,6 +946,7 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "suggest_strength" -> to_string(s.suggest_strength),
         "approve" -> s.approve,
         "read_roots" -> s.read_roots,
+        "language_layer" -> s.language_layer,
         "compact_at" -> to_string(s.compact_at),
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,

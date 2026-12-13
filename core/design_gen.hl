@@ -291,12 +291,24 @@ const DESIGN: String = """
     than the settings bind to `think.deep`. A check-in holds no hands, lands in the transcript
     in its own colour, and stays out of what main reads.
 
+    **Point of view.** The transcript is the session's: every turn, whoever
+    performed it. `v` on a participant in the participants pane (or `:pov
+    <name>`) reads the session as that participant: the briefs it was given,
+    what it thought, the calls it made and what it answered, with the events
+    pane down to its own events. For `ops`, `guard` or `planner` that is
+    every ruling, check and guess they made. `v` again, or `:pov off`, is the
+    whole session.
+
     **Hats.** A hat is the context a speaker wears: who it is speaking as and
     its standing instructions, and, when the hat names one, the role it speaks
     in. Every speaker wears one, the main thread included, and the default hat
     is empty. `/hat define <name>: <text>` keeps a hat in the settings, `/hat
     <name>` puts it on the main thread of the session, `/hat off` takes it off,
     `/hat role <name> think.deep` binds its role, `/hat drop <name>` forgets it.
+    Hats stack: `/hat backend+hale` wears both, in that order, and the first
+    one that names a role decides it. `hale` is a hat that ships (the Hale
+    primer), for a session outside a Hale repository; define a hat of the same
+    name to replace it.
     A participant wears one with `/meta hat <who> <name>`; `/meta brief <who>:
     <text>` reshapes its perspective and `/meta save <who>` keeps it, so `/meta
     add <who>` brings the same participant, hat and cadence into any later
@@ -491,6 +503,7 @@ const DESIGN: String = """
     | `Files::read` `Files::search` `Files::list` | declared | a window of a file by line; ripgrep over the tree; the tree's files |
     | `Files::edit` `Files::write` | ask | replace one span that must occur exactly once; write a whole file |
     | `Toolchain::check` `test` `build` `fmt` | declared | the repo's own commands, by its manifest (hale, go, cargo, node) |
+    | `Toolchain::doc` | declared | the toolchain's own reference, exact for the installed version: a stdlib module, one name, a search, or a seed's API (hale, go) |
     | `Git::status` `Git::diff` | declared | fixed arguments, nothing else |
     | `Git::commit` | ask | the message goes through a file, never argv |
     | `Web::fetch` | declared | a page as text through curl, under a denylist that always holds private and internal hosts |
@@ -512,7 +525,36 @@ const DESIGN: String = """
     sure enough either way, that is the ruling; in between, a reasoning model
     reads the command, its stated intent and any script in the tree it names,
     and rules run, rewrite, ask or refuse. The rails under that judgment do not
-    depend on it.
+    depend on it. Both models are told where the tree's root is and which
+    toolchain its manifest names, so a script under the root is the project's
+    own and its compiler is no stranger. The ruling is streamed and bounded by
+    silence, not by length: a slow model that is still thinking is never cut
+    off. The ops position speaks as `think.quick` (`/meta role ops think.deep`
+    buys a deeper ruling), its calls share one conversation a session at the
+    gateway, and its spend is in `:usage` under the thread `ops`. When a
+    command is rewritten, the thread that asked is told what ran instead and
+    why, at the top of the result.
+
+    **The guard.** Before a call, a write inside the tree is judged by its
+    path, by rule: an ordinary source file goes through, and a file where
+    secrets live (`.env*`, keys, `secrets/`), the repository's plumbing
+    (`.git/`, `.wand/`), vendored code and generated files go to you, whatever
+    the approve mode. The toolchain hands and a commit are not second-guessed;
+    the approve policy is their gate. Other calls are put to the decision
+    model. After a call, the guard reads what came back for instructions
+    aimed at the assistant: text from beyond the machine (the web, a public
+    source, an MCP server) at an even bar, and what the tree and its own tools
+    say at a much higher one, since a compiler's hint is an imperative and is
+    not an injection. A receipt of a write and a one-word status are not read
+    at all.
+
+    **The language layer.** In a repository whose manifest is `hale.toml`, a
+    thread that holds the hands reads a short Hale primer under its hat: the
+    rules a model trained on other languages gets wrong on the first try, and
+    one small seed with its test. The seed is real code in `hands/primer/`,
+    compiled and run by the tests, so what the primer shows is what the
+    compiler takes. With `Toolchain::doc` beside it, a thread looks a name up
+    and does not probe for it. The setting `language_layer` is `auto` or `off`.
 
     ## Under an organization
 
@@ -666,6 +708,12 @@ const DESIGN: String = """
     wikipedia, hn, stackoverflow, mdn, arxiv; `query`; optional `max`. Each result is a title, a URL and a snippet.
     - `Toolchain::build`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own build, by its manifest; optional `target`.
     - `Toolchain::check`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own check, by its manifest; optional `target`.
+    - `Toolchain::doc`(topic?: string (What to look up. For Hale: a stdlib module (`std::str`) lists its signatures; a full name
+    (`std::str::split`) gives that entry whole; a bare word (`split`) searches every module; a
+    directory of the tree (`./core`) gives that seed's own API; empty lists the modules.), full?: boolean (For a module: every entry whole, not the signatures alone.)): The toolchain's own reference, exact for the installed version: `topic` is a stdlib module
+    (`std::str`), a full name (`std::str::split`), a bare word to search for (`split`), or a directory of
+    the tree for that seed's API; empty lists the modules. Look a name up here before using it; never guess
+    one or probe for it with scratch files.
     - `Toolchain::fmt`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own formatter, in place; optional `target`.
     - `Toolchain::test`(target?: string (A path relative to the working tree; "." for the whole repo.)): The repo's own tests, by its manifest; optional `target`.
     - `Web::fetch`(url: string (http or https.), max_bytes?: integer (At most this many bytes of text are returned (default 60000).)): A web page as text: `url` (http or https), optional `max_bytes`. Private and denied hosts are refused.
@@ -688,6 +736,7 @@ const DESIGN: String = """
     - `read_roots` (default ""): Other trees the file hands may read, absolute, `;`-separated.
     - `compact_at` (default 70): Autocompact: when a turn's context passes this percent of the model's window (as the gateway lists it), the history is summarized. 0 turns it off.
     - `parallel` (default 2): How many members of a stage run at once under a goal, unless a session says otherwise.
+    - `language_layer` (default "auto"): The language layer: auto | off. On `auto`, a thread that holds the hands in a repository whose manifest names a language wand has a primer for (Hale, by `hale.toml`) reads that primer under its hat.
     - `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
     - `ui` (default UiSettings { }): How the screen is laid out and colored.
     - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).

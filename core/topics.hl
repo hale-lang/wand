@@ -31,6 +31,12 @@ type ToolCalled {
     /// When the person is asked: the mailbox file the screen answers, and their answer once given.
     ask_path: String = "";
     answer: String = "";
+    /// What the ops position's own reasoning spent on this call, told once as the call starts.
+    judge_gateway: String = "";
+    judge_model: String = "";
+    judge_in: Int = 0;
+    judge_out: Int = 0;
+    judge_cost: Int = 0;
 }
 
 topic ToolHappened {
