@@ -604,12 +604,14 @@ locus Model {
         }
         let error = if end_kind == "end" { "" } else { end_kind + ": " + end_detail };
         let calls_json = calls_json(calls);
+        // a builder is finished once: every reader below takes this
+        let whole = std::str::builder_finish(text);
         if self.hold_transient && len(error) > 0 && finish != "cancelled" {
             // the body was cut off or came back broken: the caller decides whether to ask again
             return StreamEnd {
                 error: error,
                 transient: true,
-                text: std::str::builder_finish(text),
+                text: whole,
                 input_tokens: tin,
                 output_tokens: tout,
                 cost_micros: cost,
@@ -629,7 +631,7 @@ locus Model {
                 // a work that ends in plain words has said its result in this last
                 // call: that, not everything the turn streamed, is what it hands on
                 verdict: if purpose == "work" && len(error) == 0 && finish != "cancelled" {
-                    std::str::trim(std::str::builder_finish(text))
+                    std::str::trim(whole)
                 } else {
                     ""
                 },
@@ -644,7 +646,7 @@ locus Model {
         let end = StreamEnd {
             finish: finish,
             calls: calls_json,
-            text: std::str::builder_finish(text),
+            text: whole,
             error: error,
             input_tokens: tin,
             output_tokens: tout,
