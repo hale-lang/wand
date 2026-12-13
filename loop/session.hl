@@ -64,7 +64,7 @@ locus Session {
     birth() {
         self.started = core::clock();
         if len(self.root) == 0 {
-            self.root = std::env::var("PWD");
+            self.root = std::env::var("PWD"); // the agent passes the real directory
         }
         let layers = core::load_layers();
         self.adopt(layers.settings);
@@ -1052,9 +1052,14 @@ locus Session {
             row.workflow.conv
         } else if row.has_run {
             row.run.conv
+        } else if row.has_participant {
+            row.participant.conv
         } else {
             row.amendment.conv
         };
+        if len(conv) == 0 {
+            return; // a row with no session has no file to go to
+        }
         let why = core::append_row(conv, row);
         if len(why) > 0 {
             self.say(why);
@@ -1063,7 +1068,7 @@ locus Session {
     }
 
     fn cache_key(id: String) -> String {
-        let cwd = std::env::var("PWD");
+        let cwd = self.root;
         let (_, base) = std::str::cut_last(cwd, "/") or { ("", cwd) };
         return "wand:" + base + ":" + id;
     }
@@ -1426,7 +1431,11 @@ locus Session {
 
     fn on_admin(act: core::AdminAction) {
         self.adopt(core::load_layers().settings);
-        self.plan_event(act.conv, "admin", act.name + "  " + act.changed);
+        // a caller over MCP has no session of its own: the event goes to the one it drove
+        let where = if len(act.conv) > 0 { act.conv } else { act.target };
+        if len(where) > 0 && self.record.index_of(where) >= 0 {
+            self.plan_event(where, "admin", act.name + "  " + act.changed);
+        }
         if act.name == "Admin::plan_amend" && len(act.target) > 0 {
             let w = self.record.workflow_of(act.target);
             let by = if act.target == act.conv { "main" } else { "admin" };
@@ -1704,7 +1713,7 @@ locus Session {
 
     fn cancel_turn(id: String) {
         let n = self.record.turn_count(id);
-        let path = cancel_file(std::env::var("PWD"), id, n);
+        let path = cancel_file(self.root, id, n);
         std::io::fs::write_file(path, "cancel") or {
             self.say("cannot cancel: " + err.kind);
             return;
@@ -2527,7 +2536,12 @@ locus Session {
     fn after_work(id: String, turn: Int, finish: String, text: String) {
         let r = self.record.run_of(id);
         let found = core::step_of_turn(r, turn);
-        self.settle_step(id, if found >= 0 { found } else { r.step }, finish, text);
+        if found < 0 {
+            // a turn no step of this run holds: a stale one, from a stopped goal or
+            // a fenced stage, exiting late; it settles nothing
+            return;
+        }
+        self.settle_step(id, found, finish, text);
     }
 
     /// Step `k` settled, by its own turn or by a child agent: its state and
@@ -3295,6 +3309,10 @@ locus Session {
                 exit.status = "streaming";
             }
         }
+        if d.rewind > 0 && len(exit.detail) >= d.rewind {
+            // a dropped round is asked again: what it had streamed is taken back
+            exit.detail = exit.detail[0..(len(exit.detail) - d.rewind)];
+        }
         if len(d.note) > 0 {
             // a wait the gateway asked for, not an error
             exit.status = d.note + " " + to_string(d.wait_s) + "s";
@@ -3403,7 +3421,13 @@ locus Session {
                 d.tag,
                 d.turn,
                 if failed { "failed" } else { d.finish },
-                if len(d.verdict) > 0 { d.verdict } else { exit.detail },
+                if failed && len(d.error) > 0 {
+                    d.error // why it failed, never the preamble it had streamed before
+                } else if len(d.verdict) > 0 {
+                    d.verdict
+                } else {
+                    exit.detail
+                },
             );
             return;
         }

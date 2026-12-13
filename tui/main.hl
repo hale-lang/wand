@@ -4776,7 +4776,8 @@ locus Wand {
     }
 
     fn draw_header(s: tui::Screen, w: Int) {
-        let cwd = std::env::var("PWD");
+        // the tree of the agent followed, which an attach changes
+        let cwd = if len(self.workspace) > 1 { self.workspace } else { std::env::var("PWD") };
         // the key hints sit at the right, and the context and the gateway are cut to
         // the room before them, so a long path or address never runs under them
         let hint1 = "</> this session   <:> wand   <?> help   <ctrl-a> admin   <e> config";
@@ -4971,7 +4972,7 @@ locus Wand {
                         x,
                         top + turns_h + people_h + hat_h,
                         side_w - 2,
-                        pane_h - turns_h - people_h,
+                        pane_h - turns_h - people_h - hat_h,
                     );
                 }
             }

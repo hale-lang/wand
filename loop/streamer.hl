@@ -48,6 +48,8 @@ locus Sidecar {
 /// How many times a turn waits on the gateway's Retry-After before failing, and
 /// the longest one wait lasts.
 const MAX_WAITS: Int = 4;
+/// How many times one turn asks again after the gateway drops a call, the waits growing: 3 s, 9 s, 27 s.
+const MAX_DROPS: Int = 3;
 const MAX_RETRY_WAIT_S: Int = 1800;
 
 /// The end a call that will not wait on the gateway's Retry-After says: the
@@ -190,7 +192,6 @@ locus Worker {
     bus {
         publish core::ToolHappened;
         publish ContextKnown;
-        publish core::AdminActed;
         publish model::DeltaArrived; // the loop's own end, when the round budget runs out
     }
 
@@ -223,6 +224,7 @@ locus Worker {
             cancel_path: cancel,
             kind: a.kind,
             gateway: a.gateway,
+            hold_transient: true,
         };
         // the decision model may live on another gateway than the role's
         let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a), kind: guard_kind(a) };
@@ -235,6 +237,7 @@ locus Worker {
         let mut messages = a.messages;
         let mut round = 0;
         let mut waits = 0;
+        let mut drops = 0;
         let budget = if a.max_rounds < 1 { 1 } else { a.max_rounds };
         while round < budget {
             // the screen sees each call to the model as a row of its own
@@ -253,6 +256,53 @@ locus Worker {
                 a.purpose,
                 core::call_file(a.conv, a.turn, "r" + to_string(round + 1)),
             );
+            if end.transient {
+                // the gateway dropped the call (a bounce, a cut body): ask the same round
+                // again after a growing wait, and only after a few tries fail the turn
+                if drops >= MAX_DROPS || std::io::fs::file_exists(cancel) {
+                    model::DeltaArrived <- model::StreamDelta {
+                        tag: a.conv,
+                        turn: a.turn,
+                        thread: a.thread,
+                        purpose: a.purpose,
+                        done: true,
+                        finish: if std::io::fs::file_exists(cancel) { "cancelled" } else { "" },
+                        input_tokens: end.input_tokens,
+                        output_tokens: end.output_tokens,
+                        gateway: a.gateway,
+                        model: a.model,
+                        cost_micros: end.cost_micros,
+                        error: end.error + " (after " + to_string(drops) + " retries)",
+                    };
+                    std::io::fs::unlink(cancel) or discard;
+                    return;
+                }
+                drops = drops + 1;
+                let mut pause = 3;
+                let mut k = 1;
+                while k < drops {
+                    pause = pause * 3;
+                    k = k + 1;
+                }
+                model::DeltaArrived <- model::StreamDelta {
+                    tag: a.conv,
+                    turn: a.turn,
+                    thread: a.thread,
+                    purpose: a.purpose,
+                    note: "the gateway dropped the call (" + core::head_text(end.error, 60)
+                        + "); retry "
+                        + to_string(drops) + " of " + to_string(MAX_DROPS) + " in",
+                    wait_s: pause,
+                    rewind: len(end.text),
+                };
+                let mut slept = 0;
+                while slept < pause && !std::io::fs::file_exists(cancel) {
+                    std::time::sleep(1s);
+                    slept = slept + 1;
+                }
+                continue; // the same round, asked again
+            }
+            drops = 0;
             if end.retry_after_s > 0 {
                 // no seat for the model yet (voice's open interest): wait as asked, say so,
                 // and ask again; after a few waits the turn fails plainly
@@ -687,48 +737,9 @@ locus Worker {
         name: String,
         args: String
     ) -> hands::Receipt {
-        if name == "Admin::models" {
-            let t0 = std::time::monotonic();
-            let mut out = "";
-            for id in std::str::lines(m.models()) {
-                if len(std::str::trim(id)) == 0 {
-                    continue;
-                }
-                let n = m.context_of(id);
-                out = out + id + "\t" + m.contract(id) + "\t"
-                    + (if n > 0 { to_string(n) + " tokens of context" } else { "context unknown" })
-                    + "\n";
-            }
-            return hands::Receipt {
-                ok: true,
-                content: out,
-                bytes: len(out),
-                ms: (std::time::monotonic() - t0) / 1ms,
-            };
-        }
         let adm = Admin { root: a.root, manage: a.manage, own: a.conv };
-        let r = adm.dispatch(name, args);
-        if r.ok && core::admin_write(name) {
-            let changed = std::json::find_string_field(r.content, "changed");
-            let why = ledger_append(a.conv, name, changed);
-            core::AdminActed <- core::AdminAction {
-                conv: a.conv,
-                name: name,
-                changed: if len(why) > 0 { changed + " (" + why + ")" } else { changed },
-                target: if std::str::starts_with(name, "Admin::profile_") {
-                    std::json::find_string_field(args, "name")
-                } else {
-                    std::json::find_string_field(args, "conv")
-                },
-                action: std::json::find_string_field(args, "action"),
-                objective: if name == "Admin::plan_amend" {
-                    std::json::find_string_field(args, "steps")
-                } else {
-                    std::json::find_string_field(args, "objective")
-                },
-            };
-        }
-        return r;
+        // the rows themselves keep the ledger and tell the session and the screens
+        return adm.dispatch(name, args);
     }
 
     /// The ops position rules on a command before it runs. The fast path is

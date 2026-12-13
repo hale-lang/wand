@@ -3,6 +3,7 @@
 
 import "../core" as core;
 import "../hands" as hands;
+import "../model" as model;
 
 /// What a session may do once it is switched to admin.
 api Admin {
@@ -62,6 +63,31 @@ locus Admin {
         /// over MCP has no own session, so every target counts as another.
         manage: Bool = false;
         own: String = "";
+    }
+
+    bus {
+        publish core::AdminActed;
+    }
+
+    /// A write that happened: in the ledger, and told to the session and the
+    /// screens, whoever made it, the admin thread or a caller over MCP.
+    fn acted(
+        name: String,
+        changed: String,
+        target: String,
+        action: String,
+        objective: String
+    ) -> core::ChangeOut {
+        let why = ledger_append(self.own, name, changed);
+        core::AdminActed <- core::AdminAction {
+            conv: self.own,
+            name: name,
+            changed: if len(why) > 0 { changed + " (" + why + ")" } else { changed },
+            target: target,
+            action: action,
+            objective: objective,
+        };
+        return core::ChangeOut { changed: changed };
     }
 
     fn sessions(req: core::SessionsReq) -> core::SessionsOut fallible(hands::HandError) {
@@ -257,7 +283,7 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
-        return core::ChangeOut { changed: f + ": " + before + " → " + v };
+        return self.acted("Admin::settings_set", f + ": " + before + " → " + v, "", "", "");
     }
 
     fn role_bind(req: core::RoleReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -272,9 +298,13 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
-        return core::ChangeOut {
-            changed: role + ": " + before + " → " + core::model_for(next, role),
-        };
+        return self.acted(
+            "Admin::role_bind",
+            role + ": " + before + " → " + core::model_for(next, role),
+            "",
+            "",
+            "",
+        );
     }
 
     fn policy_set(req: core::PolicyReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -300,11 +330,29 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
-        return core::ChangeOut { changed: tool + ": " + before + " → " + word };
+        return self.acted("Admin::policy_set", tool + ": " + before + " → " + word, "", "", "");
     }
 
     fn models(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
-        return core::TextOut { text: "" }; // the caller fills this from the model client
+        // the roles' gateway, asked directly: id, contract and context per model
+        let ep = core::default_endpoint(core::load_settings());
+        let m = model::Model {
+            base: ep.base,
+            key_slot: ep.key_slot,
+            kind: core::gateway_kind(ep.backend),
+            gateway: ep.name,
+        };
+        let mut out = "";
+        for id in std::str::lines(m.models()) {
+            if len(std::str::trim(id)) == 0 {
+                continue;
+            }
+            let n = m.context_of(id);
+            out = out + id + "\t" + m.contract(id) + "\t"
+                + (if n > 0 { to_string(n) + " tokens of context" } else { "context unknown" })
+                + "\n";
+        }
+        return core::TextOut { text: out };
     }
 
     fn ledger(req: core::LedgerReq) -> core::TextOut fallible(hands::HandError) {
@@ -394,9 +442,13 @@ locus Admin {
         if len(parsed.why) > 0 {
             fail hands::HandError { kind: "refused", reason: parsed.why };
         }
-        return core::ChangeOut {
-            changed: "plan of " + req.conv + " amended: " + core::steps_text(parsed.steps),
-        };
+        return self.acted(
+            "Admin::plan_amend",
+            "plan of " + req.conv + " amended: " + core::steps_text(parsed.steps),
+            req.conv,
+            "",
+            req.steps,
+        );
     }
 
     fn goal(req: core::GoalReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -411,10 +463,11 @@ locus Admin {
         if len(core::read_conversation(core::wand_dir(), req.conv)) == 0 {
             fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
         }
-        return core::ChangeOut {
-            changed: "goal " + action + " in " + req.conv
+        return self.acted("Admin::goal", "goal " + action + " in " + req.conv
                 + (if action == "start" { ": " + req.objective } else { "" }),
-        };
+            req.conv,
+            action,
+            req.objective);
     }
 
     fn ui_get(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
@@ -475,11 +528,11 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
-        return core::ChangeOut {
-            changed: "ui: layout " + s.ui.layout + " → " + next.ui.layout + ", orientation "
+        return self.acted(
+            "Admin::ui_set",
+            "ui: layout " + s.ui.layout + " → " + next.ui.layout + ", orientation "
                 + s.ui.orientation + " → " + next.ui.orientation
-                + ", theme " + s.ui.theme + " → " + next.ui.theme,
-        };
+                + ", theme " + s.ui.theme + " → " + next.ui.theme, "", "", "");
     }
 
     fn theme_define(req: core::ThemeReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -500,10 +553,10 @@ locus Admin {
         if len(saved) > 0 {
             fail hands::HandError { kind: "failed", reason: saved };
         }
-        return core::ChangeOut {
-            changed: "theme " + name + " defined: " + std::str::trim(req.colors) + " (ui_set theme="
-                + name + " applies it)",
-        };
+        return self.acted(
+            "Admin::theme_define",
+            "theme " + name + " defined: " + std::str::trim(req.colors) + " (ui_set theme="
+                + name + " applies it)", "", "", "");
     }
 
     fn profile_save(req: core::ProfileReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -524,10 +577,10 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
-        return core::ChangeOut {
-            changed: "profile " + name + " saved: theme " + s.ui.theme + ", layout " + s.ui.layout
-                + ", orientation " + s.ui.orientation,
-        };
+        return self.acted(
+            "Admin::profile_save",
+            "profile " + name + " saved: theme " + s.ui.theme + ", layout " + s.ui.layout
+                + ", orientation " + s.ui.orientation, name, "", "");
     }
 
     fn profile_load(req: core::ProfileReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -550,10 +603,10 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
-        return core::ChangeOut {
-            changed: "profile " + pr.name + " applied: theme " + pr.theme + ", layout " + pr.layout
-                + ", orientation " + pr.orientation,
-        };
+        return self.acted(
+            "Admin::profile_load",
+            "profile " + pr.name + " applied: theme " + pr.theme + ", layout " + pr.layout
+                + ", orientation " + pr.orientation, pr.name, "", "");
     }
 
     fn kb_topics(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {

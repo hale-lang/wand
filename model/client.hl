@@ -75,6 +75,8 @@ type StreamDelta {
     model: String = "";
     cost_micros: Int = 0;
     estimated: Bool = false;
+    /// Bytes of this turn's streamed text to take back: a dropped round is asked again.
+    rewind: Int = 0;
 }
 
 topic DeltaArrived {
@@ -89,6 +91,8 @@ topic DeltaArrived {
 type StreamEnd {
     /// Seconds a 503 or 429 with Retry-After asked the caller to wait; 0 otherwise. The caller decides.
     retry_after_s: Int = 0;
+    /// The gateway dropped the call; nothing was told to the screen, and asking again may work.
+    transient: Bool = false;
     /// What the gateway said of the wait, worded for a status line; empty when it said nothing.
     note: String = "";
     finish: String = "";
@@ -131,6 +135,10 @@ locus Model {
         kind: String = "http";
         /// The gateway's name in the settings, for the usage ledger.
         gateway: String = "";
+        /// Hold back the end of a stream the gateway dropped (a refused dial, a
+        /// body cut off, a bad gateway): the caller hears `transient` and may ask
+        /// again before anyone is told the turn failed.
+        hold_transient: Bool = false;
         creds: std::api::VaultPrincipals = std::api::VaultPrincipals {
             slots: "*=" + self.key_slot,
         };
@@ -443,6 +451,11 @@ locus Model {
                 "voice answered " + to_string(up.body.status) + " to the stream"
                     + (if len(said) > 0 { ": " + head_of(said, 400) } else { "" })
             };
+            let dropped = (up.body.status == 0 && !std::str::contains(why, "bearer credential"))
+                || up.body.status == 502 || up.body.status == 503 || up.body.status == 504;
+            if self.hold_transient && dropped {
+                return StreamEnd { error: why, transient: true };
+            }
             DeltaArrived <- StreamDelta {
                 tag: tag,
                 turn: turn,
@@ -506,6 +519,17 @@ locus Model {
         }
         let error = if end_kind == "end" { "" } else { end_kind + ": " + end_detail };
         let calls_json = calls_json(calls);
+        if self.hold_transient && len(error) > 0 && finish != "cancelled" {
+            // the body was cut off or came back broken: the caller decides whether to ask again
+            return StreamEnd {
+                error: error,
+                transient: true,
+                text: std::str::builder_finish(text),
+                input_tokens: tin,
+                output_tokens: tout,
+                cost_micros: cost,
+            };
+        }
         if finish != "tool_calls" || len(error) > 0 {
             // a turn that ends in tool calls is not over: the caller continues it,
             // and the screen hears the end only when an answer comes; a stream

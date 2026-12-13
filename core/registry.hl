@@ -189,6 +189,16 @@ fn hands_name_in(list: String, name: String) -> Bool {
 }
 
 /// This host's short name; "local" when it has none.
+/// The directory the process really runs in. `$PWD` is only a claim: a
+/// launcher that sets the working directory without the variable leaves it
+/// stale. `pwd -L` keeps `$PWD`'s spelling when it names this directory and
+/// gives the real one when it does not.
+fn real_cwd() -> String {
+    let out = std::process::run("pwd\n-L") or { return std::env::var("PWD"); };
+    let dir = std::str::trim(out.stdout);
+    return if len(dir) > 0 { dir } else { std::env::var("PWD") };
+}
+
 fn host_short() -> String {
     let out = std::process::run("hostname\n-s") or { return "local"; };
     let h = std::str::trim(out.stdout);

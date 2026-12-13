@@ -266,6 +266,7 @@ main locus Agent {
             on_full: refuse,
         );
         session: loop::Session = loop::Session {
+            root: self.record.workspace,
             allowed: self.allowed,
             admin_allowed: self.admin_allowed,
             manage: self.manage,
@@ -338,6 +339,7 @@ fn main() {
         println(why);
         std::process::exit(2);
     }
+    let workspace = core::real_cwd();
     let token = core::fresh_token();
     let token_file = core::agent_dir(root, id) + "/token";
     std::io::fs::write_file(token_file, token) or {
@@ -354,7 +356,7 @@ fn main() {
         id: id,
         host: core::host_short(),
         pid: std::process::pid(),
-        workspace: std::env::var("PWD"),
+        workspace: workspace,
         hub: "ws://127.0.0.1:" + to_string(port),
         token_file: token_file,
         mcp: if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" },
