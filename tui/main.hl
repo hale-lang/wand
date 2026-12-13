@@ -201,6 +201,17 @@ locus Wand {
         gw_test: String = "";
         /// The gateways and the MCP servers lists: the row selected on each,
         /// and the MCP server open on its page ("" while a new one has no name).
+        /// The layout in force, the spec it was parsed from, where the draggable
+        /// divider sits (-1 for none) with the side it sizes, and the panes that
+        /// take focus, in the order the layout shows them.
+        lay: core::Layout = core::Layout { };
+        lay_src: String = "";
+        sep_x: Int = -1;
+        sep_left: Bool = false;
+        focus_order: String = "";
+        file_path: String = "";
+        file_text: String = "";
+        file_tick: Int = 0;
         gw_sel: Int = 0;
         mcp_sel: Int = 0;
         open_mcp: String = "";
@@ -985,11 +996,9 @@ locus Wand {
             return;
         }
         let w = s.w;
-        let stack = self.settings.ui.layout == "stack";
-        let left = self.settings.ui.orientation == "left";
-        let side = if stack { 0 } else { self.side_width(w) };
-        let sep = if left { side - 1 } else { w - side }; // 0-based column of the separator, when there is one
-        if e.btn == "left" && side > 0 && e.x - 1 >= sep - 1 && e.x - 1 <= sep + 1 {
+        let left = self.sep_left;
+        let sep = self.sep_x; // 0-based column of the draggable divider; -1 when the layout has none
+        if e.btn == "left" && sep >= 0 && e.x - 1 >= sep - 1 && e.x - 1 <= sep + 1 {
             self.dragging = true;
             return;
         }
@@ -1015,7 +1024,7 @@ locus Wand {
             self.scroll(3, s);
         }
         if e.btn == "left" {
-            self.click(e, sep, side);
+            self.click(e, sep, 0);
         }
     }
 
@@ -1499,15 +1508,7 @@ locus Wand {
             return false; // in the prompt, tab is completion: nothing to complete means nothing happens
         }
         if e.key == "char" && e.ctrl && e.ch == 119 {
-            self.focus = match self.focus {
-                "ask" -> "events",
-                "events" -> "tools",
-                "tools" -> "flow",
-                "flow" -> "people",
-                "people" -> "hat",
-                "hat" -> "log",
-                _ -> "ask",
-            };
+            self.focus = self.next_focus();
             self.ask.set_focus(self.focus == "ask");
             return false;
         }
@@ -2418,6 +2419,34 @@ locus Wand {
             return;
         }
         let mut next = self.settings;
+        if what == "spec" {
+            // a layout of your own, in the layout grammar; alone it shows the one in force
+            if len(v) == 0 {
+                self.say_flash(
+                    "layout spec: "
+                        + (
+                            if len(u.spec) > 0 {
+                                u.spec
+                            } else {
+                                core::preset_layout(u.layout, u.orientation) + "  (the shipped one)"
+                            }
+                        ),
+                );
+                return;
+            }
+            let spec = if v == "default" { "" } else { v };
+            if len(spec) > 0 {
+                let parsed = core::parse_layout(spec);
+                if len(parsed.why) > 0 {
+                    self.say_flash(parsed.why);
+                    return;
+                }
+            }
+            next.ui.spec = spec;
+            self.save_and_adopt(next);
+            self.say_flash(if len(spec) > 0 { "layout set" } else { "the shipped layout again" });
+            return;
+        }
         if what == "profiles" {
             let names = core::profile_names(self.settings);
             self.say_flash(
@@ -2440,6 +2469,7 @@ locus Wand {
                 orientation: u.orientation,
                 theme: u.theme,
                 side_w: self.side_w,
+                spec: u.spec,
             });
             let why = core::save_settings(next);
             if len(why) > 0 {
@@ -4897,85 +4927,34 @@ locus Wand {
         let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
         let ask_y = y + h - ask_rows;
         let pane_h = ask_y - top - 1;
-        let stack = self.settings.ui.layout == "stack";
-        let left = self.settings.ui.orientation == "left";
-        let side_w = if stack { 0 } else { self.side_width(w) };
-        let log_w = w - side_w;
         self.events_x0 = 0;
         self.events_x1 = 0;
         self.tools_x0 = 0;
         self.tools_x1 = 0;
-
-        if stack {
-            // the transcript on top, the events and the toolset side by side under a rule
-            let bottom_h = if h >= 24 { pane_h * 2 / 5 } else { 0 };
-            let log_h = pane_h - bottom_h - (if bottom_h > 0 { 1 } else { 0 });
-            self.log_x = 1;
-            self.draw_pane_title(s, 1, top, w - 1, "Transcript", self.focus == "log");
-            self.draw_transcript(s, top + 1, w - 1, log_h - 1);
-            if bottom_h > 0 {
-                let rule_y = top + log_h;
-                s.put(0, rule_y, std::str::repeat("─", w), -1, -1, DIM);
-                let half = w / 2;
-                self.draw_events_pane(s, 1, rule_y + 1, half - 2, bottom_h);
-                self.draw_tools_pane(s, half + 1, rule_y + 1, w - half - 2, bottom_h);
-            }
+        self.sep_x = -1;
+        self.focus_order = "";
+        // the layout is data: the spec in the settings, else the shipped one for
+        // this layout and orientation; parsed once per change
+        let src = if len(self.settings.ui.spec) > 0 {
+            self.settings.ui.spec
         } else {
-            // the side column on the right, or on the left
-            let log_x = if left && side_w > 0 { side_w + 1 } else { 1 };
-            self.log_x = log_x;
-            self.draw_pane_title(s, log_x, top, log_w - 1, "Transcript", self.focus == "log");
-            self.draw_transcript(s, top + 1, log_w - 1, pane_h - 1);
-            if side_w > 0 {
-                let sep = if left { side_w - 1 } else { log_w };
-                let mut k = 0;
-                while k < pane_h {
-                    s.put(
-                        sep,
-                        top + k,
-                        "│",
-                        if self.dragging { self.pal.prompt } else { -1 },
-                            -1,
-                        if self.dragging { BOLD } else { DIM },
-                    );
-                    k = k + 1;
-                }
-                let x = if left { 1 } else { log_w + 2 };
-                let goal = c.mode == "goal"
-                    && self.record.workflow_of(self.current).steps.count() > 0;
-                // the participants take a row each, under the plan when there is one
-                let people_h = if pane_h >= 14 { self.people_rows() } else { 0 };
-                // the hats worn, under the participants, when the column is tall enough
-                let hat_h = if pane_h >= 20 { self.hat_rows() } else { 0 };
-                if goal && pane_h >= 18 {
-                    // under a goal: the events, the plan as a graph, the participants, then the tools
-                    let turns_h = pane_h * 2 / 5;
-                    let flow_h = pane_h * 3 / 10;
-                    self.draw_events_pane(s, x, top, side_w - 2, turns_h);
-                    self.draw_flow_pane(s, x, top + turns_h, side_w - 2, flow_h);
-                    self.draw_people_pane(s, x, top + turns_h + flow_h, side_w - 2, people_h);
-                    self.draw_hat_pane(s, x, top + turns_h + flow_h + people_h, side_w - 2, hat_h);
-                    self.draw_tools_pane(
-                        s,
-                        x,
-                        top + turns_h + flow_h + people_h + hat_h,
-                        side_w - 2,
-                        pane_h - turns_h - flow_h - people_h - hat_h,
-                    );
-                } else {
-                    let turns_h = pane_h / 2;
-                    self.draw_events_pane(s, x, top, side_w - 2, turns_h);
-                    self.draw_people_pane(s, x, top + turns_h, side_w - 2, people_h);
-                    self.draw_hat_pane(s, x, top + turns_h + people_h, side_w - 2, hat_h);
-                    self.draw_tools_pane(
-                        s,
-                        x,
-                        top + turns_h + people_h + hat_h,
-                        side_w - 2,
-                        pane_h - turns_h - people_h - hat_h,
-                    );
-                }
-            }
+            core::preset_layout(self.settings.ui.layout, self.settings.ui.orientation)
+        };
+        if src != self.lay_src {
+            let parsed = core::parse_layout(src);
+            self.lay = if len(parsed.why) == 0 {
+                parsed
+            } else {
+                core::parse_layout(core::preset_layout("side", "right"))
+            };
+            self.lay_src = src;
+        }
+        let goal = c.mode == "goal" && self.record.workflow_of(self.current).steps.count() > 0;
+        if w < 100 {
+            // too narrow for splits: the transcript alone
+            self.place_pane(s, core::LayoutNode { name: "transcript" }, 0, top, w, pane_h);
+        } else {
+            self.place(s, 0, 0, top, w, pane_h, w, goal, 0);
         }
 
         self.ask_row = ask_y;
@@ -5206,10 +5185,13 @@ locus Wand {
     }
 
     /// Rows the hats pane takes: a title, main's line and its hat's words, a line per participant with a hat.
-    fn hat_rows() -> Int {
+    fn hat_rows(w: Int) -> Int {
         let mut n = 2;
-        if len(self.main_hat()) > 0 || len(self.main_worn()) > 0 {
-            n = n + 1;
+        let words = self.main_hat_words();
+        if len(words) > 0 {
+            // the hat's words wrap, up to three rows
+            let lines = wrapped_count(words, if w > 6 { w - 2 } else { 4 });
+            n = n + (if lines > 3 { 3 } else { lines });
         }
         for p in self.people(self.current) {
             if p.name != "main" && len(p.hat) > 0 && n < 7 {
@@ -5217,6 +5199,19 @@ locus Wand {
             }
         }
         return n;
+    }
+
+    /// What the main thread's hat says, for the pane.
+    fn main_hat_words() -> String {
+        let h0 = core::hat_named(self.settings, self.main_hat());
+        if len(h0.text) > 0 {
+            return h0.text;
+        }
+        return if std::str::starts_with(self.main_worn(), "position:") {
+            "acts as the position, with its charter from the chart"
+        } else {
+            ""
+        };
     }
 
     /// The hats worn in this session: main's, with its words, then every participant's.
@@ -5249,19 +5244,13 @@ locus Wand {
             BOLD,
         );
         row = row + 1;
-        if row < y + h {
-            let h0 = core::hat_named(self.settings, self.main_hat());
-            let words = if len(h0.text) > 0 {
-                h0.text
-            } else if std::str::starts_with(worn, "position:") {
-                "acts as the position, with its charter from the chart"
-            } else {
-                ""
-            };
-            if len(words) > 0 {
-                s.put(x, row, fit("  " + words, w), -1, -1, DIM);
-                row = row + 1;
-            }
+        let words = self.main_hat_words();
+        if row < y + h && len(words) > 0 {
+            let lines = wrapped_count(words, w - 2);
+            let show = if lines > 3 { 3 } else { lines };
+            let room = if row + show > y + h { y + h - row } else { show };
+            let _ = draw_wrapped_bg(s, x + 2, row, w - 2, words, 0, room, -1, -1, DIM);
+            row = row + room;
         }
         for p in self.people(self.current) {
             if row >= y + h {
@@ -5904,6 +5893,296 @@ locus Wand {
         return false;
     }
 
+    /// Whether a layout node shows now.
+    fn node_shown(n: core::LayoutNode, total_w: Int, goal: Bool) -> Bool {
+        return match n.when {
+            "goal" -> goal,
+            "chat" -> !goal,
+            "wide" -> total_w >= 180,
+            "narrow" -> total_w < 180,
+            _ -> true,
+        };
+    }
+
+    /// The rows a pane asks for under `auto`; -1 when it has no size of its own.
+    fn pane_wants(n: core::LayoutNode, w: Int) -> Int {
+        return match n.name {
+            "people" -> self.people_rows(),
+            "hat" -> self.hat_rows(w),
+            "flow" -> self.record.workflow_of(self.current).steps.count() + 2,
+            _ -> -1,
+        };
+    }
+
+    /// One node laid out in its rectangle: a pane drawn, a split divided among
+    /// the children that show. Sizes are along the split's axis: cells, a share,
+    /// `auto` (the rows the pane asks for), `side` (the dragged width), and the
+    /// rest shared equally by the children that name none.
+    // @unbounded: one pass per node of a layout of at most 48
+    @unbounded
+    fn place(
+        s: tui::Screen,
+        i: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        total_w: Int,
+        goal: Bool,
+        depth: Int
+    ) {
+        let n = self.lay.nodes.at(i) or core::LayoutNode { };
+        if n.kind == "pane" {
+            self.place_pane(s, n, x, y, w, h);
+            return;
+        }
+        if depth > 7 {
+            return;
+        }
+        let across = n.kind == "row";
+        let extent = if across { w } else { h };
+        // the children that show, and what each asks for
+        let mut kids: bounded[Int; 16] = [];
+        let mut sizes: bounded[Int; 16] = [];
+        let count = self.lay.nodes.count();
+        let mut k = i + 1;
+        while k < count {
+            let ch = self.lay.nodes.at(k) or core::LayoutNode { };
+            if ch.parent == i && self.node_shown(ch, total_w, goal) {
+                let mut want = -1; // -1 shares what is left
+                if ch.size == "side" {
+                    want = self.side_width(total_w);
+                } else if ch.size == "auto" {
+                    want = if across || ch.kind != "pane" { -1 } else { self.pane_wants(ch, w) };
+                } else if std::str::ends_with(ch.size, "%") {
+                    want = extent * (
+                        std::str::parse_int(std::str::trim_suffix(ch.size, "%")) or 0
+                    ) / 100;
+                } else if len(ch.size) > 0 {
+                    want = std::str::parse_int(ch.size) or - 1;
+                }
+                if want != 0 {
+                    kids.push(k) or discard;
+                    sizes.push(want) or discard;
+                }
+            }
+            k = k + 1;
+        }
+        let nk = kids.count();
+        if nk == 0 {
+            return;
+        }
+        let gaps = if across { nk - 1 } else { 0 }; // a divider between neighbours in a row
+        let mut fixed = 0;
+        let mut flex = 0;
+        for want in sizes {
+            if want == 0 - 1 {
+                flex = flex + 1;
+            } else {
+                fixed = fixed + want;
+            }
+        }
+        let room = extent - gaps;
+        // a crowded column keeps its rows for the panes that share: the `auto` ones
+        // give way, last first, until each sharer has six rows
+        let mut q = nk;
+        while !across && flex > 0 && room - fixed < 6 * flex && q > 0 {
+            q = q - 1;
+            let ch = self.lay.nodes.at(kids.at(q) or 0) or core::LayoutNode { };
+            let asked = sizes.at(q) or 0;
+            if ch.size == "auto" && asked > 0 {
+                fixed = fixed - asked;
+                sizes.set(q, 0 - 2) or discard; // gone for this frame
+            }
+        }
+        let left_over = if room > fixed { room - fixed } else { 0 };
+        let share = if flex > 0 { left_over / flex } else { 0 };
+        let mut at = 0;
+        let mut j = 0;
+        let mut flex_seen = 0;
+        while j < nk {
+            let child = kids.at(j) or 0;
+            let want = sizes.at(j) or - 1;
+            if want == 0 - 2 {
+                j = j + 1;
+                continue;
+            }
+            let mut size = want;
+            if want < 0 {
+                flex_seen = flex_seen + 1;
+                size = if flex_seen == flex { left_over - share * (flex - 1) } else { share };
+            }
+            if at + size > room || (j == nk - 1 && flex == 0) {
+                size = room - at; // never past the edge; with no sharer, the last takes the rest
+            }
+            if size < 0 {
+                size = 0;
+            }
+            let ch = self.lay.nodes.at(child) or core::LayoutNode { };
+            if across {
+                let cx = x + at + j;
+                if j > 0 {
+                    // the divider before this child; the one beside a `side` child drags
+                    let prev = self.lay.nodes.at(kids.at(j - 1) or 0) or core::LayoutNode { };
+                    let drags = ch.size == "side" || prev.size == "side";
+                    if drags {
+                        self.sep_x = cx - 1;
+                        self.sep_left = prev.size == "side";
+                    }
+                    let mut r = 0;
+                    while r < h {
+                        s.put(
+                            cx - 1,
+                            y + r,
+                            "│",
+                            if drags && self.dragging { self.pal.prompt } else { -1 },
+                                -1,
+                            if drags && self.dragging { BOLD } else { DIM },
+                        );
+                        r = r + 1;
+                    }
+                }
+                self.place(s, child, cx, y, size, h, total_w, goal, depth + 1);
+            } else {
+                self.place(s, child, x, y + at, w, size, total_w, goal, depth + 1);
+            }
+            at = at + size;
+            j = j + 1;
+        }
+    }
+
+    /// A pane drawn in its rectangle, one cell in from each side, and noted in the focus order.
+    // @unbounded: the focus order is reset every frame and holds at most six names
+    @unbounded
+    fn place_pane(s: tui::Screen, n: core::LayoutNode, x0: Int, y: Int, w0: Int, h: Int) {
+        let x = x0 + 1;
+        let w = w0 - 2;
+        if h < 2 || w < 8 {
+            return;
+        }
+        let focus = match n.name {
+            "transcript" -> "log",
+            "events" | "tools" | "flow" | "people" | "hat" -> n.name,
+            _ -> "",
+        };
+        if len(focus) > 0 && !std::str::contains("," + self.focus_order + ",", "," + focus + ",") {
+            self.focus_order = self.focus_order + (if len(self.focus_order) > 0 { "," } else { "" })
+                + focus;
+        }
+        if n.name == "transcript" {
+            self.log_x = x;
+            self.draw_pane_title(s, x, y, w, "Transcript", self.focus == "log");
+            self.draw_transcript(s, y + 1, w, h - 1);
+        } else if n.name == "events" {
+            self.draw_events_pane(s, x, y, w, h);
+        } else if n.name == "tools" {
+            self.draw_tools_pane(s, x, y, w, h);
+        } else if n.name == "flow" {
+            self.draw_flow_pane(s, x, y, w, h);
+        } else if n.name == "people" {
+            self.draw_people_pane(s, x, y, w, h);
+        } else if n.name == "hat" {
+            self.draw_hat_pane(s, x, y, w, h);
+        } else if n.name == "log" {
+            self.draw_log_pane(s, x, y, w, h, n.arg);
+        } else if n.name == "file" {
+            self.draw_file_pane(s, x, y, w, h, n.arg);
+        }
+    }
+
+    /// The pane after the focused one, in the layout's order; the prompt closes the ring.
+    fn next_focus() -> String {
+        let mut take = self.focus == "ask";
+        for name in std::str::split(self.focus_order, ",") {
+            if take && len(name) > 0 {
+                return name;
+            }
+            if name == self.focus {
+                take = true;
+            }
+        }
+        return "ask";
+    }
+
+    /// A view of the event log: the events whose kind, thread, purpose or status
+    /// holds one of the words, latest at the bottom.
+    // @unbounded: a walk back over the session's events until the pane is full
+    @unbounded
+    fn draw_log_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int, words: String) {
+        let pal = self.pal_of("events");
+        self.draw_pane_title(s, x, y, w, "Log[" + words + "]", false);
+        let rows = h - 1;
+        let n = self.conv_event_count(self.current);
+        let mut picked: bounded[Int; 64] = [];
+        let mut i = n;
+        while i > 0 && picked.count() < rows && picked.count() < 64 {
+            i = i - 1;
+            let e = self.conv_event_at(self.current, i);
+            let hay = " " + e.kind + " " + e.thread + " " + e.purpose + " " + e.status + " ";
+            let mut hit = false;
+            for word in std::str::split(words, " ") {
+                if len(word) > 0 && std::str::contains(hay, word) {
+                    hit = true;
+                }
+            }
+            if hit {
+                picked.push(i) or discard;
+            }
+        }
+        if picked.count() == 0 {
+            s.put(x, y + 1, fit("nothing matches yet", w), -1, -1, DIM);
+            return;
+        }
+        let mut row = 0;
+        let mut k = picked.count();
+        while k > 0 {
+            k = k - 1;
+            draw_event_row(
+                s,
+                x,
+                y + 1 + row,
+                w,
+                self.conv_event_at(self.current, picked.at(k) or 0),
+                false,
+                pal,
+            );
+            row = row + 1;
+        }
+    }
+
+    /// The tail of a file in the agent's tree, read again every few seconds.
+    fn draw_file_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int, path: String) {
+        self.draw_pane_title(s, x, y, w, "File[" + path + "]", false);
+        if std::str::starts_with(path, "/") || std::str::contains(path, "..") {
+            s.put(x, y + 1, fit("a path inside the tree, without `..`", w), -1, -1, DIM);
+            return;
+        }
+        if path != self.file_path || self.ticks - self.file_tick > 30 {
+            self.file_path = path;
+            self.file_tick = self.ticks;
+            self.file_text = std::io::fs::read_file(self.workspace + "/" + path) or "";
+        }
+        if len(self.file_text) == 0 {
+            s.put(x, y + 1, fit("empty, or not there yet", w), -1, -1, DIM);
+            return;
+        }
+        let rows = h - 1;
+        let mut lines: bounded[String; 64] = [];
+        for line in std::str::lines(self.file_text) {
+            if lines.count() == 64 {
+                lines.clear();
+            }
+            lines.push(line) or discard;
+        }
+        let total = lines.count();
+        let first = if total > rows { total - rows } else { 0 };
+        let mut r = first;
+        while r < total {
+            s.put(x, y + 1 + (r - first), fit(lines.at(r) or "", w), -1, -1, 0);
+            r = r + 1;
+        }
+    }
+
     fn draw_pane_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String, focused: Bool) {
         s.put(
             x,
@@ -5913,6 +6192,11 @@ locus Wand {
                 -1,
             if focused { BOLD } else { DIM },
         );
+        // a faint rule after the title: stacked panes read apart at no cost in rows
+        let used = tui::str_width(title) + 1;
+        if w - used > 2 {
+            s.put(x + used, y, std::str::repeat("─", w - used), 238, -1, DIM);
+        }
     }
 
     fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {

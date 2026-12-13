@@ -29,7 +29,7 @@ jobs:
       - name: The fleet's claims hold
         run: hale fleet check
       - name: Test the hands and the model client
-        run: hale test ./hands && hale test ./model
+        run: hale test ./core && hale test ./hands && hale test ./model
       - name: The generated files are their sources'
         run: |
           bash hands/tools.sh >/dev/null

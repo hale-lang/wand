@@ -25,8 +25,15 @@ topic Notice {
 /// (`prompt <text>`), an answer to an ask (`answer yes|no`), a cancel, or
 /// `settings reload` after the screen wrote the settings file.
 type Ask {
+    /// The session the command is for, `c4`; "" is the one the agent has open.
     conv: String = "";
+    /// `/` for a session's verb, `:` for one of wand's; a prompt goes under `/`.
     scope: String = "/";
+    /// The verb and its words. `prompt <text>` sends a prompt, `answer yes|no` rules on the call that
+    /// waits, `cancel` stops the running turn, `new` opens a session, `open <id>` switches to one,
+    /// `goal <objective>` or `goal stop`, `flow use <name>` or `flow define <name>: <steps>`,
+    /// `meta …` and `hat …` for participants and hats, `parallel <n>`, `title <name>`, `compact`,
+    /// `admin on|off`, `step done|fail`, `settings` to read the file again, `quit` to end the agent.
     text: String = "";
     /// The agent the command is for, where one voice speaks for many; "" is the only one.
     agent: String = "";

@@ -43,7 +43,11 @@ type TextOut {
 /// One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,
 /// suggest_strength, approve, read_roots, compact_at.
 type FieldReq {
+    /// The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,
+    /// max_tokens, max_rounds, suggest_strength, approve, read_roots or compact_at.
     field: String;
+    /// Its new value. endpoint is `name backend address [key_slot]` (the name alone removes one), mcp is
+    /// `name url [token_file]`, hat is `name: text`.
     value: String;
 }
 
@@ -54,19 +58,35 @@ type ChangeOut {
 
 /// Bind a role to a model: do.standard, think.deep, think.quick or decision.
 type RoleReq {
+    /// do.standard, think.deep, think.quick or decision.
     role: String;
+    /// A model id the gateway lists (the models row), or `model@gateway` to send the role to another gateway.
     model: String;
 }
 
 /// Set a hand's policy: declared, ask, denied, or default to clear.
 type PolicyReq {
+    /// A hand's row, such as `Files::write`.
     tool: String;
+    /// declared (runs), ask (waits for a yes), denied, or default to clear the setting.
     policy: String;
 }
 
 /// The harness-wide ledger of admin actions, latest last.
 type LedgerReq {
+    /// At most this many of the latest admin actions.
     last: Int = 30;
+}
+
+/// A layout of your own for the screen, in the layout grammar.
+type LayoutReq {
+    /// The spec: a tree of splits, `row(a, b)` side by side and `col(a, b)` one under
+    /// another, whose leaves are panes (transcript, events, tools, flow, people, hat,
+    /// log[words], file[path]), each with an optional `:size` (cells `12`, a share
+    /// `40%`, `auto`, `side`) and `?when` (goal, chat, wide, narrow). "" or `default`
+    /// goes back to the shipped layout. Example:
+    /// `row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)`.
+    spec: String = "";
 }
 
 /// The screen's layout, orientation and theme; "" leaves a field as it is.
@@ -82,51 +102,66 @@ type UiReq {
 /// Define or replace a theme: `name`, and `colors` as `key=value;key=value`
 /// with 256-color indexes (-1 for the terminal's default) over the dark theme.
 type ThemeReq {
+    /// The theme's name, one word.
     name: String;
+    /// `key=value;key=value` over the dark theme: 256-color indexes, -1 for the terminal's default;
+    /// a key written `events.tool` colours one pane alone.
     colors: String;
 }
 
 /// One topic of the knowledge base.
 type TopicReq {
+    /// A topic's name exactly as kb_topics lists it, such as `readme/using-it` or `commands`.
     topic: String;
 }
 
 /// A word or phrase to find in the knowledge base.
 type SearchReq {
+    /// A word or phrase; the topics that mention it come back, best first.
     query: String;
 }
 
 /// A vault slot by name; only whether a file is there is ever said.
 type SlotReq {
+    /// A vault slot's name, such as `openrouter-key`; only whether it exists is said, never what it holds.
     slot: String;
 }
 
 /// A saved screen profile by name.
 type ProfileReq {
+    /// The profile's name, one word.
     name: String;
 }
 
 /// Drive a session's goal: `start` with an objective, or `stop`.
 type GoalReq {
+    /// The session to drive, `c4`; another session than the caller's own needs the manage ring.
     conv: String;
+    /// start or stop.
     action: String;
+    /// With start: what the goal is, in a sentence or two.
     objective: String = "";
 }
 
 /// The session whose plan is read.
 type PlanReq {
+    /// The session whose plan to show, `c4`.
     conv: String;
 }
 
 /// New steps for a session's plan, in the grammar: `Name @who kind: brief; …`,
 /// `|` between the members of one stage.
 type PlanAmendReq {
+    /// The session whose plan to replace, `c4`; another session than the caller's own needs the manage ring.
     conv: String;
+    /// The new steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a
+    /// stage's members; who is main, agent (a child agent), or `{name}` for a participant or a hat;
+    /// kind is work, verdict, route, aggregate or loop.
     steps: String;
 }
 
 /// The admin rows that change something; the rest only read.
-const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend";
+const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend,Admin::layout_set";
 
 /// The hands an admin thread holds besides its own: the readers.
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";

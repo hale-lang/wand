@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
 #
-# Downloads a prebuilt wand (wand-agent, wand-tui, wand-legs) from GitHub
+# Downloads a prebuilt wand (the screen `wand`, wand-agent, wand-legs) from GitHub
 # releases, checks its sha256, and installs it to ~/.local/bin (override
 # with WAND_INSTALL). Without WAND_VERSION the latest release (a v* tag);
 # while there is none yet, the newest nightly, and it says so.
@@ -67,10 +67,14 @@ else die "neither sha256sum nor shasum is available to verify the download"; fi
 tar xzf "$name"
 dir="wand-$tag-$triple"
 mkdir -p "$dest"
-for b in wand-agent wand-tui wand-legs; do
+for b in wand-agent wand-legs; do
   [ -f "$dir/$b" ] || die "the archive holds no $b"
   install -m 755 "$dir/$b" "$dest/$b"
 done
-say "installed wand $tag to $dest: wand-agent, wand-tui, wand-legs"
+# the screen is `wand`; an archive from before the rename calls it wand-tui
+if [ -f "$dir/wand" ]; then install -m 755 "$dir/wand" "$dest/wand"
+elif [ -f "$dir/wand-tui" ]; then install -m 755 "$dir/wand-tui" "$dest/wand"
+else die "the archive holds no wand"; fi
+say "installed wand $tag to $dest: wand, wand-agent, wand-legs"
 case ":$PATH:" in *":$dest:"*) ;; *) say "add $dest to your PATH, e.g.: export PATH=\"$dest:\$PATH\"" ;; esac
-say "then, in a repository: wand-tui   (the first run walks you through the gateway, key and roles)"
+say "then, in a repository: wand   (the first run walks you through the gateway, key and roles)"

@@ -454,6 +454,9 @@ type UiSettings {
     orientation: String = "right";
     /// A shipped theme (dark, light, mono) or one defined on the fly.
     theme: String = "dark";
+    /// A layout of your own, in the layout grammar (core/layout.hl); "" uses
+    /// the shipped one `layout` and `orientation` name.
+    spec: String = "";
 }
 
 /// A theme: a name and its colors, `key=value;key=value`, 256-color indexes
@@ -783,7 +786,12 @@ fn copy_settings(s: Settings) -> Settings {
         read_roots: s.read_roots,
         compact_at: s.compact_at,
         resume_within: s.resume_within,
-        ui: UiSettings { layout: s.ui.layout, orientation: s.ui.orientation, theme: s.ui.theme },
+        ui: UiSettings {
+            layout: s.ui.layout,
+            orientation: s.ui.orientation,
+            theme: s.ui.theme,
+            spec: s.ui.spec,
+        },
     };
     for r in s.roles {
         out.roles.push(RoleModel { role: r.role, model: r.model }) or discard;
@@ -1009,6 +1017,8 @@ type UiProfile {
     theme: String = "dark";
     /// The side column's width in cells; 0 is automatic.
     side_w: Int = 0;
+    /// The layout spec kept with the profile; "" is the shipped layout.
+    spec: String = "";
 }
 
 fn profile_copy(p: UiProfile) -> UiProfile {
@@ -1018,6 +1028,7 @@ fn profile_copy(p: UiProfile) -> UiProfile {
         orientation: p.orientation,
         theme: p.theme,
         side_w: p.side_w,
+        spec: p.spec,
     };
 }
 
@@ -1052,7 +1063,9 @@ fn with_profile(s: Settings, pr: UiProfile) -> Settings {
 
 /// The settings with a profile applied to the screen.
 fn with_profile_applied(s: Settings, pr: UiProfile) -> Settings {
-    return with_ui(s, pr.layout, pr.orientation, pr.theme);
+    let mut out = with_ui(s, pr.layout, pr.orientation, pr.theme);
+    out.ui.spec = pr.spec;
+    return out;
 }
 
 /// The saved profiles' names, space-separated.

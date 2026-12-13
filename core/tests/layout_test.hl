@@ -1,0 +1,72 @@
+// The layout grammar: what parses, what is refused and why.
+import ".." as core;
+
+fn main() {
+    let a = core::parse_layout(
+        "row(transcript, col(events:50%, people:auto, log[ops guard]:8, tools):side?narrow)",
+    );
+    std::test::assert_eq_str(a.why, "", "a split tree parses");
+    std::test::assert_eq_int(a.nodes.count(), 7, "one node per split and pane");
+    let col = a.nodes.at(2) or core::LayoutNode { };
+    std::test::assert_eq_str(
+        col.kind + " " + col.size + " " + col.when,
+        "col side narrow",
+        "a split takes its suffix after the `)`",
+    );
+    let log = a.nodes.at(5) or core::LayoutNode { };
+    std::test::assert_eq_str(
+        log.name + "|" + log.arg + "|" + log.size,
+        "log|ops guard|8",
+        "a pane's argument and size",
+    );
+    std::test::assert_eq_int(log.parent, 2, "a pane's parent is the split it is written in");
+    let f = core::parse_layout("row(transcript, file[notes/a:b?.md]:30%)");
+    std::test::assert_eq_str(
+        (f.nodes.at(2) or core::LayoutNode { }).arg,
+        "notes/a:b?.md",
+        "an argument may hold : and ?",
+    );
+    std::test::assert_eq_str(
+        core::parse_layout(core::preset_layout("side", "right")).why,
+        "",
+        "the side preset parses",
+    );
+    std::test::assert_eq_str(
+        core::parse_layout(core::preset_layout("side", "left")).why,
+        "",
+        "the left preset parses",
+    );
+    std::test::assert_eq_str(
+        core::parse_layout(core::preset_layout("stack", "")).why,
+        "",
+        "the stack preset parses",
+    );
+    std::test::assert(
+        len(core::parse_layout("row(transcript, bogus)").why) > 0,
+        "an unknown pane is refused",
+    );
+    std::test::assert(
+        len(core::parse_layout("row(events, tools)").why) > 0,
+        "a layout without the transcript is refused",
+    );
+    std::test::assert(
+        len(core::parse_layout("row(transcript, events").why) > 0,
+        "an unclosed split is refused",
+    );
+    std::test::assert(
+        len(core::parse_layout("row(transcript, events:big)").why) > 0,
+        "a size that is none is refused",
+    );
+    std::test::assert(
+        len(core::parse_layout("row(transcript, events?sometimes)").why) > 0,
+        "an unknown when is refused",
+    );
+    std::test::assert(
+        len(core::parse_layout("transcript, events").why) > 0,
+        "two roots are refused",
+    );
+    std::test::assert(
+        len(core::parse_layout("row(transcript, log)").why) > 0,
+        "log without words is refused",
+    );
+}

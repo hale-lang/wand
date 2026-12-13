@@ -1,0 +1,252 @@
+// The screen's layout as data: a tree of splits whose leaves are panes.
+//
+//   row(transcript, col(events:50%, people:auto, hat:auto, tools):side)
+//
+// `row(…)` lays its children side by side, `col(…)` one under another. A
+// leaf is a pane's name, with an argument in brackets where the pane takes
+// one (`log[ops guard]`, `file[notes.md]`). After a leaf or a `)`: `:size`
+// along the parent's axis (cells `12`, a share `40%`, `auto` for the rows the
+// pane asks for, `side` for the width the divider is dragged to; none takes
+// an equal share of what is left) and `?when` (goal, chat, wide, narrow) to
+// show it only then. The two shipped layouts are written in it, and a spec
+// in the settings replaces them.
+
+/// The panes a layout may place.
+const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,log,file";
+
+/// When a node shows: always, under a goal or not, on a wide screen or not.
+const LAYOUT_WHENS: String = "goal,chat,wide,narrow";
+
+/// One node of a layout, in the order written; `parent` is its container's index.
+type LayoutNode {
+    kind: String = "pane"; // row | col | pane
+    name: String = "";
+    arg: String = "";
+    size: String = "";
+    when: String = "";
+    parent: Int = -1;
+}
+
+/// A parsed layout; `why` says what was wrong, and is "" for a sound one.
+type Layout {
+    nodes: bounded[LayoutNode; 48];
+    why: String = "";
+}
+
+/// The shipped layouts, in the grammar.
+fn preset_layout(layout: String, orientation: String) -> String {
+    if layout == "stack" {
+        return "col(transcript, row(events, col(people:auto, hat), tools):40%)";
+    }
+    let narrow = "col(events:40%?goal, events:50%?chat, flow:30%?goal, people:auto, hat:auto, tools):side?narrow";
+    let wide = "col(events, flow:45%?goal):27%?wide, col(people:auto, hat:auto, tools):27%?wide";
+    if orientation == "left" {
+        return "row(" + narrow + ", " + wide + ", transcript)";
+    }
+    return "row(transcript, " + narrow + ", " + wide + ")";
+}
+
+fn layout_fail(l: Layout, why: String) -> Layout {
+    let mut out = l;
+    out.why = why;
+    return out;
+}
+
+/// `:size?when` after a leaf or a container, applied to a node.
+fn with_suffix(n: LayoutNode, suffix: String) -> LayoutNode {
+    let mut out = n;
+    let (before, when) = std::str::cut(suffix, "?") or { (suffix, "") };
+    out.when = std::str::trim(when);
+    let (_, size) = std::str::cut(before, ":") or { (before, "") };
+    out.size = std::str::trim(size);
+    return out;
+}
+
+/// A leaf as written: `name`, `name[arg]`, then the suffix.
+fn leaf_of(token: String, parent: Int) -> LayoutNode {
+    let open = std::str::index_of(token, "[");
+    if open < 0 {
+        let cut = first_of(token, ":", "?");
+        let name = if cut < 0 { token } else { token[0..cut] };
+        let n = LayoutNode { name: std::str::trim(name), parent: parent };
+        return if cut < 0 { n } else { with_suffix(n, token[cut..len(token)]) };
+    }
+    // the argument runs to the last `]`, so it may hold `:` and `?` itself
+    let mut close = -1;
+    let mut i = open;
+    while i < len(token) {
+        if token[i..(i + 1)] == "]" {
+            close = i;
+        }
+        i = i + 1;
+    }
+    if close < 0 {
+        return LayoutNode { name: "", arg: token, parent: parent };
+    }
+    let n = LayoutNode {
+        name: std::str::trim(token[0..open]),
+        arg: std::str::trim(token[(open + 1)..close]),
+        parent: parent,
+    };
+    return with_suffix(n, token[(close + 1)..len(token)]);
+}
+
+/// The first place either mark occurs; -1 for neither.
+fn first_of(s: String, a: String, b: String) -> Int {
+    let i = std::str::index_of(s, a);
+    let j = std::str::index_of(s, b);
+    if i < 0 {
+        return j;
+    }
+    if j < 0 || i < j {
+        return i;
+    }
+    return j;
+}
+
+fn in_list(list: String, word: String) -> Bool {
+    return len(word) > 0 && std::str::contains("," + list + ",", "," + word + ",");
+}
+
+/// Whether a size is one the grammar knows.
+fn size_ok(size: String) -> Bool {
+    if len(size) == 0 || size == "auto" || size == "side" {
+        return true;
+    }
+    let digits = std::str::trim_suffix(size, "%");
+    let n = std::str::parse_int(digits) or - 1;
+    return n > 0 && (!std::str::ends_with(size, "%") || n < 100);
+}
+
+/// A spec parsed and checked: every pane known, every size and `when` sound,
+/// the brackets balanced, and the transcript somewhere in it.
+// @unbounded: one pass over the spec's bytes; a spec is a line or two
+@unbounded
+fn parse_layout(text: String) -> Layout {
+    let mut out = Layout { };
+    let mut stack: bounded[Int; 8] = [];
+    let mut d = 0;
+    while d < 8 {
+        stack.push(-1) or discard;
+        d = d + 1;
+    }
+    let mut top = 0; // stack[top] is the container being filled; -1 at the root
+    let mut closed = -1; // a container just closed, waiting for its suffix
+    let mut token = "";
+    let mut in_arg = false;
+    let t = std::str::trim(text) + ","; // a last comma flushes the last token
+    let mut i = 0;
+    while i < len(t) {
+        let ch = t[i..(i + 1)];
+        i = i + 1;
+        if in_arg {
+            token = token + ch;
+            if ch == "]" {
+                in_arg = false;
+            }
+            continue;
+        }
+        if ch == "[" {
+            in_arg = true;
+            token = token + ch;
+            continue;
+        }
+        if ch == "(" {
+            let kind = std::str::trim(token);
+            token = "";
+            if kind != "row" && kind != "col" {
+                return layout_fail(out, "a split is row(…) or col(…), not `" + kind + "(`");
+            }
+            if top >= 7 {
+                return layout_fail(out, "splits nest at most seven deep");
+            }
+            out.nodes.push(LayoutNode { kind: kind, parent: stack.at(top) or - 1 }) or {
+                return layout_fail(out, "a layout holds at most 48 nodes");
+            };
+            top = top + 1;
+            stack.set(top, out.nodes.count() - 1) or discard;
+            closed = -1;
+            continue;
+        }
+        if ch == "," || ch == ")" {
+            let tok = std::str::trim(token);
+            token = "";
+            if closed >= 0 {
+                if len(tok) > 0 {
+                    let fixed = with_suffix(out.nodes.at(closed) or LayoutNode { }, tok);
+                    out.nodes.set(closed, fixed) or discard;
+                }
+                closed = -1;
+            } else if len(tok) > 0 {
+                out.nodes.push(leaf_of(tok, stack.at(top) or - 1)) or {
+                    return layout_fail(out, "a layout holds at most 48 nodes");
+                };
+            }
+            if ch == ")" {
+                if top == 0 {
+                    return layout_fail(out, "a `)` with no split open");
+                }
+                closed = stack.at(top) or - 1;
+                top = top - 1;
+            }
+            continue;
+        }
+        token = token + ch;
+    }
+    if in_arg {
+        return layout_fail(out, "a `[` is never closed");
+    }
+    if top != 0 {
+        return layout_fail(out, "a split is never closed: a `)` is missing");
+    }
+    if out.nodes.count() == 0 {
+        return layout_fail(out, "an empty layout");
+    }
+    let mut seen_transcript = false;
+    let mut roots = 0;
+    for n in out.nodes {
+        if n.parent < 0 {
+            roots = roots + 1;
+        }
+        if n.kind == "pane" {
+            if !in_list(LAYOUT_PANES, n.name) {
+                return layout_fail(
+                    out,
+                    "no pane named `" + n.name + "`; the panes are " + LAYOUT_PANES,
+                );
+            }
+            if (n.name == "log" || n.name == "file") && len(n.arg) == 0 {
+                return layout_fail(
+                    out,
+                    "`" + n.name
+                        + "` takes an argument: log[ops guard] shows the events that match, file[path] a file's tail",
+                );
+            }
+            if n.name == "transcript" {
+                seen_transcript = true;
+            }
+        }
+        if !size_ok(n.size) {
+            return layout_fail(
+                out,
+                "a size is cells (12), a share (40%), auto or side, not `" + n.size + "`",
+            );
+        }
+        if len(n.when) > 0 && !in_list(LAYOUT_WHENS, n.when) {
+            return layout_fail(out, "`?" + n.when + "` is not one of " + LAYOUT_WHENS);
+        }
+    }
+    if roots != 1 {
+        return layout_fail(
+            out,
+            "a layout is one pane or one split at the top, not " + to_string(roots),
+        );
+    }
+    if !seen_transcript {
+        return layout_fail(out, "a layout places the transcript somewhere");
+    }
+    return out;
+}
+
+/// The grammar in a paragraph, for a row's description and a refusal.
+const LAYOUT_HELP: String = "a tree of splits: row(a, b) side by side, col(a, b) one under another; a leaf is a pane (transcript, events, tools, flow, people, hat, log[words], file[path]); after a leaf or a `)`: `:size` (cells 12, share 40%, auto, side; none shares what is left) and `?when` (goal, chat, wide, narrow). Example: row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)";

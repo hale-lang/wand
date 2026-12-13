@@ -42,13 +42,16 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "conv": {
-                "type": "string"
+                "type": "string",
+                "description": "The session to drive, `c4`; another session than the caller's own needs the manage ring."
               },
               "action": {
-                "type": "string"
+                "type": "string",
+                "description": "start or stop."
               },
               "objective": {
-                "type": "string"
+                "type": "string",
+                "description": "With start: what the goal is, in a sentence or two."
               }
             },
             "required": [
@@ -68,7 +71,8 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "topic": {
-                "type": "string"
+                "type": "string",
+                "description": "A topic's name exactly as kb_topics lists it, such as `readme/using-it` or `commands`."
               }
             },
             "required": [
@@ -87,7 +91,8 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "query": {
-                "type": "string"
+                "type": "string",
+                "description": "A word or phrase; the topics that mention it come back, best first."
               }
             },
             "required": [
@@ -113,13 +118,32 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__layout_set",
+          "description": "Lay the screen out your own way: `spec` is a tree of splits whose leaves are panes, with sizes and conditions (ui_get shows the grammar, the panes and the spec in force); \"\" or `default` restores the shipped layout. Applies at once on every screen.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "spec": {
+                "type": "string",
+                "description": "The spec: a tree of splits, `row(a, b)` side by side and `col(a, b)` one under\nanother, whose leaves are panes (transcript, events, tools, flow, people, hat,\nlog[words], file[path]), each with an optional `:size` (cells `12`, a share\n`40%`, `auto`, `side`) and `?when` (goal, chat, wide, narrow). \"\" or `default`\ngoes back to the shipped layout. Example:\n`row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)`."
+              }
+            },
+            "required": [],
+            "description": "A layout of your own for the screen, in the layout grammar."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__ledger",
           "description": "The ledger of admin actions across every session, latest last; optional `last`.",
           "parameters": {
             "type": "object",
             "properties": {
               "last": {
-                "type": "integer"
+                "type": "integer",
+                "description": "At most this many of the latest admin actions."
               }
             },
             "required": [],
@@ -149,10 +173,12 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "conv": {
-                "type": "string"
+                "type": "string",
+                "description": "The session whose plan to replace, `c4`; another session than the caller's own needs the manage ring."
               },
               "steps": {
-                "type": "string"
+                "type": "string",
+                "description": "The new steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a\nstage's members; who is main, agent (a child agent), or `{name}` for a participant or a hat;\nkind is work, verdict, route, aggregate or loop."
               }
             },
             "required": [
@@ -172,7 +198,8 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "conv": {
-                "type": "string"
+                "type": "string",
+                "description": "The session whose plan to show, `c4`."
               }
             },
             "required": [
@@ -191,10 +218,12 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "tool": {
-                "type": "string"
+                "type": "string",
+                "description": "A hand's row, such as `Files::write`."
               },
               "policy": {
-                "type": "string"
+                "type": "string",
+                "description": "declared (runs), ask (waits for a yes), denied, or default to clear the setting."
               }
             },
             "required": [
@@ -214,7 +243,8 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "name": {
-                "type": "string"
+                "type": "string",
+                "description": "The profile's name, one word."
               }
             },
             "required": [
@@ -233,7 +263,8 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "name": {
-                "type": "string"
+                "type": "string",
+                "description": "The profile's name, one word."
               }
             },
             "required": [
@@ -252,10 +283,12 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "role": {
-                "type": "string"
+                "type": "string",
+                "description": "do.standard, think.deep, think.quick or decision."
               },
               "model": {
-                "type": "string"
+                "type": "string",
+                "description": "A model id the gateway lists (the models row), or `model@gateway` to send the role to another gateway."
               }
             },
             "required": [
@@ -301,10 +334,12 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "field": {
-                "type": "string"
+                "type": "string",
+                "description": "The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,\nmax_tokens, max_rounds, suggest_strength, approve, read_roots or compact_at."
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "description": "Its new value. endpoint is `name backend address [key_slot]` (the name alone removes one), mcp is\n`name url [token_file]`, hat is `name: text`."
               }
             },
             "required": [
@@ -324,10 +359,12 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "name": {
-                "type": "string"
+                "type": "string",
+                "description": "The theme's name, one word."
               },
               "colors": {
-                "type": "string"
+                "type": "string",
+                "description": "`key=value;key=value` over the dark theme: 256-color indexes, -1 for the terminal's default;\na key written `events.tool` colours one pane alone."
               }
             },
             "required": [
@@ -386,7 +423,8 @@ const ADMIN_TOOLS_JSON: String = """
             "type": "object",
             "properties": {
               "slot": {
-                "type": "string"
+                "type": "string",
+                "description": "A vault slot's name, such as `openrouter-key`; only whether it exists is said, never what it holds."
               }
             },
             "required": [

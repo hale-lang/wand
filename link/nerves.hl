@@ -25,7 +25,7 @@ locus NervesEar {
         client: nats::NatsClient = nats::NatsClient {
             url: self.url,
             credential: std::secret::Credential { vault: self.slot },
-            name: "wand-tui",
+            name: "wand",
             echo: false,
         };
         /// The live subscription on the agent's subjects; 0 when none.
@@ -104,7 +104,7 @@ locus NervesEar {
     /// A consumer of the stream, named for this process; "" when refused.
     fn consumer(filter: String, deliver: String) -> String {
         self.made = self.made + 1;
-        let name = "wand-tui-" + to_string(std::process::pid()) + "-" + to_string(self.made);
+        let name = "wand-screen-" + to_string(std::process::pid()) + "-" + to_string(self.made);
         let mut why = "";
         nats::js_consumer_create(
             self.client,

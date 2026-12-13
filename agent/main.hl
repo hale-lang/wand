@@ -19,7 +19,7 @@ type Done {
 
 /// What a screen may ask the agent over its hub.
 api Control {
-    /// A command for the session: a prompt, an answer, a `/` or `:` verb; `quit` ends the agent.
+    /// A command for the session, as a screen sends it: `text` is a verb and its words (`prompt <text>`, `answer yes`, `cancel`, `new`, `open <id>`, `goal <objective>`, `flow use <name>`, `meta add <name>: <brief>`, `hat <name>`, `quit`; the `text` field lists them all). It lands in the session's queue under its policy; the outcome is in the session's events (the admin server's events row).
     rpc Desk::command requires: [screen];
 }
 

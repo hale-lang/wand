@@ -1,6 +1,6 @@
 # The three programs built natively on each platform and packed as one
 # tarball per target, `wand-<version>-<triple>.tar.gz` holding wand-agent,
-# wand-tui and wand-legs, with its sha256 beside it. Shared by release.yml
+# wand (the screen) and wand-legs, with its sha256 beside it. Shared by release.yml
 # (a `v*` tag) and nightly.yml (main, daily). Targets: Linux x86_64 and
 # arm64 on ubuntu-24.04 (its glibc, 2.39, is the floor), macOS Apple
 # Silicon on macos-15; Intel Mac runs the arm64 binary under Rosetta.
@@ -51,7 +51,7 @@ jobs:
           name="wand-${{ inputs.version }}-${{ matrix.triple }}"
           mkdir -p "dist/$name"
           cp agent/agent "dist/$name/wand-agent"
-          cp tui/tui "dist/$name/wand-tui"
+          cp tui/tui "dist/$name/wand"
           cp legs/legs "dist/$name/wand-legs"
           cp LICENSE README.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"

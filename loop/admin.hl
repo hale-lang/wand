@@ -34,6 +34,8 @@ api Admin {
     rpc Admin::ui_get;
     /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
     rpc Admin::ui_set;
+    /// Lay the screen out your own way: `spec` is a tree of splits whose leaves are panes, with sizes and conditions (ui_get shows the grammar, the panes and the spec in force); "" or `default` restores the shipped layout. Applies at once on every screen.
+    rpc Admin::layout_set;
     /// Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,
     /// quiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.
     rpc Admin::theme_define;
@@ -473,7 +475,17 @@ locus Admin {
     fn ui_get(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
         let s = core::load_settings();
         let mut out = "layout: " + s.ui.layout + "\norientation: " + s.ui.orientation + "\ntheme: "
-            + s.ui.theme + "\n\nthemes:\n";
+            + s.ui.theme + "\nspec: "
+            + (
+                if len(s.ui.spec) > 0 {
+                    s.ui.spec
+                } else {
+                    "(none: the shipped layout) "
+                        + core::preset_layout(s.ui.layout, s.ui.orientation)
+                }
+            )
+            + "\npanes: " + core::LAYOUT_PANES + "\ngrammar: " + core::LAYOUT_HELP
+            + "\n\nthemes:\n";
         for n in std::str::split(core::SHIPPED_THEMES, " ") {
             out = out + "  " + n + " (shipped): "
                 + (
@@ -500,6 +512,38 @@ locus Admin {
         out = out + "\ncolor keys: " + core::PALETTE_KEYS
             + "\ndefaults (dark): prompt=214;model=75;planner=141;tool=178;ok=34;bad=160;quiet=245;ops=208;fail=160;selected_bg=24;entry_bg=236;heat_hot=226;heat_warm=220\n";
         return core::TextOut { text: out };
+    }
+
+    fn layout_set(req: core::LayoutReq) -> core::ChangeOut fallible(hands::HandError) {
+        let s = core::load_settings();
+        let text = std::str::trim(req.spec);
+        let spec = if text == "default" { "" } else { text };
+        if len(spec) > 0 {
+            let parsed = core::parse_layout(spec);
+            if len(parsed.why) > 0 {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: parsed.why + ". The grammar: " + core::LAYOUT_HELP,
+                };
+            }
+        }
+        let mut next = core::copy_settings(s);
+        next.ui.spec = spec;
+        let why = core::save_settings(next);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        return self.acted(
+            "Admin::layout_set",
+            if len(spec) > 0 {
+                "layout: " + spec
+            } else {
+                "layout: the shipped " + s.ui.layout + " again"
+            },
+            "",
+            "",
+            "",
+        );
     }
 
     fn ui_set(req: core::UiReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -572,6 +616,7 @@ locus Admin {
             orientation: s.ui.orientation,
             theme: s.ui.theme,
             side_w: prior.side_w,
+            spec: s.ui.spec,
         });
         let why = core::save_settings(next);
         if len(why) > 0 {
@@ -760,6 +805,13 @@ locus Admin {
                 };
                 let out = self.ui_get(req) or { return failed_admin(err, t0); };
                 core::TextOut::api_encode(out)
+            },
+            "Admin::layout_set" -> {
+                let req = core::LayoutReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.layout_set(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
             },
             "Admin::ui_set" -> {
                 let req = core::UiReq::api_decode(a) or {

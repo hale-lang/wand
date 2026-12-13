@@ -10,7 +10,7 @@ A coding harness in a terminal, written in [Hale](https://hale-lang.org).
 ## What you get
 
 - **An agent and a screen, apart.** `wand-agent` runs one session headless;
-  `wand-tui` is a screen that starts one, or attaches to any running agent
+  `wand` is the screen: it starts one, or attaches to any running agent
   by id, on this host or another. Quit the screen and the agent keeps going.
 - **Roles, not models.** The loop asks for `do.standard`, `think.deep`,
   `think.quick` or `decision`. A settings table binds each role to a model
@@ -65,7 +65,7 @@ it is going.
 ## Installing
 
 One line on either platform; it detects the machine, verifies the sha256
-and puts `wand-agent`, `wand-tui` and `wand-legs` in `~/.local/bin`
+and puts `wand`, `wand-agent` and `wand-legs` in `~/.local/bin`
 (`WAND_INSTALL` changes where):
 
 ```sh
@@ -79,7 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
 Without `WAND_VERSION` that is the latest release, or the newest nightly
 while there is no release yet, and it says which; `WAND_VERSION=nightly`
 takes the newest nightly, `WAND_VERSION=v0.2.0` a release. Then, in a
-repository, `wand-tui`: the first run walks you through the gateway, the
+repository, `wand`: the first run walks you through the gateway, the
 key and the roles. Running the binaries needs no toolchain; building does.
 
 ## Running it
@@ -106,11 +106,11 @@ hale build ./agent && hale build ./tui && hale build ./legs
 Or take a build: every [release](https://github.com/hale-lang/wand/releases)
 (`v*`) and every nightly (`nightly-YYYY-MM-DD`, the newest fourteen kept)
 carries one tarball per target, Linux x86_64 and arm64 and macOS Apple
-Silicon, holding `wand-agent`, `wand-tui` and `wand-legs` with a sha256
+Silicon, holding `wand`, `wand-agent` and `wand-legs` with a sha256
 beside it.
 
 wand is two processes. `wand-agent` runs one session headless: the loop,
-its threads and hands, its record, and a small hub on loopback. `wand-tui`
+its threads and hands, its record, and a small hub on loopback. `wand`
 is a screen: started bare it spawns an agent for the directory it is in and
 follows it; started with an agent's id it attaches to that agent, and any
 number of screens can follow one agent at once. The screen finds the agent
@@ -370,6 +370,31 @@ the history is summarized by a quick thread and the model reads the summary
 in place of those turns; the transcript keeps every word. `/compact` does
 it by hand.
 
+**Layouts.** Where the panes sit is data. The two shipped layouts, `side`
+and `stack`, are written in a small grammar, and a spec of your own
+replaces them: a tree of splits whose leaves are panes.
+
+```
+row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)
+```
+
+`row(…)` lays its children side by side, `col(…)` one under another. The
+panes are `transcript`, `events`, `tools`, `flow`, `people`, `hat`, and two
+that take an argument: `log[words]`, a view of the event log holding only
+the events whose kind, thread, purpose or status has one of the words
+(`log[ops guard]`, `log[reviewer]`, `log[failed]`), and `file[path]`, the
+tail of a file in the tree, read again every few seconds. After a pane or
+a `)` comes `:size` along the split (cells `12`, a share `40%`, `auto` for
+the rows the pane asks for, `side` for the width the divider is dragged
+to; none shares what is left) and `?when` (`goal`, `chat`, `wide` for 180
+columns and up, `narrow`). `:ui spec <spec>` sets it, `:ui spec` shows the
+one in force, `:ui spec default` goes back; `Admin::layout_set` does the
+same from the admin thread or over MCP, on every screen at once, and
+profiles keep it. ctrl-w walks the panes in the layout's order, a faint
+rule runs after each pane's title, and in a crowded column the `auto`
+panes give way first. On a wide screen the shipped side layout uses two
+columns beside the transcript.
+
 **The screen.** `:ui theme dark|light|mono`, `:ui layout side|stack`
 and `:ui side left|right` change the colors, where the events and toolset
 panes sit, and which side (each alone says the setting and its choices); the same three are rows of the admin surface,
@@ -524,7 +549,7 @@ they start and put its frames on the nerves under the host's and the
 agent's name, the record rows and the agents' presence durably in the
 stream `WAND`, the deltas as they pass; and they carry a screen's commands
 back to the agent. The agents themselves link no broker. A screen started
-with `wand-tui --nerves <url> [host/agent]` lists the agents of every host
+with `wand --nerves <url> [host/agent]` lists the agents of every host
 from the stream (`:agents`), attaches to one across hosts (its record
 replays from the stream, then it follows live), and commands it as if it
 were local.
@@ -546,7 +571,7 @@ loop/         the loop: the session, the streamer and the sidecar, the admin
               position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration
 legs/         wand-legs: a host's claims against an organism's head, one agent per claim
-tui/          wand-tui: the screen
+tui/          wand: the screen
 link/         the link to an agent: the hub ear and caller, and the ear on the nerves
 fleet/        the three programs named together, for `hale fleet check`
 .github/      the install action, ci, build-binaries, release and nightly
@@ -568,7 +593,7 @@ cannot be (see FRICTION.md):
 ```sh
 hale check ./core ./loop ./link ./agent ./tui ./legs && hale verify ./core ./loop ./link ./agent ./tui ./legs
 hale build ./agent && hale build ./tui && hale build ./legs
-hale test ./hands && hale test ./model
+hale test ./core && hale test ./hands && hale test ./model
 hale fmt --check .
 ```
 

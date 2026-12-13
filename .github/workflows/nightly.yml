@@ -166,7 +166,7 @@ jobs:
             echo
             echo "- commit: \`$SHA\`"
             echo "- built with hale $hale (\`[dna] toolchain\` in hale.toml)"
-            echo "- one tarball per target, holding wand-agent, wand-tui and wand-legs, with its sha256 beside it"
+            echo "- one tarball per target, holding wand (the screen), wand-agent and wand-legs, with its sha256 beside it"
             echo
             if [ -n "$from" ]; then
               n=$(git rev-list --count --no-merges "$from..$SHA")
@@ -228,5 +228,5 @@ jobs:
           set -euo pipefail
           hale fmt --check .
           for s in core loop link agent tui legs model hands; do hale check "./$s" && hale verify "./$s"; done
-          hale test ./hands && hale test ./model
+          hale test ./core && hale test ./hands && hale test ./model
           hale build ./agent && hale build ./tui && hale build ./legs
