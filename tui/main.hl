@@ -4943,8 +4943,35 @@ locus Wand {
                         ""
                     }
                 ));
-        self.draw_workflow_strip(s, y + 1, w);
-        let top = y + 4; // title, two strip lines, one blank
+        // the layout is data: the spec in the settings, else the shipped one for
+        // this layout and orientation; parsed once per change
+        let src = if len(self.local_spec) > 0 {
+            self.local_spec
+        } else if len(self.settings.ui.spec) > 0 {
+            self.settings.ui.spec
+        } else {
+            core::preset_layout(self.settings.ui.layout, self.settings.ui.orientation)
+        };
+        if src != self.lay_src {
+            let parsed = core::parse_layout(src);
+            self.lay = if len(parsed.why) == 0 {
+                parsed
+            } else {
+                core::parse_layout(core::preset_layout("side", "right"))
+            };
+            self.lay_src = src;
+        }
+        // when the layout shows the plan (the flow pane, or the strip as a pane of its
+        // own), the strip across the top would say it twice: one line says where the
+        // session stands instead, and the panes get the rows back
+        let goal0 = c.mode == "goal" && self.record.workflow_of(self.current).steps.count() > 0;
+        let plan_shown = w >= 100 && self.plan_in_layout(w, goal0);
+        if plan_shown {
+            self.draw_goal_line(s, y + 1, w, c);
+        } else {
+            self.draw_workflow_strip(s, 0, y + 1, w);
+        }
+        let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
         // the prompt wraps and grows downward as it is typed, up to five rows; the
         // panes above give the room
         let prefix = if c.admin { " ADMIN " } else if c.mode == "goal" { "goal >" } else { ">" };
@@ -4964,24 +4991,6 @@ locus Wand {
         self.tools_x1 = 0;
         self.sep_x = -1;
         self.focus_order = "";
-        // the layout is data: the spec in the settings, else the shipped one for
-        // this layout and orientation; parsed once per change
-        let src = if len(self.local_spec) > 0 {
-            self.local_spec
-        } else if len(self.settings.ui.spec) > 0 {
-            self.settings.ui.spec
-        } else {
-            core::preset_layout(self.settings.ui.layout, self.settings.ui.orientation)
-        };
-        if src != self.lay_src {
-            let parsed = core::parse_layout(src);
-            self.lay = if len(parsed.why) == 0 {
-                parsed
-            } else {
-                core::parse_layout(core::preset_layout("side", "right"))
-            };
-            self.lay_src = src;
-        }
         let goal = c.mode == "goal" && self.record.workflow_of(self.current).steps.count() > 0;
         if w < 100 {
             // too narrow for splits: the transcript alone
@@ -5029,20 +5038,83 @@ locus Wand {
     ///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
     ///     planner      assignee         reviewer      lead
 
-    fn draw_workflow_strip(s: tui::Screen, y: Int, w: Int) {
+    /// Whether the layout in force shows the plan now: a `flow` or `strip` pane
+    /// whose own condition, and every split's above it, holds.
+    // @unbounded: one pass over a layout of at most 48 nodes, each walking up at most seven splits
+    @unbounded
+    fn plan_in_layout(total_w: Int, goal: Bool) -> Bool {
+        for n in self.lay.nodes {
+            if n.kind != "pane" || (n.name != "flow" && n.name != "strip") {
+                continue;
+            }
+            let mut shown = self.node_shown(n, total_w, goal);
+            let mut up = n.parent;
+            let mut hops = 0;
+            while shown && up >= 0 && hops < 8 {
+                let par = self.lay.nodes.at(up) or core::LayoutNode { };
+                shown = self.node_shown(par, total_w, goal);
+                up = par.parent;
+                hops = hops + 1;
+            }
+            if shown {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// One line under the title: the goal, how far the plan is, and who is at work.
+    fn draw_goal_line(s: tui::Screen, y: Int, w: Int, c: core::Conversation) {
+        let wf = self.record.workflow_of(c.id);
+        let r = self.record.run_of(c.id);
+        let n = wf.steps.count();
+        let mut done = 0;
+        for st in r.states {
+            if st == "done" {
+                done = done + 1;
+            }
+        }
+        let busy = self.record.threads_in_flight(c.id);
+        let tail = "  ·  " + to_string(done) + "/" + to_string(n)
+            + (if len(busy) > 0 { "  ·  ◐ " + std::str::replace(busy, ",", " ") } else { "" });
+        let head = if c.mode == "goal" && len(c.goal) > 0 {
+            "Goal: " + std::str::replace(c.goal, "\n", " ")
+        } else {
+            wf.id + "@" + to_string(wf.revision)
+        };
+        let room = w - 4 - tui::str_width(tail);
+        s.put(
+            2,
+            y,
+            fit(head, if room > 10 { room } else { 10 }),
+                -1,
+                -1,
+            if c.mode == "goal" { BOLD } else { DIM },
+        );
+        s.put(
+            2 + tui::str_width(fit(head, if room > 10 { room } else { 10 })),
+            y,
+            tail,
+            self.pal_of("strip").prompt,
+                -1,
+            0,
+        );
+    }
+
+    fn draw_workflow_strip(s: tui::Screen, x0: Int, y: Int, w: Int) {
         let pal = self.pal_of("strip");
         let wf = self.record.workflow_of(self.current);
         let r = self.record.run_of(self.current);
         let n = wf.steps.count();
         let where_text = wf.id + "@" + to_string(wf.revision) + " · step "
             + to_string(if r.step < n { r.step + 1 } else { n }) + "/" + to_string(n);
-        let right = w - tui::str_width(where_text) - 2;
+        let right = x0 + w - tui::str_width(where_text) - 2;
         s.put(right, y, where_text, -1, -1, DIM);
         if n == 0 {
-            s.put(2, y, "no workflow", -1, -1, DIM);
+            s.put(x0 + 2, y, "no workflow", -1, -1, DIM);
             return;
         }
-        let mut x = 2;
+        let mut x = x0 + 2;
         let mut k = 0;
         for st in wf.steps {
             let state = r.states.at(k) or "pending";
@@ -6120,6 +6192,8 @@ locus Wand {
             self.draw_log_pane(s, x, y, w, h, n.arg, focus);
         } else if n.name == "file" {
             self.draw_file_pane(s, x, y, w, h, n.arg, "File[" + n.arg + "]", focus);
+        } else if n.name == "strip" {
+            self.draw_workflow_strip(s, x - 1, y, w);
         } else if n.name == "watch" {
             self.draw_file_pane(
                 s,

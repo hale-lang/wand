@@ -12,7 +12,7 @@
 // in the settings replaces them.
 
 /// The panes a layout may place.
-const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,log,file,watch";
+const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,strip,log,file,watch";
 
 /// When a node shows: always, under a goal or not, on a wide screen or not.
 const LAYOUT_WHENS: String = "goal,chat,wide,narrow";
@@ -36,7 +36,7 @@ type Layout {
 /// The shipped layouts, in the grammar.
 fn preset_layout(layout: String, orientation: String) -> String {
     if layout == "stack" {
-        return "col(transcript, row(events, col(people:auto, hat), tools):40%)";
+        return "col(strip:2?goal, transcript, row(events, col(people:auto, hat), tools):40%)";
     }
     let narrow = "col(events:40%?goal, events:50%?chat, flow:30%?goal, people:auto, hat:auto, tools):side?narrow";
     let wide = "col(events, flow:45%?goal):27%?wide, col(people:auto, hat:auto, tools):27%?wide";

@@ -379,7 +379,8 @@ row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):
 ```
 
 `row(…)` lays its children side by side, `col(…)` one under another. The
-panes are `transcript`, `events`, `tools`, `flow`, `people`, `hat`, and two
+panes are `transcript`, `events`, `tools`, `flow`, `people`, `hat`, `strip`
+(the workflow as a two-row strip, `strip:2`), and some
 that take an argument: `log[words]`, a view of the event log holding only
 the events whose kind, thread, purpose or status has one of the words
 (`log[ops guard]`, `log[reviewer]`, `log[failed]`), and `file[path]`, the
@@ -400,7 +401,10 @@ same from the admin thread or over MCP, on every screen at once, and
 profiles keep it. ctrl-w walks the panes in the layout's order, a faint
 rule runs after each pane's title, and in a crowded column the `auto`
 panes give way first. On a wide screen the shipped side layout uses two
-columns beside the transcript.
+columns beside the transcript. When the layout shows the plan, as the flow
+pane or the strip, the strip across the top is not drawn a second time:
+one line under the title gives the goal, the steps done and who is at
+work, and the panes get the rows.
 
 **The screen.** `:ui theme dark|light|mono`, `:ui layout side|stack`
 and `:ui side left|right` change the colors, where the events and toolset

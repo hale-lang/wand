@@ -2394,6 +2394,28 @@ locus Session {
         if c.step_turn > 0 {
             return; // a step is running; the note was answered and the plan goes on
         }
+        let r1 = self.record.run_of(d.tag);
+        if r1.step >= self.record.workflow_of(d.tag).steps.count() {
+            // every step has settled and the planner added none: the goal is over.
+            // Asking the planner again would ask forever when it has nothing to say
+            c.mode = "chat";
+            c.step_turn = 0;
+            self.record.conversations.set(i, c) or discard;
+            self.save_conversation(c);
+            self.plan_event(
+                d.tag,
+                "goal",
+                "every step settled"
+                    + (
+                        if len(reply) > 0 {
+                            ": " + reply
+                        } else {
+                            "; the planner named nothing more"
+                        }
+                    ),
+            );
+            return;
+        }
         self.start_step(d.tag);
     }
 
