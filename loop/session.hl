@@ -3374,6 +3374,11 @@ locus Session {
             let rat = self.record.event_index(d.tag, d.turn, 7);
             if rat >= 0 && d.round > 1 {
                 let mut r = self.record.events.get(rat) or core::TurnEvent { };
+                // a round that thought nothing leaves no heading of its own behind
+                let last = std::str::last_index_of(r.detail, "\n\n— round ");
+                if last >= 0 && std::str::ends_with(r.detail, " —\n") {
+                    r.detail = std::str::substring(r.detail, 0, last);
+                }
                 r.detail = r.detail + "\n\n— round " + to_string(d.round) + " —\n";
                 self.record.events.set(rat, r) or discard;
             }
