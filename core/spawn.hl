@@ -30,6 +30,10 @@ type Launch {
     nerves_root: String = "wand";
     /// The org, under habitat.
     org: String = "";
+    /// The id the session opened on the brief takes; "" takes the next `c<n>`. A
+    /// parent gives each child its own, so two children born at once in one
+    /// tree never pick the same file.
+    session: String = "";
     /// Attached mode: whether a session in a grafted tree shows on the
     /// organization's board (`auto` when the tree is grafted and a person is
     /// known, `on`, `off`), the person it acts as (`person:<name>`), the

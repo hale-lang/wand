@@ -157,7 +157,9 @@ locus Session {
             };
             SetupAsked <- SetupAsk { base: base, key_slot: std::str::trim(slot) };
         } else if verb == "new" {
-            self.new_conversation(rest);
+            self.new_conversation(rest, "");
+        } else if verb == "newas" {
+            self.new_conversation("", std::str::trim(rest));
         } else if verb == "open" || verb == "resume" {
             self.open_conversation(rest);
         } else if verb == "hands" {
@@ -2331,10 +2333,13 @@ locus Session {
         let mut running = core::running_in_stage(w, r, stage);
         let mut k = 0;
         for st in w.steps {
-            let state = r.states.at(k) or "pending";
-            let turn = r.turns.at(k) or 0;
+            // read again each time: starting a member rewrites the run
+            let now_r = self.record.run_of(id);
+            let state = now_r.states.at(k) or "pending";
+            let turn = now_r.turns.at(k) or 0;
             if st.stage == stage
                 && turn == 0
+                && len(now_r.children.at(k) or "") == 0 // a member a child agent holds is running
                 && (state == "pending" || state == "active")
                 && running < limit
             {
@@ -2345,7 +2350,69 @@ locus Session {
         }
     }
 
-    /// One member of the stage, as a turn of the main thread with the step's brief.
+    /// Who performs a step: `@{name}` naming a participant of the session, one
+    /// kept in the roster (it joins), or a hat, is that speaker, with its
+    /// brief, hat and role; anything else is the main thread.
+    fn step_actor(id: String, st: core::Step, c: core::Conversation) -> StepActor {
+        let name = std::str::trim_prefix(st.at, "position:");
+        let main = StepActor {
+            thread: "main",
+            role: self.role_under(c.hat, c.role),
+            intro: "You are the main thread of a coding harness",
+            layer: self.main_hat_layer(c),
+        };
+        if len(name) == 0
+            || name == "main"
+            || name == "$assignee"
+            || name == "assignee"
+            || name == "agent"
+        {
+            return main;
+        }
+        let at = self.record.participant_index(id, name);
+        if at < 0 {
+            let saved = core::participant_named(self.settings, name);
+            if len(saved.name) > 0 {
+                let mut p = core::meta_default(id);
+                p.name = saved.name;
+                p.role = saved.role;
+                p.brief = saved.brief;
+                p.every_turns = saved.every_turns;
+                p.every_min = saved.every_min;
+                p.hat = saved.hat;
+                p.last_turn = self.record.turn_count(id);
+                p.last_at = core::clock();
+                self.save_participant(p);
+                self.plan_event(id, "meta", name + " joins from the roster, to perform " + st.name);
+            }
+        }
+        let i = self.record.participant_index(id, name);
+        if i >= 0 {
+            let p = self.record.participants.get(i) or core::Participant { };
+            if !p.builtin && !p.gone {
+                return StepActor {
+                    thread: p.name,
+                    role: self.role_under(p.hat, p.role),
+                    intro: "You are " + p.name
+                        + ", a participant in a coding harness's session who " + p.brief,
+                    layer: self.hat_layer(p.hat),
+                };
+            }
+            return main;
+        }
+        let h = core::hat_named(self.settings, name);
+        if len(h.name) > 0 {
+            return StepActor {
+                thread: h.name,
+                role: if len(h.role) > 0 { h.role } else { c.role },
+                intro: "You are a thread of a coding harness",
+                layer: self.hat_layer(h.name),
+            };
+        }
+        return main;
+    }
+
+    /// One member of the stage, as a turn of whoever performs it, with the step's brief.
     // @unbounded: one turn per member started
     @unbounded
     fn start_member(id: String, k: Int) {
@@ -2356,6 +2423,8 @@ locus Session {
             self.delegate(id, k, st);
             return;
         }
+        let c0 = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
+        let actor = self.step_actor(id, st, c0);
         let turn = self.begin_turn(
             id,
             "step " + to_string(k + 1),
@@ -2377,7 +2446,7 @@ locus Session {
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
-            content: "You are the main thread of a coding harness, performing one step of a plan toward a goal.\n"
+            content: actor.intro + ", performing one step of a plan toward a goal.\n"
                 + "Goal: " + c.goal + "\nPlan: " + core::steps_text(w.steps)
                 + "\nYou are performing step " + to_string(k + 1) + ", " + st.name
                 + (if core::stage_size(w, st.stage) > 1 {
@@ -2388,7 +2457,7 @@ locus Session {
                 + ".\n" + kind_brief(w, r, st, k)
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
-                + "The turn ends with that call; do not stop without one." + self.main_hat_layer(c),
+                + "The turn ends with that call; do not stop without one." + actor.layer,
         }) or discard;
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
@@ -2398,8 +2467,8 @@ locus Session {
             turn: turn,
             seq: 3,
             kind: "model",
-            label: c.role + " → " + self.target(c.role),
-            thread: "main",
+            label: actor.role + " → " + self.target(actor.role),
+            thread: actor.thread,
             purpose: "work",
             status: "streaming",
             detail: "step " + to_string(k + 1) + " " + st.name + ", " + to_string(history.count())
@@ -2413,15 +2482,15 @@ locus Session {
             turn: turn,
             seq: 4,
             kind: "exit",
-            label: "wand",
-            thread: "main",
+            label: if actor.thread == "main" { "wand" } else { actor.thread },
+            thread: actor.thread,
             purpose: "reply",
             status: "streaming",
             at: now,
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        self.ask_thread(id, turn, "main", "work", c.role, history);
+        self.ask_thread(id, turn, actor.thread, "work", actor.role, history);
     }
 
     /// A member at `@agent`: a child agent started on the step's brief in this
@@ -2431,8 +2500,12 @@ locus Session {
     fn delegate(id: String, k: Int, st: core::Step) {
         let mut r = self.record.run_of(id);
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
-        let child = core::host_short() + "-" + id + "-s" + to_string(k + 1);
+        // this process's id is in both names: two trees on one host each have a `c1`,
+        // and two children born at once in one tree each need a session file of their own
+        let me = to_string(std::process::pid());
+        let child = core::host_short() + "-" + me + "-" + id + "-s" + to_string(k + 1);
         let mut l = core::Launch {
+            session: id + ".s" + to_string(k + 1) + "." + me,
             id: child,
             workspace: self.root,
             mode: "goal",
@@ -2823,7 +2896,8 @@ locus Session {
                 } else {
                     hands::tools_json_only(core::ADMIN_READS)
                 }
-            } else if std::str::starts_with(role, "do.") {
+            } else if std::str::starts_with(role, "do.") || purpose == "work" {
+                // a step's worker holds the hands whatever role it speaks in
                 hands::tools_json_merge(
                     hands::tools_json_merge(
                         core::allowed_tools(self.allowed, core::denied_tools(self.settings)),
@@ -3086,6 +3160,27 @@ locus Session {
     // @unbounded: one event per round of the tool loop
     @unbounded
 
+    /// The role and model a turn's call went to, as its call row says; the session's own when there is none.
+    fn call_label(conv: String, turn: Int, role: String) -> String {
+        let at = self.record.event_index(conv, turn, 3);
+        if at >= 0 {
+            let e = self.record.events.get(at) or core::TurnEvent { };
+            if len(e.label) > 0 {
+                return e.label;
+            }
+        }
+        return role + " → " + self.target(role);
+    }
+
+    /// ` · <step>` for a turn that performs a step, so side-by-side members read apart.
+    fn step_tag(conv: String, turn: Int) -> String {
+        let k = core::step_of_turn(self.record.run_of(conv), turn);
+        if k < 0 {
+            return "";
+        }
+        return " · " + (self.record.workflow_of(conv).steps.at(k) or core::Step { }).name;
+    }
+
     fn on_round(d: model::StreamDelta) {
         let seq = 1000 + d.round * 100 + 90;
         let at = self.record.event_index(d.tag, d.turn, seq);
@@ -3101,8 +3196,8 @@ locus Session {
                     seq: seq,
                     kind: "model",
                     thread: d.thread, // the admin's rounds are the admin's, not main's
-                    purpose: "round " + to_string(d.round),
-                    label: c.role + " → " + self.target(c.role), status: "calling…",
+                    purpose: "round " + to_string(d.round) + self.step_tag(d.tag, d.turn),
+                    label: self.call_label(d.tag, d.turn, c.role), status: "calling…",
                     detail: if d.round == 1 {
                         "the first call of the turn"
                     } else {
@@ -3318,7 +3413,13 @@ locus Session {
             exit.status = d.note + " " + to_string(d.wait_s) + "s";
         }
         if len(d.reasoning) > 0 {
-            let chars = self.add_reasoning(d.tag, d.turn, 7, "main", d.reasoning);
+            let chars = self.add_reasoning(
+                d.tag,
+                d.turn,
+                7,
+                if len(d.thread) > 0 { d.thread } else { "main" },
+                d.reasoning,
+            );
             if len(exit.detail) == 0 {
                 exit.status = "thinking " + to_string(chars); // nothing to show yet: how much thinking has gone by
             }
@@ -3760,9 +3861,14 @@ locus Session {
 
     // @unbounded: one conversation per session the person starts
     @unbounded
-    fn new_conversation(title: String) {
-        let id = core::next_id(self.record.made);
-        self.record.made = self.record.made + 1;
+    fn new_conversation(title: String, named: String) {
+        // a named session (a child's, named by its parent) takes that id; else the next `c<n>`
+        let fresh = len(named) > 0 && self.record.index_of(named) < 0
+            && !std::io::fs::file_exists(core::conversation_path(named));
+        let id = if fresh { named } else { core::next_id(self.record.made) };
+        if !fresh {
+            self.record.made = self.record.made + 1;
+        }
         let t = if len(title) > 0 { title } else { "untitled" };
         let c = core::Conversation { id: id, title: t, born: core::clock() };
         self.record.conversations.push(c);

@@ -234,6 +234,14 @@ const DESIGN: String = """
     its name cooling with the time, lit while it speaks; enter asks the
     selected one to check in now, space turns an added one on or off.
 
+    **Who performs a step.** `@main`, or no name the session knows, is the main
+    thread. `@{name}` naming a participant of the session, or one kept in the
+    roster (it joins), runs the step as that participant: its own thread in the
+    events and the participants pane, its brief, hat and role, and the hands,
+    whatever role it speaks in. A hat's name alone runs the step under that hat.
+    So a stage written `Build @main work: … | Review @{reviewer} verdict: …`
+    puts two different voices to work side by side.
+
     **Delegation.** A member written `@agent` is handed to a child agent: the
     session starts a `wand-agent` on the step's brief in the same tree, with its
     own hands, settings and allowance, approving on its own. The child is an
@@ -255,6 +263,12 @@ const DESIGN: String = """
     The strip and the plan pane light every member that runs.
 
     ![A team defined as a flow and run as a goal: the stages across the top, the plan as a graph, one member handed to a child agent](docs/gifs/team.gif)
+
+    **A dropped call.** When the gateway refuses the dial, cuts the body off or
+    answers 502, 503 or 504 with no wait named, the round is asked again, three
+    times with waits of 3, 9 and 27 seconds shown on the turn, and what the
+    dropped round had streamed is taken back; only then does the turn fail, and
+    a failed member fence its stage.
 
     **A model not placed yet.** When the gateway answers a call with `503` or
     `429` and a `Retry-After`, the turn is not failed: the row says "waiting for

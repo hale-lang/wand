@@ -130,3 +130,12 @@ topic McpListed {
     payload: McpTools;
     subject: "wand.mcp.tools";
 }
+
+/// Who performs a step: the thread it runs as, the role it speaks in, how its
+/// system prompt opens, and the hat layer under it.
+type StepActor {
+    thread: String = "main";
+    role: String = "do.standard";
+    intro: String = "";
+    layer: String = "";
+}
