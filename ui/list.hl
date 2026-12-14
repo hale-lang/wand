@@ -1,0 +1,156 @@
+// A list of things kept: a row for each, and a last row that adds one.
+// Enter on a row opens its page; the gateways, the MCP servers, the hats
+// and the kept participants are each such a list.
+
+type Listing {
+    title: String = "";
+    /// The column headings, tab-separated, as each row's cells are.
+    header: String = "";
+    widths: bounded[Int; 8];
+    rows: bounded[String; 64];
+    /// What each row is called: what enter opens and `d` removes.
+    names: bounded[String; 64];
+    /// The words of the last row, the one that adds a thing.
+    add: String = "";
+    /// What the keys do, for the line at the foot of the list.
+    keys: String = "";
+}
+
+/// The name of the row the cursor is on, "" on the row that adds one.
+fn listing_name(list: Listing, selected: Int) -> String {
+    return list.names.at(selected) or "";
+}
+
+/// Where the cursor is after a key: down or `j`, up or `k`, within rows
+/// 0 through `last`; any other key leaves it where it was.
+fn moved(selected: Int, last: Int, e: tui::Event) -> Int {
+    let down = e.key == "down" || (e.key == "char" && e.ch == 106);
+    let up = e.key == "up" || (e.key == "char" && e.ch == 107);
+    if down && selected < last {
+        return selected + 1;
+    }
+    if up && selected > 0 {
+        return selected - 1;
+    }
+    return selected;
+}
+
+/// Draw a listing in the `h` rows from `y`: its title, its headings, its
+/// rows with the selected one lit, and the keys' line at the foot.
+fn draw_listing(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    h: Int,
+    list: Listing,
+    selected: Int,
+    pal: core::Palette
+) {
+    draw_title(s, 0, y, w, list.title);
+    draw_cells(s, 1, y + 1, w - 1, list.header, list.widths, -1, -1, BOLD);
+    let n = list.rows.count();
+    for i in 0..(n + 1) {
+        if i >= h - 4 {
+            break;
+        }
+        let row_y = y + 3 + i;
+        let bg = if i == selected { pal.selected_bg } else { -1 };
+        if i == selected {
+            s.fill(1, row_y, w - 1, 1, pal.selected_bg);
+        }
+        if i < n {
+            draw_cells(s, 1, row_y, w - 1, list.rows.at(i) or "", list.widths, -1, bg, 0);
+        } else {
+            s.put(2, row_y, list.add, -1, bg, DIM);
+        }
+    }
+    s.put(1, y + h - 1, fit(list.keys, w - 2), -1, -1, DIM);
+}
+
+/// The gateways kept, the one bare roles answer from marked. `w` is the
+/// width they are drawn in: the address takes what the other columns leave.
+fn gateways_listing(s: core::Settings, w: Int) -> Listing {
+    let mut list = Listing {
+        title: f"Gateways[{s.endpoints.count()}]   kept in " + core::settings_path(),
+        header: "NAME\tBACKEND\tADDRESS OR COMMAND\tKEY SLOT",
+        add: "+ add a gateway",
+        keys: "enter opens  ·  d removes  ·  esc back to the settings",
+    };
+    for width in [18, 12, w - 18 - 12 - 22 - 2, 0] {
+        list.widths.push(width) or discard;
+    }
+    for g in s.endpoints {
+        let roles = if g.name == s.gateway { " ◂ roles" } else { "" };
+        list.rows.push(g.name + roles + "\t" + g.backend + "\t" + g.base + "\t" + g.key_slot) or {
+            break;
+        };
+        list.names.push(g.name) or discard;
+    }
+    return list;
+}
+
+/// The MCP servers kept. `offered` has, for each in order, how many of its
+/// tools the agent offers now.
+fn mcps_listing(s: core::Settings, w: Int, offered: bounded[Int; 8]) -> Listing {
+    let mut list = Listing {
+        title: f"MCP servers[{s.mcp.count()}]   kept in " + core::settings_path(),
+        header: "NAME\tURL\tTOKEN FILE\tTOOLS",
+        add: "+ add a server",
+        keys: "enter opens  ·  d removes  ·  esc back to the settings",
+    };
+    for width in [18, w - 18 - 40 - 10 - 2, 40, 0] {
+        list.widths.push(width) or discard;
+    }
+    let mut at = 0;
+    for m in s.mcp {
+        let tools = offered.at(at) or 0;
+        list.rows.push(f"{m.name}\t{m.url}\t{m.token_file}\t{tools}") or { break; };
+        list.names.push(m.name) or discard;
+        at = at + 1;
+    }
+    return list;
+}
+
+/// The hats kept, the one the main thread wears marked.
+fn hats_listing(s: core::Settings, worn: String) -> Listing {
+    let mut list = Listing {
+        title: f"Hats[{s.hats.count()}]   a file each, in " + core::hats_dir(),
+        header: "NAME\tROLE\tTEXT",
+        add: "+ add a hat",
+        keys: "enter opens  ·  w wears / takes off  ·  d drops  ·  esc back to the settings",
+    };
+    for width in [18, 14, 0] {
+        list.widths.push(width) or discard;
+    }
+    for hat in s.hats {
+        let mark = if hat.name == worn { " ◂ worn" } else { "" };
+        let role = if len(hat.role) > 0 { hat.role } else { "-" };
+        list.rows.push(hat.name + mark + "\t" + role + "\t" + hat.text.replace("\n", " ⏎ ")) or {
+            break;
+        };
+        list.names.push(hat.name) or discard;
+    }
+    return list;
+}
+
+/// The participants kept on the roster.
+fn roster_listing(s: core::Settings) -> Listing {
+    let mut list = Listing {
+        title: f"Participants[{s.participants.count()}]   kept in " + core::settings_path()
+            + "; /meta add <name> brings one into a session",
+        header: "NAME\tROLE\tEVERY\tHAT\tBRIEF",
+        add: "+ add a participant",
+        keys: "enter opens  ·  a adds to this session  ·  d removes  ·  esc back to the settings",
+    };
+    for width in [16, 13, 16, 14, 0] {
+        list.widths.push(width) or discard;
+    }
+    for p in s.participants {
+        let hat = if len(p.hat) > 0 { p.hat } else { "-" };
+        list.rows.push(
+            f"{p.name}\t{p.role}\t{p.every_turns} turns/{p.every_min} min\t{hat}\t{p.brief}",
+        ) or { break; };
+        list.names.push(p.name) or discard;
+    }
+    return list;
+}

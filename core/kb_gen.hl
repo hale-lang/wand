@@ -425,6 +425,11 @@ const KB_JSON: String = """
       "text": "A hat's page. A hat is a file of sections, so its page has as many rows\nas the hat has sections, between the rows every hat has: a section's row\nis edited as one line, and saved empty the section goes.\n\nDeclares: HatRow, HAT_ROWS_ABOVE, hat_row, hat_add_row, hat_press, section_shown, hat_form, hat_edited"
      },
      {
+      "topic": "module/ui/list.hl",
+      "title": "module ui/list.hl",
+      "text": "A list of things kept: a row for each, and a last row that adds one.\nEnter on a row opens its page; the gateways, the MCP servers, the hats\nand the kept participants are each such a list.\n\nDeclares: Listing, listing_name, moved, draw_listing, gateways_listing, mcps_listing, hats_listing, roster_listing"
+     },
+     {
       "topic": "module/ui/mcp_page.hl",
       "title": "module ui/mcp_page.hl",
       "text": "An MCP server's page: its rows and what an edit does to the settings. A\nserver is named before anything else about it is set.\n\nDeclares: McpRow, mcp_row, mcp_open, mcp_raw, mcp_form, mcp_edited"

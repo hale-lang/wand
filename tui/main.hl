@@ -1352,10 +1352,7 @@ locus Wand {
                 | View::Hat
                 | View::Rostered
                 | View::Person -> self.config_key(e),
-            View::Gateways -> self.gateways_key(e),
-            View::Mcps -> self.mcps_key(e),
-            View::Hats -> self.hats_key(e),
-            View::Roster -> self.roster_key(e),
+            View::Gateways | View::Mcps | View::Hats | View::Roster -> self.listing_key(e),
             View::Setup -> self.setup_key(e),
             _ -> self.list_key(e, s),
         };
@@ -4288,146 +4285,109 @@ locus Wand {
 
     // ---- the gateways list and the MCP servers list ---------------------------------
 
-    /// The gateways, one row each with the same words, the roles' one marked,
-    /// and a row to add one; enter opens a gateway's page.
-    fn draw_gateways(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.gateway_rows();
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Gateways[" + to_string(n) + "]   kept in " + core::settings_path(),
-        );
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(18) or discard;
-        widths.push(12) or discard;
-        widths.push(w - 18 - 12 - 22 - 2) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(
-            s,
-            1,
-            y + 1,
-            w - 1,
-            "NAME\tBACKEND\tADDRESS OR COMMAND\tKEY SLOT",
-            widths,
-                -1,
-                -1,
-            BOLD,
-        );
-        let mut i = 0;
-        while i <= n && i < h - 4 {
-            let row_y = y + 3 + i;
-            let selected = i == self.gw_sel;
-            let bg = if selected { self.pal.selected_bg } else { -1 };
-            if selected {
-                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
-            }
-            if i < n {
-                let g = self.settings.endpoints.at(i) or core::Endpoint { };
-                let cells = g.name + (if g.name == self.settings.gateway { " ◂ roles" } else { "" })
-                    + "\t"
-                    + g.backend + "\t" + g.base + "\t" + g.key_slot;
-                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
-            } else {
-                s.put(2, row_y, "+ add a gateway", -1, bg, DIM);
-            }
-            i = i + 1;
-        }
-        s.put(1, y + h - 1, "enter opens  ·  d removes  ·  esc back to the settings", -1, -1, DIM);
+    /// The list of things kept that is in view, for drawing `w` wide.
+    fn listing(w: Int) -> ui::Listing {
+        return match self.view {
+            .Mcps -> {
+                let mut offered: bounded[Int; 8] = [];
+                for m in self.settings.mcp {
+                    offered.push(self.mcp_tool_count(m.name)) or discard;
+                }
+                ui::mcps_listing(self.settings, w, offered)
+            },
+            .Hats -> ui::hats_listing(self.settings, self.main_hat()),
+            .Roster -> ui::roster_listing(self.settings),
+            _ -> ui::gateways_listing(self.settings, w),
+        };
     }
 
-    fn gateways_key(e: tui::Event) -> Bool {
-        let n = self.gateway_rows();
+    /// Where the cursor is in the list in view: each list keeps its own.
+    fn listing_sel() -> Int {
+        return match self.view {
+            .Mcps -> self.mcp_sel,
+            .Hats -> self.hat_sel,
+            .Roster -> self.roster_sel,
+            _ -> self.gw_sel,
+        };
+    }
+
+    fn set_listing_sel(at: Int) {
+        match self.view {
+            .Mcps -> {
+                self.mcp_sel = at;
+            },
+            .Hats -> {
+                self.hat_sel = at;
+            },
+            .Roster -> {
+                self.roster_sel = at;
+            },
+            _ -> {
+                self.gw_sel = at;
+            },
+        }
+    }
+
+    /// A key on a list of things kept: the cursor moves, enter opens the
+    /// row's page (the last row a new one), `d` removes, esc goes back to
+    /// the row of the settings the list was opened from.
+    fn listing_key(e: tui::Event) -> Bool {
+        let list = self.listing(0);
         if e.key == "esc" {
+            let row = match self.view {
+                .Mcps -> ui::SettingRow::Mcps,
+                .Hats -> ui::SettingRow::Hats,
+                .Roster -> ui::SettingRow::Participants,
+                _ -> ui::SettingRow::Gateways,
+            };
             self.view = View::Settings;
-            self.config_field = 0;
+            self.config_field = ui::SettingRow::index(row);
             return false;
         }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.gw_sel < n {
-            self.gw_sel = self.gw_sel + 1;
-        }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.gw_sel > 0 {
-            self.gw_sel = self.gw_sel - 1;
-        }
+        self.set_listing_sel(ui::moved(self.listing_sel(), list.names.count(), e));
+        let name = ui::listing_name(list, self.listing_sel());
         if e.key == "enter" {
-            self.open_gateway_page(
-                if self.gw_sel < n {
-                    (self.settings.endpoints.at(self.gw_sel) or core::Endpoint { }).name
-                } else {
-                    ""
+            match self.view {
+                .Mcps -> {
+                    self.open_mcp_page(name);
                 },
-            );
-        }
-        if e.key == "char" && e.ch == 100 && self.gw_sel < n {
-            self.remove_gateway(
-                (self.settings.endpoints.at(self.gw_sel) or core::Endpoint { }).name,
-            );
-        }
-        return false;
-    }
-
-    /// The MCP servers, one row each, and a row to add one; enter opens a server's page.
-    fn draw_mcps(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.settings.mcp.count();
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "MCP servers[" + to_string(n) + "]   kept in " + core::settings_path(),
-        );
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(18) or discard;
-        widths.push(w - 18 - 40 - 10 - 2) or discard;
-        widths.push(40) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(s, 1, y + 1, w - 1, "NAME\tURL\tTOKEN FILE\tTOOLS", widths, -1, -1, BOLD);
-        let mut i = 0;
-        while i <= n && i < h - 4 {
-            let row_y = y + 3 + i;
-            let selected = i == self.mcp_sel;
-            let bg = if selected { self.pal.selected_bg } else { -1 };
-            if selected {
-                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
+                .Hats -> {
+                    self.open_hat_page(name);
+                },
+                .Roster -> {
+                    self.open_rostered_page(name);
+                },
+                _ -> {
+                    self.open_gateway_page(name);
+                },
             }
-            if i < n {
-                let m = self.settings.mcp.at(i) or core::McpServer { };
-                let cells = m.name + "\t" + m.url + "\t" + m.token_file + "\t"
-                    + to_string(self.mcp_tool_count(m.name));
-                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
-            } else {
-                s.put(2, row_y, "+ add a server", -1, bg, DIM);
-            }
-            i = i + 1;
-        }
-        s.put(1, y + h - 1, "enter opens  ·  d removes  ·  esc back to the settings", -1, -1, DIM);
-    }
-
-    fn mcps_key(e: tui::Event) -> Bool {
-        let n = self.settings.mcp.count();
-        if e.key == "esc" {
-            self.view = View::Settings;
-            self.config_field = 1;
             return false;
         }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.mcp_sel < n {
-            self.mcp_sel = self.mcp_sel + 1;
+        if e.key != "char" || len(name) == 0 {
+            return false;
         }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.mcp_sel > 0 {
-            self.mcp_sel = self.mcp_sel - 1;
-        }
-        if e.key == "enter" {
-            self.open_mcp_page(
-                if self.mcp_sel < n {
-                    (self.settings.mcp.at(self.mcp_sel) or core::McpServer { }).name
-                } else {
-                    ""
+        if e.ch == 100 {
+            match self.view {
+                .Mcps -> {
+                    self.remove_mcp(name);
                 },
-            );
+                .Hats -> {
+                    self.remove_hat(name);
+                },
+                .Roster -> {
+                    self.remove_rostered(name);
+                },
+                _ -> {
+                    self.remove_gateway(name);
+                },
+            }
         }
-        if e.key == "char" && e.ch == 100 && self.mcp_sel < n {
-            self.remove_mcp((self.settings.mcp.at(self.mcp_sel) or core::McpServer { }).name);
+        if e.ch == 119 && self.view == View::Hats {
+            self.wear_hat(name);
+        }
+        if e.ch == 97 && self.view == View::Roster {
+            self.send(self.target_id(), "meta add " + name);
+            self.say_flash(name + " joins this session");
         }
         return false;
     }
@@ -4673,14 +4633,12 @@ locus Wand {
             self.draw_event_view(s, body_y, w, body_h);
         } else if self.view == View::Setup {
             self.draw_setup(s, body_y, w, body_h);
-        } else if self.view == View::Gateways {
-            self.draw_gateways(s, body_y, w, body_h);
-        } else if self.view == View::Mcps {
-            self.draw_mcps(s, body_y, w, body_h);
-        } else if self.view == View::Hats {
-            self.draw_hats(s, body_y, w, body_h);
-        } else if self.view == View::Roster {
-            self.draw_roster(s, body_y, w, body_h);
+        } else if self.view == View::Gateways
+            || self.view == View::Mcps
+            || self.view == View::Hats
+            || self.view == View::Roster
+        {
+            ui::draw_listing(s, body_y, w, body_h, self.listing(w), self.listing_sel(), self.pal);
         } else if self.view == View::Config
             || self.view == View::Settings
             || self.view == View::Tool
@@ -5848,81 +5806,6 @@ locus Wand {
         }
     }
 
-    /// The hats kept, one row each, and a row to add one; enter opens a hat's page.
-    fn draw_hats(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.settings.hats.count();
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Hats[" + to_string(n) + "]   a file each, in " + core::hats_dir(),
-        );
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(18) or discard;
-        widths.push(14) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tTEXT", widths, -1, -1, BOLD);
-        let worn = self.main_hat();
-        let mut i = 0;
-        while i <= n && i < h - 4 {
-            let row_y = y + 3 + i;
-            let selected = i == self.hat_sel;
-            let bg = if selected { self.pal.selected_bg } else { -1 };
-            if selected {
-                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
-            }
-            if i < n {
-                let g = self.settings.hats.at(i) or core::Hat { };
-                let cells = g.name + (if g.name == worn { " ◂ worn" } else { "" }) + "\t"
-                    + (if len(g.role) > 0 { g.role } else { "-" }) + "\t" + g.text;
-                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
-            } else {
-                s.put(2, row_y, "+ add a hat", -1, bg, DIM);
-            }
-            i = i + 1;
-        }
-        s.put(
-            1,
-            y + h - 1,
-            "enter opens  ·  w wears / takes off  ·  d drops  ·  esc back to the settings",
-                -1,
-                -1,
-            DIM,
-        );
-    }
-
-    fn hats_key(e: tui::Event) -> Bool {
-        let n = self.settings.hats.count();
-        if e.key == "esc" {
-            self.view = View::Settings;
-            self.config_field = 2;
-            return false;
-        }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.hat_sel < n {
-            self.hat_sel = self.hat_sel + 1;
-        }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.hat_sel > 0 {
-            self.hat_sel = self.hat_sel - 1;
-        }
-        if e.key == "enter" {
-            self.open_hat_page(
-                if self.hat_sel < n {
-                    (self.settings.hats.at(self.hat_sel) or core::Hat { }).name
-                } else {
-                    ""
-                },
-            );
-        }
-        if e.key == "char" && e.ch == 119 && self.hat_sel < n {
-            self.wear_hat((self.settings.hats.at(self.hat_sel) or core::Hat { }).name);
-        }
-        if e.key == "char" && e.ch == 100 && self.hat_sel < n {
-            self.remove_hat((self.settings.hats.at(self.hat_sel) or core::Hat { }).name);
-        }
-        return false;
-    }
-
     fn roster_row_of(name: String) -> Int {
         let n = self.settings.participants.count();
         let mut i = 0;
@@ -5979,93 +5862,6 @@ locus Wand {
         if self.roster_sel > self.settings.participants.count() {
             self.roster_sel = self.settings.participants.count();
         }
-    }
-
-    /// The participants kept, one row each, and a row to add one; enter opens a page.
-    fn draw_roster(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.settings.participants.count();
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Participants[" + to_string(n) + "]   kept in " + core::settings_path()
-                + "; /meta add <name> brings one into a session",
-        );
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(16) or discard;
-        widths.push(13) or discard;
-        widths.push(16) or discard;
-        widths.push(14) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tEVERY\tHAT\tBRIEF", widths, -1, -1, BOLD);
-        let mut i = 0;
-        while i <= n && i < h - 4 {
-            let row_y = y + 3 + i;
-            let selected = i == self.roster_sel;
-            let bg = if selected { self.pal.selected_bg } else { -1 };
-            if selected {
-                s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
-            }
-            if i < n {
-                let r = self.settings.participants.at(i) or core::SavedParticipant { };
-                let cells = r.name + "\t" + r.role + "\t" + to_string(r.every_turns) + " turns/"
-                    + to_string(r.every_min) + " min\t" + (if len(r.hat) > 0 { r.hat } else { "-" })
-                    + "\t"
-                    + r.brief;
-                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
-            } else {
-                s.put(2, row_y, "+ add a participant", -1, bg, DIM);
-            }
-            i = i + 1;
-        }
-        s.put(
-            1,
-            y + h - 1,
-            "enter opens  ·  a adds to this session  ·  d removes  ·  esc back to the settings",
-                -1,
-                -1,
-            DIM,
-        );
-    }
-
-    fn roster_key(e: tui::Event) -> Bool {
-        let n = self.settings.participants.count();
-        if e.key == "esc" {
-            self.view = View::Settings;
-            self.config_field = 3;
-            return false;
-        }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.roster_sel < n {
-            self.roster_sel = self.roster_sel + 1;
-        }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.roster_sel > 0 {
-            self.roster_sel = self.roster_sel - 1;
-        }
-        if e.key == "enter" {
-            self.open_rostered_page(
-                if self.roster_sel < n {
-                    (
-                        self.settings.participants.at(self.roster_sel) or core::SavedParticipant { }
-                    ).name
-                } else {
-                    ""
-                },
-            );
-        }
-        if e.key == "char" && e.ch == 97 && self.roster_sel < n {
-            let name = (
-                self.settings.participants.at(self.roster_sel) or core::SavedParticipant { }
-            ).name;
-            self.send(self.target_id(), "meta add " + name);
-            self.say_flash(name + " joins this session");
-        }
-        if e.key == "char" && e.ch == 100 && self.roster_sel < n {
-            self.remove_rostered(
-                (self.settings.participants.at(self.roster_sel) or core::SavedParticipant { }).name,
-            );
-        }
-        return false;
     }
 
     fn save_person_field(value: String) {
