@@ -1,0 +1,47 @@
+// A hand's page: its policy and its own options.
+
+/// The rows of a hand's page.
+type ToolRow = enum { Policy, Options };
+
+fn tool_row(at: Int) -> ToolRow {
+    return if at == ToolRow::index(ToolRow::Options) { ToolRow::Options } else { ToolRow::Policy };
+}
+
+/// A hand's page as a form. `by_default` is the policy the hand has when
+/// the settings say nothing about it.
+fn tool_form(s: core::Settings, tool: String, by_default: String) -> Form {
+    let row = core::tool_setting(s, tool);
+    let mut form = Form {
+        title: "Tool(" + tool + ")   policy and options, kept in " + core::settings_path(),
+    };
+    form.rows.push(FormRow {
+        label: "policy",
+        shown: if len(row.policy) > 0 { row.policy } else { by_default + "  (default)" },
+        raw: row.policy,
+    }) or discard;
+    form.rows.push(FormRow { label: "options", shown: row.options, raw: row.options }) or discard;
+    return form;
+}
+
+/// The settings with one row of a hand's page set to what was typed. A
+/// policy typed as `default`, or as nothing, gives the hand its own back.
+fn tool_edited(s: core::Settings, tool: String, row: ToolRow, typed: String) -> Edited {
+    let value = typed.trim();
+    let mut setting = core::tool_setting(s, tool);
+    match row {
+        .Policy -> {
+            let (word, _) = value.cut(" ") or(value, "");
+            if len(word) == 0 || word == "default" {
+                setting.policy = "";
+            } else if !hands::name_in(core::POLICIES.replace(" ", ","), word) {
+                return refused("a policy is one of: " + core::POLICIES + ", or `default`");
+            } else {
+                setting.policy = word;
+            }
+        },
+        .Options -> {
+            setting.options = value;
+        },
+    }
+    return Edited { settings: core::with_tool(s, setting), name: tool };
+}

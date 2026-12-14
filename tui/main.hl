@@ -3859,7 +3859,7 @@ locus Wand {
             return self.gateway_form().rows.count();
         }
         if self.view == View::Mcp {
-            return 4;
+            return self.mcp_form().rows.count();
         }
         if self.view == View::Hat {
             // name, role, wear; a row per section; add one, allow its sources, its file
@@ -3875,7 +3875,7 @@ locus Wand {
             return self.settings_form().rows.count();
         }
         if self.view == View::Tool {
-            return 2;
+            return self.tool_form().rows.count();
         }
         return CONFIG_FIELDS;
     }
@@ -4054,7 +4054,7 @@ locus Wand {
             }
         }
         if self.view == View::Mcp {
-            if e.key == "enter" && self.config_field == 3 {
+            if e.key == "enter" && ui::mcp_row(self.config_field) == ui::McpRow::Tools {
                 if len(self.open_mcp) == 0 {
                     self.say_flash("name the server first");
                 } else {
@@ -4109,6 +4109,8 @@ locus Wand {
                     self.person_raw(self.config_field)
                 } else if self.view == View::Settings {
                     ui::setting_raw(self.settings, ui::setting_row(self.config_field))
+                } else if self.view == View::Tool {
+                    (self.tool_form().rows.at(self.config_field) or ui::FormRow { }).raw
                 } else {
                     self.field_value(self.config_field)
                 },
@@ -4137,20 +4139,10 @@ locus Wand {
             return (self.gateway_form().rows.at(i) or ui::FormRow { }).label;
         }
         if self.view == View::Tool {
-            return match i {
-                0 -> "policy",
-                1 -> "options",
-                _ -> "",
-            };
+            return (self.tool_form().rows.at(i) or ui::FormRow { }).label;
         }
         if self.view == View::Mcp {
-            return match i {
-                0 -> "name",
-                1 -> "url",
-                2 -> "token file",
-                3 -> "tools",
-                _ -> "",
-            };
+            return (self.mcp_form().rows.at(i) or ui::FormRow { }).label;
         }
         if self.view == View::Hat {
             let secs = self.hat_secs();
@@ -4212,16 +4204,7 @@ locus Wand {
             return (self.gateway_form().rows.at(i) or ui::FormRow { }).shown;
         }
         if self.view == View::Tool {
-            let row = core::tool_setting(self.settings, self.open_tool);
-            return match i {
-                0 -> if len(row.policy) > 0 {
-                    row.policy
-                } else {
-                    self.default_policy(self.open_tool) + "  (default)"
-                },
-                1 -> row.options,
-                _ -> "",
-            };
+            return (self.tool_form().rows.at(i) or ui::FormRow { }).shown;
         }
         if self.view == View::Hat {
             let h = self.hat_edit();
@@ -4321,23 +4304,7 @@ locus Wand {
             };
         }
         if self.view == View::Mcp {
-            let m = self.mcp_edit();
-            return match i {
-                0 -> if len(m.name) > 0 { m.name } else { "(enter to name it)" },
-                1 -> if len(m.url) > 0 { m.url } else { "(enter to set it: http://host:port/mcp)" },
-                2 -> if len(m.token_file) > 0 {
-                    m.token_file
-                } else {
-                    "(none: the server wants no bearer)"
-                },
-                3 -> if len(m.name) == 0 {
-                    "name it first"
-                } else {
-                    to_string(self.mcp_tool_count(m.name))
-                        + " offered to the main thread  (enter asks the agent again)"
-                },
-                _ -> "",
-            };
+            return (self.mcp_form().rows.at(i) or ui::FormRow { }).shown;
         }
         if self.view == View::Settings {
             return (self.settings_form().rows.at(i) or ui::FormRow { }).shown;
@@ -4411,29 +4378,22 @@ locus Wand {
     }
 
     fn save_tool_setting(value: String) {
-        let mut row = core::tool_setting(self.settings, self.open_tool);
-        let v = std::str::trim(value);
-        if self.config_field == 0 {
-            let (word, _) = std::str::cut(v, " ") or { (v, "") };
-            if len(word) == 0 || word == "default" {
-                row.policy = "";
-            } else if !hands::name_in(std::str::replace(core::POLICIES, " ", ","), word) {
-                self.say_flash("a policy is one of: " + core::POLICIES + ", or `default`");
-                return;
-            } else {
-                row.policy = word;
-            }
+        let edit = ui::tool_edited(
+            self.settings,
+            self.open_tool,
+            ui::tool_row(self.config_field),
+            value,
+        );
+        if len(edit.why) > 0 {
+            self.say_flash(edit.why);
+            return;
         }
-        if self.config_field == 1 {
-            row.options = v;
-        }
-        let next = core::with_tool(self.settings, row);
-        let why = core::save_settings(next);
+        let why = core::save_settings(edit.settings);
         if len(why) > 0 {
             self.say_flash(why);
             return;
         }
-        self.adopt(next);
+        self.adopt(edit.settings);
         self.say_flash("saved " + self.open_tool);
     }
 
@@ -4464,7 +4424,7 @@ locus Wand {
     /// An edit to the open gateway, carried out: the settings saved and the
     /// page moved to the gateway as it is now named, or the refusal said.
     /// `said` is what to say when it is done, "" for nothing. Whether it was done.
-    fn gateway_done(edit: ui::GatewayEdit, said: String) -> Bool {
+    fn gateway_done(edit: ui::Edited, said: String) -> Bool {
         if len(edit.why) > 0 {
             self.say_flash(edit.why);
             return false;
@@ -4709,22 +4669,35 @@ locus Wand {
     // ---- the MCP server page --------------------------------------------------------
 
     fn mcp_edit() -> core::McpServer {
-        for m in self.settings.mcp {
-            if len(self.open_mcp) > 0 && m.name == self.open_mcp {
-                return core::McpServer { name: m.name, url: m.url, token_file: m.token_file };
-            }
+        return ui::mcp_open(self.settings, self.open_mcp);
+    }
+
+    /// The page of the MCP server that is open, as it stands now.
+    fn mcp_form() -> ui::Form {
+        let mut form = ui::mcp_form(
+            self.settings,
+            self.open_mcp,
+            self.mcp_tool_count(self.open_mcp),
+        );
+        // whether its bearer's file is there is the machine's to say, not the page's
+        let m = self.mcp_edit();
+        if len(m.token_file) > 0 {
+            form.notes.push(if std::io::fs::file_exists(m.token_file) {
+                "bearer: the file is there; its contents go to the server, never to the model"
+            } else {
+                "bearer: nothing at " + m.token_file + " yet"
+            }) or discard;
         }
-        return core::McpServer { };
+        return form;
+    }
+
+    /// The page of the hand that is open.
+    fn tool_form() -> ui::Form {
+        return ui::tool_form(self.settings, self.open_tool, self.default_policy(self.open_tool));
     }
 
     fn mcp_raw(i: Int) -> String {
-        let m = self.mcp_edit();
-        return match i {
-            0 -> m.name,
-            1 -> m.url,
-            2 -> m.token_file,
-            _ -> "",
-        };
+        return ui::mcp_raw(self.mcp_edit(), ui::mcp_row(i));
     }
 
     fn mcp_row_of(name: String) -> Int {
@@ -4763,46 +4736,20 @@ locus Wand {
     /// A field of the server page saved: the name first, then the URL and the
     /// token file; each save tells the agent, which lists the server's tools again.
     fn save_mcp_field(value: String) {
-        let v = std::str::trim(value);
-        let mut m = self.mcp_edit();
-        if self.config_field == 0 {
-            if len(v) == 0 || std::str::contains(v, " ") || std::str::contains(v, "_") {
-                self.say_flash(
-                    "a server's name is one word, without `_`: its tools are named `<name>__<tool>`",
-                );
-                return;
+        let row = ui::mcp_row(self.config_field);
+        let edit = ui::mcp_edited(self.settings, self.open_mcp, row, value);
+        if len(edit.why) > 0 {
+            self.say_flash(edit.why);
+            if len(self.open_mcp) == 0 {
+                self.config_field = ui::McpRow::index(ui::McpRow::Name);
             }
-            if v == self.open_mcp {
-                return;
-            }
-            let mut next = self.settings;
-            if len(self.open_mcp) > 0 {
-                next = core::without_mcp(self.settings, self.open_mcp);
-                next = core::with_mcp(
-                    next,
-                    core::McpServer { name: v, url: m.url, token_file: m.token_file },
-                );
-            } else {
-                next = core::with_mcp(self.settings, core::McpServer { name: v });
-            }
-            self.open_mcp = v;
-            self.save_and_adopt(next);
-            self.config_field = 1;
             return;
         }
-        if len(self.open_mcp) == 0 {
-            self.say_flash("name the server first");
-            self.config_field = 0;
-            return;
+        self.open_mcp = edit.name;
+        self.save_and_adopt(edit.settings);
+        if row == ui::McpRow::Name {
+            self.config_field = ui::McpRow::index(ui::McpRow::Url); // its address next
         }
-        if self.config_field == 1 {
-            m.url = v;
-        } else if self.config_field == 2 {
-            m.token_file = v;
-        } else {
-            return;
-        }
-        self.save_and_adopt(core::with_mcp(self.settings, m));
     }
 
     fn remove_mcp(name: String) {
@@ -4863,6 +4810,34 @@ locus Wand {
             );
             return;
         }
+        if self.view == View::Mcp {
+            ui::draw_form(
+                s,
+                y,
+                w,
+                self.mcp_form(),
+                self.config_field,
+                self.editing,
+                self.edit,
+                "d removes this server",
+                self.pal,
+            );
+            return;
+        }
+        if self.view == View::Tool {
+            ui::draw_form(
+                s,
+                y,
+                w,
+                self.tool_form(),
+                self.config_field,
+                self.editing,
+                self.edit,
+                "",
+                self.pal,
+            );
+            return;
+        }
         if self.view == View::Hat {
             ui::draw_title(
                 s,
@@ -4893,25 +4868,6 @@ locus Wand {
                 "Participant(" + q.name + ")   in session " + self.current
                     + (if q.builtin { "   built in: " + q.brief } else { "" }),
             );
-        } else if self.view == View::Mcp {
-            ui::draw_title(
-                s,
-                0,
-                y,
-                w,
-                "MCP server(" + (if len(self.open_mcp) > 0 { self.open_mcp } else { "new" })
-                    + ")   its address and the file holding its bearer, kept in "
-                    + core::settings_path(),
-            );
-        } else if self.view == View::Tool {
-            ui::draw_title(
-                s,
-                0,
-                y,
-                w,
-                "Tool(" + self.open_tool + ")   policy and options, kept in "
-                    + core::settings_path(),
-            );
         } else {
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
@@ -4941,8 +4897,6 @@ locus Wand {
             "enter save  ·  esc cancel"
         } else if self.view == View::Config && self.back == View::Conversation {
             "enter edit  ·  esc start the session"
-        } else if self.view == View::Mcp {
-            "enter edit (or act)  ·  d removes this server  ·  esc back"
         } else if self.view == View::Hat {
             "enter edit (or act)  ·  a section saved empty goes  ·  d drops this hat  ·  esc back"
         } else if self.view == View::Rostered {
@@ -4970,39 +4924,6 @@ locus Wand {
                         "a hat is one layer of its wearer's system prompt, under wand's own and before the task; "
                             + "the empty hat adds nothing. /hat <name> and /meta hat <who> <name> do the same from the prompt"
                     },
-                    w - 3,
-                ),
-                    -1,
-                    -1,
-                DIM,
-            );
-        }
-        if self.view == View::Mcp {
-            let m = self.mcp_edit();
-            if len(m.token_file) > 0 {
-                s.put(
-                    2,
-                    y + 4 + fields,
-                    ui::fit(
-                        if std::io::fs::file_exists(m.token_file) {
-                            "bearer: the file is there; its contents go to the server, never to the model"
-                        } else {
-                            "bearer: nothing at " + m.token_file + " yet"
-                        },
-                        w - 3,
-                    ),
-                        -1,
-                        -1,
-                    DIM,
-                );
-            }
-            s.put(
-                2,
-                y + 6 + fields,
-                ui::fit(
-                    "the server's tools are offered to the main thread as hands, listed in the toolset as `"
-                        + (if len(m.name) > 0 { m.name } else { "name" })
-                        + "::<tool>` under the ask policy unless the toolset says otherwise; another wand agent's admin server is one such server",
                     w - 3,
                 ),
                     -1,
