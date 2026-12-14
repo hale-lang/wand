@@ -2155,81 +2155,27 @@ locus Wand {
     }
 
     fn draw_event_view(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.conv_event_count(self.current);
         let e = self.conv_event_at(self.current, self.open_event);
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Event(" + e.conv + ") " + to_string(self.open_event + 1) + "/" + to_string(n) + "   "
-                + core::EventKind::name(e.kind)
-                + (if e.turn > 0 { "   turn #" + to_string(e.turn) } else { "   the plan" }));
-        let mut row = y + 2;
-        let fg = core::event_color(e, self.pal);
-        s.put(2, row, ui::fit(core::event_summary(e), w - 3), fg, -1, BOLD);
-        row = row + 2;
-        s.put(2, row, "at", -1, -1, DIM);
-        s.put(12, row, std::time::iso8601(e.at), -1, -1, 0);
-        row = row + 1;
-        s.put(2, row, "thread", -1, -1, DIM);
-        s.put(12, row, e.thread + "  ·  " + e.purpose, -1, -1, 0);
-        row = row + 1;
-        s.put(2, row, "label", -1, -1, DIM);
-        s.put(12, row, ui::fit(e.label, w - 13), -1, -1, 0);
-        row = row + 1;
-        s.put(2, row, "status", -1, -1, DIM);
-        s.put(12, row, ui::fit(e.status, w - 13), fg, -1, 0);
-        row = row + 2;
-        s.put(
-            2,
-            row,
-            if e.kind == core::EventKind::Call {
-                "arguments"
-            } else if e.kind == core::EventKind::Result {
-                "what came back"
-            } else {
-                "detail"
-            },
-                -1,
-                -1,
-            DIM,
-        );
-        row = row + 1;
-        let rows = y + h - row - 1;
+        // a model call's exchange is kept on disk beside the record: shown after the event's own words
         let label = core::exchange_label(e);
-        let kept = if len(label) > 0 {
-            std::io::fs::read_file(
-                self.workspace + "/" + core::call_path(e.conv, e.turn, label),
-            ) or ""
-        } else {
-            ""
-        };
+        let path = self.workspace + "/" + core::call_path(e.conv, e.turn, label);
+        let kept = if len(label) > 0 { std::io::fs::read_file(path) or "" } else { "" };
         let text = if len(kept) > 0 {
-            e.detail + "\n\n"
-                + core::exchange_text(
-                    kept,
-                    self.workspace + "/" + core::call_path(e.conv, e.turn, label),
-                )
+            e.detail + "\n\n" + core::exchange_text(kept, path)
         } else {
             e.detail
         };
-        let _ = ui::draw_wrapped(s, 2, row, w - 3, text, self.event_scroll, rows, -1, 0);
-        s.put(
-            2,
-            y + h - 1,
-            "j/k next and previous   space/b or pgdn/pgup scroll"
-                + (
-                    if self.event_scroll > 0 {
-                        " (" + to_string(self.event_scroll) + " lines up)"
-                    } else {
-                        ""
-                    }
-                )
-                + "   t its turn   esc back",
-                -1,
-                -1,
-            DIM,
+        ui::draw_event_page(
+            s,
+            y,
+            w,
+            h,
+            e,
+            self.open_event,
+            self.conv_event_count(self.current),
+            text,
+            self.event_scroll,
+            self.pal,
         );
     }
 
@@ -2556,57 +2502,15 @@ locus Wand {
     }
 
     fn draw_workflow(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let wf = self.record.workflow_of(self.current);
-        let r = self.record.run_of(self.current);
-        let n = wf.steps.count();
-        ui::draw_title(
+        ui::draw_workflow_page(
             s,
-            0,
             y,
             w,
-            "Workflow(" + self.current + ") " + wf.id + "@" + to_string(wf.revision) + "  "
-                + core::catalog_title(wf.id)
-                + "   step " + to_string(if r.step < n { r.step + 1 } else { n }) + "/"
-                + to_string(n));
-        let mut row = y + 2;
-        let mut k = 0;
-        for st in wf.steps {
-            let state = r.states.at(k) or core::StepState::Pending;
-            let bg = if k == r.step { self.pal.selected_bg } else { -1 };
-            s.fill(1, row, w - 1, 1, bg);
-            s.put(
-                2,
-                row,
-                core::state_sigil(state) + " " + ui::fit(st.name, 14)
-                    + ui::fit("@" + core::at_text(st.at), 14)
-                    + ui::fit(core::StepKind::name(st.kind), 9)
-                    + ui::fit(core::StepState::name(state), 9),
-                    -1,
-                bg,
-                0,
-            );
-            s.put(2, row + 1, ui::fit("    " + st.brief, w - 3), -1, bg, DIM);
-            row = row + 2;
-            k = k + 1;
-        }
-        let pending = self.record.pending_amendments(self.current);
-        row = row + 1;
-        s.put(
-            2,
-            row,
-            "amendments pending: " + to_string(pending)
-                + (if pending > 0 { "   (/review)" } else { "" }),
-                -1,
-                -1,
-            if pending > 0 { BOLD } else { DIM },
-        );
-        s.put(
-            2,
-            row + 1,
-            "grammar: <core::Step> @assignee|@{position} work|verdict: brief; …   :amend <steps>   :step done|fail",
-                -1,
-                -1,
-            DIM,
+            self.current,
+            self.record.workflow_of(self.current),
+            self.record.run_of(self.current),
+            self.record.pending_amendments(self.current),
+            self.pal,
         );
     }
 
@@ -6020,66 +5924,16 @@ locus Wand {
 
     fn draw_turn(s: tui::Screen, y: Int, w: Int, h: Int) {
         let t = self.record.turn_of(self.current, self.open_turn);
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Turn(" + t.conv + " #" + to_string(t.n) + ")  " + core::TurnState::name(t.state)
-                + "  ·  " + t.role
-                + " → " + t.model);
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(5) or discard;
-        widths.push(10) or discard;
-        widths.push(10) or discard;
-        widths.push(w / 2) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(
-            s,
-            1,
-            y + 1,
-            w - 1,
-            "SEQ\tTHREAD\tPURPOSE\tSTATUS\tAT",
-            widths,
-                -1,
-                -1,
-            BOLD,
-        );
         let n = self.record.event_count(t.conv, t.n);
-        let half = h / 2;
-        let table_h = if half < n + 1 { half } else { n + 1 };
-        let mut i = 0;
-        while i < n && i < table_h {
-            let e = self.record.event_at(t.conv, t.n, i);
-            let bg = if i == self.event_sel { self.pal.selected_bg } else { -1 };
-            ui::draw_cells(
-                s,
-                1,
-                y + 2 + i,
-                w - 1,
-                core::event_cells(e, t.started),
-                widths,
-                    -1,
-                bg,
-                0,
-            );
-            i = i + 1;
+        let mut list = ui::turn_listing(t, w);
+        list.first = ui::window_first(self.event_sel, ui::turn_table_rows(n, h));
+        for at in list.first..n {
+            list.rows.push(core::event_cells(self.record.event_at(t.conv, t.n, at), t.started)) or {
+                break;
+            };
         }
-        let detail_y = y + 3 + table_h;
-        let e = self.record.event_at(t.conv, t.n, self.event_sel);
-        self.draw_pane_title(
-            s,
-            1,
-            detail_y,
-            w - 2,
-            e.thread + " · " + e.purpose + "   " + e.label,
-            true,
-        );
-        let rows = h - (detail_y - y) - 2;
-        let _ = ui::draw_wrapped(s, 1, detail_y + 1, w - 2, e.detail, 0, rows, -1, 0);
-        if n == 0 {
-            s.put(1, y + 2, "no events", -1, -1, DIM);
-        }
+        let chosen = self.record.event_at(t.conv, t.n, self.event_sel);
+        ui::draw_turn_page(s, y, w, h, list, n, self.event_sel, chosen, self.pal);
     }
 
     /// The commands the typed prefix matches, under the prompt line.

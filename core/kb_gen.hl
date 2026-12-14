@@ -410,6 +410,11 @@ const KB_JSON: String = """
       "text": "The last line of the screen. A call that waits for the person takes all\nof it; otherwise it is where the person is, as crumbs, with either what\nwas just said to them or, in a conversation, the session's status.\n\nDeclares: Seg, SEG_GAP, ask_text, Status, context_fg, status_segs, draw_segs, draw_crumbs"
      },
      {
+      "topic": "module/ui/detail_pages.hl",
+      "title": "module ui/detail_pages.hl",
+      "text": "The pages that open one thing of a session: its workflow, one of its\nturns, one of its events.\n\nDeclares: WORKFLOW_GRAMMAR, workflow_title, workflow_row, draw_workflow_page, turn_listing, turn_table_rows, draw_turn_page, event_title, event_detail_label, event_keys, draw_event_page"
+     },
+     {
       "topic": "module/ui/form.hl",
       "title": "module ui/form.hl",
       "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form, Edited, refused, Said"

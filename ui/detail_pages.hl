@@ -1,0 +1,172 @@
+// The pages that open one thing of a session: its workflow, one of its
+// turns, one of its events.
+
+/// The grammar a workflow's steps are written in, and the commands that
+/// change them, for the foot of the workflow page.
+const WORKFLOW_GRAMMAR: String = "grammar: <Step> @assignee|@{position} work|verdict: brief; …   :amend <steps>   :step done|fail";
+
+/// The workflow page's title: the session, the workflow and what it is
+/// for, and which step of how many the run is on.
+fn workflow_title(conv: String, flow: core::Workflow, r: core::Run) -> String {
+    let n = flow.steps.count();
+    let on = if r.step < n { r.step + 1 } else { n };
+    return f"Workflow({conv}) {flow.id}@{flow.revision}  " + core::catalog_title(flow.id)
+        + f"   step {on}/{n}";
+}
+
+/// A step's row on the workflow page: its state, its name, who does it,
+/// its kind, and its state in words, in columns.
+fn workflow_row(st: core::Step, state: core::StepState) -> String {
+    return core::state_sigil(state) + " " + fit(st.name, 14) + fit("@" + core::at_text(st.at), 14)
+        + fit(core::StepKind::name(st.kind), 9)
+        + fit(core::StepState::name(state), 9);
+}
+
+/// Draw a session's workflow from row `y`: two rows a step, its brief
+/// under it, the step the run is on lit; then how many amendments wait.
+fn draw_workflow_page(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    conv: String,
+    flow: core::Workflow,
+    r: core::Run,
+    pending: Int,
+    pal: core::Palette
+) {
+    draw_title(s, 0, y, w, workflow_title(conv, flow, r));
+    let mut row = y + 2;
+    for at in 0..flow.steps.count() {
+        let st = flow.steps.at(at) or core::Step { };
+        let bg = if at == r.step { pal.selected_bg } else { -1 };
+        s.fill(1, row, w - 1, 1, bg);
+        s.put(2, row, workflow_row(st, r.states.at(at) or core::StepState::Pending), -1, bg, 0);
+        s.put(2, row + 1, fit("    " + st.brief, w - 3), -1, bg, DIM);
+        row = row + 2;
+    }
+    let waiting = f"amendments pending: {pending}"
+        + (if pending > 0 { "   (/review)" } else { "" });
+    s.put(2, row + 1, waiting, -1, -1, if pending > 0 { BOLD } else { DIM });
+    s.put(2, row + 2, WORKFLOW_GRAMMAR, -1, -1, DIM);
+}
+
+// ---- a turn ------------------------------------------------------------------
+
+/// The head of the table of a turn's events.
+fn turn_listing(t: core::Turn, w: Int) -> Listing {
+    let state = core::TurnState::name(t.state);
+    let mut list = Listing {
+        title: f"Turn({t.conv} #{t.n})  {state}  ·  {t.role} → {t.model}",
+        header: "SEQ\tTHREAD\tPURPOSE\tSTATUS\tAT",
+        empty: "no events",
+    };
+    for width in [5, 10, 10, w / 2, 0] {
+        list.widths.push(width) or discard;
+    }
+    return list;
+}
+
+/// How many rows of a turn's page its table of events takes: as many as
+/// there are events, and no more than half the page.
+fn turn_table_rows(events: Int, h: Int) -> Int {
+    let half = h / 2;
+    return if half < events + 1 { half } else { events + 1 };
+}
+
+/// Draw a turn in the `h` rows from `y`: the table of its events (`list`,
+/// holding the rows in view), and under it the selected event whole.
+fn draw_turn_page(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    h: Int,
+    list: Listing,
+    events: Int,
+    selected: Int,
+    chosen: core::TurnEvent,
+    pal: core::Palette
+) {
+    let table = turn_table_rows(events, h);
+    // the table is a listing in the rows it takes, with no foot or keys of its own
+    draw_listing(s, y, w, table + 4, list, selected, pal);
+    let detail_y = y + 3 + table;
+    draw_pane_title(
+        s,
+        1,
+        detail_y,
+        w - 2,
+        chosen.thread + " · " + chosen.purpose + "   " + chosen.label,
+        true,
+        pal,
+    );
+    let _ = draw_wrapped(
+        s,
+        1,
+        detail_y + 1,
+        w - 2,
+        chosen.detail,
+        0,
+        h - (detail_y - y) - 2,
+            -1,
+        0,
+    );
+}
+
+// ---- an event ----------------------------------------------------------------
+
+/// The event page's title: the session, which event of how many, its kind
+/// and the turn it belongs to; an event of no turn is the plan's.
+fn event_title(e: core::TurnEvent, at: Int, total: Int) -> String {
+    let kind = core::EventKind::name(e.kind);
+    let of = if e.turn > 0 { f"turn #{e.turn}" } else { "the plan" };
+    return f"Event({e.conv}) {at + 1}/{total}   {kind}   {of}";
+}
+
+/// What an event's long text is called: a call's is its arguments, a
+/// result's is what came back.
+fn event_detail_label(kind: core::EventKind) -> String {
+    return match kind {
+        .Call -> "arguments",
+        .Result -> "what came back",
+        _ -> "detail",
+    };
+}
+
+/// The keys at the foot of the event page, with how far its text is scrolled.
+fn event_keys(scroll: Int) -> String {
+    let up = if scroll > 0 { f" ({scroll} lines up)" } else { "" };
+    return "j/k next and previous   space/b or pgdn/pgup scroll" + up + "   t its turn   esc back";
+}
+
+/// Draw one event in the `h` rows from `y`: what it is, when, from whom,
+/// then its text (`text`, the event's detail with whatever of the exchange
+/// was kept), scrolled `scroll` lines.
+fn draw_event_page(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    h: Int,
+    e: core::TurnEvent,
+    at: Int,
+    total: Int,
+    text: String,
+    scroll: Int,
+    pal: core::Palette
+) {
+    draw_title(s, 0, y, w, event_title(e, at, total));
+    let fg = core::event_color(e, pal);
+    s.put(2, y + 2, fit(core::event_summary(e), w - 3), fg, -1, BOLD);
+    let mut row = y + 4;
+    s.put(2, row, "at", -1, -1, DIM);
+    s.put(12, row, std::time::iso8601(e.at), -1, -1, 0);
+    s.put(2, row + 1, "thread", -1, -1, DIM);
+    s.put(12, row + 1, e.thread + "  ·  " + e.purpose, -1, -1, 0);
+    s.put(2, row + 2, "label", -1, -1, DIM);
+    s.put(12, row + 2, fit(e.label, w - 13), -1, -1, 0);
+    s.put(2, row + 3, "status", -1, -1, DIM);
+    s.put(12, row + 3, fit(e.status, w - 13), fg, -1, 0);
+    row = row + 5;
+    s.put(2, row, event_detail_label(e.kind), -1, -1, DIM);
+    let _ = draw_wrapped(s, 2, row + 1, w - 3, text, scroll, y + h - row - 2, -1, 0);
+    s.put(2, y + h - 1, event_keys(scroll), -1, -1, DIM);
+}
