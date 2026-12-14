@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, Seg, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, Seg, dir_of, agent_binary, spawn_agent, main, clears"
      },
      {
       "topic": "module/tui/program.hl",
@@ -443,6 +443,11 @@ const KB_JSON: String = """
       "topic": "module/ui/person_page.hl",
       "title": "module ui/person_page.hl",
       "text": "A session participant's page. A participant belongs to its session, so\nnothing here edits the settings: an edit is a line said to the agent, the\nsame `/hat` or `/meta` line a person could type at the prompt.\n\nDeclares: PersonRow, person_row, person_press, person_raw, person_form, person_hat_line, person_typed, person_pressed"
+     },
+     {
+      "topic": "module/ui/review_page.hl",
+      "title": "module ui/review_page.hl",
+      "text": "The review page: the proposals that wait for the person, and one of\nthem opened beside what it would change. A proposal is for the plan (a\nsession's steps), the team (its participants) or the flows kept.\n\nDeclares: proposals_listing, proposal_cells, proposed_steps, team_line, Change, change_of, change_mark, proposal_keys, PROPOSAL_ITEM_ROWS, draw_proposal"
      },
      {
       "topic": "module/ui/roster_page.hl",
