@@ -3866,7 +3866,7 @@ locus Wand {
             return 3 + self.hat_secs().count() + 3;
         }
         if self.view == View::Rostered {
-            return 8;
+            return ui::roster_form(self.settings, self.open_rostered).rows.count();
         }
         if self.view == View::Person {
             return if self.person().builtin { 1 } else { 9 };
@@ -3990,18 +3990,17 @@ locus Wand {
             }
         }
         if self.view == View::Rostered {
-            if self.config_field == 5
-                && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
-            {
-                let r = self.rostered_edit();
-                if len(r.name) > 0 {
-                    let mut next = r;
-                    next.hat = self.next_hat(r.hat, e.key == "left");
-                    self.save_and_adopt(core::with_participant(self.settings, next));
+            let row = ui::roster_row(self.config_field);
+            let space = e.key == "char" && e.ch == 32;
+            if row == ui::RosterRow::Hat && (space || e.key == "right" || e.key == "left") {
+                if len(self.open_rostered) > 0 {
+                    let _ = self.rostered_done(
+                        ui::roster_hat_cycled(self.settings, self.open_rostered, e.key == "left"),
+                    );
                 }
                 return false;
             }
-            if e.key == "enter" && self.config_field == 6 {
+            if e.key == "enter" && row == ui::RosterRow::Add {
                 if len(self.open_rostered) > 0 {
                     self.send(self.target_id(), "meta add " + self.open_rostered);
                     self.say_flash(self.open_rostered + " joins this session");
@@ -4162,17 +4161,9 @@ locus Wand {
             };
         }
         if self.view == View::Rostered {
-            return match i {
-                0 -> "name",
-                1 -> "role",
-                2 -> "brief",
-                3 -> "every (turns)",
-                4 -> "every (minutes)",
-                5 -> "hat",
-                6 -> "add to this session",
-                7 -> "tools",
-                _ -> "",
-            };
+            return (
+                ui::roster_form(self.settings, self.open_rostered).rows.at(i) or ui::FormRow { }
+            ).label;
         }
         if self.view == View::Person {
             return match i {
@@ -4250,32 +4241,9 @@ locus Wand {
             };
         }
         if self.view == View::Rostered {
-            let r = self.rostered_edit();
-            return match i {
-                0 -> if len(r.name) > 0 { r.name } else { "(enter to name it)" },
-                1 -> r.role,
-                2 -> if len(r.brief) > 0 {
-                    r.brief
-                } else {
-                    "(enter to write it: what this participant watches for)"
-                },
-                3 -> to_string(r.every_turns)
-                    + (if r.every_turns == 0 { "  (never by turns)" } else { "" }),
-                4 -> to_string(r.every_min)
-                    + (if r.every_min == 0 { "  (never by the clock)" } else { "" }),
-                5 -> if len(r.hat) > 0 { r.hat } else { "none  (space cycles the hats kept)" },
-                6 -> if len(r.name) == 0 {
-                    "name it first"
-                } else {
-                    "enter adds " + r.name + " to this session"
-                },
-                7 -> if len(r.tools) == 0 {
-                    "the session's  (enter narrows: reads, none, files git, -Ops::exec)"
-                } else {
-                    r.tools + "  (all gives the session's back)"
-                },
-                _ -> "",
-            };
+            return (
+                ui::roster_form(self.settings, self.open_rostered).rows.at(i) or ui::FormRow { }
+            ).shown;
         }
         if self.view == View::Person {
             let q = self.person();
@@ -4838,6 +4806,20 @@ locus Wand {
             );
             return;
         }
+        if self.view == View::Rostered {
+            ui::draw_form(
+                s,
+                y,
+                w,
+                ui::roster_form(self.settings, self.open_rostered),
+                self.config_field,
+                self.editing,
+                self.edit,
+                "space cycles the hat  ·  d removes from the roster",
+                self.pal,
+            );
+            return;
+        }
         if self.view == View::Hat {
             ui::draw_title(
                 s,
@@ -4847,16 +4829,6 @@ locus Wand {
                 "Hat(" + (if len(self.open_hat) > 0 { self.open_hat } else { "new" })
                     + ")   the context a speaker wears: who it is, its standing instructions, kept in "
                     + core::settings_path(),
-            );
-        } else if self.view == View::Rostered {
-            ui::draw_title(
-                s,
-                0,
-                y,
-                w,
-                "Participant("
-                    + (if len(self.open_rostered) > 0 { self.open_rostered } else { "new" })
-                    + ")   kept to add to any session, in " + core::settings_path(),
             );
         } else if self.view == View::Person {
             let q = self.person();
@@ -4899,8 +4871,6 @@ locus Wand {
             "enter edit  ·  esc start the session"
         } else if self.view == View::Hat {
             "enter edit (or act)  ·  a section saved empty goes  ·  d drops this hat  ·  esc back"
-        } else if self.view == View::Rostered {
-            "enter edit (or act)  ·  space cycles the hat  ·  d removes from the roster  ·  esc back"
         } else if self.view == View::Person {
             if self.person().builtin {
                 "space cycles the hat  ·  esc back"
@@ -4911,7 +4881,7 @@ locus Wand {
             "enter edit  ·  esc back"
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
-        if self.view == View::Hat || self.view == View::Person || self.view == View::Rostered {
+        if self.view == View::Hat || self.view == View::Person {
             s.put(
                 2,
                 y + 5 + fields,
@@ -6101,28 +6071,7 @@ locus Wand {
 
     /// The hat after `cur` among the hats kept, the empty hat between the last and the first.
     fn next_hat(cur: String, back: Bool) -> String {
-        let n = self.settings.hats.count();
-        if n == 0 {
-            return "";
-        }
-        let mut at = -1;
-        let mut i = 0;
-        while i < n {
-            if (self.settings.hats.at(i) or core::Hat { }).name == cur {
-                at = i;
-            }
-            i = i + 1;
-        }
-        // -1 is the empty hat, 0..n-1 the hats kept
-        let next = if back {
-            if at <= -1 { n - 1 } else { at - 1 }
-        } else {
-            if at >= n - 1 { -1 } else { at + 1 }
-        };
-        if next < 0 {
-            return "";
-        }
-        return (self.settings.hats.at(next) or core::Hat { }).name;
+        return ui::next_hat(self.settings, cur, back);
     }
 
     fn hat_edit() -> core::Hat {
@@ -6364,17 +6313,7 @@ locus Wand {
     }
 
     fn rostered_raw(i: Int) -> String {
-        let r = self.rostered_edit();
-        return match i {
-            0 -> r.name,
-            1 -> r.role,
-            2 -> r.brief,
-            3 -> to_string(r.every_turns),
-            4 -> to_string(r.every_min),
-            5 -> r.hat,
-            7 -> r.tools,
-            _ -> "",
-        };
+        return ui::roster_raw(self.rostered_edit(), ui::roster_row(i));
     }
 
     fn roster_row_of(name: String) -> Int {
@@ -6397,67 +6336,28 @@ locus Wand {
 
     /// A field of a kept participant saved: the name first, then the rest.
     fn save_rostered_field(value: String) {
-        let v = std::str::trim(value);
-        let r = self.rostered_edit();
-        if self.config_field == 0 {
-            let name = std::str::lower(v);
-            if len(name) == 0 || std::str::contains(name, " ") {
-                self.say_flash("a participant's name is one word");
-                return;
-            }
-            if name == self.open_rostered {
-                return;
-            }
-            let mut next = self.settings;
-            if len(self.open_rostered) > 0 {
-                let mut moved = r;
-                moved.name = name;
-                next = core::without_participant(self.settings, self.open_rostered);
-                next = core::with_participant(next, moved);
-            } else {
-                next = core::with_participant(self.settings, core::SavedParticipant { name: name });
-            }
-            self.open_rostered = name;
-            self.save_and_adopt(next);
-            self.config_field = 1;
-            return;
+        let row = ui::roster_row(self.config_field);
+        if self.rostered_done(ui::roster_edited(self.settings, self.open_rostered, row, value))
+            && row == ui::RosterRow::Name
+        {
+            self.config_field = ui::RosterRow::index(ui::RosterRow::Role); // its role next
         }
-        if len(self.open_rostered) == 0 {
-            self.say_flash("name the participant first");
-            self.config_field = 0;
-            return;
-        }
-        let mut m = r;
-        if self.config_field == 1 {
-            m.role = v;
-        } else if self.config_field == 2 {
-            m.brief = v;
-        } else if self.config_field == 3 {
-            m.every_turns = std::str::parse_int(v) or 0;
-        } else if self.config_field == 4 {
-            m.every_min = std::str::parse_int(v) or 0;
-        } else if self.config_field == 5 {
-            if len(core::hats_unknown(self.settings, v)) > 0 {
-                self.say_flash(
-                    "no hat named " + core::hats_unknown(self.settings, v) + "; :hats defines one",
-                );
-                return;
+    }
+
+    /// An edit to the kept participant that is open, carried out: the
+    /// settings saved and the page moved to it as it is now named, or the
+    /// refusal said. Whether it was done.
+    fn rostered_done(edit: ui::Edited) -> Bool {
+        if len(edit.why) > 0 {
+            self.say_flash(edit.why);
+            if len(self.open_rostered) == 0 {
+                self.config_field = ui::RosterRow::index(ui::RosterRow::Name);
             }
-            m.hat = v;
-        } else if self.config_field == 7 {
-            let e = core::tools_edited(m.tools, v);
-            if len(e.unknown) > 0 {
-                self.say_flash(
-                    "no hand or family named " + e.unknown
-                        + "; a row (Files::edit), a family (files, git), reads, all or none",
-                );
-                return;
-            }
-            m.tools = e.tools;
-        } else {
-            return;
+            return false;
         }
-        self.save_and_adopt(core::with_participant(self.settings, m));
+        self.open_rostered = edit.name;
+        self.save_and_adopt(edit.settings);
+        return true;
     }
 
     fn remove_rostered(name: String) {

@@ -420,6 +420,11 @@ const KB_JSON: String = """
       "text": "An MCP server's page: its rows and what an edit does to the settings. A\nserver is named before anything else about it is set.\n\nDeclares: McpRow, mcp_row, mcp_open, mcp_raw, mcp_form, mcp_edited"
      },
      {
+      "topic": "module/ui/roster_page.hl",
+      "title": "module ui/roster_page.hl",
+      "text": "A kept participant's page: its rows and what an edit does to the\nsettings. A participant on the roster is a description; adding it to a\nsession is what makes it speak.\n\nDeclares: RosterRow, roster_row, HAT_NOTE, next_hat, roster_raw, roster_form, roster_edited, roster_hat_cycled"
+     },
+     {
       "topic": "module/ui/settings_page.hl",
       "title": "module ui/settings_page.hl",
       "text": "The settings page: its rows, what each shows, and what an edit does to\nthe settings. Nothing here saves anything or draws anything: the rows are\na form for `draw_form`, and an edit gives back the settings it would\nmake, or why it would not.\n\nDeclares: SettingRow, setting_row, setting_label, setting_press, setting_role, setting_raw, counted, setting_shown, settings_form, typed_number, setting_edited, setting_cycled"
