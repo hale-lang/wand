@@ -465,75 +465,21 @@ locus Wand {
 
     fn draw_everywhere(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.host_order.len();
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Conversations(this host)[" + to_string(n)
-                + "]   every tree an agent here has worked in",
-        );
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(30) or discard;
-        widths.push(6) or discard;
-        widths.push(w - 30 - 6 - 13 - 6 - 7 - 8) or discard;
-        widths.push(13) or discard;
-        widths.push(6) or discard;
-        widths.push(7) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(
-            s,
-            1,
-            y + 1,
-            w - 1,
-            "TREE\tID\tTITLE\tSTATE\tMODE\tTURNS\tLAST",
-            widths,
-                -1,
-                -1,
-            BOLD,
-        );
-        if n == 0 {
-            s.put(1, y + 3, "no sessions stored on this host yet", -1, -1, DIM);
-            return;
-        }
+        let mut list = ui::host_listing(n, w);
+        list.first = ui::window_first(self.host_sel, ui::listing_room(h));
+        let here = core::tree_canon(self.workspace);
         let now = core::clock();
-        let rows = h - 4;
-        let first = if self.host_sel >= rows { self.host_sel - rows + 1 } else { 0 };
-        let mut row = first;
-        while row < n && row - first < rows {
-            let c = self.host_row(row);
-            let here = c.tree == core::tree_canon(self.workspace);
-            let cells = core::tree_short(c.tree) + "\t" + c.id + "\t" + c.title + "\t"
-                + core::SessionState::name(c.state)
-                + "\t"
-                + core::Mode::name(c.mode) + "\t" + to_string(c.turns) + "\t"
-                + core::ago_text(c.at, now);
-            ui::draw_cells(
-                s,
-                1,
-                y + 2 + (row - first),
-                w - 1,
-                cells,
-                widths,
-                    -1,
-                if row == self.host_sel { self.pal.selected_bg } else { -1 },
-                if here { 0 } else { DIM },
-            );
-            row = row + 1;
+        for at in list.first..n {
+            let c = self.host_row(at);
+            list.rows.push(ui::host_cells(c, now)) or { break; };
+            list.shades.push(
+                if c.tree == here { ui::Shade::Plain } else { ui::Shade::Dim },
+            ) or discard;
         }
-        let sel = self.host_row(self.host_sel);
-        s.put(1, y + h - 2, ui::fit(sel.tree, w - 2), -1, -1, DIM);
-        s.put(
-            1,
-            y + h - 1,
-            ui::fit(
-                "enter opens: here, in an agent live in that tree, or read-only  ·  r reads again  ·  esc back",
-                w - 2,
-            ),
-                -1,
-                -1,
-            DIM,
-        );
+        if n > 0 {
+            list.foot = self.host_row(self.host_sel).tree;
+        }
+        ui::draw_listing(s, y, w, h, list, self.host_sel, self.pal);
     }
 
     fn everywhere_key(e: tui::Event) -> Bool {
@@ -586,65 +532,15 @@ locus Wand {
 
     fn draw_agents(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.agents.len();
-        ui::draw_title(s, 0, y, w, "Agents(" + self.agents_root + ")[" + to_string(n) + "]");
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(26) or discard;
-        widths.push(6) or discard;
-        widths.push(8) or discard;
-        widths.push(w - 26 - 6 - 8 - 10 - 30 - 8) or discard;
-        widths.push(10) or discard;
-        widths.push(30) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(
-            s,
-            1,
-            y + 1,
-            w - 1,
-            "AGENT\tLIVE\tSESSION\tTITLE\tSTATE\tTREE\tAGE",
-            widths,
-                -1,
-                -1,
-            BOLD,
-        );
-        if n == 0 {
-            s.put(1, y + 3, "no agents registered here", -1, -1, DIM);
-            return;
-        }
+        let mut list = ui::agents_listing(self.agents_root, n, w);
+        list.first = ui::window_first(self.agent_sel, ui::listing_room(h));
         let now = core::clock();
-        let mut i = 0;
-        while i < n && i < h - 3 {
-            let r = self.agents.get(i) or core::AgentRecord { };
-            let live = r.live;
-            let cells = r.id + "\t" + (if live { "yes" } else { "gone" }) + "\t" + r.session + "\t"
-                + r.title + "\t"
-                + (if live { r.state } else if core::is_set(r.ended) { "ended" } else { "lost" })
-                + "\t"
-                + r.workspace + "\t"
-                + core::age_text(
-                    if live {
-                        r.changed
-                    } else if core::is_set(r.ended) {
-                        r.ended
-                    } else {
-                        r.changed
-                    },
-                    now,
-                );
-            if i == self.agent_sel {
-                ui::draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
-            } else {
-                ui::draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, live_fg(live), -1, 0);
-            }
-            i = i + 1;
+        for at in list.first..n {
+            let r = self.agents.get(at) or core::AgentRecord { };
+            list.rows.push(ui::agent_cells(r, now)) or { break; };
+            list.shades.push(if r.live { ui::Shade::Plain } else { ui::Shade::Gone }) or discard;
         }
-        s.put(
-            1,
-            y + h - 1,
-            "enter attaches to a live agent, or opens a gone one's record   r asks again   esc back",
-                -1,
-                -1,
-            DIM,
-        );
+        ui::draw_listing(s, y, w, h, list, self.agent_sel, self.pal);
     }
 
     /// An agent of the last listing, by id; an empty record when none.
@@ -4849,64 +4745,21 @@ locus Wand {
     }
 
     fn draw_conversations(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.visible_count();
-        let scope = if len(self.filter) > 0 { "/" + self.filter } else { "all" };
-        ui::draw_title(s, 0, y, w, "Conversations(" + scope + ")[" + to_string(n) + "]");
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(6) or discard;
-        widths.push(w - 6 - 13 - 13 - 7 - 6) or discard;
-        widths.push(13) or discard;
-        widths.push(13) or discard;
-        widths.push(7) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(
-            s,
-            1,
-            y + 1,
-            w - 1,
-            "ID\tTITLE\tSTATE\tROLE\tTURNS\tAGE",
-            widths,
-                -1,
-                -1,
-            BOLD,
-        );
-        if n == 0 {
-            s.put(1, y + 3, "no conversations yet — press n, or :new <title>", -1, -1, DIM);
-            return;
-        }
+        let mut list = ui::conversations_listing(self.filter, self.visible_count(), w);
+        list.first = ui::window_first(self.selected, ui::listing_room(h));
         let now = core::clock();
-        let rows = h - 2;
-        let total = self.record.conversations.len();
-        let mut row = 0;
-        let mut shown = 0;
-        let mut i = 0;
-        while i < total && shown < rows {
-            let c = self.record.conversations.get(i) or core::Conversation { id: "" };
-            i = i + 1;
+        let mut seen = 0;
+        for at in 0..self.record.conversations.len() {
+            let c = self.record.conversations.get(at) or core::Conversation { id: "" };
             if !self.matches(c) {
                 continue;
             }
-            let cells = c.id + "\t" + c.title + "\t" + core::SessionState::name(c.state) + "\t"
-                + c.role + "\t"
-                + to_string(c.turns) + "\t" + core::age_text(c.born, now);
-            if row == self.selected {
-                ui::draw_cells(
-                    s,
-                    1,
-                    y + 2 + shown,
-                    w - 1,
-                    cells,
-                    widths,
-                        -1,
-                    self.pal.selected_bg,
-                    0,
-                );
-            } else {
-                ui::draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, -1, 0);
+            if seen >= list.first {
+                list.rows.push(ui::conversation_cells(c, now)) or { break; };
             }
-            row = row + 1;
-            shown = shown + 1;
+            seen = seen + 1;
         }
+        ui::draw_listing(s, y, w, h, list, self.selected, self.pal);
     }
 
     /// The conversation: the transcript on the left (entries and exits), and
@@ -7400,11 +7253,6 @@ type Seg {
     text: String = "";
     fg: Int = -1;
     attrs: Int = 0;
-}
-
-/// A live agent's row in the plain color; a gone one dimmed.
-fn live_fg(live: Bool) -> Int {
-    return if live { -1 } else { 8 };
 }
 
 /// A step's kind beside its name, for the kinds that are not plain work.

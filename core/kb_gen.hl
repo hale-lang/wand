@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, DONE_FG, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, last_line_width, Seg, live_fg, kind_mark, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, DONE_FG, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, last_line_width, Seg, kind_mark, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
      },
      {
       "topic": "module/tui/program.hl",
@@ -427,7 +427,7 @@ const KB_JSON: String = """
      {
       "topic": "module/ui/list.hl",
       "title": "module ui/list.hl",
-      "text": "A list of things kept: a row for each, and a last row that adds one.\nEnter on a row opens its page; the gateways, the MCP servers, the hats\nand the kept participants are each such a list.\n\nDeclares: Listing, listing_name, moved, draw_listing, gateways_listing, mcps_listing, hats_listing, roster_listing"
+      "text": "A listing: a title, column headings and a row for each thing, one of\nthem under the cursor. The lists of things kept (gateways, MCP servers,\nhats, kept participants) end with a row that adds one; the tables\n(agents, conversations) can be longer than the screen, and hold only the\nrows in view.\n\nDeclares: Shade, LISTING_ROWS, Listing, listing_room, window_first, listing_name, moved, draw_listing, GONE_FG, agents_listing, agent_cells, host_listing, host_cells, conversations_listing, conversation_cells, gateways_listing, mcps_listing, hats_listing, roster_listing"
      },
      {
       "topic": "module/ui/mcp_page.hl",
