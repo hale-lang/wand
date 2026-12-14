@@ -66,7 +66,7 @@ fn main() {
     w.script(e2e::say("", "Still three."));
     let next = w.prompt("and now?");
     std::test::assert_eq_str(w.turn_state(next), "done", "a new turn in the old session settles");
-    let sent = w.request_with("and now?");
+    let sent = w.asked("and now?");
     std::test::assert(
         sent.contains("It holds three lines."),
         "with the old conversation behind it",

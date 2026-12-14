@@ -55,6 +55,15 @@ jobs:
         run: hale build ./agent && hale build ./e2e/gateway
       - name: Drive the agent through its scenarios
         run: hale test ./e2e/harness
+        env:
+          WAND_E2E_KEEP: "1"
+      - name: Keep the worlds of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-worlds
+          path: /tmp/wand-e2e-*
+          retention-days: 7
 
   agent:
     name: agent

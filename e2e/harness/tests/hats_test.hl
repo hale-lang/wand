@@ -16,7 +16,7 @@ fn main() {
 
     w.script(e2e::say("", "ok"));
     let _ = w.prompt("turn one");
-    let one = w.request_with("turn one");
+    let one = w.asked("turn one");
     std::test::assert(
         one.contains("You own the service layer."),
         "the hat's own words are in the prompt",
@@ -34,7 +34,7 @@ fn main() {
     w.tell("hat allow backend");
     w.write("docs/rules.md", "Spaces, never tabs.");
     let _ = w.prompt("turn two");
-    let two = w.request_with("turn two");
+    let two = w.asked("turn two");
     std::test::assert(
         two.contains("first-moment"),
         "allowed, the command's output is in the prompt",
@@ -45,7 +45,7 @@ fn main() {
     w.write("now.txt", "second-moment");
     let _ = w.prompt("turn three");
     std::test::assert(
-        w.request_with("turn three").contains("second-moment"),
+        w.asked("turn three").contains("second-moment"),
         "an every-turn section loads again each turn",
     );
 
@@ -54,14 +54,14 @@ fn main() {
     w.wand("open " + w.conv);
     let _ = w.prompt("turn four");
     std::test::assert(
-        w.request_with("turn four").contains("Tabs, never spaces."),
+        w.asked("turn four").contains("Tabs, never spaces."),
         "a new agent reads the load from the record",
     );
 
     w.tell("hat refresh");
     let _ = w.prompt("turn five");
     std::test::assert(
-        w.request_with("turn five").contains("Spaces, never tabs."),
+        w.asked("turn five").contains("Spaces, never tabs."),
         "a refresh loads it again",
     );
 
@@ -72,7 +72,7 @@ fn main() {
     std::time::sleep(300ms);
     let _ = w.prompt("turn six");
     std::test::assert(
-        w.request_with("turn six").contains("No rules."),
+        w.asked("turn six").contains("No rules."),
         "and the next turn loads again",
     );
 }
