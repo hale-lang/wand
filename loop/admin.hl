@@ -34,11 +34,11 @@ api Admin {
     rpc Admin::plan_amend;
     /// A session's team: its participants with their roles, hats, toolsets and cadence, then the hats and the flows kept.
     rpc Admin::team_show;
-    /// Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review.
+    /// Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     rpc Admin::propose_plan;
-    /// Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves.
+    /// Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     rpc Admin::propose_team;
-    /// Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves.
+    /// Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     rpc Admin::propose_flow;
     /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     rpc Admin::ui_get;

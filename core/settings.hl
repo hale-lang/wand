@@ -47,7 +47,7 @@ type Settings {
     /// Off, switching to admin sends nothing, and the admin waits for your prompt.
     admin_hello: String = "on";
     /// What happens to a proposal for the plan, the team or a flow: review
-    /// (it waits for you, `:review`) | apply (it takes effect as it arrives).
+    /// (it waits for you, `/review`) | apply (it takes effect as it arrives).
     proposals: String = "review";
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
