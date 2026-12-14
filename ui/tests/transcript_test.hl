@@ -1,0 +1,189 @@
+// The transcript's entries and the header: how tall, who from, how drawn.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn main() {
+    let pal = core::Palette { };
+    let you = core::TurnEvent {
+        kind: core::EventKind::Entry,
+        label: "you",
+        detail: "fix the failing test",
+    };
+    let answer = core::TurnEvent {
+        kind: core::EventKind::Exit,
+        label: "wand",
+        thread: "main",
+        detail: "one two three four five six seven eight nine ten",
+    };
+    let silent = core::TurnEvent {
+        kind: core::EventKind::Exit,
+        label: "wand",
+        thread: "main",
+        status: "thinking",
+    };
+    let call = core::TurnEvent {
+        kind: core::EventKind::Call,
+        label: "Files::read cards.hl",
+        status: "ok 1.2k",
+    };
+    let thought = core::TurnEvent { kind: core::EventKind::Reasoning, label: "wand", detail: "hm" };
+    let ruling = core::TurnEvent { kind: core::EventKind::Guard, label: "wand", detail: "allow" };
+    let checkin = core::TurnEvent {
+        kind: core::EventKind::Exit,
+        label: "critic",
+        thread: "critic",
+        purpose: "meta",
+        detail: "looks fine",
+    };
+    let admin = core::TurnEvent {
+        kind: core::EventKind::Entry,
+        label: "you",
+        thread: "admin",
+        detail: "bind a role",
+    };
+
+    // how tall an entry is
+    std::test::assert_eq_int(ui::entry_lines(call, 20), 1, "a call is one line");
+    std::test::assert_eq_int(
+        ui::entry_lines(silent, 20),
+        1,
+        "an answer not yet said is its status line",
+    );
+    std::test::assert(ui::entry_lines(answer, 20) > 1, "words wrap at the width");
+    std::test::assert_eq_int(
+        ui::entry_lines(answer, 80),
+        1,
+        "and fit on one line where there is room",
+    );
+    std::test::assert_eq_int(ui::gap_after(call), 0, "calls stack");
+    std::test::assert_eq_int(ui::gap_after(answer), 1, "anything else is followed by a blank row");
+
+    // who it is from
+    std::test::assert_eq_str(ui::entry_label(thought, false), "thinks", "reasoning is `thinks`");
+    std::test::assert_eq_str(
+        ui::entry_label(ruling, false),
+        "wand",
+        "a ruling is the speaker's in the session's own view",
+    );
+    std::test::assert_eq_str(
+        ui::entry_label(ruling, true),
+        "guard",
+        "and named for what it is under a point of view",
+    );
+    std::test::assert_eq_str(
+        ui::entry_label(you, true),
+        "you",
+        "the person is the person in either",
+    );
+    std::test::assert_eq_int(
+        ui::entry_label_fg(you, pal),
+        pal.prompt,
+        "the person's own label is in the prompt colour",
+    );
+    std::test::assert_eq_int(
+        ui::entry_label_fg(admin, pal),
+        pal.ops,
+        "the admin thread's in the ops colour",
+    );
+    std::test::assert_eq_int(
+        ui::entry_label_fg(checkin, pal),
+        pal.model,
+        "a participant's check-in apart from both",
+    );
+    std::test::assert_eq_int(ui::entry_label_fg(answer, pal), -1, "main's is plain");
+
+    // drawn
+    let screen = tui::Screen { };
+    screen.resize(60, 8);
+    screen.clear();
+    let took = ui::draw_entry(screen, 1, 0, 30, 8, you, 0, "", false, pal);
+    std::test::assert_eq_int(took, 1, "a short entry takes a row");
+    std::test::assert(
+        ui::screen_text(screen).contains("you")
+            && ui::screen_text(screen).contains("fix the failing test"),
+        "its label and its words",
+    );
+    std::test::assert_eq_int(
+        (screen.cells.get(0) or tui::Cell { }).bg,
+        pal.entry_bg,
+        "the person's rows are on their own background, gutter included",
+    );
+
+    screen.clear();
+    let wrapped = ui::draw_entry(screen, 1, 0, 20, 8, answer, 0, "", false, pal);
+    std::test::assert_eq_int(
+        wrapped,
+        ui::entry_lines(answer, 20),
+        "a long answer takes the rows it wraps to",
+    );
+    screen.clear();
+    let partly = ui::draw_entry(screen, 1, 0, 20, 8, answer, 1, "", false, pal);
+    std::test::assert_eq_int(partly, wrapped - 1, "with its first row above the window, one fewer");
+    std::test::assert(!ui::screen_text(screen).contains("one two"), "and that row is not drawn");
+    screen.clear();
+    let clipped = ui::draw_entry(screen, 1, 0, 20, 1, answer, 0, "", false, pal);
+    std::test::assert_eq_int(clipped, 1, "and no more rows than there is room for");
+
+    screen.clear();
+    let waited = ui::draw_entry(screen, 1, 0, 30, 8, silent, 0, "◐ thinking…", false, pal);
+    std::test::assert_eq_int(waited, 1, "an answer not yet said takes a row");
+    std::test::assert(ui::screen_text(screen).contains("◐ thinking…"), "and says what it waits on");
+    screen.clear();
+    let called = ui::draw_entry(screen, 1, 0, 40, 8, call, 0, "", false, pal);
+    std::test::assert_eq_int(called, 1, "a call takes a row");
+    std::test::assert(
+        ui::screen_text(screen).contains("⚙")
+            && ui::screen_text(screen).contains("Files::read cards.hl   ok 1.2k"),
+        "marked with a gear, with how it went",
+    );
+    std::test::assert_eq_int(
+        ui::draw_entry(screen, 1, 0, 40, 8, call, 1, "", false, pal),
+        0,
+        "a call above the window draws nothing",
+    );
+
+    // the header
+    let mut settings = core::Settings {
+        gateway: "voice",
+        backend: "voice",
+        base: "http://gateway",
+    };
+    std::test::assert_eq_str(
+        ui::backend_text(settings),
+        "voice: voice  http://gateway",
+        "the backend line names the roles' gateway",
+    );
+    std::test::assert_eq_str(
+        ui::backend_text(core::Settings { backend: "none" }),
+        "none  (:settings)",
+        "or where to set one",
+    );
+    screen.resize(160, 3);
+    screen.clear();
+    ui::draw_header(screen, 160, "/work/cards", settings, "  ·  as position:lead", false, pal);
+    let wide = ui::screen_text(screen);
+    std::test::assert(wide.contains("Context:") && wide.contains("/work/cards"), "the tree");
+    std::test::assert(
+        wide.contains("voice: voice  http://gateway  ·  as position:lead"),
+        "the backend and what follows it",
+    );
+    std::test::assert(
+        wide.contains("<?> help") && wide.contains("<ctrl-w> panes"),
+        "the keys, where there is room",
+    );
+    screen.resize(70, 3);
+    screen.clear();
+    ui::draw_header(screen, 70, "/work/cards", settings, "", false, pal);
+    std::test::assert(
+        !ui::screen_text(screen).contains("<?> help"),
+        "a narrow screen leaves the keys out",
+    );
+    screen.resize(160, 3);
+    screen.clear();
+    ui::draw_header(screen, 160, "/work/cards", settings, "", true, pal);
+    std::test::assert(
+        ui::screen_text(screen).contains("AGENT GONE"),
+        "an agent that is gone is said over the backend line",
+    );
+}
