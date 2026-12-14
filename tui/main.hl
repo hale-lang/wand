@@ -128,7 +128,6 @@ const LIST_KEYS: String = """
     f                     filter as you type;  esc clears it
     j k arrows            move
     """;
-const SPINNER: [String; 4] = ["◐", "◓", "◑", "◒"];
 
 locus Wand {
     params {
@@ -5386,57 +5385,29 @@ locus Wand {
             self.people_seen = total;
             self.people_conv = self.current;
         }
-        let mut row = y + 1;
-        let mut k = 0;
-        while k < n && row < y + h {
+        let mut lines: bounded[ui::PersonLine; 16] = [];
+        for k in 0..n {
             let p = list.at(k) or core::Participant { };
-            // lit while its thread has work in flight, as the toolset lights a call
-            let lit = std::str::contains(busy, "," + p.name + ",");
-            let mark = if lit {
-                "◐ "
-            } else if p.builtin {
-                "  "
-            } else if p.on {
-                "● "
-            } else {
-                "○ "
-            };
-            let worn = if p.name == "main" { self.main_worn() } else { p.hat };
-            let hat = if len(worn) > 0 { "  ⌂ " + worn } else { "" };
-            let line = if p.builtin {
-                mark + p.name + "  " + p.role + hat
-            } else {
-                mark + p.name + "  " + p.role + hat + "  " + core::cadence_text(p)
-                    + (if p.last_turn > 0 { "  · last turn " + to_string(p.last_turn) } else { "" })
-            };
-            let focused = self.focus == "people" && k == sel;
-            let spoke = counts.at(k) or 0;
-            let when = last.at(k) or core::EPOCH;
-            let heat = core::heat_color(when, now, pal);
-            let tail = (if spoke > 0 { to_string(spoke) } else { "" }) + "  "
-                + (if core::is_set(when) { core::ago_text(when, now) } else { "" });
-            let room = w - len(tail) - 1;
-            s.put(
-                x,
-                row,
-                ui::fit(line, if room > 8 { room } else { w }),
-                if lit { pal.model } else if heat >= 0 { heat } else { -1 },
-                if focused { pal.selected_bg } else { -1 },
-                if focused || lit { BOLD } else if p.builtin || !p.on { DIM } else { 0 },
-            );
-            if room > 8 && len(std::str::trim(tail)) > 0 {
-                s.put(
-                    x + w - len(tail),
-                    row,
-                    tail,
-                    if heat >= 0 { heat } else { -1 },
-                        -1,
-                    DIM,
-                );
-            }
-            row = row + 1;
-            k = k + 1;
+            lines.push(ui::PersonLine {
+                who: p,
+                worn: if p.name == "main" { self.main_worn() } else { p.hat },
+                // lit while its thread has work in flight, as the toolset lights a call
+                busy: busy.contains("," + p.name + ","),
+                spoke: counts.at(k) or 0,
+                last: last.at(k) or core::EPOCH,
+            }) or { break; };
         }
+        ui::draw_people(
+            s,
+            x,
+            y + 1,
+            w,
+            h - 1,
+            lines,
+            if self.focus == "people" { sel } else { -1 },
+            now,
+            pal,
+        );
     }
 
     /// In the participants pane: arrows select, enter asks the one selected to
@@ -6231,19 +6202,7 @@ locus Wand {
     }
 
     fn draw_pane_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String, focused: Bool) {
-        s.put(
-            x,
-            y,
-            ui::fit(title, w),
-            if focused { self.pal.prompt } else { -1 },
-                -1,
-            if focused { BOLD } else { DIM },
-        );
-        // a faint rule after the title: stacked panes read apart at no cost in rows
-        let used = tui::str_width(title) + 1;
-        if w - used > 2 {
-            s.put(x + used, y, std::str::repeat("─", w - used), 238, -1, DIM);
-        }
+        ui::draw_pane_title(s, x, y, w, title, focused, self.pal);
     }
 
     fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {
@@ -6409,13 +6368,13 @@ locus Wand {
             return "(interrupted: the agent is gone; open the session again to carry on)";
         }
         if std::str::starts_with(e.status, "thinking") {
-            let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
+            let spin = ui::spinner(self.ticks);
             return spin + " thinking…";
         }
         if e.status == "streaming" {
             let calls = self.turn_calls(e.conv, e.turn);
             if calls > 0 {
-                let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
+                let spin = ui::spinner(self.ticks);
                 let open_round = self.open_round_since(e.conv, e.turn);
                 return spin + " working…  " + to_string(calls) + " tool calls so far"
                     + (if len(open_round) > 0 { "  ·  " + open_round } else { "" })
@@ -6477,22 +6436,9 @@ locus Wand {
         let n = self.shown_len();
         let marked = self.marked_count();
         let to = self.pov_person();
-        let title = if admin {
-            "Admin hands[" + to_string(n) + "]  writes follow approve:"
-                + core::Approve::name(self.settings.approve)
-        } else if len(to.name) > 0 {
-            "Toolset · " + to.name + "  "
-                + (if len(to.tools) == 0 { "the session's" } else { "its own" })
-                + (if self.focus == "tools" { " · x takes · ⌫ gives back" } else { "" })
-        } else if marked > 0 {
-            "Toolset[" + to_string(n) + "]  " + to_string(marked)
-                + " marked · a/d/x policy · ⌫ default · u"
-        } else if self.focus == "tools" {
-            "Toolset[" + to_string(n) + "]  ␣ mark · ⇧↕ range · a/d/x policy · ⏎"
-        } else {
-            "Toolset[" + to_string(n) + "]"
-        };
-        self.draw_pane_title(s, x, y, w, title, self.focus == "tools");
+        let focused = self.focus == "tools";
+        let title = ui::tools_title(n, marked, admin, self.settings.approve, to, focused);
+        self.draw_pane_title(s, x, y, w, title, focused);
         // the scoreboard: this session's calls per hand, which are in flight, and when each last ran
         let mut counts: bounded[Int; 64] = [];
         let mut busy: bounded[Bool; 64] = [];
@@ -6524,14 +6470,6 @@ locus Wand {
             }
             k = k + 1;
         }
-        let now = core::clock();
-        let spin = SPINNER[(self.ticks / 4) - ((self.ticks / 4) / 4) * 4];
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(2) or discard;
-        widths.push(w - 2 - 5 - 5 - 9) or discard;
-        widths.push(5) or discard;
-        widths.push(5) or discard;
-        widths.push(0) or discard;
         let rows = h - 1;
         let mut first = 0;
         if self.tool_sel >= rows {
@@ -6542,61 +6480,40 @@ locus Wand {
         self.tools_first = first;
         self.tools_x0 = x;
         self.tools_x1 = x + w;
-        i = first;
-        while i < n && i - first < rows {
-            let mut t = self.shown_tool(i);
-            t.policy = if admin {
-                if t.policy == "ask" && self.settings.approve != core::Approve::Ask {
-                    "auto"
-                } else {
-                    t.policy
-                }
-            } else if len(to.name) > 0 && len(to.tools) > 0 && !core::holds(to.tools, t.name) {
-                "—" // not this participant's to hold
-            } else if hands::wired(t.name) || t.family == "mcp" {
-                self.policy_of(t.name)
-            } else {
-                "later"
-            };
-            let is_marked = self.is_marked(t.name);
-            let in_flight = busy.at(i) or false;
-            let bg = if i == self.tool_sel && self.focus == "tools" {
-                pal.selected_bg
-            } else {
-                    -1
-            };
-            let heat = core::heat_color(last.at(i) or core::EPOCH, now, pal);
-            let fg = if is_marked { pal.prompt } else if in_flight { 226 } else { heat };
-            let attrs = if is_marked || in_flight {
-                BOLD
-            } else if t.policy == "denied" || t.policy == "later" || t.policy == "—" {
-                DIM
-            } else {
-                0
-            };
-            ui::draw_cells(
-                s,
-                x,
-                y + 1 + (i - first),
-                w,
-                core::tool_cells(
-                    t,
-                    is_marked,
-                    counts.at(i) or 0,
-                    if in_flight { spin } else { "" },
-                    if in_flight {
-                        "now"
-                    } else {
-                        core::ago_text(last.at(i) or core::EPOCH, now)
-                    },
-                ),
-                widths,
-                fg,
-                bg,
-                attrs,
+        let mut lines: bounded[ui::ToolLine; 128] = [];
+        for at in first..n {
+            if at - first >= rows {
+                break;
+            }
+            let mut t = self.shown_tool(at);
+            t.policy = ui::shown_policy(
+                t,
+                self.policy_of(t.name),
+                admin,
+                self.settings.approve,
+                to,
             );
-            i = i + 1;
+            lines.push(ui::ToolLine {
+                tool: t,
+                marked: self.is_marked(t.name),
+                busy: busy.at(at) or false,
+                calls: counts.at(at) or 0,
+                last: last.at(at) or core::EPOCH,
+            }) or { break; };
         }
+        ui::draw_tools(
+            s,
+            x,
+            y + 1,
+            w,
+            rows,
+            lines,
+            first,
+            if focused { self.tool_sel } else { -1 },
+            self.ticks,
+            core::clock(),
+            pal,
+        );
     }
 
     /// Whether the toolset pane shows the admin's hands: the session is in admin.
