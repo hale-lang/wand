@@ -1,0 +1,388 @@
+// Hats as documents. A hat is a markdown file, `<config>/hats/<name>.md`:
+// front matter that may name a role, then sections. A section is a `# heading`
+// and the words under it, or a source the words come from, written as one
+// comment line under the heading:
+//
+//     # open work
+//     <!-- source: cmd:gh issue list --limit 10 | every turn -->
+//
+// A hat with no heading and no source is one section of plain words: a
+// prompt. wand reads nothing into a heading; what a section is for is the
+// hat's business.
+
+/// One section of a hat.
+type Section {
+    heading: String = "";
+    /// Where its words come from: `file:<path>`, `cmd:<shell>`, `url:<url>`,
+    /// `hat:<name>`, or `<scheme>:<arg>` for a scheme the settings name. "" is
+    /// the words written under the heading.
+    source: String = "";
+    /// A sourced section loads at its wearer's first turn; this one at every turn.
+    every_turn: Bool = false;
+    body: String = "";
+}
+
+/// What a source gave, or why it gave nothing.
+type Loaded {
+    text: String = "";
+    why: String = "";
+}
+
+/// A sourced section as a wearer of a session last loaded it.
+type HatLoad {
+    conv: String = "";
+    /// `<wearer>|<hat>|<heading>|<source>`: a section whose source is rewritten loads again.
+    key: String = "";
+    text: String = "";
+    why: String = "";
+    at: Time = `1970-01-01T00:00:00Z`;
+    /// A refresh: the load is forgotten, and the next turn loads it again.
+    dropped: Bool = false;
+}
+
+@form(vec)
+locus HatLoads {
+    capacity { heap items of HatLoad; }
+}
+
+/// A source scheme the settings name: `dna:position` runs `command` with
+/// `{arg}` replaced by what follows the colon, as one argument, never
+/// through a shell. A plugin (the legs, for one) names its own.
+type SourceScheme {
+    name: String = "";
+    /// The program and its arguments, separated by spaces; `{arg}` is the source's argument.
+    command: String = "";
+}
+
+/// At most this much of one source reaches a prompt.
+const SOURCE_MAX: Int = 65536;
+const SOURCE_TIMEOUT: Duration = 10s;
+
+fn hats_dir() -> String {
+    return settings_dir() + "/hats";
+}
+
+fn hat_path(name: String) -> String {
+    return hats_dir() + "/" + name + ".md";
+}
+
+/// A hat as its file reads.
+fn hat_file_text(h: Hat) -> String {
+    return (if len(h.role) > 0 { "---\nrole: " + h.role + "\n---\n" } else { "" })
+        + std::str::trim(h.text) + "\n";
+}
+
+/// A hat from its file's text.
+fn hat_from_text(name: String, text: String) -> Hat {
+    let mut h = Hat { name: name };
+    let mut body = text;
+    if std::str::starts_with(text, "---\n") {
+        let rest = text[4..len(text)];
+        let end = std::str::index_of(rest, "\n---");
+        if end >= 0 {
+            for line in std::str::lines(rest[0..end]) {
+                let (k, v) = std::str::cut(line, ":") or { (line, "") };
+                if std::str::trim(k) == "role" {
+                    h.role = std::str::trim(v);
+                }
+            }
+            let after = rest[(end + 4)..len(rest)];
+            let (_, tail) = std::str::cut(after, "\n") or { ("", "") };
+            body = tail;
+        }
+    }
+    h.text = std::str::trim(body);
+    return h;
+}
+
+/// The hat as its file has it now; an empty one when there is no file.
+fn hat_on_disk(name: String) -> Hat {
+    if len(name) == 0 || std::str::contains(name, "/") || std::str::contains(name, "..") {
+        return Hat { };
+    }
+    let path = hat_path(name);
+    if !std::io::fs::file_exists(path) {
+        return Hat { };
+    }
+    let text = std::io::fs::read_file(path) or { return Hat { }; };
+    return hat_from_text(name, text);
+}
+
+/// Write a hat's file; "" when written, else why not.
+fn write_hat(h: Hat) -> String {
+    if len(h.name) == 0 {
+        return "";
+    }
+    let dir = hats_dir();
+    if !std::io::fs::file_exists(settings_dir()) {
+        std::io::fs::mkdir(settings_dir()) or { return "cannot create " + settings_dir(); };
+    }
+    if !std::io::fs::file_exists(dir) {
+        std::io::fs::mkdir(dir) or { return "cannot create " + dir + ": " + err.kind; };
+    }
+    let text = hat_file_text(h);
+    let path = hat_path(h.name);
+    if std::io::fs::file_exists(path) && (std::io::fs::read_file(path) or "") == text {
+        return "";
+    }
+    std::io::fs::write_file(path, text) or { return "cannot write " + path + ": " + err.kind; };
+    return "";
+}
+
+/// Remove a hat's file, when it has one.
+fn drop_hat_file(name: String) {
+    if len(name) > 0 && !std::str::contains(name, "/") && std::io::fs::file_exists(hat_path(name)) {
+        std::io::fs::unlink(hat_path(name)) or discard;
+    }
+}
+
+/// The settings with every hat that has a file, the file winning over a row
+/// of the same name; a row that has no file yet is given one.
+fn with_hat_files(s: Settings) -> Settings {
+    let mut out = copy_settings(s);
+    let dir = hats_dir();
+    for h in s.hats {
+        if !std::io::fs::file_exists(hat_path(h.name)) {
+            let _ = write_hat(hat_copy(h));
+        }
+    }
+    if !std::io::fs::file_exists(dir) {
+        return out;
+    }
+    let n = std::io::fs::list_dir_count(dir) or 0;
+    let mut i = 0;
+    while i < n {
+        let file = std::io::fs::list_dir_at(dir, i) or "";
+        i = i + 1;
+        if !std::str::ends_with(file, ".md") {
+            continue;
+        }
+        let h = hat_on_disk(std::str::trim_suffix(file, ".md"));
+        if len(h.name) > 0 {
+            out = with_hat(out, h);
+        }
+    }
+    return out;
+}
+
+/// The hat a wearer has on, as it reads this moment: its file, else the
+/// settings' row, else one that ships.
+fn hat_live(s: Settings, name: String) -> Hat {
+    let h = hat_on_disk(name);
+    if len(h.name) > 0 {
+        return h;
+    }
+    return hat_named(s, name);
+}
+
+/// A hat's text as its sections.
+fn parse_sections(text: String) -> bounded[Section; 32] {
+    let mut out: bounded[Section; 32] = [];
+    let mut cur = Section { };
+    let mut body = std::str::builder_new();
+    let mut any = false;
+    let mut fenced = false;
+    for line in std::str::lines(text) {
+        let t = std::str::trim(line);
+        if std::str::starts_with(t, "```") {
+            fenced = !fenced;
+        }
+        if !fenced && std::str::starts_with(line, "# ") {
+            cur.body = std::str::trim(std::str::builder_finish(body));
+            if any || len(cur.body) > 0 {
+                out.push(cur) or discard;
+            }
+            cur = Section { heading: std::str::trim(line[2..len(line)]) };
+            body = std::str::builder_new();
+            any = true;
+            continue;
+        }
+        if !fenced && std::str::starts_with(t, "<!--") && std::str::ends_with(t, "-->")
+            && std::str::contains(t, "source:") && len(cur.source) == 0
+        {
+            let inner = std::str::trim(
+                std::str::trim_suffix(std::str::trim_prefix(t, "<!--"), "-->"),
+            );
+            let (_, spec0) = std::str::cut(inner, "source:") or { ("", "") };
+            let (src, when) = std::str::cut(spec0, " | ") or { (spec0, "") };
+            cur.source = std::str::trim(src);
+            cur.every_turn = std::str::contains(std::str::lower(when), "turn");
+            any = true;
+            continue;
+        }
+        body = std::str::builder_append(body, line + "\n");
+    }
+    cur.body = std::str::trim(std::str::builder_finish(body));
+    if any || len(cur.body) > 0 {
+        out.push(cur) or discard;
+    }
+    return out;
+}
+
+/// One section as a hat's file writes it.
+fn section_text(sec: Section) -> String {
+    return (if len(sec.heading) > 0 { "# " + sec.heading + "\n" } else { "" })
+        + (if len(sec.source) > 0 {
+            "<!-- source: " + sec.source + (if sec.every_turn { " | every turn" } else { "" })
+                + " -->\n"
+        } else {
+            ""
+        })
+        + sec.body;
+}
+
+/// Sections back into a hat's text.
+fn sections_text(secs: bounded[Section; 32]) -> String {
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for sec in secs {
+        out = std::str::builder_append(
+            out,
+            (if first { "" } else { "\n\n" }) + std::str::trim(section_text(sec)),
+        );
+        first = false;
+    }
+    return std::str::builder_finish(out);
+}
+
+/// The kind of a source: what stands before its first colon.
+fn source_kind(source: String) -> String {
+    let (kind, _) = std::str::cut(source, ":") or { ("", "") };
+    return std::str::trim(kind);
+}
+
+fn source_arg(source: String) -> String {
+    let (_, arg) = std::str::cut(source, ":") or { ("", "") };
+    return std::str::trim(arg);
+}
+
+/// A source that runs what a hat's author wrote: the person approves it once.
+fn source_needs_ok(source: String) -> Bool {
+    let k = source_kind(source);
+    return k == "cmd" || k == "url";
+}
+
+/// Whether the person approved this very source (`/hat allow <hat>`).
+fn source_ok(s: Settings, source: String) -> Bool {
+    if !source_needs_ok(source) {
+        return true;
+    }
+    for line in std::str::lines(s.sources_ok) {
+        if line == source {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The settings with every source of a hat that needs approval approved.
+fn with_sources_ok(s: Settings, h: Hat) -> Settings {
+    let mut out = copy_settings(s);
+    for sec in parse_sections(h.text) {
+        if source_needs_ok(sec.source) && !source_ok(out, sec.source) {
+            out.sources_ok = out.sources_ok + (if len(out.sources_ok) > 0 { "\n" } else { "" })
+                + sec.source;
+        }
+    }
+    return out;
+}
+
+/// The sources of a hat still waiting for the person, one per line.
+fn sources_waiting(s: Settings, h: Hat) -> String {
+    let mut out = "";
+    for sec in parse_sections(h.text) {
+        if !source_ok(s, sec.source) {
+            out = out + (if len(out) > 0 { "\n" } else { "" }) + sec.source;
+        }
+    }
+    return out;
+}
+
+fn scheme_named(s: Settings, name: String) -> SourceScheme {
+    for g in s.sources {
+        if g.name == name {
+            return SourceScheme { name: g.name, command: g.command };
+        }
+    }
+    return SourceScheme { };
+}
+
+/// What ran, as a source's words: its output, or why there is none.
+fn ran(argv: String, root: String) -> Loaded {
+    let out = hands::run_cmd(argv, root, SOURCE_TIMEOUT) or {
+        return Loaded { why: err.reason };
+    };
+    if out.timed_out {
+        return Loaded { why: "took longer than ten seconds" };
+    }
+    if out.code != 0 {
+        return Loaded {
+            why: "exit " + to_string(out.code) + ": " + head_text(std::str::trim(out.stderr), 200),
+        };
+    }
+    return Loaded { text: std::str::trim(hands::clipped(out.stdout)) };
+}
+
+/// Load one source now, in the working tree `root`.
+fn load_source(s: Settings, source: String, root: String) -> Loaded {
+    let kind = source_kind(source);
+    let arg = source_arg(source);
+    if len(kind) == 0 || len(arg) == 0 {
+        return Loaded { why: "a source is written kind:argument" };
+    }
+    if kind == "file" {
+        let path = if std::str::starts_with(arg, "~/") {
+            std::env::var("HOME") + arg[1..len(arg)]
+        } else if std::str::starts_with(arg, "/") {
+            arg
+        } else {
+            root + "/" + arg
+        };
+        let text = std::io::fs::read_file(path) or { return Loaded { why: "cannot read " + arg }; };
+        return Loaded {
+            text: std::str::trim(
+                if len(text) > SOURCE_MAX { hands::cut_utf8(text, SOURCE_MAX) } else { text },
+            ),
+        };
+    }
+    if kind == "hat" {
+        let h = hat_live(s, arg);
+        if len(h.name) == 0 {
+            return Loaded { why: "no hat named " + arg };
+        }
+        // the other hat's own words; its sources are its wearer's to load
+        let mut out = std::str::builder_new();
+        for sec in parse_sections(h.text) {
+            if len(sec.source) == 0 {
+                out = std::str::builder_append(out, section_text(sec) + "\n\n");
+            }
+        }
+        return Loaded { text: std::str::trim(std::str::builder_finish(out)) };
+    }
+    if kind == "cmd" {
+        return ran("sh\n-c\n" + arg, root);
+    }
+    if kind == "url" {
+        return ran("curl\n-fsSL\n--max-time\n8\n--\n" + arg, root);
+    }
+    let g = scheme_named(s, kind);
+    if len(g.name) == 0 {
+        return Loaded {
+            why: "no source kind `" + kind
+                + "` (file, cmd, url, hat, or a scheme the settings name)",
+        };
+    }
+    let mut argv = std::str::builder_new();
+    let mut first = true;
+    for word in std::str::split(g.command, " ") {
+        if len(word) == 0 {
+            continue;
+        }
+        argv = std::str::builder_append(
+            argv,
+            (if first { "" } else { "\n" }) + std::str::replace(word, "{arg}", arg),
+        );
+        first = false;
+    }
+    return ran(std::str::builder_finish(argv), root);
+}

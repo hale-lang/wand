@@ -143,6 +143,14 @@ type GoalReq {
     objective: String = "";
 }
 
+/// A session whose wearers load their hats' sources again.
+type HatRefreshReq {
+    /// The session, `c4`; another session than the caller's own needs the manage ring.
+    conv: String;
+    /// One wearer (main, or a participant's name); "" is every wearer of the session.
+    who: String = "";
+}
+
 /// The session whose plan is read.
 type PlanReq {
     /// The session whose plan to show, `c4`.
@@ -161,7 +169,7 @@ type PlanAmendReq {
 }
 
 /// The admin rows that change something; the rest only read.
-const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend,Admin::layout_set";
+const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::hat_refresh,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend,Admin::layout_set";
 
 /// The hands an admin thread holds besides its own: the readers.
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";

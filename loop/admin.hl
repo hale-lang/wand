@@ -26,6 +26,8 @@ api Admin {
     rpc Admin::ledger;
     /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting. Another session's goal needs the manage ring (`--manage`).
     rpc Admin::goal;
+    /// Load a session's hats again: the sections a wearer loaded from their sources when it first turned are forgotten, and its next turn loads them fresh. `conv`, and `who` (main, or a participant) for one wearer; "" is every wearer.
+    rpc Admin::hat_refresh;
     /// A session's plan: its stages and steps, each one's state, and what each found.
     rpc Admin::plan_show;
     /// Replace a session's plan (another session's needs the manage ring, `--manage`) with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
@@ -234,6 +236,9 @@ locus Admin {
                     kind: "refused",
                     reason: "hat is `name: text` to define, or the name alone to drop",
                 };
+            }
+            if len(text) == 0 {
+                core::drop_hat_file(name);
             }
             s = if len(text) == 0 {
                 core::without_hat(s, name)
@@ -458,6 +463,22 @@ locus Admin {
             req.conv,
             "",
             req.steps,
+        );
+    }
+
+    fn hat_refresh(req: core::HatRefreshReq) -> core::ChangeOut fallible(hands::HandError) {
+        self.manage_ring(req.conv) or raise;
+        if len(core::read_conversation(core::wand_dir(), req.conv)) == 0 {
+            fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
+        }
+        let who = std::str::lower(std::str::trim(req.who));
+        return self.acted(
+            "Admin::hat_refresh",
+            (if len(who) > 0 { who } else { "everyone" }) + " in " + req.conv
+                + " loads its hats' sources again at its next turn",
+            req.conv,
+            who,
+            "",
         );
     }
 
@@ -819,6 +840,13 @@ locus Admin {
                     return bad(name, err.kind, err.field, t0);
                 };
                 let out = self.plan_amend(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
+            },
+            "Admin::hat_refresh" -> {
+                let req = core::HatRefreshReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.hat_refresh(req) or { return failed_admin(err, t0); };
                 core::ChangeOut::api_encode(out)
             },
             "Admin::goal" -> {

@@ -1,0 +1,96 @@
+// Hats as documents: a file's sections, their sources, and what a source gives.
+import ".." as core;
+
+fn main() {
+    let plain = core::parse_sections("You own the service layer.\nPrefer small changes.");
+    std::test::assert_eq_int(plain.count(), 1, "a hat with no heading is one section");
+    let only = plain.at(0) or core::Section { };
+    std::test::assert_eq_str(
+        only.heading + "|" + only.source + "|" + only.body,
+        "||You own the service layer.\nPrefer small changes.",
+        "and that section is the words, as a prompt",
+    );
+
+    let h = core::hat_from_text(
+        "backend",
+        "---\nrole: do.standard\n---\n# who you are\nYou own the service layer.\n\n# conventions\n<!-- source: file:docs/CONVENTIONS.md -->\n\n# open work\n<!-- source: cmd:echo three issues | every turn -->\n```\n# not a heading\n```\n",
+    );
+    std::test::assert_eq_str(h.role, "do.standard", "the front matter names the role");
+    let secs = core::parse_sections(h.text);
+    std::test::assert_eq_int(secs.count(), 3, "one section per heading");
+    let a = secs.at(0) or core::Section { };
+    let b = secs.at(1) or core::Section { };
+    let c = secs.at(2) or core::Section { };
+    std::test::assert_eq_str(
+        a.heading + "|" + a.source + "|" + a.body,
+        "who you are||You own the service layer.",
+        "words under a heading",
+    );
+    std::test::assert_eq_str(
+        b.heading + "|" + b.source,
+        "conventions|file:docs/CONVENTIONS.md",
+        "a section's source",
+    );
+    std::test::assert(!b.every_turn, "a source loads once unless it says otherwise");
+    std::test::assert_eq_str(c.source, "cmd:echo three issues", "a source with a load time");
+    std::test::assert(c.every_turn, "every turn");
+    std::test::assert(
+        std::str::contains(c.body, "# not a heading"),
+        "a heading inside a fence is words",
+    );
+    std::test::assert_eq_str(
+        core::hat_from_text("backend", core::hat_file_text(h)).text,
+        h.text,
+        "a hat reads back as it was written",
+    );
+    std::test::assert_eq_int(
+        core::parse_sections(core::sections_text(secs)).count(),
+        3,
+        "sections write back as sections",
+    );
+
+    let s = core::Settings { };
+    std::test::assert(core::source_ok(s, "file:README.md"), "a file needs no approval");
+    std::test::assert(
+        !core::source_ok(s, "cmd:echo three issues"),
+        "a command waits for the person",
+    );
+    std::test::assert_eq_str(
+        core::sources_waiting(s, h),
+        "cmd:echo three issues",
+        "what a hat waits on",
+    );
+    let ok = core::with_sources_ok(s, h);
+    std::test::assert(core::source_ok(ok, "cmd:echo three issues"), "approved, it runs");
+    std::test::assert(
+        !core::source_ok(ok, "cmd:echo four issues"),
+        "another command is another approval",
+    );
+
+    std::test::assert_eq_str(
+        core::load_source(ok, "cmd:echo three issues", ".").text,
+        "three issues",
+        "a command's output",
+    );
+    std::test::assert(
+        len(core::load_source(ok, "cmd:exit 3", ".").why) > 0,
+        "a command that fails gives a reason",
+    );
+    std::test::assert(
+        len(core::load_source(ok, "file:no/such/file", ".").why) > 0,
+        "a missing file gives a reason",
+    );
+    std::test::assert(
+        len(core::load_source(ok, "nope:x", ".").why) > 0,
+        "an unknown kind gives a reason",
+    );
+    let mut with = core::copy_settings(ok);
+    with.sources.push(
+        core::SourceScheme { name: "say", command: "printf %s-%s {arg} done" },
+    ) or discard;
+    std::test::assert_eq_str(
+        core::load_source(with, "say:a b; rm -rf x", ".").text,
+        "a b; rm -rf x-done",
+        "a scheme's argument is one argument, never a shell's",
+    );
+}

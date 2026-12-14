@@ -769,6 +769,8 @@ const DESIGN: String = """
     - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).
     - `flows` (default (table)): Workflows the person defined, by name, in the grammar (`/flow define`).
     - `hats` (default (table)): The hats kept, by name, and the participants kept to add to a session.
+    - `sources_ok` (default ""): The sources of hats' sections the person approved to run (`cmd:` and `url:`), one per line, exactly as the hat writes them.
+    - `sources` (default (table)): Source schemes beside the built-in kinds, by name: `dna` → a command.
     - `participants` (default (table))
     - `mcp` (default (table)): MCP servers whose tools the main thread is offered as hands, under the ask policy.
     - `endpoints` (default (table)): The gateways, by name, as many as wanted (two voices, a voice and an OpenRouter, …): a role's row written `model@name` answers from that one, a bare `model` from the one `gateway` names.

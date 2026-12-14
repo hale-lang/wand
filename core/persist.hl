@@ -6,7 +6,7 @@
 
 /// One line of a conversation's file.
 type Row {
-    kind: String = ""; // conversation | turn | event | workflow | run | amendment | participant
+    kind: String = ""; // conversation | turn | event | workflow | run | amendment | participant | load
     at: Time = `1970-01-01T00:00:00Z`;
     conversation?: Conversation;
     turn?: Turn;
@@ -15,6 +15,7 @@ type Row {
     run?: Run;
     amendment?: Amendment;
     participant?: Participant;
+    load?: HatLoad;
 }
 
 fn wand_dir() -> String {

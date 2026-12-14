@@ -79,6 +79,8 @@ locus Record {
         runs: Runs = Runs { };
         amendments: Amendments = Amendments { };
         participants: Participants = Participants { };
+        /// What the sourced sections of the hats worn gave, by wearer.
+        loads: HatLoads = HatLoads { };
         /// The highest conversation number seen, for the next id.
         made: Int = 0;
         /// While the record folds in from disk, events arrive by the turn, and
@@ -139,6 +141,9 @@ locus Record {
         if r.kind == "participant" && r.has_participant {
             self.put_participant(r.participant);
         }
+        if r.kind == "load" && r.has_load {
+            self.put_load(r.load);
+        }
     }
 
     /// Every stored conversation, folded back from this tree's `.wand`: what
@@ -181,6 +186,7 @@ locus Record {
         self.runs.clear();
         self.amendments.clear();
         self.participants.clear();
+        self.loads.clear();
         self.seen.clear();
         self.cur_turn = -1;
         self.cur_seqs.clear();
@@ -289,6 +295,35 @@ locus Record {
         } else {
             self.participants.set(i, p) or discard;
         }
+    }
+
+    // @unbounded: one per sourced section a wearer of a session loaded
+    @unbounded
+    fn put_load(l: HatLoad) {
+        let i = self.load_index(l.conv, l.key);
+        if i < 0 {
+            self.loads.push(l);
+        } else {
+            self.loads.set(i, l) or discard;
+        }
+    }
+
+    fn load_index(conv: String, key: String) -> Int {
+        let n = self.loads.len();
+        let mut i = 0;
+        while i < n {
+            let l = self.loads.get(i) or HatLoad { };
+            if l.conv == conv && l.key == key {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// A section's load, as kept; `dropped` when there is none to use.
+    fn load_of(conv: String, key: String) -> HatLoad {
+        return self.loads.get(self.load_index(conv, key)) or HatLoad { dropped: true };
     }
 
     // ---- lookups ---------------------------------------------------------------

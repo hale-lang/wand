@@ -517,7 +517,7 @@ locus Session {
 
     /// The main thread's layer: its own hat, else the position it acts as.
     fn main_hat_layer(c: core::Conversation) -> String {
-        let own = self.hat_layer(c.hat);
+        let own = self.hat_layer(c.id, "main", c.hat);
         if len(own) > 0 {
             return own;
         }
@@ -525,8 +525,166 @@ locus Session {
     }
 
     /// A hat's text as a layer of a system prompt; nothing for the empty hat.
-    fn hat_layer(name: String) -> String {
-        return core::hats_layer(self.settings, name);
+    // @unbounded: a few hats' sections, and one load row the first time a wearer turns
+    @unbounded
+    fn hat_layer(conv: String, wearer: String, names: String) -> String {
+        let mut stable = std::str::builder_new();
+        let mut live = std::str::builder_new();
+        for part in std::str::split(names, "+") {
+            let h = core::hat_live(self.settings, std::str::trim(part));
+            if len(h.name) == 0 || len(h.text) == 0 {
+                continue;
+            }
+            let mut words = std::str::builder_new();
+            for sec in core::parse_sections(h.text) {
+                let text = if len(sec.source) == 0 {
+                    sec.body
+                } else {
+                    self.section_words(conv, wearer, h.name, sec)
+                };
+                if len(text) == 0 {
+                    continue;
+                }
+                let piece = (if len(sec.heading) > 0 { "# " + sec.heading + "\n" } else { "" })
+                    + text;
+                if sec.every_turn && len(sec.source) > 0 {
+                    // what changes by the turn goes last, so what does not stays cached
+                    live = std::str::builder_append(live, "\n\n" + piece);
+                } else {
+                    words = std::str::builder_append(
+                        words,
+                        (if std::str::builder_len(words) > 0 { "\n\n" } else { "" }) + piece,
+                    );
+                }
+            }
+            if std::str::builder_len(words) > 0 {
+                stable = std::str::builder_append(
+                    stable,
+                    "\n\nYou wear the hat `" + h.name + "`: " + std::str::builder_finish(words),
+                );
+            }
+        }
+        let now = std::str::builder_finish(live);
+        return std::str::builder_finish(stable)
+            + (if len(now) > 0 { "\n\nFrom your hat, as of this turn:" + now } else { "" });
+    }
+
+    /// A sourced section's words for one wearer: loaded at its first turn and
+    /// kept until a refresh, or loaded now when the section says every turn.
+    /// "" when the source is not approved or gave nothing; the events say why, once.
+    // @unbounded: one load row per sourced section a wearer joins with
+    @unbounded
+    fn section_words(conv: String, wearer: String, hat: String, sec: core::Section) -> String {
+        let key = wearer + "|" + hat + "|" + sec.heading + "|" + sec.source;
+        let kept = self.record.load_of(conv, key);
+        if !core::source_ok(self.settings, sec.source) {
+            self.load_failed(
+                conv,
+                key,
+                kept,
+                wearer + "'s hat " + hat + ": `" + sec.source
+                    + "` runs only once you allow it (/hat allow " + hat + ")",
+            );
+            return "";
+        }
+        if !sec.every_turn && !kept.dropped && len(kept.why) == 0 {
+            return kept.text;
+        }
+        let got = core::load_source(self.settings, sec.source, self.root);
+        if len(got.why) > 0 {
+            self.load_failed(
+                conv,
+                key,
+                kept,
+                wearer + "'s hat " + hat + ", "
+                    + (if len(sec.heading) > 0 { "`" + sec.heading + "`" } else { "its section" })
+                    + " (" + sec.source + "): " + got.why,
+            );
+            return "";
+        }
+        if !sec.every_turn {
+            let l = core::HatLoad { conv: conv, key: key, text: got.text, at: core::clock() };
+            self.record.put_load(l);
+            self.save_row(core::Row { kind: "load", at: l.at, load: l });
+            self.plan_event(
+                conv,
+                "hat",
+                wearer + " loads "
+                    + (if len(sec.heading) > 0 { "`" + sec.heading + "`" } else { "a section" })
+                    + " of " + hat + " from " + sec.source + " (" + core::size_text(len(got.text))
+                    + ")",
+            );
+        }
+        return got.text;
+    }
+
+    /// A source gave nothing: said in the events the first time, and when the reason changes.
+    // @unbounded: one note per sourced section that fails
+    @unbounded
+    fn load_failed(conv: String, key: String, kept: core::HatLoad, why: String) {
+        if !kept.dropped && kept.why == why {
+            return;
+        }
+        self.record.put_load(core::HatLoad { conv: conv, key: key, why: why, at: core::clock() });
+        self.plan_event(conv, "hat", why);
+    }
+
+    /// `/hat refresh [who]`: the sections a wearer loaded when it first turned
+    /// are forgotten, and its next turn loads them again. Everyone, with no name.
+    // @unbounded: one row per load forgotten
+    @unbounded
+    fn refresh_hats(conv: String, who: String) -> Int {
+        let n = self.record.loads.len();
+        let mut count = 0;
+        let mut i = 0;
+        while i < n {
+            let mut l = self.record.loads.get(i) or core::HatLoad { };
+            if l.conv == conv && !l.dropped
+                && (len(who) == 0 || std::str::starts_with(l.key, who + "|"))
+            {
+                l.dropped = true;
+                l.text = "";
+                self.record.loads.set(i, l) or discard;
+                self.save_row(core::Row { kind: "load", at: core::clock(), load: l });
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        return count;
+    }
+
+    /// What the wearers of a session have loaded, one line each.
+    // @unbounded: one line per sourced section loaded
+    @unbounded
+    fn loads_text(conv: String) -> String {
+        let mut out = std::str::builder_new();
+        let n = self.record.loads.len();
+        let now = core::clock();
+        let mut i = 0;
+        while i < n {
+            let l = self.record.loads.get(i) or core::HatLoad { };
+            i = i + 1;
+            if l.conv != conv || l.dropped {
+                continue;
+            }
+            out = std::str::builder_append(
+                out,
+                (if std::str::builder_len(out) > 0 { "; " } else { "" })
+                    + std::str::replace(l.key, "|", " · ")
+                    + (if len(l.why) > 0 {
+                        "  failed"
+                    } else {
+                        "  " + core::size_text(len(l.text)) + ", " + core::ago_text(l.at, now)
+                            + " ago"
+                    }),
+            );
+        }
+        let text = std::str::builder_finish(out);
+        return if len(text) > 0 {
+            text
+        } else {
+            "nothing loaded yet: a sourced section loads when its wearer first turns"
+        };
     }
 
     /// The role a speaker answers in under a hat: the hat's when it names one.
@@ -577,8 +735,46 @@ locus Session {
                 "hat: " + (if len(c.hat) > 0 { c.hat } else { "none" })
                     + "; hats kept: " + (if len(names) > 0 { names } else { "none" })
                     + "; built in: " + core::BUILTIN_HATS
-                    + "  ·  /hat <name> wears one (a+b wears two), /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>",
+                    + "  ·  /hat <name> wears one (a+b wears two), /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>, /hat allow <name>, /hat refresh [who], /hat loads  ·  a hat is a file: "
+                    + core::hats_dir() + "/<name>.md",
             );
+            return;
+        }
+        if verb == "refresh" {
+            let who = std::str::lower(arg);
+            let count = self.refresh_hats(conv, who);
+            let said = (if len(who) > 0 { who } else { "everyone" }) + " loads "
+                + (if count == 1 { "1 section" } else { to_string(count) + " sections" })
+                + " again at the next turn";
+            self.plan_event(conv, "hat", said);
+            self.say(said);
+            return;
+        }
+        if verb == "loads" || verb == "sources" {
+            self.say(self.loads_text(conv));
+            return;
+        }
+        if verb == "allow" {
+            let name = std::str::lower(arg);
+            let h = core::hat_live(self.settings, name);
+            if len(h.name) == 0 {
+                self.say("no hat named " + name);
+                return;
+            }
+            let waiting = core::sources_waiting(self.settings, h);
+            if len(waiting) == 0 {
+                self.say("hat " + name + " has no source waiting for you");
+                return;
+            }
+            let why = core::save_settings(core::with_sources_ok(self.settings, h));
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            self.adopt(core::load_layers().settings);
+            let said = "allowed for hat " + name + ": " + std::str::replace(waiting, "\n", "; ");
+            self.plan_event(conv, "hat", said);
+            self.say(said);
             return;
         }
         if verb == "define" {
@@ -640,6 +836,7 @@ locus Session {
                 self.say("no hat named " + name);
                 return;
             }
+            core::drop_hat_file(name);
             let why = core::save_settings(core::without_hat(self.settings, name));
             if len(why) > 0 {
                 self.say(why);
@@ -1131,7 +1328,7 @@ locus Session {
                     "You hold hands that read the working tree and change nothing: use them to check what you are about to say, sparingly."
                 })
                 + self.held_note(held)
-                + self.hat_layer(p.hat),
+                + self.hat_layer(conv, p.name, p.hat),
         }) or discard;
         if spoken {
             history.push(model::Turn {
@@ -1319,6 +1516,8 @@ locus Session {
             row.run.conv
         } else if row.has_participant {
             row.participant.conv
+        } else if row.has_load {
+            row.load.conv
         } else {
             row.amendment.conv
         };
@@ -1651,7 +1850,7 @@ locus Session {
         history.push(model::Turn {
             role: "system",
             content: "You are the admin position of this coding harness, talking to the person who runs it. "
-                + self.hat_layer(self.record.participant(id, "admin").hat)
+                + self.hat_layer(id, "admin", self.record.participant(id, "admin").hat)
                 + "What follows is the harness's own design, generated from its tree.\n\n"
                 + core::DESIGN
                 + "\n\n"
@@ -1721,6 +1920,9 @@ locus Session {
                 act.objective,
                 by,
             );
+        }
+        if act.name == "Admin::hat_refresh" && len(act.target) > 0 {
+            let _ = self.refresh_hats(act.target, act.action);
         }
         if act.name == "Admin::goal" && len(act.target) > 0 {
             if act.action == "start" {
@@ -2698,7 +2900,7 @@ locus Session {
                     role: self.role_under(p.hat, p.role),
                     intro: "You are " + p.name
                         + ", a participant in a coding harness's session who " + p.brief,
-                    layer: self.hat_layer(p.hat),
+                    layer: self.hat_layer(id, p.name, p.hat),
                 };
             }
             return main;
@@ -2709,7 +2911,7 @@ locus Session {
                 thread: h.name,
                 role: if len(h.role) > 0 { h.role } else { c.role },
                 intro: "You are a thread of a coding harness",
-                layer: self.hat_layer(h.name),
+                layer: self.hat_layer(id, h.name, h.name),
             };
         }
         return main;

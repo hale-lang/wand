@@ -65,6 +65,30 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__hat_refresh",
+          "description": "Load a session's hats again: the sections a wearer loaded from their sources when it first turned are forgotten, and its next turn loads them fresh. `conv`, and `who` (main, or a participant) for one wearer; \"\" is every wearer.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string",
+                "description": "The session, `c4`; another session than the caller's own needs the manage ring."
+              },
+              "who": {
+                "type": "string",
+                "description": "One wearer (main, or a participant's name); \"\" is every wearer of the session."
+              }
+            },
+            "required": [
+              "conv"
+            ],
+            "description": "A session whose wearers load their hats' sources again."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__kb",
           "description": "One topic of the knowledge base, in full: `topic` as kb_topics lists it.",
           "parameters": {

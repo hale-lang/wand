@@ -53,7 +53,12 @@ type Settings {
     /// Workflows the person defined, by name, in the grammar (`/flow define`).
     flows: bounded[Flow; 16] indexed_by name;
     /// The hats kept, by name, and the participants kept to add to a session.
-    hats: bounded[Hat; 16] indexed_by name;
+    hats: bounded[Hat; 32] indexed_by name;
+    /// The sources of hats' sections the person approved to run (`cmd:` and
+    /// `url:`), one per line, exactly as the hat writes them.
+    sources_ok: String = "";
+    /// Source schemes beside the built-in kinds, by name: `dna` → a command.
+    sources: bounded[SourceScheme; 8] indexed_by name;
     participants: bounded[SavedParticipant; 16] indexed_by name;
     /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
     mcp: bounded[McpServer; 8] indexed_by name;
@@ -420,7 +425,9 @@ fn load_settings() -> Settings {
         return Settings { };
     }
     let text = std::io::fs::read_file(path) or "";
-    return normalize_settings(with_host_gateways(Settings::api_decode(text) or Settings { }));
+    return with_hat_files(
+        normalize_settings(with_host_gateways(Settings::api_decode(text) or Settings { })),
+    );
 }
 
 /// Write the settings; "" when written, else why not.
@@ -429,10 +436,16 @@ fn save_settings(s: Settings) -> String {
     if !std::io::fs::file_exists(dir) {
         std::io::fs::mkdir(dir) or { return "cannot create " + dir + ": " + err.kind; };
     }
-    std::io::fs::write_file(
-        settings_path(),
-        Settings::api_encode(without_host_gateways(normalize_settings(s))) + "\n",
-    ) or {
+    // a hat is a file of its own; the settings file keeps none
+    let mut flat = without_host_gateways(normalize_settings(s));
+    for h in s.hats {
+        let why = write_hat(hat_copy(h));
+        if len(why) > 0 {
+            return why;
+        }
+    }
+    flat.hats.clear();
+    std::io::fs::write_file(settings_path(), Settings::api_encode(flat) + "\n") or {
         return "cannot write " + settings_path() + ": " + err.kind;
     };
     return "";
@@ -864,6 +877,7 @@ fn copy_settings(s: Settings) -> Settings {
         read_roots: s.read_roots,
         compact_at: s.compact_at,
         resume_within: s.resume_within,
+        sources_ok: s.sources_ok,
         ui: UiSettings {
             layout: s.ui.layout,
             orientation: s.ui.orientation,
@@ -884,6 +898,9 @@ fn copy_settings(s: Settings) -> Settings {
     }
     for h in s.hats {
         out.hats.push(hat_copy(h)) or discard;
+    }
+    for g in s.sources {
+        out.sources.push(SourceScheme { name: g.name, command: g.command }) or discard;
     }
     for sp in s.participants {
         out.participants.push(participant_copy(sp)) or discard;
