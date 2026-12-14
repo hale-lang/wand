@@ -801,6 +801,7 @@ locus Session {
                     every_turns: p.every_turns,
                     every_min: p.every_min,
                     hat: p.hat,
+                    tools: p.tools,
                 },
             );
             let why = core::save_settings(s);
@@ -841,6 +842,7 @@ locus Session {
                 p.every_turns = saved.every_turns;
                 p.every_min = saved.every_min;
                 p.hat = saved.hat;
+                p.tools = saved.tools;
             }
             p.last_turn = self.record.turn_count(conv);
             p.last_at = core::clock();
@@ -851,6 +853,43 @@ locus Session {
                 name + " joins, " + core::cadence_text(p) + ": " + p.brief,
             );
             self.say(name + " joins, " + core::cadence_text(p));
+            return;
+        }
+        if verb == "tools" {
+            let (name0, spec0) = std::str::cut(arg, " ") or { (arg, "") };
+            let name = std::str::lower(std::str::trim(name0));
+            let spec = std::str::trim(spec0);
+            let i = self.record.participant_index(conv, name);
+            if i < 0 || (self.record.participants.get(i) or core::Participant { }).gone {
+                self.say("no participant named " + name + "; " + self.participants_line(conv));
+                return;
+            }
+            let mut p = self.record.participants.get(i) or core::Participant { };
+            if len(spec) == 0 {
+                self.say(name + " holds " + self.held_text(p));
+                return;
+            }
+            if p.builtin {
+                self.say(
+                    name
+                        + " is built in: main holds the session's toolset (the toolset pane sets it), "
+                        + "and the others hold what the loop gives them",
+                );
+                return;
+            }
+            let e = core::tools_edited(p.tools, spec);
+            if len(e.unknown) > 0 {
+                self.say(
+                    "no hand or family named " + e.unknown
+                        + "; a row (Files::edit), a family (files, git, toolchain, ops, web), reads, all or none",
+                );
+                return;
+            }
+            p.tools = e.tools;
+            self.save_participant(p);
+            let said = name + " holds " + self.held_text(p);
+            self.plan_event(conv, "meta", said);
+            self.say(said);
             return;
         }
         if verb == "every" || verb == "role" || verb == "drop" || verb == "now" {
@@ -864,7 +903,7 @@ locus Session {
             }
             let mut p = self.record.participants.get(i) or core::Participant { };
             if verb == "now" {
-                self.check_in(conv, p);
+                self.check_in(conv, p, "");
                 return;
             }
             if p.builtin && verb != "role" {
@@ -906,8 +945,66 @@ locus Session {
             return;
         }
         self.say(
-            "/meta [list | on|off [name] | add <name>[: <brief>] | every <name> <turns> [<min>] | role <name> <role> | hat <name> <hat>|off | brief <name>: <text> | save <name> | now [name] | drop <name>]",
+            "/meta [list | on|off [name] | add <name>[: <brief>] | every <name> <turns> [<min>] | role <name> <role> | hat <name> <hat>|off | tools <name> all|none|reads|<hands>|+<hand>|-<hand> | brief <name>: <text> | save <name> | now [name] | drop <name>]  ·  @<name> <text> speaks to one",
         );
+    }
+
+    /// What a participant may hold in this session: the session's own
+    /// toolset, narrowed by its own. "" is every hand, `none` is no hands.
+    fn held_by(p: core::Participant) -> String {
+        return core::narrowed(self.allowed, p.tools);
+    }
+
+    /// The same in words, with how many hands when it is a list.
+    fn held_text(p: core::Participant) -> String {
+        let held = self.held_by(p);
+        if len(held) == 0 {
+            return "the session's toolset";
+        }
+        if held == "none" {
+            return "no hands";
+        }
+        return held + (if len(p.tools) > 0 && len(self.allowed) > 0 {
+            "  (its own, within the session's)"
+        } else {
+            ""
+        });
+    }
+
+    /// A line for a thread whose toolset is narrowed, naming what it holds now.
+    fn held_note(held: String) -> String {
+        if len(held) == 0 || held == "none" {
+            return "";
+        }
+        return " The hands you hold in this turn, whatever you held before, are only these: " + held
+            + ". If the work needs one you do not hold, say which and stop.";
+    }
+
+    /// The hands one streamed call of a thread may hold. Main and a hat's
+    /// thread hold the session's. An added participant holds the session's
+    /// narrowed by its own: all of that when it performs a step or the person
+    /// speaks to it, and only the reads of it when it checks in by itself.
+    fn hands_for(id: String, n: Int, thread: String, purpose: String) -> String {
+        let i = self.record.participant_index(id, thread);
+        let p = self.record.participants.get(i) or core::Participant { };
+        let own = i >= 0 && !p.builtin;
+        if purpose == "work" && own && len(p.tools) > 0 {
+            // a step's verdict is not a hand on the machine: narrowing never takes it
+            return core::narrowed(
+                self.allowed,
+                (if p.tools == "none" { "" } else { p.tools + "," }) + core::VERDICT_HANDS,
+            );
+        }
+        let held = if own { self.held_by(p) } else { self.allowed };
+        if purpose != "meta" {
+            return held;
+        }
+        let entry = self.record.events.get(self.record.event_index(id, n, 1)) or core::TurnEvent {
+        };
+        if entry.thread == "you" {
+            return held;
+        }
+        return core::narrowed(held, core::READ_HANDS);
     }
 
     /// The role the ops position rules in, for one conversation: its
@@ -948,7 +1045,8 @@ locus Session {
                     } else {
                         " (" + (if p.on { "on, " + core::cadence_text(p) } else { "off" }) + ")"
                     })
-                    + (if len(p.hat) > 0 { " [" + p.hat + "]" } else { "" }),
+                    + (if len(p.hat) > 0 { " [" + p.hat + "]" } else { "" })
+                    + (if len(p.tools) > 0 { " {" + self.held_text(p) + "}" } else { "" }),
             );
         }
         out = std::str::builder_append(out, "  ·  /meta on adds a second perspective");
@@ -973,7 +1071,7 @@ locus Session {
             let by_turns = p.every_turns > 0 && turns - p.last_turn >= p.every_turns;
             let by_time = p.every_min > 0 && now - p.last_at >= p.every_min * 1min;
             if by_turns || by_time {
-                self.check_in(conv, p);
+                self.check_in(conv, p, "");
                 return;
             }
         }
@@ -983,13 +1081,20 @@ locus Session {
     /// conversation the person has had with main, answering the person.
     // @unbounded: one turn's history, as long as the record it reads
     @unbounded
-    fn check_in(conv: String, p0: core::Participant) {
+    fn check_in(conv: String, p0: core::Participant, said: String) {
         if self.settings.backend == "none" {
             self.say("no backend is set; :settings");
             return;
         }
         let mut p = p0;
-        let n = self.begin_turn(conv, p.name, p.name, "meta", p.name + " checks in");
+        // spoken to by the person, the turn is theirs to open; by itself, the participant's
+        let spoken = len(said) > 0;
+        let n = if spoken {
+            self.begin_turn(conv, "you", "you", "meta", "@" + p.name + " " + said)
+        } else {
+            self.begin_turn(conv, p.name, p.name, "meta", p.name + " checks in")
+        };
+        let held = self.hands_for(conv, n, p.name, "meta");
         let c = self.record.conversations.get(self.record.index_of(conv)) or core::Conversation { };
         let now = core::clock();
         // the conversation goes in quoted, person and main by name, so the participant
@@ -1017,17 +1122,60 @@ locus Session {
                 + p.brief + ". "
                 + "You are not the main thread and do not continue its answers: you read the conversation "
                 + "the person has had with it and speak to the person in your own voice. "
-                + "You hold no tools; do not write code." + self.hat_layer(p.hat),
+                + (if held == "none" {
+                    "You hold no tools; do not write code."
+                } else if spoken {
+                    "The person is speaking to you directly now. You hold hands of your own in the working tree: "
+                        + "use them to do what is asked, and answer in plain words when it is done."
+                } else {
+                    "You hold hands that read the working tree and change nothing: use them to check what you are about to say, sparingly."
+                })
+                + self.held_note(held)
+                + self.hat_layer(p.hat),
         }) or discard;
-        history.push(model::Turn {
-            role: "user",
-            content: "The conversation so far"
-                + (if len(c.goal) > 0 { " (the goal: " + c.goal + ")" } else { "" })
-                + ":\n\n" + std::str::builder_finish(quoted)
-                + "Check in now, " + p.name
-                + ": in a few sentences from your perspective, say what you notice "
-                + "(what is going well, what is drifting, what nobody has asked) and the one thing you would do next.",
-        }) or discard;
+        if spoken {
+            history.push(model::Turn {
+                role: "user",
+                content: "The conversation the person has had with the main thread so far"
+                    + (if len(c.goal) > 0 { " (the goal: " + c.goal + ")" } else { "" })
+                    + ", for your reference:\n\n" + std::str::builder_finish(quoted),
+            }) or discard;
+            // what the person and this participant have said to each other before
+            let total = self.record.events.len();
+            let mut k = 0;
+            let mut asked_turn = 0;
+            let mut asked = "";
+            while k < total {
+                let e = self.record.events.get(k) or core::TurnEvent { };
+                k = k + 1;
+                if e.conv != conv || e.turn >= n || e.turn <= c.compacted {
+                    continue;
+                }
+                if e.kind == "entry" && e.thread == "you" && e.purpose == "meta" {
+                    asked_turn = e.turn;
+                    asked = e.detail;
+                }
+                if e.kind == "exit" && e.thread == p.name && e.status == "done"
+                    && e.turn == asked_turn
+                {
+                    history.push(model::Turn { role: "user", content: asked }) or { break; };
+                    history.push(model::Turn { role: "assistant", content: e.detail }) or {
+                        break;
+                    };
+                }
+            }
+            history.push(model::Turn { role: "user", content: said }) or discard;
+        } else {
+            history.push(model::Turn {
+                role: "user",
+                content: "The conversation so far"
+                    + (if len(c.goal) > 0 { " (the goal: " + c.goal + ")" } else { "" })
+                    + ":\n\n" + std::str::builder_finish(quoted)
+                    + "Check in now, " + p.name
+                    + ": in a few sentences from your perspective, say what you notice "
+                    + "(what is going well, what is drifting, what nobody has asked) and the one thing you would do next.",
+            }) or discard;
+        }
         let call = core::TurnEvent {
             conv: conv,
             turn: n,
@@ -1055,20 +1203,22 @@ locus Session {
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        p.last_turn = n;
-        p.last_at = now;
-        self.save_participant(p);
-        self.ask_thread(conv, n, p.name, "meta", p.role, history);
+        if !spoken {
+            p.last_turn = n;
+            p.last_at = now;
+            self.save_participant(p);
+        }
+        self.ask_thread(conv, n, p.name, "meta", self.role_under(p.hat, p.role), history);
     }
 
     /// The plan rows the main thread may hold: all of them, or the ones the whitelist names.
-    fn plan_rows() -> String {
-        if len(std::str::trim(self.allowed)) == 0 {
+    fn plan_rows(held: String) -> String {
+        if len(std::str::trim(held)) == 0 {
             return core::PLAN_ROWS;
         }
         let mut out = "";
         for name in std::str::split(core::PLAN_ROWS, ",") {
-            if hands::name_in(self.allowed, name) {
+            if hands::name_in(held, name) {
                 out = out + (if len(out) > 0 { "," } else { "" }) + name;
             }
         }
@@ -1370,6 +1520,17 @@ locus Session {
     @unbounded
     fn make_turn(prompt: String) {
         let id = self.current;
+        // `@backend <text>` speaks to a participant the person added: a turn of its own
+        if std::str::starts_with(prompt, "@") {
+            let (name0, said0) = std::str::cut(prompt[1..len(prompt)], " ") or { ("", "") };
+            let name = std::str::lower(std::str::trim(name0));
+            let i = self.record.participant_index(id, name);
+            let p = self.record.participants.get(i) or core::Participant { };
+            if i >= 0 && !p.builtin && !p.gone && len(std::str::trim(said0)) > 0 {
+                self.check_in(id, p, std::str::trim(said0));
+                return;
+            }
+        }
         let n = self.record.turn_count(id) + 1;
         let now = core::clock();
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
@@ -2521,6 +2682,7 @@ locus Session {
                 p.every_turns = saved.every_turns;
                 p.every_min = saved.every_min;
                 p.hat = saved.hat;
+                p.tools = saved.tools;
                 p.last_turn = self.record.turn_count(id);
                 p.last_at = core::clock();
                 self.save_participant(p);
@@ -2598,7 +2760,9 @@ locus Session {
                 + ".\n" + kind_brief(w, r, st, k)
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
-                + "The turn ends with that call; do not stop without one." + actor.layer,
+                + "The turn ends with that call; do not stop without one."
+                + self.held_note(self.hands_for(id, turn, actor.thread, "work"))
+                + actor.layer,
         }) or discard;
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
@@ -3007,6 +3171,7 @@ locus Session {
         let gp = core::endpoint_for(self.settings, "decision");
         let ops_role = self.ops_role(id);
         let op = core::endpoint_for(self.settings, ops_role);
+        let held = self.hands_for(id, n, thread, purpose);
         let ask = StreamAsk {
             conv: id,
             turn: n,
@@ -3038,7 +3203,12 @@ locus Session {
             max_rounds: self.settings.max_rounds,
             mcp: servers_json(self.settings.mcp),
             tools: if purpose == "meta" {
-                "" // a participant checking in holds no hands
+                // a participant: its reads when it checks in, its toolset when spoken to
+                if held == "none" {
+                    ""
+                } else {
+                    core::allowed_tools(held, core::denied_tools(self.settings))
+                }
             } else if purpose == "admin" {
                 if self.admin_allowed {
                     hands::tools_json_merge(
@@ -3052,17 +3222,17 @@ locus Session {
                 // a step's worker holds the hands whatever role it speaks in
                 hands::tools_json_merge(
                     hands::tools_json_merge(
-                        core::allowed_tools(self.allowed, core::denied_tools(self.settings)),
-                        core::admin_tools_only(self.plan_rows()),
+                        core::allowed_tools(held, core::denied_tools(self.settings)),
+                        core::admin_tools_only(self.plan_rows(held)),
                     ),
-                    self.mcp_tools,
+                    if held == "none" { "" } else { self.mcp_tools },
                 )
             } else {
                 ""
             },
             denied: core::denied_tools(self.settings)
                 + (
-                    if len(self.allowed) > 0 { "," + hands::names_except(self.allowed) } else { "" }
+                    if len(held) > 0 { "," + hands::names_except(held) } else { "" }
                 ),
             asked: self.asked_tools(),
             ops_model: if self.bare(id) {
@@ -3094,6 +3264,13 @@ locus Session {
         }
     }
 
+    /// Whose turn it is: the thread of its exit, main when it has none yet.
+    fn turn_thread(conv: String, turn: Int) -> String {
+        let at = self.record.event_index(conv, turn, 4);
+        let exit = self.record.events.get(at) or core::TurnEvent { };
+        return if at >= 0 && len(exit.thread) > 0 { exit.thread } else { "main" };
+    }
+
     /// A tool call started or ended: one `call` event on the turn, and a
     /// `guard` event beside it when the guard found the result suspect.
     // @unbounded: one or two events per tool call
@@ -3109,7 +3286,8 @@ locus Session {
                 turn: t.turn,
                 seq: seq,
                 kind: "call",
-                thread: "main",
+                // filed under whoever performs the turn: main, or the participant
+                thread: self.turn_thread(t.conv, t.turn),
                 purpose: t.name,
                 at: core::clock(),
             }

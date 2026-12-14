@@ -283,16 +283,33 @@ think.quick` changes its voice, `/meta off` quiets it. `/meta add
 <name>: <brief>` adds a participant with a perspective of your own, the
 same verbs shaping it. `/meta role admin do.standard` moves a builtin thread to
 another role, so the admin or the planner speaks through a different model
-than the settings bind to `think.deep`. A check-in holds no hands, lands in the transcript
+than the settings bind to `think.deep`. A check-in lands in the transcript
 in its own colour, and stays out of what main reads.
+
+**A participant's toolset.** A participant you add holds the session's own
+toolset, and you may narrow it, never widen it: `/meta tools scout reads`
+leaves it the hands that change nothing, `/meta tools scout files git` two
+families, `/meta tools scout -Ops::exec` everything but the shell,
+`+Files::write` gives one back, `none` takes them all and `all` is the
+session's again. It holds that toolset when it performs a step of a plan
+(the step's verdict, `Work::done` and `Work::fail`, is never narrowed away)
+and when you speak to it: a prompt that starts `@scout` is a turn of its
+own thread, with its hat, its role and its hands, answering you and
+remembering what the two of you said before. When it checks in by itself
+it holds only the reads of its toolset, so a second perspective can look
+at the tree and never changes it. The toolset is on the participant's page,
+is kept with it by `/meta save`, and is a field of a roster entry.
 
 **Point of view.** The transcript is the session's: every turn, whoever
 performed it. `v` on a participant in the participants pane (or `:pov
 <name>`) reads the session as that participant: the briefs it was given,
 what it thought, the calls it made and what it answered, with the events
 pane down to its own events. For `ops`, `guard` or `planner` that is
-every ruling, check and guess they made. `v` again, or `:pov off`, is the
-whole session.
+every ruling, check and guess they made. Under a participant you added,
+the session is its to work in: the prompt line reads `@<name> >` and what
+you type is said to it, and the toolset pane shows the hands it holds,
+where `x` takes one from it and backspace gives it back. `v` again, or
+`:pov off`, is the whole session.
 
 **Hats.** A hat is the context a speaker wears: who it is speaking as and
 its standing instructions, and, when the hat names one, the role it speaks

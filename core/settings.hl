@@ -621,6 +621,8 @@ type SavedParticipant {
     every_turns: Int = 4;
     every_min: Int = 20;
     hat: String = "";
+    /// The hands it may hold: "" is the session's own, `none` is no hands.
+    tools: String = "";
 }
 
 fn hat_copy(h: Hat) -> Hat {
@@ -635,6 +637,7 @@ fn participant_copy(p: SavedParticipant) -> SavedParticipant {
         every_turns: p.every_turns,
         every_min: p.every_min,
         hat: p.hat,
+        tools: p.tools,
     };
 }
 

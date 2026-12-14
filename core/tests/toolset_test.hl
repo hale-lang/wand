@@ -1,0 +1,74 @@
+// A participant's toolset: the session's, narrowed and never widened.
+import ".." as core;
+
+fn main() {
+    std::test::assert_eq_str(core::narrowed("", ""), "", "nothing set is every hand");
+    std::test::assert_eq_str(
+        core::narrowed("Files::read,Ops::exec", ""),
+        "Files::read,Ops::exec",
+        "a participant with no list of its own holds the session's",
+    );
+    std::test::assert_eq_str(
+        core::narrowed("Files::read,Ops::exec", "Files::read,Files::write"),
+        "Files::read",
+        "its own list never widens the session's",
+    );
+    std::test::assert_eq_str(
+        core::narrowed("Ops::exec", "Files::read"),
+        "none",
+        "nothing in common is no hands",
+    );
+    std::test::assert_eq_str(core::narrowed("", "none"), "none", "none is no hands");
+    std::test::assert_eq_str(
+        core::narrowed("", core::READ_HANDS),
+        core::READ_HANDS,
+        "a check-in's reads of the whole toolset",
+    );
+    std::test::assert_eq_str(
+        core::narrowed("Files::read,Ops::exec", core::READ_HANDS),
+        "Files::read",
+        "a check-in's reads of a narrowed one",
+    );
+
+    std::test::assert_eq_str(
+        core::tools_edited("Files::read", "all").tools,
+        "",
+        "all gives the session's back",
+    );
+    std::test::assert_eq_str(core::tools_edited("", "none").tools, "none", "none takes every hand");
+    std::test::assert_eq_str(
+        core::tools_edited("", "reads").tools,
+        core::READ_HANDS,
+        "reads is a word",
+    );
+    std::test::assert_eq_str(
+        core::tools_edited("", "git, Files::read").tools,
+        "Files::read,Git::commit,Git::diff,Git::status",
+        "a family and a row, in the toolset's order",
+    );
+    let less = core::tools_edited("", "-Ops::exec -files").tools;
+    std::test::assert(!core::holds(less, "Ops::exec"), "a hand taken from the whole toolset");
+    std::test::assert(!core::holds(less, "Files::write"), "a family taken");
+    std::test::assert(core::holds(less, "Git::diff"), "the rest stays");
+    std::test::assert_eq_str(
+        core::tools_edited(less, "+Ops::exec +files").tools,
+        "",
+        "given back, it is the session's again",
+    );
+    std::test::assert_eq_str(
+        core::tools_edited("Files::read", "+Git::diff").tools,
+        "Files::read,Git::diff",
+        "a hand given to a list",
+    );
+    std::test::assert_eq_str(
+        core::tools_edited("Files::read", "-Files::read").tools,
+        "none",
+        "the last hand taken is none",
+    );
+    let bad = core::tools_edited("Files::read", "reads, bogus");
+    std::test::assert_eq_str(
+        bad.unknown + "|" + bad.tools,
+        "bogus|Files::read",
+        "an unknown word changes nothing",
+    );
+}

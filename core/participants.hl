@@ -13,6 +13,9 @@ type Participant {
     brief: String = "";
     /// The hat it wears (a name in the settings' hats); "" is the empty hat.
     hat: String = "";
+    /// The hands it may hold, as row names: "" is the session's own toolset,
+    /// `none` is no hands. A list narrows the session's and never widens it.
+    tools: String = "";
     /// Born with the session and never dropped, with no cadence of its own.
     builtin: Bool = false;
     on: Bool = true;
@@ -79,4 +82,129 @@ fn cadence_text(p: Participant) -> String {
     return "every " + (if p.every_turns > 0 { to_string(p.every_turns) + " turns" } else { "" })
         + (if p.every_turns > 0 && p.every_min > 0 { " or " } else { "" })
         + (if p.every_min > 0 { to_string(p.every_min) + " min" } else { "" });
+}
+
+/// The hands that change nothing: what a participant looks with when it
+/// checks in by itself.
+const READ_HANDS: String = "Files::list,Files::read,Files::search,Git::diff,Git::status,Toolchain::doc";
+
+/// The hands a step's worker settles with: its verdict, never narrowed away.
+const VERDICT_HANDS: String = "Work::done,Work::fail";
+
+/// The hands one word names: a row (`Files::read`), a family (`files`, the
+/// part before the `::`), or `reads`. "" when it names none.
+fn hands_of_word(word: String) -> String {
+    let w = std::str::lower(std::str::trim(word));
+    if w == "reads" {
+        return READ_HANDS;
+    }
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for name in std::str::split(hands::names_except(""), ",") {
+        let (family, _) = std::str::cut(name, "::") or { (name, "") };
+        if std::str::lower(name) == w || std::str::lower(family) == w {
+            out = std::str::builder_append(out, (if first { "" } else { "," }) + name);
+            first = false;
+        }
+    }
+    return std::str::builder_finish(out);
+}
+
+/// A toolset after an edit, and the first word of the edit that names no hand.
+type ToolsEdit {
+    tools: String = "";
+    unknown: String = "";
+}
+
+/// A participant's toolset as a person writes it over the one it has: `all`
+/// (the session's own), `none`, a list of rows and families that replaces
+/// it, or `+word` and `-word` that give and take.
+fn tools_edited(cur: String, spec: String) -> ToolsEdit {
+    let text = std::str::trim(std::str::replace(spec, ",", " "));
+    if text == "all" || text == "session" || len(text) == 0 {
+        return ToolsEdit { };
+    }
+    if text == "none" || text == "off" {
+        return ToolsEdit { tools: "none" };
+    }
+    let every = hands::names_except("");
+    let mut delta = true;
+    for word in std::str::split(text, " ") {
+        if len(word) > 0 && !std::str::starts_with(word, "+") && !std::str::starts_with(word, "-") {
+            delta = false;
+        }
+    }
+    let mut held = if !delta || cur == "none" { "" } else if len(cur) == 0 { every } else { cur };
+    for word in std::str::split(text, " ") {
+        if len(word) == 0 {
+            continue;
+        }
+        let take = std::str::starts_with(word, "-");
+        let bare = std::str::trim_prefix(std::str::trim_prefix(word, "+"), "-");
+        let named = hands_of_word(bare);
+        if len(named) == 0 {
+            return ToolsEdit { tools: cur, unknown: bare };
+        }
+        let mut next = std::str::builder_new();
+        let mut first = true;
+        for name in std::str::split(every, ",") {
+            let keep = if take {
+                hands::name_in(held, name) && !hands::name_in(named, name)
+            } else {
+                hands::name_in(held, name) || hands::name_in(named, name)
+            };
+            if keep {
+                next = std::str::builder_append(next, (if first { "" } else { "," }) + name);
+                first = false;
+            }
+        }
+        held = std::str::builder_finish(next);
+    }
+    if len(held) == 0 {
+        return ToolsEdit { tools: "none" };
+    }
+    if held == every {
+        return ToolsEdit { };
+    }
+    return ToolsEdit { tools: held };
+}
+
+/// What a thread may hold: the session's whitelist ("" is every hand)
+/// narrowed by its own. "" is every hand, `none` is no hands.
+fn narrowed(allowed: String, tools: String) -> String {
+    let a = std::str::trim(allowed);
+    let t = std::str::trim(tools);
+    if len(t) == 0 {
+        return a;
+    }
+    if t == "none" || a == "none" {
+        return "none";
+    }
+    if len(a) == 0 {
+        return t;
+    }
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for part in std::str::split(t, ",") {
+        let name = std::str::trim(part);
+        if hands::name_in(a, name) {
+            out = std::str::builder_append(out, (if first { "" } else { "," }) + name);
+            first = false;
+        }
+    }
+    let held = std::str::builder_finish(out);
+    return if len(held) == 0 { "none" } else { held };
+}
+
+/// Whether a thread that may hold `held` holds this hand.
+fn holds(held: String, name: String) -> Bool {
+    return len(std::str::trim(held)) == 0 || hands::name_in(held, name);
+}
+
+/// A participant's toolset in words.
+fn tools_text(tools: String) -> String {
+    if len(std::str::trim(tools)) == 0 {
+        return "the session's";
+    }
+    return tools;
 }

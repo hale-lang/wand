@@ -967,13 +967,14 @@ fn hats_text(s: core::Settings) -> String {
     return out;
 }
 
-/// The participants kept as one line: `name role every/turns/min hat: brief; …`.
+/// The participants kept as one line: `name role every/turns/min hat tools: brief; …`.
 fn participants_text(s: core::Settings) -> String {
     let mut out = "";
     for p in s.participants {
         out = out + (if len(out) > 0 { "; " } else { "" }) + p.name + " " + p.role + " every "
             + to_string(p.every_turns) + " turns/" + to_string(p.every_min) + " min"
-            + (if len(p.hat) > 0 { " hat " + p.hat } else { "" }) + ": " + p.brief;
+            + (if len(p.hat) > 0 { " hat " + p.hat } else { "" })
+            + (if len(p.tools) > 0 { " tools " + p.tools } else { "" }) + ": " + p.brief;
     }
     return out;
 }

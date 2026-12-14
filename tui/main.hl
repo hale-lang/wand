@@ -34,7 +34,7 @@ const SESSION_COMMANDS: String = """
     workflow	this session's workflow, with briefs
     flow	`flow use <name>` installs a flow (research, review, triage, …); `flow define <name>: <steps>` keeps your own, `|` between a stage's members; `flow list`
     parallel	`parallel <n>` sets how many members of a stage this session runs at once (the settings' `parallel` is the default); alone it says what it is
-    meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta now [name]`, `meta off|drop <name>`
+    meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta tools <name> reads|none|all|<hands>|-<hand>` narrows the session's toolset for one, `meta now [name]`, `meta off|drop <name>`; a prompt that starts `@<name>` speaks to one
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
     review	amendments awaiting you
     step	settle the active step: `step done` or `step fail`
@@ -57,7 +57,7 @@ const WAND_COMMANDS: String = """
     auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
     roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
     ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
-    pov	read the session as one participant: `pov backend` shows its briefs, its thinking, its calls and its answers, and only its events; `pov off` is everyone. `v` in the participants pane does the same
+    pov	read the session as one participant: `pov backend` shows its briefs, its thinking, its calls and its answers, only its events and its own toolset, and what you type goes to it; `pov off` is everyone. `v` in the participants pane does the same
     events	the event log, every session
     agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
     usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
@@ -1743,7 +1743,18 @@ locus Wand {
                 self.queued = self.queued + 1;
                 self.say_flash("queued; it goes when this turn settles (esc cancels the turn)");
             }
-            self.send(self.current, "prompt " + line);
+            // under a participant's point of view, what you type is said to it
+            let to = self.pov_person();
+            self.send(
+                self.current,
+                "prompt "
+                    + (if len(to.name) > 0 && !std::str::starts_with(line, "@") {
+                        "@" + to.name + " "
+                    } else {
+                        ""
+                    })
+                    + line,
+            );
             return false;
         }
         if e.key == "char" || e.key == "backspace" {
@@ -2251,6 +2262,34 @@ locus Wand {
             self.say_flash(
                 "the admin's hands have no policy of their own: writes follow the approve mode (/auto)",
             );
+            return;
+        }
+        let to = self.pov_person();
+        if len(to.name) > 0 {
+            // a participant's point of view: x takes the hands from it, ⌫ gives them back
+            if word != "denied" && word != "" {
+                self.say_flash(
+                    "a policy is the session's (:pov off); here x takes a hand from " + to.name
+                        + " and ⌫ gives it back",
+                );
+                return;
+            }
+            let mut spec = "";
+            let mut k = 0;
+            while k < self.tools.len() {
+                let t = self.tools.get(k) or core::Tool { };
+                if hands::wired(t.name)
+                    && ((len(self.tool_marks) > 0 && self.is_marked(t.name))
+                            || (len(self.tool_marks) == 0 && k == self.tool_sel))
+                {
+                    spec = spec + (if len(spec) > 0 { " " } else { "" })
+                        + (if word == "denied" { "-" } else { "+" }) + t.name;
+                }
+                k = k + 1;
+            }
+            if len(spec) > 0 {
+                self.send(self.target_id(), "meta tools " + to.name + " " + spec);
+            }
             return;
         }
         let n = self.tools.len();
@@ -3356,10 +3395,10 @@ locus Wand {
             return 4;
         }
         if self.view == "rostered" {
-            return 7;
+            return 8;
         }
         if self.view == "person" {
-            return if self.person().builtin { 1 } else { 8 };
+            return if self.person().builtin { 1 } else { 9 };
         }
         if self.view == "settings" {
             // the four pages' rows, then the fixed rows
@@ -3631,6 +3670,7 @@ locus Wand {
                 4 -> "every (minutes)",
                 5 -> "hat",
                 6 -> "add to this session",
+                7 -> "tools",
                 _ -> "",
             };
         }
@@ -3644,6 +3684,7 @@ locus Wand {
                 5 -> "on",
                 6 -> "check in now",
                 7 -> "save to the roster",
+                8 -> "tools",
                 _ -> "",
             };
         }
@@ -3768,6 +3809,11 @@ locus Wand {
                 } else {
                     "enter adds " + r.name + " to this session"
                 },
+                7 -> if len(r.tools) == 0 {
+                    "the session's  (enter narrows: reads, none, files git, -Ops::exec)"
+                } else {
+                    r.tools + "  (all gives the session's back)"
+                },
                 _ -> "",
             };
         }
@@ -3789,6 +3835,11 @@ locus Wand {
                 5 -> if q.on { "yes  (enter turns it off)" } else { "no  (enter turns it on)" },
                 6 -> "enter asks " + q.name + " to check in now",
                 7 -> "enter keeps " + q.name + " for any session (:participants)",
+                8 -> if len(q.tools) == 0 {
+                    "the session's  (enter narrows: reads, none, files git, -Ops::exec)"
+                } else {
+                    q.tools + "  (all gives the session's back)"
+                },
                 _ -> "",
             };
         }
@@ -5148,7 +5199,16 @@ locus Wand {
         let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
         // the prompt wraps and grows downward as it is typed, up to five rows; the
         // panes above give the room
-        let prefix = if c.admin { " ADMIN " } else if c.mode == "goal" { "goal >" } else { ">" };
+        let to = self.pov_person();
+        let prefix = if c.admin {
+            " ADMIN "
+        } else if len(to.name) > 0 {
+            "@" + to.name + " >"
+        } else if c.mode == "goal" {
+            "goal >"
+        } else {
+            ">"
+        };
         let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
         let avail = w - px - 1;
         let ask_lines = if len(self.ask.value) == 0 {
@@ -5548,6 +5608,20 @@ locus Wand {
                 row = row + 1;
             }
         }
+    }
+
+    /// The participant whose point of view the screen has, when it is one the
+    /// person added: the one a prompt goes to and whose toolset the pane shows.
+    fn pov_person() -> core::Participant {
+        if len(self.pov) == 0 {
+            return core::Participant { };
+        }
+        for q in self.people(self.current) {
+            if q.name == self.pov && !q.builtin {
+                return q;
+            }
+        }
+        return core::Participant { };
     }
 
     /// The point of view: a participant's name, or nothing for the whole
@@ -6009,6 +6083,7 @@ locus Wand {
             3 -> to_string(r.every_turns),
             4 -> to_string(r.every_min),
             5 -> r.hat,
+            7 -> r.tools,
             _ -> "",
         };
     }
@@ -6080,6 +6155,16 @@ locus Wand {
                 return;
             }
             m.hat = v;
+        } else if self.config_field == 7 {
+            let e = core::tools_edited(m.tools, v);
+            if len(e.unknown) > 0 {
+                self.say_flash(
+                    "no hand or family named " + e.unknown
+                        + "; a row (Files::edit), a family (files, git), reads, all or none",
+                );
+                return;
+            }
+            m.tools = e.tools;
         } else {
             return;
         }
@@ -6194,6 +6279,7 @@ locus Wand {
             2 -> q.brief,
             3 -> to_string(q.every_turns),
             4 -> to_string(q.every_min),
+            8 -> q.tools,
             _ -> "",
         };
     }
@@ -6219,6 +6305,11 @@ locus Wand {
             self.send(
                 self.target_id(),
                 "meta every " + q.name + " " + to_string(q.every_turns) + " " + v,
+            );
+        } else if self.config_field == 8 {
+            self.send(
+                self.target_id(),
+                "meta tools " + q.name + " " + (if len(v) > 0 { v } else { "all" }),
             );
         }
     }
@@ -6965,8 +7056,13 @@ locus Wand {
         let admin = self.showing_admin();
         let n = self.shown_len();
         let marked = self.marked_count();
+        let to = self.pov_person();
         let title = if admin {
             "Admin hands[" + to_string(n) + "]  writes follow approve:" + self.settings.approve
+        } else if len(to.name) > 0 {
+            "Toolset · " + to.name + "  "
+                + (if len(to.tools) == 0 { "the session's" } else { "its own" })
+                + (if self.focus == "tools" { " · x takes · ⌫ gives back" } else { "" })
         } else if marked > 0 {
             "Toolset[" + to_string(n) + "]  " + to_string(marked)
                 + " marked · a/d/x policy · ⌫ default · u"
@@ -6991,7 +7087,9 @@ locus Wand {
         let mut k = 0;
         while k < total {
             let e = self.record.events.get(k) or core::TurnEvent { };
-            if e.conv == self.current && e.kind == "call" {
+            if e.conv == self.current && e.kind == "call"
+                && (len(self.pov) == 0 || (self.owned.get(e.turn) or 0) == 1)
+            {
                 let at = self.tool_index(e.purpose);
                 if at >= 0 {
                     counts.set(at, (counts.at(at) or 0) + 1) or discard;
@@ -7032,6 +7130,8 @@ locus Wand {
                 } else {
                     t.policy
                 }
+            } else if len(to.name) > 0 && len(to.tools) > 0 && !core::holds(to.tools, t.name) {
+                "—" // not this participant's to hold
             } else if hands::wired(t.name) || t.family == "mcp" {
                 self.policy_of(t.name)
             } else {
@@ -7048,7 +7148,7 @@ locus Wand {
             let fg = if is_marked { pal.prompt } else if in_flight { 226 } else { heat };
             let attrs = if is_marked || in_flight {
                 BOLD
-            } else if t.policy == "denied" || t.policy == "later" {
+            } else if t.policy == "denied" || t.policy == "later" || t.policy == "—" {
                 DIM
             } else {
                 0
