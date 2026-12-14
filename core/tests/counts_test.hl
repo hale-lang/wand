@@ -1,0 +1,17 @@
+// Counts and sizes are told apart: tokens and calls in thousands, bytes in 1024s.
+import ".." as core;
+
+fn main() {
+    std::test::assert_eq_str(core::count_text(0), "0", "nothing is 0");
+    std::test::assert_eq_str(core::count_text(999), "999", "under a thousand, the number");
+    std::test::assert_eq_str(core::count_text(1000), "1.0k", "a thousand is 1.0k");
+    std::test::assert_eq_str(
+        core::count_text(91402),
+        "91.4k",
+        "tens of thousands keep one decimal, of a thousand",
+    );
+    std::test::assert_eq_str(core::count_text(999999), "999.9k", "up to a million");
+    std::test::assert_eq_str(core::count_text(1250000), "1.2M", "then millions");
+    std::test::assert_eq_str(core::size_text(512), "512b", "a size under 1024 is in bytes");
+    std::test::assert_eq_str(core::size_text(2048), "2.0k", "and above it in 1024s");
+}

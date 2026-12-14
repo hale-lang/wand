@@ -75,10 +75,11 @@ fn status_segs(st: Status, pal: core::Palette) -> bounded[Seg; 12] {
         }) or discard;
     }
     segs.push(Seg { text: st.target, fg: pal.model }) or discard;
-    let room = if c.context_length > 0 { core::size_text(c.context_length) } else { "?" };
+    // tokens are counted, not measured: 91.4k, never 89.2k of 1024 nor `0b`
+    let room = if c.context_length > 0 { core::count_text(c.context_length) } else { "?" };
     let compacted = if c.compacted > 0 { f" (compacted to {c.compacted})" } else { "" };
     segs.push(Seg {
-        text: "ctx " + core::size_text(c.context_used) + "/" + room + compacted,
+        text: "ctx " + core::count_text(c.context_used) + "/" + room + compacted,
         fg: context_fg(c.context_used, c.context_length, pal),
     }) or discard;
     let n = st.workflow.steps.count();
@@ -90,7 +91,7 @@ fn status_segs(st: Status, pal: core::Palette) -> bounded[Seg; 12] {
     segs.push(
         Seg { text: f"{st.workflow.id}@{st.workflow.revision} {here}", fg: pal.planner },
     ) or discard;
-    segs.push(Seg { text: core::size_text(st.tokens) + " tok", fg: pal.quiet }) or discard;
+    segs.push(Seg { text: core::count_text(st.tokens) + " tok", fg: pal.quiet }) or discard;
     segs.push(Seg { text: "/help", fg: -1, attrs: DIM }) or discard;
     return segs;
 }

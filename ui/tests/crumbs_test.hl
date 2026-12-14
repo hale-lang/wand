@@ -88,6 +88,23 @@ fn main() {
         "an unknown context length is a question mark, and compaction is said",
     );
 
+    // tokens are counted in thousands, never measured in bytes
+    std::test::assert(
+        said.contains("ctx 1.2k/200.0k"),
+        "the context is a count of tokens against a count",
+    );
+    std::test::assert(said.contains("5.4k tok"), "and so is what was spent");
+    let fresh = ui::Status {
+        conversation: core::Conversation { id: "c1" },
+        workflow: flow,
+        target: "voice/coder",
+    };
+    std::test::assert(
+        texts(ui::status_segs(fresh, pal)).contains("ctx 0/?")
+            && texts(ui::status_segs(fresh, pal)).contains("| 0 tok"),
+        "nothing spent is 0, with no unit of bytes",
+    );
+
     // the context's colour warns as it fills
     std::test::assert_eq_int(
         ui::context_fg(10, 100, pal),
