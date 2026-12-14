@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, dir_of, agent_binary, spawn_agent, main, clears"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, dir_of, agent_binary, spawn_agent, main, clears"
      },
      {
       "topic": "module/tui/program.hl",
@@ -473,6 +473,11 @@ const KB_JSON: String = """
       "topic": "module/ui/tool_page.hl",
       "title": "module ui/tool_page.hl",
       "text": "A hand's page: its policy and its own options.\n\nDeclares: ToolRow, tool_row, tool_form, tool_edited"
+     },
+     {
+      "topic": "module/ui/transcript.hl",
+      "title": "module ui/transcript.hl",
+      "text": "The transcript: what was said in a session, an entry after another, each\nwith who said it in a gutter at its left. The screen keeps which entries\nthere are and how far it is scrolled; this says how tall an entry is and\ndraws one.\n\nDeclares: GUTTER, entry_lines, gap_after, entry_mine, entry_label, entry_label_fg, draw_entry, HEADER_KEYS_1, HEADER_KEYS_2, AGENT_GONE, backend_text, draw_header"
      }
     ]
     """;

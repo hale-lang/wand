@@ -1,0 +1,179 @@
+// The transcript: what was said in a session, an entry after another, each
+// with who said it in a gutter at its left. The screen keeps which entries
+// there are and how far it is scrolled; this says how tall an entry is and
+// draws one.
+
+/// The width of the gutter that names who speaks.
+const GUTTER: Int = 11;
+
+/// How many rows an entry takes at a width: a call is one line, an answer
+/// not yet said is its status line, anything else is its words wrapped.
+fn entry_lines(e: core::TurnEvent, width: Int) -> Int {
+    if e.kind == core::EventKind::Call || (e.kind == core::EventKind::Exit && len(e.detail) == 0) {
+        return 1;
+    }
+    return wrapped_count(e.detail, width);
+}
+
+/// The blank rows after an entry: one, except that calls stack.
+fn gap_after(e: core::TurnEvent) -> Int {
+    return if e.kind == core::EventKind::Call { 0 } else { 1 };
+}
+
+/// Whether an entry is the person's own.
+fn entry_mine(e: core::TurnEvent) -> Bool {
+    return e.kind == core::EventKind::Entry;
+}
+
+/// Who an entry is from, for the gutter. Reasoning is `thinks`; under a
+/// participant's point of view, a ruling, a check or a guess is named for
+/// what it is.
+fn entry_label(e: core::TurnEvent, pov: Bool) -> String {
+    if e.kind == core::EventKind::Reasoning {
+        return "thinks";
+    }
+    if pov && e.kind != core::EventKind::Entry && e.kind != core::EventKind::Exit {
+        return core::EventKind::name(e.kind);
+    }
+    return e.label;
+}
+
+/// The colour of an entry's label: the admin thread in the ops colour, a
+/// participant's check-in apart from the person and main, the person's own
+/// in the prompt colour.
+fn entry_label_fg(e: core::TurnEvent, pal: core::Palette) -> Int {
+    let mine = entry_mine(e);
+    if mine && (e.purpose == "admin" || e.thread == "admin") {
+        return pal.ops;
+    }
+    if e.purpose == "meta" {
+        return pal.model;
+    }
+    if mine {
+        return pal.prompt;
+    }
+    return if e.thread == "admin" { pal.ops } else { -1 };
+}
+
+/// Draw one entry from row `y` in at most `room` rows, its first `skip`
+/// rows left out (they are above the window): the label in the gutter at
+/// `x`, the words after it `width` wide. `waiting` is what to say for an
+/// answer that has no words yet. The rows drawn, the gap after not counted.
+fn draw_entry(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    width: Int,
+    room: Int,
+    e: core::TurnEvent,
+    skip: Int,
+    waiting: String,
+    pov: Bool,
+    pal: core::Palette
+) -> Int {
+    let lines = entry_lines(e, width);
+    let mine = entry_mine(e);
+    if mine {
+        // the person's rows, gutter included, on their own background
+        let visible = if lines - skip > room { room } else { lines - skip };
+        if visible > 0 {
+            s.fill(x - 1, y, width + GUTTER + 1, visible, pal.entry_bg);
+        }
+    }
+    if e.kind == core::EventKind::Call {
+        if skip > 0 {
+            return 0;
+        }
+        s.put(x + GUTTER - 3, y, "⚙", pal.tool, -1, 0);
+        s.put(x + GUTTER, y, fit(e.label + "   " + e.status, width), -1, -1, DIM);
+        return 1;
+    }
+    if skip < lines {
+        s.put(
+            x,
+            y,
+            fit(entry_label(e, pov), GUTTER - 1),
+            entry_label_fg(e, pal),
+            if mine { pal.entry_bg } else { -1 },
+            if mine { BOLD } else { DIM },
+        );
+    }
+    if e.kind == core::EventKind::Exit && len(e.detail) == 0 {
+        if skip > 0 {
+            return 0;
+        }
+        s.put(x + GUTTER, y, fit(waiting, width), -1, -1, DIM);
+        return 1;
+    }
+    return draw_wrapped_bg(
+        s,
+        x + GUTTER,
+        y,
+        width,
+        e.detail,
+        skip,
+        room,
+            -1,
+        if mine { pal.entry_bg } else { -1 },
+        0,
+    );
+}
+
+// ---- the header --------------------------------------------------------------
+
+/// The keys that are always there, at the right of the header's two rows.
+const HEADER_KEYS_1: String = "</> this session   <:> wand   <?> help   <ctrl-a> admin   <e> config";
+const HEADER_KEYS_2: String = "<enter> open   <esc> back/cancel   <ctrl-w> panes   <ctrl-c ctrl-c> quit";
+
+/// What the header says an agent that is gone means.
+const AGENT_GONE: String = "AGENT GONE: its connection closed and it does not answer. Turns in flight are interrupted; quit (ctrl-c ctrl-c) and open the session again to carry on.";
+
+/// The backend line: the gateway bare roles answer from, its backend and
+/// its address, or where to set one.
+fn backend_text(s: core::Settings) -> String {
+    if s.backend == "none" {
+        return "none  (:settings)";
+    }
+    let gateway = if len(s.gateway) > 0 && s.gateway != "cli" { s.gateway + ": " } else { "" };
+    return gateway + s.backend + "  " + s.base;
+}
+
+/// Draw the header's two rows: the tree and the backend at the left, cut
+/// to the room before the keys at the right so that a long path never runs
+/// under them. `note` follows the backend; `gone` says the agent is gone,
+/// over the backend line.
+fn draw_header(
+    s: tui::Screen,
+    w: Int,
+    tree: String,
+    settings: core::Settings,
+    note: String,
+    gone: Bool,
+    pal: core::Palette
+) {
+    let wide_1 = tui::str_width(HEADER_KEYS_1);
+    let wide_2 = tui::str_width(HEADER_KEYS_2);
+    let keys_x = w - 6 - (if wide_1 > wide_2 { wide_1 } else { wide_2 });
+    let keys = keys_x > 40;
+    let room = (if keys { keys_x } else { w - 6 }) - 11;
+    s.put(1, 0, "Context:", -1, -1, DIM);
+    s.put(10, 0, fit(tree, room), pal.prompt, -1, 0);
+    s.put(1, 1, "Backend:", -1, -1, DIM);
+    s.put(
+        10,
+        1,
+        fit(backend_text(settings) + note, room),
+            -1,
+            -1,
+        if settings.backend == "none" { DIM } else { 0 },
+    );
+    if keys {
+        s.put(keys_x, 0, HEADER_KEYS_1, -1, -1, DIM);
+        s.put(keys_x, 1, HEADER_KEYS_2, -1, -1, DIM);
+    }
+    if gone {
+        // nothing on this screen is live any more
+        s.put(1, 1, fit(AGENT_GONE, if keys { keys_x - 2 } else { w - 8 }), pal.fail, -1, BOLD);
+    }
+    s.put(w - 5, 0, "wand", -1, -1, BOLD);
+}

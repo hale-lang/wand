@@ -16,7 +16,6 @@ import "../link" as link;
 import "../ui" as ui;
 
 /// The transcript's speaker column: a name of ten cells and the space after it.
-const GUTTER: Int = 11;
 const HEADER_ROWS: Int = 3; // two lines of context and hints, one blank
 const DIM: Int = 2;
 const BOLD: Int = 1;
@@ -4497,59 +4496,8 @@ locus Wand {
 
     fn draw_header(s: tui::Screen, w: Int) {
         // the tree of the agent followed, which an attach changes
-        let cwd = if len(self.workspace) > 1 { self.workspace } else { std::env::var("PWD") };
-        // the key hints sit at the right, and the context and the gateway are cut to
-        // the room before them, so a long path or address never runs under them
-        let hint1 = "</> this session   <:> wand   <?> help   <ctrl-a> admin   <e> config";
-        let hint2 = "<enter> open   <esc> back/cancel   <ctrl-w> panes   <ctrl-c ctrl-c> quit";
-        let hint_w = if tui::str_width(hint1) > tui::str_width(hint2) {
-            tui::str_width(hint1)
-        } else {
-            tui::str_width(hint2)
-        };
-        let hints_x = w - 6 - hint_w;
-        let hints = hints_x > 40;
-        let avail = (if hints { hints_x } else { w - 6 }) - 11;
-        s.put(1, 0, "Context:", -1, -1, DIM);
-        s.put(10, 0, ui::fit(cwd, avail), self.pal.prompt, -1, 0);
-        s.put(1, 1, "Backend:", -1, -1, DIM);
-        let backend = if self.settings.backend == "none" {
-            "none  (:settings)"
-        } else {
-            (if len(self.settings.gateway) > 0 && self.settings.gateway != "cli" {
-                self.settings.gateway + ": "
-            } else {
-                ""
-            }) + self.settings.backend + "  " + self.settings.base
-        };
-        s.put(
-            10,
-            1,
-            ui::fit(backend + self.position_note(), avail),
-                -1,
-                -1,
-            if self.settings.backend == "none" { DIM } else { 0 },
-        );
-        if hints {
-            s.put(hints_x, 0, hint1, -1, -1, DIM);
-            s.put(hints_x, 1, hint2, -1, -1, DIM);
-        }
-        if self.agent_down {
-            // over the gateway line: nothing on this screen is live any more
-            s.put(
-                1,
-                1,
-                ui::fit(
-                    "AGENT GONE: its connection closed and it does not answer. Turns in flight are interrupted; "
-                        + "quit (ctrl-c ctrl-c) and open the session again to carry on.",
-                    if hints { hints_x - 2 } else { w - 8 },
-                ),
-                self.pal.fail,
-                    -1,
-                BOLD,
-            );
-        }
-        s.put(w - 5, 0, "wand", -1, -1, BOLD);
+        let tree = if len(self.workspace) > 1 { self.workspace } else { std::env::var("PWD") };
+        ui::draw_header(s, w, tree, self.settings, self.position_note(), self.agent_down, self.pal);
     }
 
     fn draw_conversations(s: tui::Screen, y: Int, w: Int, h: Int) {
@@ -5786,118 +5734,55 @@ locus Wand {
     fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {
         let pal = self.pal_of("transcript");
         let n = self.transcript_count(self.current);
-        let width = w - 2 - GUTTER;
-        let total = self.transcript_lines(self.current, width);
+        if n == 0 {
+            s.put(self.log_x, y, "nothing said yet", -1, -1, DIM);
+            return;
+        }
+        let width = w - 2 - ui::GUTTER;
+        // the window's top: where it was scrolled to, else the end
         let mut top = self.offset;
         if top < 0 {
-            top = total - rows;
+            top = self.transcript_lines(self.current, width) - rows;
         }
         if top < 0 {
             top = 0;
         }
-        let mut skipped = 0; // visual lines before the window
+        let mut above = 0; // rows of the entries before the window
         let mut drawn = 0;
-        let mut i = 0;
-        while i < n && drawn < rows {
-            let e = self.transcript_at(self.current, i);
-            i = i + 1;
-            let lines = self.entry_lines(e, width);
-            let gap = self.gap_after(e);
-            if skipped + lines + gap <= top {
-                skipped = skipped + lines + gap; // whole entry above the window
+        for at in 0..n {
+            if drawn >= rows {
+                break;
+            }
+            let e = self.transcript_at(self.current, at);
+            let lines = ui::entry_lines(e, width);
+            let gap = ui::gap_after(e);
+            if above + lines + gap <= top {
+                above = above + lines + gap; // the whole entry is above the window
                 continue;
             }
-            let skip = top - skipped; // lines of this entry above the window
-            skipped = top;
-            let mine = e.kind == core::EventKind::Entry;
-            if mine {
-                // your turn's rows, label column included, on their own background
-                let mut visible = lines - skip;
-                if visible > rows - drawn {
-                    visible = rows - drawn;
-                }
-                if visible > 0 {
-                    s.fill(self.log_x - 1, y + drawn, width + GUTTER + 1, visible, pal.entry_bg);
-                }
-            }
-            if skip < lines && e.kind != core::EventKind::Call {
-                s.put(
+            let skip = top - above; // rows of this entry above the window
+            above = top;
+            let waiting = if e.kind == core::EventKind::Exit && len(e.detail) == 0 {
+                self.waiting_text(e)
+            } else {
+                ""
+            };
+            drawn = drawn
+                + ui::draw_entry(
+                    s,
                     self.log_x,
                     y + drawn,
-                    ui::fit(
-                        if e.kind == core::EventKind::Reasoning {
-                            "thinks"
-                        } else if e.kind != core::EventKind::Entry
-                            && e.kind != core::EventKind::Exit
-                            && len(self.pov) > 0
-                        {
-                            core::EventKind::name(e.kind) // a ruling, a check, a guess: named for what it is
-                        } else {
-                            e.label
-                        },
-                        GUTTER - 1,
-                    ),
-                    if mine && (e.purpose == "admin" || e.thread == "admin") {
-                        pal.ops
-                    } else if e.purpose == "meta" {
-                        pal.model // a participant's check-in, apart from you and main
-                    } else if mine {
-                        pal.prompt
-                    } else if e.thread == "admin" {
-                        pal.ops
-                    } else {
-                            -1
-                    },
-                    if mine { pal.entry_bg } else { -1 },
-                    if mine { BOLD } else { DIM },
-                );
-            }
-            if e.kind == core::EventKind::Call {
-                if skip == 0 {
-                    s.put(self.log_x + GUTTER - 3, y + drawn, "⚙", pal.tool, -1, 0);
-                    s.put(
-                        self.log_x + GUTTER,
-                        y + drawn,
-                        ui::fit(e.label + "   " + e.status, width),
-                            -1,
-                            -1,
-                        DIM,
-                    );
-                    drawn = drawn + 1;
-                }
-            } else if e.kind == core::EventKind::Exit && len(e.detail) == 0 {
-                if skip == 0 {
-                    s.put(
-                        self.log_x + GUTTER,
-                        y + drawn,
-                        ui::fit(self.waiting_text(e), width),
-                            -1,
-                            -1,
-                        DIM,
-                    );
-                    drawn = drawn + 1;
-                }
-            } else {
-                let d = ui::draw_wrapped_bg(
-                    s,
-                    self.log_x + GUTTER,
-                    y + drawn,
                     width,
-                    e.detail,
-                    skip,
                     rows - drawn,
-                        -1,
-                    if mine { pal.entry_bg } else { -1 },
-                    0,
+                    e,
+                    skip,
+                    waiting,
+                    len(self.pov) > 0,
+                    pal,
                 );
-                drawn = drawn + d;
-            }
             if gap > 0 && drawn < rows && skip <= lines {
-                drawn = drawn + 1; // the blank line after the entry
+                drawn = drawn + 1; // the blank row after the entry
             }
-        }
-        if n == 0 {
-            s.put(self.log_x, y, "nothing said yet", -1, -1, DIM);
         }
     }
 
@@ -6297,7 +6182,7 @@ locus Wand {
     fn transcript_width(s: tui::Screen) -> Int {
         let w = s.w;
         let log_w = w - self.side_width(w);
-        return log_w - 3 - GUTTER;
+        return log_w - 3 - ui::GUTTER;
     }
 
     /// The transcript's height in visual lines once every entry is wrapped
@@ -6309,31 +6194,10 @@ locus Wand {
         let mut i = 0;
         while i < n {
             let e = self.transcript_at(id, i);
-            total = total + self.entry_lines(e, width) + self.gap_after(e);
+            total = total + ui::entry_lines(e, width) + ui::gap_after(e);
             i = i + 1;
         }
         return total;
-    }
-
-    /// The blank lines after a transcript item: one after a prompt or a reply,
-    /// none between tool calls, which read as one compact block.
-
-    fn gap_after(e: core::TurnEvent) -> Int {
-        if e.kind == core::EventKind::Call {
-            return 0;
-        }
-        return 1;
-    }
-
-    /// One entry's visual lines: a status line while nothing is said yet.
-
-    fn entry_lines(e: core::TurnEvent, width: Int) -> Int {
-        if e.kind == core::EventKind::Call
-            || (e.kind == core::EventKind::Exit && len(e.detail) == 0)
-        {
-            return 1;
-        }
-        return ui::wrapped_count(e.detail, width);
     }
 
     /// Rebuild the two indexes when the log grew or the session changed.
