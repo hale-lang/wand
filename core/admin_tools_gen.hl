@@ -302,7 +302,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__propose_flow",
-          "description": "Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves.",
+          "description": "Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -341,7 +341,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__propose_plan",
-          "description": "Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review.",
+          "description": "Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -371,7 +371,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__propose_team",
-          "description": "Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves.",
+          "description": "Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.",
           "parameters": {
             "type": "object",
             "properties": {

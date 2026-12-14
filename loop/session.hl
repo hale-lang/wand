@@ -1649,7 +1649,7 @@ locus Session {
             "amendment",
             "#" + to_string(a.id) + " proposed by " + from + ": " + a.steps_text,
         );
-        self.say("proposal #" + to_string(a.id) + " awaits your review (:review)");
+        self.say("proposal #" + to_string(a.id) + " awaits your review (/review)");
     }
 
     /// A change to the team or to the flows kept, proposed for the person's
@@ -1695,7 +1695,7 @@ locus Session {
             "proposal",
             "#" + to_string(a.id) + " for the " + kind + ", by " + from + ": " + summary,
         );
-        self.say("proposal #" + to_string(a.id) + " awaits your review (:review)");
+        self.say("proposal #" + to_string(a.id) + " awaits your review (/review)");
         self.apply_if_set(conv);
     }
 
@@ -1768,6 +1768,14 @@ locus Session {
                 }
                 if a.kind == "team" {
                     self.meta_command(a.conv, t);
+                    // one added by a proposal is there for the plan's steps: it does not
+                    // check in by itself unless the proposal gives it a cadence
+                    let who = core::team_line_name(t);
+                    if std::str::starts_with(t, "add ")
+                        && !std::str::contains("\n" + a.body, "\nevery " + who + " ")
+                    {
+                        self.meta_command(a.conv, "every " + who + " 0 0");
+                    }
                 } else {
                     self.flow_command(a.conv, t);
                 }
@@ -1948,7 +1956,7 @@ locus Session {
             if on { "plan mode on, by you" } else { "plan mode off, by you" },
         );
         self.say(if on {
-            "plan mode: the prompt line reads `plan >` and you are talking to the planner; what it proposes waits in :review; /plan off returns"
+            "plan mode: the prompt line reads `plan >` and you are talking to the planner; what it proposes waits in /review; /plan off returns"
         } else {
             "plan mode off: prompts go to the main thread again"
         });
@@ -1995,6 +2003,7 @@ locus Session {
                 + "A role is <mode>.<size>: mode think, tools or do; size quick, standard or deep. A participant that performs work steps needs a `do.` role (do.standard is the usual one); a reviewer or an adviser a `think.` one. "
                 + "Toolsets: with no tools line a participant holds the session's whole toolset, which is right for one that does the work. `tools <name> <list>` replaces its toolset with exactly that list, so a builder given only `toolchain` could not write a file. To take one thing away write it with a minus (`tools builder -Ops::exec` is everything but the shell). Read-only is exactly `tools <name> reads`, and `none` takes every hand. "
                 + "A hat gives a participant its discipline or its language, and only a hat that team_show lists can be worn. "
+                + "A participant a proposal adds never checks in by itself; give it `every <name> <turns> <min>` only when it should speak up unasked. "
                 + "main, planner, guard, ops and admin are built in and stay: propose new participants beside them, never their removal. "
                 + "A proposal the harness refuses tells you why: correct it and propose again.\n\n"
                 + "Right now: session " + c.id + " (\"" + c.title + "\", mode " + c.mode + ")"

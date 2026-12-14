@@ -28,7 +28,7 @@ const DONE_FG: Int = 34;
 const SESSION_COMMANDS: String = """
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
     admin	the admin position, which stays on until `admin off` (also ctrl-a)
-    plan	plan mode: you talk to the planner, which shapes the team (participants, roles, hats, toolsets) and the workflow with you and proposes what it would change; every proposal waits in :review until you approve it. `plan off` returns to the main thread
+    plan	plan mode: you talk to the planner, which shapes the team (participants, roles, hats, toolsets) and the workflow with you and proposes what it would change; every proposal waits in /review until you approve it. `plan off` returns to the main thread
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
     title	rename this session: `title <name>`
     config	this session's title, workflow and steps (also ctrl-e)
@@ -1486,7 +1486,11 @@ locus Wand {
             }
             return false;
         }
-        self.prompt_input.handle(e);
+        if clears(e) {
+            self.prompt_input.set_value("");
+        } else {
+            self.prompt_input.handle(e);
+        }
         if self.prompt == "filter:" {
             self.filter = self.prompt_input.value; // filters as you type
             self.selected = 0;
@@ -1516,7 +1520,7 @@ locus Wand {
                 );
                 return false;
             }
-            if scope == ":" && !wand_verb && session_verb {
+            if scope == ":" && !wand_verb && session_verb && canon != "review" {
                 self.say_flash(
                     "/" + canon + " acts on the session you are in: type / then " + canon,
                 );
@@ -1945,6 +1949,19 @@ locus Wand {
             self.hist_pos = -1;
             self.offset = -1;
             self.offer = "new prompt";
+            // a line pasted or recalled that is a command is run as one, never said to a model
+            if std::str::starts_with(line, "/") || std::str::starts_with(line, ":") {
+                let (verb, _) = std::str::cut(line[1..len(line)], " ") or {
+                    (line[1..len(line)], "")
+                };
+                let canon = core::canon_verb(verb);
+                if len(canon) > 0
+                    && (core::command_known(SESSION_COMMANDS, canon)
+                            || core::command_known(WAND_COMMANDS, canon))
+                {
+                    return self.command(line[0..1], line[1..len(line)]);
+                }
+            }
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
@@ -1969,7 +1986,11 @@ locus Wand {
         if e.key == "char" || e.key == "backspace" {
             self.hist_pos = -1; // typing leaves history
         }
-        self.ask.handle(e);
+        if clears(e) {
+            self.ask.set_value("");
+        } else {
+            self.ask.handle(e);
+        }
         return false;
     }
 
@@ -2616,7 +2637,7 @@ locus Wand {
             2,
             row,
             "amendments pending: " + to_string(pending)
-                + (if pending > 0 { "   (:review)" } else { "" }),
+                + (if pending > 0 { "   (/review)" } else { "" }),
                 -1,
                 -1,
             if pending > 0 { BOLD } else { DIM },
@@ -2709,18 +2730,19 @@ locus Wand {
                 s.put(1, row, "now  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
                 row = row + 1;
                 for st in wf.steps {
-                    s.put(
-                        3,
-                        row,
-                        fit(
-                            st.name + " @" + core::at_text(st.at) + " " + st.kind + ": " + st.brief,
+                    row = row
+                        + draw_wrapped_bg(
+                            s,
+                            3,
+                            row,
                             w - 4,
-                        ),
-                            -1,
-                            -1,
-                        DIM,
-                    );
-                    row = row + 1;
+                            st.name + " @" + core::at_text(st.at) + " " + st.kind + ": " + st.brief,
+                            0,
+                            8,
+                                -1,
+                                -1,
+                            DIM,
+                        );
                 }
                 row = row + 1;
                 s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
@@ -2730,19 +2752,14 @@ locus Wand {
                     // a stage a line; its members, side by side, indented under it
                     let mut first = true;
                     for member in std::str::split(part, "|") {
-                        s.put(
-                            3,
-                            row,
-                            fit(
-                                (if first { to_string(stage) + ". " } else { "   ∥ " })
-                                    + std::str::trim(member),
+                        row = row
+                            + draw_wrapped_bg(
+                                s,
+                                3,
+                                row,
                                 w - 4,
-                            ),
-                                -1,
-                                -1,
-                            0,
-                        );
-                        row = row + 1;
+                                (if first { to_string(stage) + ". " } else { "   ∥ " })
+                                    + std::str::trim(member), 0, 8, -1, -1, 0);
                         first = false;
                     }
                     stage = stage + 1;
@@ -2751,58 +2768,43 @@ locus Wand {
                 s.put(1, row, "now", -1, -1, BOLD);
                 row = row + 1;
                 for q in self.people(a.conv) {
-                    s.put(
-                        3,
-                        row,
-                        fit(
-                            q.name + "  " + q.role
-                                + (if len(q.hat) > 0 { "  hat " + q.hat } else { "" })
-                                + (
-                                    if q.builtin {
-                                        ""
-                                    } else {
-                                        "  tools " + core::tools_text(q.tools)
-                                    }
-                                )
-                                + (if q.builtin { "" } else { "  " + core::cadence_text(q) }),
-                            w - 4,
-                        ),
+                    row = row + draw_wrapped_bg(s, 3, row, w - 4, q.name + "  " + q.role
+                            + (if len(q.hat) > 0 { "  hat " + q.hat } else { "" })
+                            + (
+                                if q.builtin {
+                                    ""
+                                } else {
+                                    "  tools " + core::tools_text(q.tools)
+                                }
+                            )
+                            + (if q.builtin { "" } else { "  " + core::cadence_text(q) }),
+                        0,
+                        8,
                             -1,
                             -1,
-                        DIM,
-                    );
-                    row = row + 1;
+                        DIM);
                 }
                 row = row + 1;
                 s.put(1, row, "proposed changes", self.pal.prompt, -1, BOLD);
                 row = row + 1;
                 for line in std::str::lines(a.body) {
                     let (verb, _) = std::str::cut(std::str::trim(line), " ") or { (line, "") };
-                    s.put(
-                        3,
-                        row,
-                        fit(
-                            (
-                                if verb == "add" {
-                                    "+ "
-                                } else if verb == "drop" {
-                                    "− "
-                                } else {
-                                    "~ "
-                                }
-                            )
-                                + std::str::trim(line), w - 4),
+                    row = row + draw_wrapped_bg(s, 3, row, w - 4, (
                         if verb == "add" {
-                            self.pal.ok
+                            "+ "
                         } else if verb == "drop" {
-                            self.pal.bad
+                            "− "
                         } else {
-                                -1
-                        },
-                            -1,
-                        0,
-                    );
-                    row = row + 1;
+                            "~ "
+                        }
+                    )
+                            + std::str::trim(line), 0, 8, if verb == "add" {
+                                self.pal.ok
+                            } else if verb == "drop" {
+                                self.pal.bad
+                            } else {
+                                    -1
+                            }, -1, 0);
                 }
             } else {
                 s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
@@ -2816,26 +2818,34 @@ locus Wand {
                         ) or {
                             (t, "")
                         };
-                        s.put(
-                            3,
-                            row,
-                            fit("keep the flow " + std::str::trim(name), w - 4),
-                                -1,
-                                -1,
-                            0,
-                        );
-                        row = row + 1;
-                        let mut stage = 1;
-                        for part in std::str::split(steps, ";") {
-                            s.put(
-                                5,
+                        row = row
+                            + draw_wrapped_bg(
+                                s,
+                                3,
                                 row,
-                                fit(to_string(stage) + ". " + std::str::trim(part), w - 6),
+                                w - 4,
+                                "keep the flow " + std::str::trim(name),
+                                0,
+                                8,
                                     -1,
                                     -1,
                                 0,
                             );
-                            row = row + 1;
+                        let mut stage = 1;
+                        for part in std::str::split(steps, ";") {
+                            row = row
+                                + draw_wrapped_bg(
+                                    s,
+                                    5,
+                                    row,
+                                    w - 6,
+                                    to_string(stage) + ". " + std::str::trim(part),
+                                    0,
+                                    8,
+                                        -1,
+                                        -1,
+                                    0,
+                                );
                             stage = stage + 1;
                         }
                     } else {
@@ -3210,7 +3220,11 @@ locus Wand {
                 self.setup_advance();
                 return false;
             }
-            self.edit.handle(e);
+            if clears(e) {
+                self.edit.set_value("");
+            } else {
+                self.edit.handle(e);
+            }
             return false;
         }
         if e.key == "esc" {
@@ -3768,7 +3782,11 @@ locus Wand {
                 self.edit.set_focus(false);
                 return false;
             }
-            self.edit.handle(e);
+            if clears(e) {
+                self.edit.set_value("");
+            } else {
+                self.edit.handle(e);
+            }
             return false;
         }
         if e.key == "esc" {
@@ -3804,6 +3822,31 @@ locus Wand {
                 self.ask.set_focus(true);
             }
             self.back = "conversations";
+            return false;
+        }
+        if self.view == "settings"
+            && (e.key == "enter" || (e.key == "char" && e.ch == 32))
+            && (self.config_field == 4 + 10 || self.config_field == 4 + 15
+                    || self.config_field == 4 + 16)
+        {
+            // a setting with a few words cycles through them: no typing
+            let mut next = self.settings;
+            if self.config_field == 4 + 10 {
+                next.approve = match self.settings.approve {
+                    "ask" -> "auto",
+                    "auto" -> "all",
+                    _ -> "ask",
+                };
+            } else if self.config_field == 4 + 15 {
+                next.admin_hello = if self.settings.admin_hello == "off" { "on" } else { "off" };
+            } else {
+                next.proposals = if self.settings.proposals == "apply" {
+                    "review"
+                } else {
+                    "apply"
+                };
+            }
+            self.save_and_adopt(next);
             return false;
         }
         if self.view == "settings" && e.key == "enter" && self.config_field < 4 {
@@ -4932,7 +4975,7 @@ locus Wand {
             let v = std::str::lower(std::str::trim(value));
             if v != "review" && v != "apply" {
                 self.say_flash(
-                    "review: a proposal waits for you in :review; apply: it takes effect as it arrives",
+                    "review: a proposal waits for you in /review; apply: it takes effect as it arrives",
                 );
                 return;
             }
@@ -5335,7 +5378,9 @@ locus Wand {
             let avail = w - px - 1;
             let text = self.prompt_input.value;
             let lines = if len(text) == 0 { 1 } else { wrapped_count(text, avail) };
-            let rows = if lines > 3 { 3 } else { lines };
+            // a proposal being rewritten is long: it gets the room to be read whole
+            let most = if self.prompt == "revise:" { 12 } else { 3 };
+            let rows = if lines > most { most } else { lines };
             s.fill(0, HEADER_ROWS, w, rows, -1);
             s.put(1, HEADER_ROWS, self.prompt, self.pal.prompt, -1, BOLD);
             if len(text) == 0 {
@@ -5357,7 +5402,17 @@ locus Wand {
                     s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
                 }
             }
-            if self.prompt != "filter:" {
+            if self.prompt == "revise:" {
+                s.fill(0, HEADER_ROWS + rows, w, 1, -1);
+                s.put(
+                    1,
+                    HEADER_ROWS + rows,
+                    "enter saves  ·  ctrl-u clears  ·  a line break is \\n  ·  esc leaves it as it was",
+                        -1,
+                        -1,
+                    DIM,
+                );
+            } else if self.prompt != "filter:" {
                 self.draw_palette(s, HEADER_ROWS + rows, w);
             }
         }
@@ -5576,7 +5631,7 @@ locus Wand {
                     if pending > 0 {
                         "   ⚠ " + to_string(pending)
                             + (if pending == 1 { " proposal" } else { " proposals" })
-                            + " to review (:review)"
+                            + " to review (/review)"
                     } else {
                         ""
                     }
@@ -8432,4 +8487,9 @@ fn main() {
         agents_root: root,
         offline: offline,
     };
+}
+
+/// Whether a key clears the line being typed: ctrl-u or ctrl-k.
+fn clears(e: tui::Event) -> Bool {
+    return e.key == "char" && e.ctrl && (e.ch == 117 || e.ch == 107);
 }
