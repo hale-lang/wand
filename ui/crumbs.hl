@@ -1,0 +1,139 @@
+// The last line of the screen. A call that waits for the person takes all
+// of it; otherwise it is where the person is, as crumbs, with either what
+// was just said to them or, in a conversation, the session's status.
+
+/// A piece of the status bar, in its own colour.
+type Seg {
+    text: String = "";
+    fg: Int = -1;
+    attrs: Int = 0;
+}
+
+/// What separates two pieces of the status bar.
+const SEG_GAP: String = "  ·  ";
+
+/// A call that waits for a yes or no, on the whole line: the hand, what it
+/// would run, why it asks, and the keys. While the person is typing, the
+/// keys would go into what they type, so it says to clear the line first.
+fn ask_text(pending: core::ToolCalled, typing: Bool) -> String {
+    let what = if len(pending.command) > 0 {
+        pending.command
+    } else {
+        core::short_args(pending.args)
+    };
+    let why = if len(pending.reason) > 0 { "  —  " + pending.reason } else { "" };
+    let keys = if typing {
+        "   (clear the line, then y or n)"
+    } else {
+        "   [y] allow  [n] decline"
+    };
+    return "? " + pending.name + "  " + what + why + keys;
+}
+
+/// What the status bar says of a session, least to most particular.
+type Status {
+    conversation: core::Conversation = core::Conversation { };
+    workflow: core::Workflow = core::Workflow { };
+    run: core::Run = core::Run { };
+    approve: core::Approve = core::Approve::Ask;
+    /// Prompts waiting behind the turn that runs.
+    queued: Int = 0;
+    /// The gateway and model behind the session's role.
+    target: String = "";
+    /// The tokens the session has spent.
+    tokens: Int = 0;
+}
+
+/// The colour of the context's size: quiet, then a warning at half full,
+/// then bad at four fifths.
+fn context_fg(used: Int, room: Int, pal: core::Palette) -> Int {
+    if room > 0 && used * 10 >= room * 8 {
+        return pal.bad;
+    }
+    if room > 0 && used * 2 >= room {
+        return pal.tool;
+    }
+    return pal.quiet;
+}
+
+/// The status bar's pieces: what is unusual first (an admin session,
+/// prompts queued, an approve mode that does not ask), then the model, the
+/// context, where the workflow is, and what was spent.
+fn status_segs(st: Status, pal: core::Palette) -> bounded[Seg; 12] {
+    let c = st.conversation;
+    let mut segs: bounded[Seg; 12] = [];
+    if c.admin {
+        segs.push(Seg { text: "ADMIN", fg: pal.ops, attrs: BOLD }) or discard;
+    }
+    if st.queued > 0 {
+        segs.push(Seg { text: f"queued:{st.queued}", fg: pal.prompt }) or discard;
+    }
+    if st.approve != core::Approve::Ask {
+        segs.push(Seg {
+            text: "approve:" + core::Approve::name(st.approve),
+            fg: if st.approve == core::Approve::All { pal.ok } else { pal.tool },
+        }) or discard;
+    }
+    segs.push(Seg { text: st.target, fg: pal.model }) or discard;
+    let room = if c.context_length > 0 { core::size_text(c.context_length) } else { "?" };
+    let compacted = if c.compacted > 0 { f" (compacted to {c.compacted})" } else { "" };
+    segs.push(Seg {
+        text: "ctx " + core::size_text(c.context_used) + "/" + room + compacted,
+        fg: context_fg(c.context_used, c.context_length, pal),
+    }) or discard;
+    let n = st.workflow.steps.count();
+    let here = if st.run.step < n {
+        (st.workflow.steps.at(st.run.step) or core::Step { }).name
+    } else {
+        "settled"
+    };
+    segs.push(
+        Seg { text: f"{st.workflow.id}@{st.workflow.revision} {here}", fg: pal.planner },
+    ) or discard;
+    segs.push(Seg { text: core::size_text(st.tokens) + " tok", fg: pal.quiet }) or discard;
+    segs.push(Seg { text: "/help", fg: -1, attrs: DIM }) or discard;
+    return segs;
+}
+
+/// Draw the status bar's pieces on row `y`, ending at the right edge.
+fn draw_segs(s: tui::Screen, y: Int, w: Int, segs: bounded[Seg; 12]) {
+    let mut width = 0;
+    for seg in segs {
+        width = width + tui::str_width(seg.text)
+            + (if width > 0 { tui::str_width(SEG_GAP) } else { 0 });
+    }
+    let mut x = w - width - 1;
+    let mut first = true;
+    for seg in segs {
+        if !first {
+            s.put(x, y, SEG_GAP, -1, -1, DIM);
+            x = x + tui::str_width(SEG_GAP);
+        }
+        s.put(x, y, seg.text, seg.fg, -1, seg.attrs);
+        x = x + tui::str_width(seg.text);
+        first = false;
+    }
+}
+
+/// Draw where the person is on row `y`, each crumb reversed, the first in
+/// the crumb colour, and after them what was just said, "" for nothing.
+fn draw_crumbs(
+    s: tui::Screen,
+    y: Int,
+    crumbs: bounded[String; 6],
+    flash: String,
+    crumb_fg: Int,
+    flash_fg: Int
+) {
+    let mut x = 1;
+    let mut first = true;
+    for crumb in crumbs {
+        let text = " " + crumb + " ";
+        s.put(x, y, text, if first { crumb_fg } else { -1 }, -1, REVERSE);
+        x = x + tui::str_width(text) + 1;
+        first = false;
+    }
+    if len(flash) > 0 {
+        s.put(x + 1, y, flash, flash_fg, -1, 0);
+    }
+}

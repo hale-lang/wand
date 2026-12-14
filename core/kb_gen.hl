@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, Seg, dir_of, agent_binary, spawn_agent, main, clears"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, dir_of, agent_binary, spawn_agent, main, clears"
      },
      {
       "topic": "module/tui/program.hl",
@@ -403,6 +403,11 @@ const KB_JSON: String = """
       "topic": "module/ui/config_page.hl",
       "title": "module ui/config_page.hl",
       "text": "A session's own page: its title, the workflow it follows and that\nworkflow's steps. The session is the agent's to change, so an edit is a\nline said to it.\n\nDeclares: ConfigRow, config_row, config_form, config_typed"
+     },
+     {
+      "topic": "module/ui/crumbs.hl",
+      "title": "module ui/crumbs.hl",
+      "text": "The last line of the screen. A call that waits for the person takes all\nof it; otherwise it is where the person is, as crumbs, with either what\nwas just said to them or, in a conversation, the session's status.\n\nDeclares: Seg, SEG_GAP, ask_text, Status, context_fg, status_segs, draw_segs, draw_crumbs"
      },
      {
       "topic": "module/ui/form.hl",

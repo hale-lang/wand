@@ -1,0 +1,124 @@
+// The last line of the screen: a call that waits, the status bar, the crumbs.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn texts(segs: bounded[ui::Seg; 12]) -> String {
+    let mut out = "";
+    for seg in segs {
+        out = out + (if len(out) > 0 { " | " } else { "" }) + seg.text;
+    }
+    return out;
+}
+
+fn first_line(text: String) -> String {
+    for line in text.lines() {
+        return line;
+    }
+    return "";
+}
+
+fn main() {
+    let pal = core::Palette { };
+
+    // a call that waits for a yes or no
+    let call = core::ToolCalled {
+        name: "Ops::exec",
+        command: "rm -rf build",
+        reason: "it deletes",
+        ask_path: "/tmp/ask",
+    };
+    std::test::assert_eq_str(
+        ui::ask_text(call, false),
+        "? Ops::exec  rm -rf build  —  it deletes   [y] allow  [n] decline",
+        "the hand, what it would run, why it asks, and the keys",
+    );
+    std::test::assert(
+        ui::ask_text(call, true).ends_with("(clear the line, then y or n)"),
+        "while the person types, the keys would be typed: it says to clear the line",
+    );
+    let edit = core::ToolCalled { name: "Files::edit", args: "{\"path\":\"a.hl\"}" };
+    std::test::assert(
+        ui::ask_text(edit, false).starts_with("? Files::edit  {\"path\":\"a.hl\"}   [y]"),
+        "a hand that is no command shows its arguments, and no reason when it has none",
+    );
+
+    // the status bar
+    let mut flow = core::Workflow { id: "change-request", revision: 2 };
+    flow.steps.push(core::Step { name: "Implement" }) or discard;
+    flow.steps.push(core::Step { name: "Review" }) or discard;
+    let plain = ui::Status {
+        conversation: core::Conversation { id: "c1", context_used: 1200, context_length: 200000 },
+        workflow: flow,
+        run: core::Run { step: 1 },
+        target: "voice/coder",
+        tokens: 5400,
+    };
+    let said = texts(ui::status_segs(plain, pal));
+    std::test::assert(
+        said.starts_with("voice/coder | ctx "),
+        "an ordinary session starts with its model and its context",
+    );
+    std::test::assert(said.contains("change-request@2 Review"), "then where its workflow is");
+    std::test::assert(said.ends_with(" tok | /help"), "then what it spent, and where help is");
+    let done = ui::Status {
+        conversation: plain.conversation,
+        workflow: flow,
+        run: core::Run { step: 2 },
+        target: "voice/coder",
+    };
+    std::test::assert(
+        texts(ui::status_segs(done, pal)).contains("change-request@2 settled"),
+        "a run past its last step is settled",
+    );
+    let unusual = ui::Status {
+        conversation: core::Conversation { id: "c1", admin: true, compacted: 3 },
+        workflow: flow,
+        approve: core::Approve::All,
+        queued: 2,
+        target: "voice/coder",
+    };
+    let loud = texts(ui::status_segs(unusual, pal));
+    std::test::assert(
+        loud.starts_with("ADMIN | queued:2 | approve:all | voice/coder"),
+        "what is unusual comes first, the approve mode by its word",
+    );
+    std::test::assert(
+        loud.contains("/? (compacted to 3)"),
+        "an unknown context length is a question mark, and compaction is said",
+    );
+
+    // the context's colour warns as it fills
+    std::test::assert_eq_int(
+        ui::context_fg(10, 100, pal),
+        pal.quiet,
+        "a context mostly empty is quiet",
+    );
+    std::test::assert_eq_int(ui::context_fg(50, 100, pal), pal.tool, "half full warns");
+    std::test::assert_eq_int(ui::context_fg(80, 100, pal), pal.bad, "four fifths full is bad");
+    std::test::assert_eq_int(
+        ui::context_fg(80, 0, pal),
+        pal.quiet,
+        "an unknown length cannot warn",
+    );
+
+    // drawn: the status ends at the right edge, the crumbs start at the left
+    let screen = tui::Screen { };
+    screen.resize(120, 2);
+    screen.clear();
+    ui::draw_segs(screen, 0, 120, ui::status_segs(plain, pal));
+    let mut crumbs: bounded[String; 6] = [];
+    crumbs.push("conversations") or discard;
+    crumbs.push("c1") or discard;
+    ui::draw_crumbs(screen, 0, crumbs, "", pal.prompt, pal.prompt);
+    let line = first_line(ui::screen_text(screen));
+    std::test::assert(line.starts_with("  conversations   c1 "), "the crumbs, outermost first");
+    std::test::assert(line.trim().ends_with("/help"), "the status bar ends the line");
+    std::test::assert(line.contains("voice/coder  ·  ctx"), "its pieces set apart");
+    screen.clear();
+    ui::draw_crumbs(screen, 0, crumbs, "saved title", pal.prompt, pal.prompt);
+    std::test::assert(
+        first_line(ui::screen_text(screen)).contains(" c1   saved title"),
+        "what was just said follows the crumbs",
+    );
+}
