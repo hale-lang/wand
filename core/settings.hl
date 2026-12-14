@@ -683,7 +683,8 @@ fn hat_named(s: Settings, name: String) -> Hat {
 fn hats_unknown(s: Settings, names: String) -> String {
     for part in std::str::split(names, "+") {
         let name = std::str::trim(part);
-        if len(name) > 0 && len(hat_named(s, name).name) == 0 {
+        // as the files are now: a hat written by hand a moment ago is a hat
+        if len(name) > 0 && len(hat_live(s, name).name) == 0 {
             return name;
         }
     }
@@ -721,7 +722,7 @@ fn hats_words(s: Settings, names: String) -> String {
 /// The role a wearer answers in under its hats: the first hat that names one, else its own.
 fn hats_role(s: Settings, names: String, role: String) -> String {
     for part in std::str::split(names, "+") {
-        let h = hat_named(s, std::str::trim(part));
+        let h = hat_live(s, std::str::trim(part));
         if len(h.role) > 0 {
             return h.role;
         }
