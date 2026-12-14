@@ -241,3 +241,178 @@ fn draw_tools(
         at = at + 1;
     }
 }
+
+// ---- hats --------------------------------------------------------------------
+
+/// Draw who wears what in the `h` rows from `y`: the main thread first,
+/// with the first lines of its hat's words (`words`, "" when it is bare),
+/// then each participant that wears one. The main thread's row is lit
+/// while the pane has the keys: space changes its hat.
+fn draw_hats(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    worn: String,
+    words: String,
+    people: bounded[core::Participant; 16],
+    focused: Bool,
+    pal: core::Palette
+) {
+    if h <= 0 {
+        return;
+    }
+    let bg = if focused { pal.selected_bg } else { -1 };
+    if len(worn) == 0 {
+        s.put(
+            x,
+            y,
+            fit("main  bare: no hat on  (space puts one on; :hats keeps them)", w),
+                -1,
+            bg,
+            DIM,
+        );
+    } else {
+        s.put(x, y, fit("⌂ main  " + worn, w), pal.prompt, bg, BOLD);
+    }
+    let mut row = y + 1;
+    if row < y + h && len(worn) > 0 && len(words) > 0 {
+        let lines = wrapped_count(words, w - 2);
+        let show = if lines > HAT_WORDS_ROWS { HAT_WORDS_ROWS } else { lines };
+        let room = if row + show > y + h { y + h - row } else { show };
+        let _ = draw_wrapped_bg(s, x + 2, row, w - 2, words, 0, room, -1, -1, DIM);
+        row = row + room;
+    }
+    for p in people {
+        if row >= y + h {
+            break;
+        }
+        if p.name != "main" && len(p.hat) > 0 {
+            s.put(x, row, fit("⌂ " + p.name + "  " + p.hat, w), -1, -1, 0);
+            row = row + 1;
+        }
+    }
+}
+
+/// How many rows of the main thread's hat the hats pane shows.
+const HAT_WORDS_ROWS: Int = 3;
+
+// ---- the flow ----------------------------------------------------------------
+
+/// The colour of a step that is done.
+const DONE_FG: Int = 34;
+
+/// A step's kind beside its name, for the kinds that are not plain work.
+fn kind_mark(kind: core::StepKind) -> String {
+    return match kind {
+        .Verdict -> " ✔?",
+        .Route -> " ⑂",
+        .Aggregate -> " ⊕",
+        .Loop -> " ↻",
+        .Work -> "",
+    };
+}
+
+/// The flow pane's title: the workflow, its revision, and which step of
+/// how many the run is on.
+fn flow_title(w: core::Workflow, r: core::Run) -> String {
+    let n = w.steps.count();
+    if n == 0 {
+        return f"Flow {w.id}@{w.revision}";
+    }
+    let on = if r.step < n { r.step + 1 } else { n };
+    return f"Flow {w.id}@{w.revision}  {on}/{n}";
+}
+
+/// A step's row: a joint when it runs beside others in its stage, its
+/// state, its name, its kind and who does it.
+fn step_text(w: core::Workflow, r: core::Run, at: Int) -> String {
+    let st = w.steps.at(at) or core::Step { };
+    let first = at == 0 || (w.steps.at(at - 1) or core::Step { }).stage != st.stage;
+    let last = at + 1 >= w.steps.count()
+        || (w.steps.at(at + 1) or core::Step { }).stage != st.stage;
+    let joint = if core::stage_size(w, st.stage) == 1 {
+        ""
+    } else if first {
+        "┌ "
+    } else if last {
+        "└ "
+    } else {
+        "├ "
+    };
+    let state = r.states.at(at) or core::StepState::Pending;
+    return joint + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + "  "
+        + core::at_text(st.at);
+}
+
+/// What follows a step's row, dimmed: the agent it was delegated to, where
+/// a route may go, or what a finished step found.
+fn step_tail(w: core::Workflow, r: core::Run, at: Int) -> String {
+    let st = w.steps.at(at) or core::Step { };
+    let child = r.children.at(at) or "";
+    if len(child) > 0 {
+        return "  ⇒ " + child;
+    }
+    if st.kind == core::StepKind::Route {
+        return "  → " + core::names_after(w, at);
+    }
+    if (r.states.at(at) or core::StepState::Pending) == core::StepState::Done {
+        let found = (r.results.at(at) or "").trim();
+        return if len(found) > 0 { "  " + found } else { "" };
+    }
+    return "";
+}
+
+/// Draw a run of a workflow in the `h` rows from `y`: a row a step, the
+/// active one lit, a connector between stages.
+fn draw_flow(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    flow: core::Workflow,
+    r: core::Run,
+    pal: core::Palette
+) {
+    let n = flow.steps.count();
+    if n == 0 {
+        s.put(x, y, "no plan yet", -1, -1, DIM);
+        return;
+    }
+    let mut row = y;
+    for at in 0..n {
+        let st = flow.steps.at(at) or core::Step { };
+        let first = at == 0 || (flow.steps.at(at - 1) or core::Step { }).stage != st.stage;
+        if first && at > 0 && row < y + h {
+            s.put(x + 1, row, "│", -1, -1, DIM);
+            row = row + 1;
+        }
+        if row >= y + h {
+            break;
+        }
+        let state = r.states.at(at) or core::StepState::Pending;
+        let line = step_text(flow, r, at);
+        match state {
+            .Active -> {
+                s.put(x, row, fit(line, w), -1, pal.selected_bg, BOLD);
+            },
+            .Done -> {
+                s.put(x, row, fit(line, w), DONE_FG, -1, 0);
+            },
+            .Failed -> {
+                s.put(x, row, fit(line, w), pal.fail, -1, 0);
+            },
+            .Pending | .Skipped -> {
+                s.put(x, row, fit(line, w), -1, -1, DIM);
+            },
+        }
+        let tail = step_tail(flow, r, at);
+        let used = tui::str_width(line);
+        if len(tail) > 0 && used + 4 < w {
+            s.put(x + used, row, fit(tail, w - used), -1, -1, DIM);
+        }
+        row = row + 1;
+    }
+}

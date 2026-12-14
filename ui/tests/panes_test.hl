@@ -184,4 +184,123 @@ fn main() {
     );
     std::test::assert(ui::spinner(0) != ui::spinner(4), "the spinner turns every four ticks");
     std::test::assert_eq_str(ui::spinner(0), ui::spinner(16), "and comes round");
+
+    // the hats pane: main first, bare or with its hat's words, then whoever else wears one
+    let mut wearers: bounded[core::Participant; 16] = [];
+    wearers.push(core::Participant { name: "main", builtin: true }) or discard;
+    wearers.push(core::Participant { name: "critic", hat: "skeptic" }) or discard;
+    wearers.push(core::Participant { name: "scribe" }) or discard;
+    screen.resize(60, 8);
+    screen.clear();
+    ui::draw_hats(screen, 0, 0, 60, 8, "", "", wearers, false, pal);
+    let bare = ui::screen_text(screen);
+    std::test::assert(bare.contains("main  bare: no hat on"), "a bare main thread says so");
+    std::test::assert(
+        bare.contains("⌂ critic  skeptic") && !bare.contains("scribe"),
+        "only those who wear a hat are listed",
+    );
+    screen.clear();
+    ui::draw_hats(
+        screen,
+        0,
+        0,
+        60,
+        8,
+        "auditor",
+        "Doubt every claim. Ask for the test.",
+        wearers,
+        true,
+        pal,
+    );
+    let hatted = ui::screen_text(screen);
+    std::test::assert(
+        hatted.contains("⌂ main  auditor") && hatted.contains("Doubt every claim."),
+        "a hat on main shows its name and its first words",
+    );
+    std::test::assert_eq_int(
+        (screen.cells.get(0) or tui::Cell { }).bg,
+        pal.selected_bg,
+        "main's row is lit while the pane has the keys",
+    );
+
+    // the flow pane: a row a step, joints for steps that run side by side
+    let mut flow = core::Workflow { id: "change-request", revision: 2 };
+    flow.steps.push(core::Step { name: "Implement", stage: 0 }) or discard;
+    flow.steps.push(
+        core::Step { name: "Review", kind: core::StepKind::Verdict, stage: 1 },
+    ) or discard;
+    flow.steps.push(core::Step { name: "Test", stage: 1 }) or discard;
+    flow.steps.push(core::Step { name: "Merge", stage: 2 }) or discard;
+    let mut run = core::Run { step: 1 };
+    for state in [
+        core::StepState::Done,
+        core::StepState::Active,
+        core::StepState::Pending,
+        core::StepState::Pending
+    ] {
+        run.states.push(state) or discard;
+        run.results.push(
+            if state == core::StepState::Done { "patched cards.hl" } else { "" },
+        ) or discard;
+        run.children.push("") or discard;
+    }
+    std::test::assert_eq_str(
+        ui::flow_title(flow, run),
+        "Flow change-request@2  2/4",
+        "the title says which step of how many",
+    );
+    std::test::assert_eq_str(
+        ui::flow_title(core::Workflow { id: "bare" }, core::Run { }),
+        "Flow bare@1",
+        "a workflow with no steps has no count",
+    );
+    std::test::assert(
+        ui::step_text(flow, run, 0).contains(" Implement"),
+        "a step alone in its stage has no joint",
+    );
+    std::test::assert(
+        ui::step_text(flow, run, 1).starts_with("┌ ")
+            && ui::step_text(flow, run, 1).contains("Review ✔?"),
+        "the first of a stage opens the joint, a verdict marked",
+    );
+    std::test::assert(ui::step_text(flow, run, 2).starts_with("└ "), "the last closes it");
+    std::test::assert_eq_str(
+        ui::step_tail(flow, run, 0),
+        "  patched cards.hl",
+        "a done step is followed by what it found",
+    );
+    std::test::assert_eq_str(ui::step_tail(flow, run, 1), "", "an active one by nothing yet");
+    run.children.set(2, "agent-7") or discard;
+    std::test::assert_eq_str(
+        ui::step_tail(flow, run, 2),
+        "  ⇒ agent-7",
+        "a delegated one by who has it",
+    );
+    screen.resize(70, 10);
+    screen.clear();
+    ui::draw_flow(screen, 0, 0, 70, 10, flow, run, pal);
+    let drawn_flow = ui::screen_text(screen);
+    std::test::assert(
+        drawn_flow.contains("Implement")
+            && drawn_flow.contains("patched cards.hl")
+            && drawn_flow.contains("Merge"),
+        "every step is drawn, with what a done one found",
+    );
+    std::test::assert(drawn_flow.contains("│"), "stages are joined by a connector");
+    std::test::assert_eq_int(
+        (screen.cells.get(2 * screen.w) or tui::Cell { }).bg,
+        pal.selected_bg,
+        "the active step is lit",
+    );
+    std::test::assert_eq_int(
+        (screen.cells.get(0) or tui::Cell { }).fg,
+        ui::DONE_FG,
+        "a done step is green",
+    );
+    screen.clear();
+    ui::draw_flow(screen, 0, 0, 70, 10, core::Workflow { }, core::Run { }, pal);
+    std::test::assert(
+        ui::screen_text(screen).contains("no plan yet"),
+        "a session with no steps says so",
+    );
 }
