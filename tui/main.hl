@@ -618,118 +618,7 @@ locus Wand {
     /// The week per gateway: a bar a day against the row's own busiest day,
     /// the tokens under it, then the totals; `all` first.
     fn draw_usage(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let u = self.usage;
-        ui::draw_title(s, 0, y, w, "Usage(last 7 days)  " + core::usage_dir());
-        let name_w = 14;
-        let cell_w = 11;
-        let mut x = 1;
-        s.put(x, y + 2, ui::fit("GATEWAY", name_w), -1, -1, BOLD);
-        x = x + name_w;
-        for d in u.days {
-            s.put(x, y + 2, ui::fit(d, cell_w), -1, -1, BOLD);
-            x = x + cell_w;
-        }
-        s.put(x, y + 2, "TOKENS", -1, -1, BOLD);
-        s.put(x + 10, y + 2, "CALLS", -1, -1, BOLD);
-        s.put(x + 18, y + 2, "COST", -1, -1, BOLD);
-        if u.gateways.count() == 0 {
-            s.put(
-                1,
-                y + 4,
-                "no calls in the last seven days (" + core::usage_dir() + ")",
-                    -1,
-                    -1,
-                DIM,
-            );
-            return;
-        }
-        let pal = self.pal_of("strip");
-        let mut row = 0;
-        self.draw_usage_row(s, y + 4, core::all_usage(u), -1, BOLD, name_w, cell_w, u.priced);
-        for g in u.gateways {
-            let fg = match row - (row / 4) * 4 {
-                0 -> pal.model,
-                1 -> pal.planner,
-                2 -> pal.tool,
-                _ -> pal.ops,
-            };
-            if y + 6 + row < y + h - 1 {
-                self.draw_usage_row(
-                    s,
-                    y + 6 + row,
-                    core::copy_gateway_usage(g),
-                    fg,
-                    0,
-                    name_w,
-                    cell_w,
-                    u.priced,
-                );
-            }
-            row = row + 1;
-        }
-        s.put(
-            1,
-            y + h - 1,
-            "r reload  ·  esc back"
-                + (if core::all_usage(self.usage).estimated {
-                    "  ·  ~ counts guessed from the text's size: the command states none"
-                } else {
-                    ""
-                }),
-                -1,
-                -1,
-            DIM,
-        );
-    }
-
-    fn draw_usage_row(
-        s: tui::Screen,
-        y: Int,
-        g: core::GatewayUsage,
-        fg: Int,
-        attrs: Int,
-        name_w: Int,
-        cell_w: Int,
-        priced: Bool
-    ) {
-        let mut top = 0;
-        for t in g.tokens {
-            if t > top {
-                top = t;
-            }
-        }
-        let mut x = 1;
-        s.put(x, y, ui::fit(g.name, name_w), fg, -1, attrs);
-        x = x + name_w;
-        for t in g.tokens {
-            s.put(x, y, core::bar_glyph(t, top), fg, -1, 0);
-            s.put(
-                x + 2,
-                y,
-                ui::fit(if t > 0 { core::count_text(t) } else { "" }, cell_w - 3),
-                    -1,
-                    -1,
-                if t > 0 { 0 } else { DIM },
-            );
-            x = x + cell_w;
-        }
-        s.put(
-            x,
-            y,
-            ui::fit((if g.estimated { "~" } else { "" }) + core::count_text(g.total_tokens), 9),
-            fg,
-                -1,
-            attrs,
-        );
-        s.put(x + 10, y, ui::fit(to_string(g.calls), 7), -1, -1, attrs);
-        s.put(
-            x + 18,
-            y,
-            if priced { core::money_text(g.total_cost) } else { "n/a  (the gateway states none)" },
-                -1,
-                -1,
-            if priced { attrs } else { DIM },
-        );
+        ui::draw_usage_page(s, y, w, h, self.usage, self.pal_of("strip"));
     }
 
     fn agents_key(e: tui::Event) -> Bool {
@@ -4313,89 +4202,10 @@ locus Wand {
     /// the clock, so a slow terminal still sees the whole of it.
     fn draw_splash(s: tui::Screen, w: Int, h: Int) {
         let since = core::clock() - self.started;
-        let frame = self.ticks;
-        let cx = w / 2;
-        let cy = h / 2;
-        let gold = 220;
-        let rose = 213;
-        let sky = 75;
-        // the wand, raised over the first frames
-        let hx = cx - 19;
-        let hy = cy + 4;
-        let reach = if frame < 7 { frame } else { 7 };
-        let mut i = 0;
-        while i < reach {
-            s.put(hx + i, hy - i, "╱", -1, -1, if i == 0 { BOLD } else { 0 });
-            i = i + 1;
+        if ui::splash_turned(since) && self.splash_turn < 0 {
+            self.splash_turn = self.ticks; // the frame the sparks begin to draw in
         }
-        s.put(hx - 1, hy + 1, "●", rose, -1, 0);
-        let tx = hx + reach;
-        let ty = hy - reach;
-        s.put(tx, ty, "✦", gold, -1, BOLD);
-        if since < 700ms {
-            // sparks off the tip
-            let mut k = 0;
-            while k < 12 {
-                let dx = glint(frame, k, 19) - 9;
-                let dy = glint(frame + 3, k, 7) - 3;
-                let x = tx + 1 + dx;
-                let y = ty - 1 + dy;
-                if x > 0 && x < w - 1 && y > 0 && y < h - 1 {
-                    s.put(
-                        x,
-                        y,
-                        spark(frame + k),
-                        if glint(k, frame, 2) == 0 { gold } else { rose },
-                            -1,
-                        0,
-                    );
-                }
-                k = k + 1;
-            }
-            return;
-        }
-        // the sparks draw in to the middle, and the name comes a letter at a time
-        if self.splash_turn < 0 {
-            self.splash_turn = frame;
-        }
-        let gone = frame - self.splash_turn;
-        let close = if gone > 10 { 10 } else { gone };
-        let mut k = 0;
-        while k < 12 {
-            let dx = (glint(frame / 2, k, 25) - 12) * (10 - close) / 10;
-            let dy = (glint(frame / 2 + 3, k, 9) - 4) * (10 - close) / 10;
-            let x = cx + dx;
-            let y = cy + dy;
-            if close < 10
-                && x > 0
-                && x < w - 1
-                && y > 0
-                && y < h - 1
-                && !(y == cy && dx > -4 && dx < 4)
-            {
-                s.put(
-                    x,
-                    y,
-                    spark(frame + k),
-                    if glint(k, frame, 3) == 0 { sky } else { gold },
-                        -1,
-                    0,
-                );
-            }
-            k = k + 1;
-        }
-        let shown = if gone / 2 > 4 { 4 } else { gone / 2 };
-        let name = "wand";
-        let mut j = 0;
-        while j < shown {
-            s.put(cx - 2 + j, cy, name[j..(j + 1)], rose, -1, BOLD);
-            j = j + 1;
-        }
-        if since > 1100ms {
-            s.put(cx - 4, cy, "✧", gold, -1, 0);
-            s.put(cx + 3, cy, "✧", gold, -1, 0);
-            s.put(cx - 12, cy + 2, "a coding harness, in Hale", -1, -1, DIM);
-        }
+        ui::draw_splash(s, w, h, self.ticks, since, self.splash_turn);
     }
 
     fn draw_header(s: tui::Screen, w: Int) {
@@ -6308,24 +6118,6 @@ main locus App {
         sayer: cooperative(pool = say); // decodes frames off the screen's thread
         ui: pinned(core = 0); // its own thread: the frame loop blocks on stdin and small file writes
     }
-}
-
-/// A number in [0, m) from a seed and an index, the same every frame it is
-/// asked for: enough randomness for sparks, none of it needing a source.
-fn glint(seed: Int, i: Int, m: Int) -> Int {
-    let x = (seed + 1) * 7919 + (i + 1) * 104729 + 17;
-    let y = (x / 64) + (x / 4096) * 31;
-    return y - (y / m) * m;
-}
-
-/// A spark's glyph, by turn.
-fn spark(n: Int) -> String {
-    return match n - (n / 4) * 4 {
-        0 -> "✦",
-        1 -> "✧",
-        2 -> "·",
-        _ -> "*",
-    };
 }
 
 /// The width of the last line a text wraps to at `w` columns, the way the

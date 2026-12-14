@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, dir_of, agent_binary, spawn_agent, main, clears"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: HEADER_ROWS, DIM, BOLD, REVERSE, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, last_line_width, dir_of, agent_binary, spawn_agent, main, clears"
      },
      {
       "topic": "module/tui/program.hl",
@@ -470,6 +470,11 @@ const KB_JSON: String = """
       "text": "The settings page: its rows, what each shows, and what an edit does to\nthe settings. Nothing here saves anything or draws anything: the rows are\na form for `draw_form`, and an edit gives back the settings it would\nmake, or why it would not.\n\nDeclares: SettingRow, setting_row, setting_label, setting_press, setting_role, setting_raw, counted, setting_shown, settings_form, typed_number, setting_edited, setting_cycled"
      },
      {
+      "topic": "module/ui/splash.hl",
+      "title": "module ui/splash.hl",
+      "text": "The splash: a wand raised, sparks off its tip, and the name drawn in a\nletter at a time. It is a function of the frame and of how long the\nscreen has been up, so the same frame draws the same picture.\n\nDeclares: SPLASH_GOLD, SPLASH_ROSE, SPLASH_SKY, SPLASH_SPARKS, SPLASH_TAGLINE, glint, spark, splash_turned, draw_splash"
+     },
+     {
       "topic": "module/ui/table.hl",
       "title": "module ui/table.hl",
       "text": "Table drawing over tab-separated cells, k9s-shaped: a title line with\nthe count, a bold header row, one row per item, the selected row\nreversed. Widths are fixed per column; the last column takes the rest.\n\nDeclares: BOLD, DIM, REVERSE, fit, draw_cells, draw_title, wrapped_count, draw_wrapped, draw_wrapped_bg, draw_event_row"
@@ -483,6 +488,11 @@ const KB_JSON: String = """
       "topic": "module/ui/transcript.hl",
       "title": "module ui/transcript.hl",
       "text": "The transcript: what was said in a session, an entry after another, each\nwith who said it in a gutter at its left. The screen keeps which entries\nthere are and how far it is scrolled; this says how tall an entry is and\ndraws one.\n\nDeclares: GUTTER, entry_lines, gap_after, entry_mine, entry_label, entry_label_fg, draw_entry, HEADER_KEYS_1, HEADER_KEYS_2, AGENT_GONE, backend_text, draw_header"
+     },
+     {
+      "topic": "module/ui/usage_page.hl",
+      "title": "module ui/usage_page.hl",
+      "text": "The usage page: what each gateway was sent over the last seven days, a\ncolumn a day, with the week's tokens, calls and cost at the end of its row.\n\nDeclares: USAGE_NAME_WIDTH, USAGE_DAY_WIDTH, usage_keys, draw_usage_row, draw_usage_page"
      }
     ]
     """;
