@@ -438,9 +438,9 @@ fn goal_outcome(record: String) -> String {
             let mut failed = false;
             let mut all_done = true;
             for st in r.run.states {
-                if st == "failed" {
+                if st == StepState::Failed {
                     failed = true;
-                } else if st != "done" && st != "skipped" {
+                } else if st != StepState::Done && st != StepState::Skipped {
                     all_done = false;
                 }
             }

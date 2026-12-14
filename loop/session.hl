@@ -1834,14 +1834,14 @@ locus Session {
         }
         let st = w.steps.at(r.step) or core::Step { };
         if what == "done" {
-            r.states.set(r.step, "done") or discard;
+            r.states.set(r.step, core::StepState::Done) or discard;
             r.step = r.step + 1;
             if r.step < n {
-                r.states.set(r.step, "active") or discard;
+                r.states.set(r.step, core::StepState::Active) or discard;
             }
             self.plan_event(conv, "step", st.name + " done by you");
         } else if what == "fail" {
-            r.states.set(r.step, "failed") or discard;
+            r.states.set(r.step, core::StepState::Failed) or discard;
             self.plan_event(conv, "step", st.name + " failed by you");
         } else {
             self.say(":step done | :step fail");
@@ -2447,7 +2447,7 @@ locus Session {
             let k = core::step_of_turn(r, n);
             if k >= 0 {
                 r.turns.set(k, 0) or discard;
-                r.states.set(k, "pending") or discard;
+                r.states.set(k, core::StepState::Pending) or discard;
                 self.record.put_run(r);
                 self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
             }
@@ -2500,9 +2500,9 @@ locus Session {
                     std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
                 }
                 r.children.set(j, "") or discard;
-                r.states.set(j, "skipped") or discard;
-            } else if (r.states.at(j) or "pending") == "pending" {
-                r.states.set(j, "skipped") or discard;
+                r.states.set(j, core::StepState::Skipped) or discard;
+            } else if (r.states.at(j) or core::StepState::Pending) == core::StepState::Pending {
+                r.states.set(j, core::StepState::Skipped) or discard;
             }
             j = j + 1;
         }
@@ -2914,8 +2914,9 @@ locus Session {
         let mut i = 0;
         while i < n {
             let st = w.steps.at(i) or core::Step { };
-            let state = r.states.at(i) or "pending";
-            out = out + "\n  " + to_string(i + 1) + ". " + st.name + " [" + state + "]";
+            let state = r.states.at(i) or core::StepState::Pending;
+            out = out + "\n  " + to_string(i + 1) + ". " + st.name + " ["
+                + core::StepState::name(state) + "]";
             let res = self.step_result(id, i);
             if len(res) > 0 {
                 out = out + ": " + core::head_text(res, 400);
@@ -3160,12 +3161,12 @@ locus Session {
         for st in w.steps {
             // read again each time: starting a member rewrites the run
             let now_r = self.record.run_of(id);
-            let state = now_r.states.at(k) or "pending";
+            let state = now_r.states.at(k) or core::StepState::Pending;
             let turn = now_r.turns.at(k) or 0;
             if st.stage == stage
                 && turn == 0
                 && len(now_r.children.at(k) or "") == 0 // a member a child agent holds is running
-                && (state == "pending" || state == "active")
+                && (state == core::StepState::Pending || state == core::StepState::Active)
                 && running < limit
             {
                 self.start_member(id, k);
@@ -3258,7 +3259,7 @@ locus Session {
             "step",
             st.name + ": " + st.brief,
         );
-        r.states.set(k, "active") or discard;
+        r.states.set(k, core::StepState::Active) or discard;
         r.turns.set(k, turn) or discard;
         self.record.put_run(r);
         self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
@@ -3363,7 +3364,7 @@ locus Session {
             self.settle_step(id, k, "work_failed", why);
             return;
         }
-        r.states.set(k, "active") or discard;
+        r.states.set(k, core::StepState::Active) or discard;
         r.children.set(k, child) or discard;
         self.record.put_run(r);
         self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
@@ -3394,7 +3395,9 @@ locus Session {
             while k < r.children.count() {
                 let child = r.children.at(k) or "";
                 k = k + 1;
-                if len(child) == 0 || (r.states.at(k - 1) or "") != "active" {
+                if len(child) == 0
+                    || (r.states.at(k - 1) or core::StepState::Pending) != core::StepState::Active
+                {
                     continue;
                 }
                 let rec = core::read_record(self.agents_root, child);
@@ -3458,7 +3461,7 @@ locus Session {
         }
         let st = w.steps.at(k) or core::Step { };
         let failed = finish == "work_failed" || finish == "failed";
-        let state = if failed { "failed" } else { "done" };
+        let state = if failed { core::StepState::Failed } else { core::StepState::Done };
         let how = match finish {
             "work_done" -> "done",
             "work_failed" -> "failed",
@@ -3493,9 +3496,11 @@ locus Session {
                             std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
                         }
                         r.children.set(j, "") or discard;
-                        r.states.set(j, "skipped") or discard;
-                    } else if (r.states.at(j) or "pending") == "pending" {
-                        r.states.set(j, "skipped") or discard;
+                        r.states.set(j, core::StepState::Skipped) or discard;
+                    } else if (
+                        r.states.at(j) or core::StepState::Pending
+                    ) == core::StepState::Pending {
+                        r.states.set(j, core::StepState::Skipped) or discard;
                     }
                 }
                 j = j + 1;
@@ -3511,7 +3516,7 @@ locus Session {
         self.save_conversation(c);
         self.record.put_run(r);
         self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
-        if !failed && core::members_in(w, r, stage, "pending") > 0 {
+        if !failed && core::members_in(w, r, stage, core::StepState::Pending) > 0 {
             self.start_step(id); // the next members of the stage take the places freed
             return;
         }
@@ -3520,10 +3525,16 @@ locus Session {
         }
         // the stage has settled: where the run goes next
         let said = std::str::lower(std::str::trim(text));
-        let stage_failed = core::members_in(w, r, stage, "failed") > 0;
-        if !stage_failed && st.kind == "loop" && std::str::starts_with(said, "again") {
-            r.states.set(k, "active") or discard; // the loop runs again where it is
-        } else if !stage_failed && st.kind == "route" && std::str::starts_with(said, "next:") {
+        let stage_failed = core::members_in(w, r, stage, core::StepState::Failed) > 0;
+        if !stage_failed
+            && st.kind == core::StepKind::Loop
+            && std::str::starts_with(said, "again")
+        {
+            r.states.set(k, core::StepState::Active) or discard; // the loop runs again where it is
+        } else if !stage_failed
+            && st.kind == core::StepKind::Route
+            && std::str::starts_with(said, "next:")
+        {
             let to = core::step_named(w, route_target(text), k + 1);
             if to < 0 {
                 self.plan_event(
@@ -3536,7 +3547,7 @@ locus Session {
             } else {
                 let mut j = k + 1;
                 while j < to {
-                    r.states.set(j, "skipped") or discard;
+                    r.states.set(j, core::StepState::Skipped) or discard;
                     j = j + 1;
                 }
                 r.step = to;
@@ -4814,18 +4825,18 @@ locus Session {
 
 /// What a step's kind asks of the thread beyond its brief.
 fn kind_brief(w: core::Workflow, r: core::Run, st: core::Step, k: Int) -> String {
-    if st.kind == "aggregate" && st.stage > 0 {
+    if st.kind == core::StepKind::Aggregate && st.stage > 0 {
         return "This step aggregates. What the previous stage's members found:\n"
             + core::stage_results(w, r, st.stage - 1) + "\n";
     }
-    if st.kind == "route" {
+    if st.kind == core::StepKind::Route {
         return "This step routes. Begin your Work::done summary with `next: <Step>`, naming one of: "
             + core::names_after(w, k) + ".\n";
     }
-    if st.kind == "loop" {
+    if st.kind == core::StepKind::Loop {
         return "This step loops. Begin your Work::done summary with `again` if it should run once more, else with what it finished.\n";
     }
-    if st.kind == "verdict" {
+    if st.kind == core::StepKind::Verdict {
         return "This step gives a verdict: approve, or say exactly what must change.\n";
     }
     return "";

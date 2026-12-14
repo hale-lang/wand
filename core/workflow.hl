@@ -15,10 +15,29 @@
 // one at a time for now; running them side by side is the subagents' work.
 
 /// One step of a workflow, as DNA's board spells it.
+/// What a step asks of whoever performs it.
+@wire_case(snake)
+type StepKind = enum {
+    /// Do the work, and settle it with a summary.
+    Work,
+    /// Judge what came before: approve, or say what must change.
+    Verdict,
+    /// Pick which step comes next.
+    Route,
+    /// Gather what the members of the stage before found.
+    Aggregate,
+    /// Run again until its own verdict says the work is done.
+    Loop,
+};
+
+/// How a step of a running plan stands.
+@wire_case(snake)
+type StepState = enum { Pending, Active, Done, Failed, Skipped };
+
 type Step {
     name: String = "";
     at: String = "$assignee"; // $assignee, or position:<id> written as {id}
-    kind: String = "work"; // work | verdict | route | aggregate | loop
+    kind: StepKind = StepKind::Work;
     brief: String = "";
     /// The stage this step is a member of, 0-based; members share one.
     stage: Int = 0;
@@ -40,8 +59,8 @@ type Run {
     revision: Int = 1;
     /// The active step, 0-based; equal to the step count when all are done.
     step: Int = 0;
-    /// One per step: pending | active | done | failed | skipped
-    states: bounded[String; 32];
+    /// One per step.
+    states: bounded[StepState; 32];
     /// One per step: what its Work::done said, "" until it has.
     results: bounded[String; 32];
     /// One per step: the turn running it, 0 when none is.
@@ -181,11 +200,10 @@ fn parse_steps(text: String) -> ParsedSteps {
                 out.why = "a step needs its kind after @who (" + KINDS + "): " + s;
                 return out;
             };
-            let k = std::str::trim(kind);
-            if !kind_known(k) {
-                out.why = "a step's kind is one of " + KINDS + ", not `" + k + "`";
+            let k = StepKind::parse(kind.trim()) or {
+                out.why = "a step's kind is one of " + KINDS + ", not `" + kind.trim() + "`";
                 return out;
-            }
+            };
             let n = std::str::trim(name);
             if len(n) == 0 {
                 out.why = "a step needs a name: " + s;
@@ -213,15 +231,6 @@ fn parse_steps(text: String) -> ParsedSteps {
         out.why = "a workflow needs at least one step";
     }
     return out;
-}
-
-fn kind_known(k: String) -> Bool {
-    for known in std::str::split(KINDS, " ") {
-        if known == k {
-            return true;
-        }
-    }
-    return false;
 }
 
 /// `assignee` is `$assignee`; `{lead}` is `position:lead`.
@@ -259,7 +268,7 @@ fn steps_text(steps: bounded[Step; 32]) -> String {
         stage = s.stage;
         out = std::str::builder_append(
             out,
-            s.name + " @" + at_text(s.at) + " " + s.kind + ": " + s.brief,
+            s.name + " @" + at_text(s.at) + " " + StepKind::name(s.kind) + ": " + s.brief,
         );
     }
     return std::str::builder_finish(out);
@@ -271,7 +280,7 @@ fn fresh_run(conv: String, w: Workflow) -> Run {
     let n = w.steps.count();
     let mut i = 0;
     while i < n {
-        r.states.push(if i == 0 { "active" } else { "pending" }) or { break; };
+        r.states.push(if i == 0 { StepState::Active } else { StepState::Pending }) or { break; };
         r.results.push("") or { break; };
         r.turns.push(0) or { break; };
         r.children.push("") or { break; };
@@ -281,13 +290,13 @@ fn fresh_run(conv: String, w: Workflow) -> Run {
 }
 
 /// The sigil a step's state is drawn with.
-fn state_sigil(state: String) -> String {
+fn state_sigil(state: StepState) -> String {
     return match state {
-        "done" -> "✓",
-        "active" -> "●",
-        "failed" -> "✗",
-        "skipped" -> "–",
-        _ -> "○",
+        .Done -> "✓",
+        .Active -> "●",
+        .Failed -> "✗",
+        .Skipped -> "–",
+        .Pending -> "○",
     };
 }
 
@@ -313,14 +322,22 @@ fn reconcile_run(r: Run, prior: Workflow, w: Workflow) -> Run {
     while i < n {
         let st = w.steps.at(i) or Step { };
         let from = step_named(prior, st.name, 0);
-        let state = if from >= 0 { r.states.at(from) or "pending" } else { "pending" };
+        let state = if from >= 0 {
+            r.states.at(from) or StepState::Pending
+        } else {
+            StepState::Pending
+        };
         let found = if from >= 0 { r.results.at(from) or "" } else { "" };
         let running = if from >= 0 { r.turns.at(from) or 0 } else { 0 };
-        let settled = state == "done" || state == "failed" || state == "skipped";
+        let settled = state == StepState::Done
+            || state == StepState::Failed
+            || state == StepState::Skipped;
         if at < 0 && !settled {
             at = i;
         }
-        out.states.push(if state == "active" && running == 0 { "pending" } else { state }) or {
+        out.states.push(
+            if state == StepState::Active && running == 0 { StepState::Pending } else { state },
+        ) or {
             break;
         };
         out.results.push(found) or { break; };
@@ -331,9 +348,9 @@ fn reconcile_run(r: Run, prior: Workflow, w: Workflow) -> Run {
     }
     out.step = if at < 0 { n } else { at };
     if out.step < n {
-        let s0 = out.states.at(out.step) or "pending";
-        if s0 == "pending" {
-            out.states.set(out.step, "active") or discard;
+        let s0 = out.states.at(out.step) or StepState::Pending;
+        if s0 == StepState::Pending {
+            out.states.set(out.step, StepState::Active) or discard;
         }
     }
     return out;
@@ -432,11 +449,11 @@ fn running_in_stage(w: Workflow, r: Run, stage: Int) -> Int {
 }
 
 /// How many members of a stage are in a state.
-fn members_in(w: Workflow, r: Run, stage: Int, state: String) -> Int {
+fn members_in(w: Workflow, r: Run, stage: Int, state: StepState) -> Int {
     let mut count = 0;
     let mut i = 0;
     for st in w.steps {
-        if st.stage == stage && (r.states.at(i) or "pending") == state {
+        if st.stage == stage && (r.states.at(i) or StepState::Pending) == state {
             count = count + 1;
         }
         i = i + 1;
