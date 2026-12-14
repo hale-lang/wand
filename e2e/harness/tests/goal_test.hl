@@ -1,0 +1,95 @@
+// A goal run through a flow: a step settles with its verdict hand, a step
+// that stops in words is asked once to settle, and a step whose answers
+// end inside their reasoning is asked again and then failed.
+import ".." as e2e;
+import "../../../core" as core;
+
+const STEP: String = "performing one step of a plan";
+
+fn world(name: String) -> e2e::World {
+    return e2e::World { name: name };
+}
+
+fn with_flow(w: e2e::World) {
+    let mut s = w.settings();
+    s.flows.push(core::Flow { name: "one", text: "Do @{main} work: do the thing" }) or discard;
+    w.use_settings(s);
+    let _ = w.new_session();
+    w.command("flow use one");
+}
+
+fn settles_with_its_verdict() {
+    let w = world("goal-done");
+    with_flow(w);
+    w.script(
+        e2e::call(STEP, 1, "Work__done", r#"{"summary":"the thing is done"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.command("goal get the thing done");
+    let _ = w.settle();
+    std::test::assert_eq_str(w.steps(), "done", "the step is done");
+    std::test::assert(
+        w.notes("step").contains("the thing is done"),
+        "and its summary is the step's result",
+    );
+}
+
+fn words_alone_are_asked_once_to_settle() {
+    let w = world("goal-nudge");
+    with_flow(w);
+    w.script(
+        e2e::rule(STEP, 1, "", "I will do the thing next.", "")
+            + e2e::call(STEP, 1, "Work__done", r#"{"summary":"done after the nudge"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.command("goal get the thing done");
+    let _ = w.settle();
+    std::test::assert_eq_str(w.steps(), "done", "the step settles after one nudge");
+    std::test::assert(
+        w.request_with(
+            "You stopped without settling this step",
+        ).contains("I will do the thing next."),
+        "the nudge follows what the thread said",
+    );
+}
+
+fn an_empty_answer_is_asked_again_then_rescued() {
+    let w = world("goal-empty-rescued");
+    with_flow(w);
+    w.script(
+        e2e::think_only(STEP, 2)
+            + e2e::call(STEP, 1, "Work__done", r#"{"summary":"done on the third try"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.command("goal get the thing done");
+    let _ = w.settle();
+    std::test::assert_eq_str(
+        w.steps(),
+        "done",
+        "two empty answers, then the verdict: the step is done",
+    );
+    std::test::assert(
+        len(w.request_with("ended inside your reasoning")) > 0,
+        "the thread is told what happened",
+    );
+}
+
+fn an_answer_that_stays_empty_fails_the_step() {
+    let w = world("goal-empty-failed");
+    with_flow(w);
+    w.script(e2e::think_only(STEP, -1) + e2e::say("", "{}"));
+    w.command("goal get the thing done");
+    let _ = w.settle();
+    std::test::assert_eq_str(w.steps(), "failed", "a step with no answer and no call is not done");
+    std::test::assert(
+        w.notes("step").contains("with no answer and no tool call"),
+        "and the plan says why",
+    );
+}
+
+fn main() {
+    settles_with_its_verdict();
+    words_alone_are_asked_once_to_settle();
+    an_empty_answer_is_asked_again_then_rescued();
+    an_answer_that_stays_empty_fails_the_step();
+}

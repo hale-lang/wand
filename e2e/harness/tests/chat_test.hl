@@ -1,0 +1,36 @@
+// A prompt, a tool call, an answer: the loop's shortest path, end to end.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "chat" };
+    let conv = w.new_session();
+    std::test::assert(len(conv) > 0, "a session opens");
+
+    w.script(
+        e2e::call("read the file", 1, "Files__read", r#"{"path":"main.txt"}"#)
+            + e2e::say("read the file", "It holds three lines."),
+    );
+    let turn = w.prompt("read the file and say what it holds");
+    std::test::assert_eq_str(w.turn_state(turn), "done", "the turn settles as done");
+    std::test::assert_eq_str(w.calls(turn), "Files::read:ok", "the hand the model asked for ran");
+    std::test::assert_eq_str(
+        w.exit_of(turn).detail,
+        "It holds three lines.",
+        "the answer is the model's words",
+    );
+    std::test::assert_eq_str(w.exit_of(turn).thread, "main", "and main's to give");
+
+    // what went to the model the second time: the file, as the tool's result
+    let second = w.request_with("tool_call_id");
+    std::test::assert(second.contains("three"), "the hand's result reaches the model");
+    std::test::assert(second.contains("Files__write"), "main is offered the hands");
+
+    // a second turn remembers the first
+    w.script(e2e::say("", "Still three."));
+    let again = w.prompt("and now?");
+    std::test::assert_eq_int(again, turn + 1, "the next turn follows");
+    std::test::assert(
+        w.request_with("and now?").contains("It holds three lines."),
+        "the conversation so far goes with the next prompt",
+    );
+}

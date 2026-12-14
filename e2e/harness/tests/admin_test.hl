@@ -1,0 +1,32 @@
+// The admin position: switched to, it says hello unless a setting says not to.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "admin" };
+    let _ = w.new_session();
+    w.script(e2e::say("", "Hello, I am the admin."));
+    w.tell("admin on");
+    let hello = w.settle();
+    std::test::assert(w.conversation().admin, "the session is switched to admin");
+    std::test::assert_eq_str(w.exit_of(hello).thread, "admin", "and the admin says hello");
+    std::test::assert(
+        len(w.request_with("You were just switched on")) > 0,
+        "asked by the session, not the person",
+    );
+    w.tell("admin off");
+
+    let mut s = w.settings();
+    s.admin_hello = "off";
+    w.use_settings(s);
+    std::time::sleep(300ms);
+    w.script(e2e::say("", "unasked"));
+    w.tell("admin on");
+    std::time::sleep(500ms);
+    let _ = w.load();
+    std::test::assert_eq_int(
+        w.requests(),
+        0,
+        "with the hello off, switching to admin asks no model",
+    );
+    std::test::assert_eq_int(w.record.turn_count(w.conv), hello, "and starts no turn");
+}

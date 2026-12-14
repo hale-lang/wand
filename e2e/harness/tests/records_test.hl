@@ -1,0 +1,96 @@
+// What an earlier wand wrote, this one reads: a session recorded by the
+// v0.2.0 agent loads whole, and goes on from where it stopped. The fixture
+// under `e2e/fixtures/` is that agent's own output, never edited: when a
+// record's shape changes, this is the test that says whether old sessions
+// still open.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "records", fixture: "e2e/fixtures/v0.2.0" };
+    std::test::assert_eq_int(w.load(), 1, "the stored session is found");
+    w.conv = "c1";
+
+    // the session and its turns
+    let c = w.conversation();
+    std::test::assert_eq_str(
+        c.hat + " " + c.mode,
+        "backend chat",
+        "its hat, and its mode once its goal was met",
+    );
+    std::test::assert_eq_str(c.goal, "get the thing done", "and the goal it had");
+    std::test::assert_eq_str(w.turn_state(1), "done", "a turn's state");
+    std::test::assert_eq_str(w.calls(1), "Files::read:ok", "a turn's tool calls");
+    std::test::assert_eq_str(w.exit_of(1).detail, "It holds three lines.", "a turn's answer");
+    std::test::assert_eq_str(w.exit_of(2).thread, "scout", "a participant's turn is its own");
+
+    // the team, its toolsets, the proposals
+    std::test::assert_eq_str(
+        w.participant("scout").tools,
+        core::READ_HANDS,
+        "a participant's toolset",
+    );
+    std::test::assert_eq_str(w.participant("scout").hat, "backend", "and its hat");
+    std::test::assert_eq_str(
+        w.participant("builder").role,
+        "do.standard",
+        "a participant a proposal added",
+    );
+    std::test::assert_eq_str(
+        w.proposal(1).kind + " " + w.proposal(1).state,
+        "team approved",
+        "a proposal that was approved",
+    );
+    std::test::assert_eq_str(w.proposal(2).state, "pending", "and one still waiting");
+
+    // the plan, and what a hat's source gave
+    std::test::assert_eq_str(w.steps(), "done", "the plan's steps and how they stand");
+    std::test::assert_eq_str(
+        w.record.load_of("c1", "main|backend|conventions|file:docs/rules.md").text,
+        "Tabs, never spaces.",
+        "what a hat's section loaded when its wearer first turned",
+    );
+
+    // over the admin surface
+    std::test::assert(w.admin("sessions", "{}").contains("c1"), "the admin lists the session");
+    std::test::assert(w.admin("team_show", r#"{"conv":"c1"}"#).contains("scout"), "and its team");
+
+    // and it goes on: the old conversation and the old load are in the next turn
+    w.write_at(
+        w.root + "/config/wand/hats/backend.md",
+        "# conventions\n<!-- source: file:docs/rules.md -->\n",
+    );
+    w.write("docs/rules.md", "Changed since.");
+    w.wand("open c1");
+    std::time::sleep(300ms);
+    w.script(e2e::say("", "Still three."));
+    let next = w.prompt("and now?");
+    std::test::assert_eq_str(w.turn_state(next), "done", "a new turn in the old session settles");
+    let sent = w.request_with("and now?");
+    std::test::assert(
+        sent.contains("It holds three lines."),
+        "with the old conversation behind it",
+    );
+    std::test::assert(
+        sent.contains("Tabs, never spaces."),
+        "and the section as it was loaded then",
+    );
+
+    // a hat kept in the settings file, as wand before hats were files kept them
+    let mut s = w.settings();
+    s.hats.push(
+        core::Hat { name: "auditor", text: "You audit, and change nothing.", role: "think.deep" },
+    ) or discard;
+    w.use_settings(s);
+    std::time::sleep(300ms);
+    w.tell("hat auditor");
+    std::test::assert_eq_str(
+        w.conversation().hat,
+        "auditor",
+        "a hat from the settings file is still a hat",
+    );
+    std::test::assert(
+        std::io::fs::file_exists(w.root + "/config/wand/hats/auditor.md"),
+        "and is given a file of its own",
+    );
+}
