@@ -41,10 +41,20 @@ newest_nightly() {
     | sed 's/.*"\(nightly-[^"]*\)"/\1/' | sort -r | head -1
 }
 
+# the highest vX.Y.Z release, pre-release or not ("" when there is none): a
+# v0 release is published as a pre-release, which `releases/latest` leaves out
+newest_version() {
+  fetch "$api/releases?per_page=100" | tr -d '\n' | tr '{' '\n' \
+    | grep -o '"tag_name": *"v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"' \
+    | sed 's/.*"v\([^"]*\)"/\1/' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | sed 's/^/v/'
+}
+
 tag="${WAND_VERSION:-}"
 case "$tag" in
   "")
     tag=$(fetch "$api/releases/latest" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/' || true)
+    [ -n "$tag" ] || tag=$(newest_version 2>/dev/null || true)
+    [ "$tag" != "v" ] || tag=""
     if [ -z "$tag" ]; then
       tag=$(newest_nightly)
       [ -n "$tag" ] || die "no release and no nightly is published yet"
