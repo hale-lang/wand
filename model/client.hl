@@ -46,6 +46,32 @@ type Delta {
     finish: String = "";
 }
 
+/// What a thread asks a model for.
+@wire_case(snake)
+type Purpose = enum {
+    /// Main's answer to the person's prompt.
+    Answer,
+    /// A step of a plan, performed with the hands and settled with a verdict hand.
+    Work,
+    /// A participant speaking: a check-in, or an answer when spoken to.
+    Meta,
+    /// The planner in plan mode, talking the team and the workflow through.
+    Planning,
+    /// The admin position.
+    Admin,
+    /// The planner writing a goal's plan, and writing it again as the goal moves.
+    Plan,
+    Replan,
+    /// The planner's small calls beside a turn: a name for the session, a
+    /// guess at the next prompt, the kind of ask this is, a summary to save context.
+    Title,
+    Suggest,
+    Analyze,
+    Compact,
+    /// Not a call's purpose: a delta that reports one round's spend, between a turn's calls.
+    Round,
+};
+
 /// A streamed answer's progress, on the bus: `tag` and `turn` name the
 /// conversation turn it belongs to; `done` marks the last one, which
 /// carries the finish, the usage, and the error when the stream failed.
@@ -54,8 +80,8 @@ type StreamDelta {
     turn: Int = 0;
     /// Which thread of the session asked: main, planner, guard, …
     thread: String = "main";
-    /// What the thread was doing: answer, analyze, suggest, …
-    purpose: String = "answer";
+    /// What the thread was doing.
+    purpose: Purpose = Purpose::Answer;
     /// The round of the tool loop a marker belongs to; 0 when it is not a marker.
     round: Int = 0;
     /// A work's verdict text when the turn settled through Work::done or Work::fail.
@@ -494,7 +520,7 @@ locus Model {
         tag: String,
         turn: Int,
         thread: String,
-        purpose: String,
+        purpose: Purpose,
         /// A file to keep the exchange in, request then response; "" keeps none.
         keep: String
     ) -> StreamEnd {
@@ -702,7 +728,7 @@ locus Model {
                 finish: finish,
                 // a work that ends in plain words has said its result in this last
                 // call: that, not everything the turn streamed, is what it hands on
-                verdict: if purpose == "work" && len(error) == 0 && finish != "cancelled" {
+                verdict: if purpose == Purpose::Work && len(error) == 0 && finish != "cancelled" {
                     std::str::trim(whole)
                 } else {
                     ""
@@ -742,7 +768,7 @@ locus Model {
         tag: String,
         turn: Int,
         thread: String,
-        purpose: String,
+        purpose: Purpose,
         keep: String
     ) -> StreamEnd {
         let prompt = transcript_text(messages);
