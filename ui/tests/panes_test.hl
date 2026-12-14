@@ -303,4 +303,99 @@ fn main() {
         ui::screen_text(screen).contains("no plan yet"),
         "a session with no steps says so",
     );
+
+    // the strip: the same run across two rows
+    screen.resize(120, 4);
+    screen.clear();
+    ui::draw_strip(screen, 0, 0, 120, flow, run, pal);
+    let strip = ui::screen_text(screen);
+    std::test::assert(
+        strip.contains("Implement") && strip.contains("Merge"),
+        "every step that fits is on the strip",
+    );
+    std::test::assert(
+        strip.contains("─▶") && strip.contains("│"),
+        "stages follow one another, members stand side by side",
+    );
+    std::test::assert(
+        strip.contains("change-request@2 · step 2/4"),
+        "and the right end says where the run is",
+    );
+    screen.resize(50, 4);
+    screen.clear();
+    ui::draw_strip(screen, 0, 0, 50, flow, run, pal);
+    std::test::assert(
+        ui::screen_text(screen).contains("…"),
+        "steps that do not fit end in an ellipsis",
+    );
+
+    // a pane that scrolls
+    std::test::assert_eq_str(
+        ui::scroll_hint(false, 3),
+        "",
+        "a pane without the keys says nothing of scrolling",
+    );
+    std::test::assert_eq_str(ui::scroll_hint(true, 0), "  ↑↓ scroll", "one with them says how");
+    std::test::assert_eq_str(
+        ui::scroll_hint(true, 3),
+        "  ↑↓ scroll · 3 back",
+        "and how far back it is",
+    );
+    std::test::assert(ui::path_in_tree("docs/plan.md"), "a path in the tree may be shown");
+    std::test::assert(
+        !ui::path_in_tree("/etc/passwd") && !ui::path_in_tree("../other/x"),
+        "one outside it may not",
+    );
+
+    // a file pane shows the end of the file, or further back
+    let ten = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10";
+    screen.resize(40, 3);
+    screen.clear();
+    ui::draw_file(screen, 0, 0, 40, 3, ten, 0);
+    let tail = ui::screen_text(screen);
+    std::test::assert(
+        tail.contains("l8") && tail.contains("l10") && !tail.contains("l7"),
+        "the last lines of the file",
+    );
+    screen.clear();
+    ui::draw_file(screen, 0, 0, 40, 3, ten, 4);
+    let earlier = ui::screen_text(screen);
+    std::test::assert(
+        earlier.contains("l4") && earlier.contains("l6") && !earlier.contains("l7"),
+        "scrolled back, the lines before",
+    );
+    screen.clear();
+    ui::draw_file(screen, 0, 0, 40, 3, ten, 99);
+    std::test::assert(
+        ui::screen_text(screen).contains("l1") && ui::screen_text(screen).contains("l3"),
+        "and no further than its first",
+    );
+    screen.clear();
+    ui::draw_file(screen, 0, 0, 40, 3, "", 0);
+    std::test::assert(
+        ui::screen_text(screen).contains("empty, or not there yet"),
+        "an empty file says so",
+    );
+
+    // a log pane: which events its words pick
+    let call = core::TurnEvent {
+        kind: core::EventKind::Call,
+        thread: "main",
+        purpose: "Files::read",
+        status: "ok",
+    };
+    std::test::assert(ui::event_matches(call, "call"), "by kind");
+    std::test::assert(
+        ui::event_matches(call, "critic Files"),
+        "by any of the words, in its purpose",
+    );
+    std::test::assert(!ui::event_matches(call, "critic planner"), "and not when none is there");
+    std::test::assert(!ui::event_matches(call, ""), "no words pick nothing");
+    let none_picked: bounded[core::TurnEvent; 64] = [];
+    screen.clear();
+    ui::draw_log(screen, 0, 0, 40, none_picked, pal);
+    std::test::assert(
+        ui::screen_text(screen).contains("nothing matches yet"),
+        "a log with nothing picked says so",
+    );
 }

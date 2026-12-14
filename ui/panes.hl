@@ -416,3 +416,144 @@ fn draw_flow(
         row = row + 1;
     }
 }
+
+// ---- the workflow strip ------------------------------------------------------
+
+/// Draw a run of a workflow across two rows from `y`: its steps left to
+/// right with who does each under it, the active one lit, members of a
+/// stage side by side, and at the right which step of how many it is on.
+/// Steps that do not fit end in an ellipsis.
+fn draw_strip(
+    s: tui::Screen,
+    x0: Int,
+    y: Int,
+    w: Int,
+    flow: core::Workflow,
+    r: core::Run,
+    pal: core::Palette
+) {
+    let n = flow.steps.count();
+    let on = if r.step < n { r.step + 1 } else { n };
+    let place = f"{flow.id}@{flow.revision} · step {on}/{n}";
+    let right = x0 + w - tui::str_width(place) - 2;
+    s.put(right, y, place, -1, -1, DIM);
+    if n == 0 {
+        s.put(x0 + 2, y, "no workflow", -1, -1, DIM);
+        return;
+    }
+    let mut x = x0 + 2;
+    for at in 0..n {
+        let st = flow.steps.at(at) or core::Step { };
+        let state = r.states.at(at) or core::StepState::Pending;
+        let label = " " + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + " ";
+        let under = core::at_text(st.at);
+        let wide = tui::str_width(label);
+        let seg = if wide > tui::str_width(under) + 2 { wide } else { tui::str_width(under) + 2 };
+        if x + seg + 4 > right {
+            s.put(x, y, "…", -1, -1, DIM);
+            break;
+        }
+        match state {
+            .Active -> {
+                s.put(x, y, label, -1, pal.selected_bg, BOLD);
+            },
+            .Done -> {
+                s.put(x, y, label, DONE_FG, -1, 0);
+            },
+            .Failed -> {
+                s.put(x, y, label, pal.fail, -1, 0);
+            },
+            .Pending -> {
+                s.put(x, y, label, -1, -1, DIM);
+            },
+            .Skipped -> {
+                s.put(x, y, label, -1, -1, 0);
+            },
+        }
+        s.put(x + 1, y + 1, under, -1, -1, DIM);
+        x = x + seg;
+        if at + 1 < n {
+            // a member of the same stage stands beside, the next stage follows
+            let next = flow.steps.at(at + 1) or core::Step { };
+            s.put(x, y, if next.stage == st.stage { "  │ " } else { " ─▶ " }, -1, -1, DIM);
+            x = x + 4;
+        }
+    }
+}
+
+// ---- a pane that scrolls -----------------------------------------------------
+
+/// What a scrolling pane adds to its title while it has the keys: how to
+/// scroll, and how far back it is.
+fn scroll_hint(focused: Bool, back: Int) -> String {
+    if !focused {
+        return "";
+    }
+    return "  ↑↓ scroll" + (if back > 0 { f" · {back} back" } else { "" });
+}
+
+/// Whether a path is one a file pane may show: inside the tree.
+fn path_in_tree(path: String) -> Bool {
+    return !path.starts_with("/") && !path.contains("..");
+}
+
+/// The most lines of a file a pane keeps: its tail.
+const FILE_LINES: Int = 512;
+
+/// Draw the end of a file's text in the `h` rows from `y`, scrolled `back`
+/// lines from its last. A file longer than a pane keeps shows its tail.
+fn draw_file(s: tui::Screen, x: Int, y: Int, w: Int, h: Int, text: String, back: Int) {
+    if len(text) == 0 {
+        s.put(x, y, fit("empty, or not there yet", w), -1, -1, DIM);
+        return;
+    }
+    let mut lines: bounded[String; 512] = [];
+    for line in std::str::lines(text) {
+        if lines.count() == FILE_LINES {
+            lines.clear();
+        }
+        lines.push(line) or discard;
+    }
+    let total = lines.count();
+    let mut last = total - back;
+    if last < h {
+        last = if total < h { total } else { h };
+    }
+    let first = if last > h { last - h } else { 0 };
+    for at in first..last {
+        s.put(x, y + (at - first), fit(lines.at(at) or "", w), -1, -1, 0);
+    }
+}
+
+/// Whether an event is one a log pane narrowed by `words` shows: any of
+/// the words is in its kind, its thread, its purpose or its status.
+fn event_matches(e: core::TurnEvent, words: String) -> Bool {
+    let hay = " " + core::EventKind::name(e.kind) + " " + e.thread + " " + e.purpose + " "
+        + e.status + " ";
+    for word in words.split(" ") {
+        if len(word) > 0 && hay.contains(word) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Draw the events a log pane picked, newest first as they were picked,
+/// oldest at the top.
+fn draw_log(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    picked: bounded[core::TurnEvent; 64],
+    pal: core::Palette
+) {
+    let n = picked.count();
+    if n == 0 {
+        s.put(x, y, fit("nothing matches yet", w), -1, -1, DIM);
+        return;
+    }
+    for row in 0..n {
+        draw_event_row(s, x, y + row, w, picked.at(n - 1 - row) or core::TurnEvent { }, false, pal);
+    }
+}

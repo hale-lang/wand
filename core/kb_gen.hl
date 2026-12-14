@@ -437,7 +437,7 @@ const KB_JSON: String = """
      {
       "topic": "module/ui/panes.hl",
       "title": "module ui/panes.hl",
-      "text": "The panes beside a conversation that keep score: who is in the session\nand when each last spoke, which hands it holds and when each last ran.\nThe screen counts; these say what a row reads and draw it.\n\nDeclares: draw_pane_title, RULE_FG, BUSY_FG, SPINNER, spinner, PersonLine, person_text, person_score, draw_people, ToolLine, shown_policy, tools_title, draw_tools, draw_hats, HAT_WORDS_ROWS, DONE_FG, kind_mark, flow_title, step_text, step_tail, draw_flow"
+      "text": "The panes beside a conversation that keep score: who is in the session\nand when each last spoke, which hands it holds and when each last ran.\nThe screen counts; these say what a row reads and draw it.\n\nDeclares: draw_pane_title, RULE_FG, BUSY_FG, SPINNER, spinner, PersonLine, person_text, person_score, draw_people, ToolLine, shown_policy, tools_title, draw_tools, draw_hats, HAT_WORDS_ROWS, DONE_FG, kind_mark, flow_title, step_text, step_tail, draw_flow, draw_strip, scroll_hint, path_in_tree, FILE_LINES, draw_file, event_matches, draw_log"
      },
      {
       "topic": "module/ui/person_page.hl",
