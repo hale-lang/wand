@@ -1312,8 +1312,8 @@ fn fold_session(id: String) -> FoldedSession {
             let c = r.conversation;
             f.id = c.id;
             f.title = c.title;
-            f.mode = if c.admin { "admin" } else { c.mode };
-            f.state = c.state;
+            f.mode = if c.admin { "admin" } else { core::Mode::name(c.mode) };
+            f.state = core::SessionState::name(c.state);
             f.turns = c.turns;
             f.born = c.born;
         }

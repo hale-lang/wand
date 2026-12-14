@@ -7,8 +7,8 @@ type HostConv {
     tree: String = "";
     id: String = "";
     title: String = "";
-    state: String = "";
-    mode: String = "";
+    state: SessionState = SessionState::Idle;
+    mode: Mode = Mode::Chat;
     turns: Int = 0;
     /// When its record was last written to.
     at: Time = `1970-01-01T00:00:00Z`;

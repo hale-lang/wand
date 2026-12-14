@@ -1801,14 +1801,14 @@ locus Session {
             let c = self.record.conversations.get(
                 self.record.index_of(a.conv),
             ) or core::Conversation { };
-            let wid = if c.mode == "goal" { "goal" } else { w.id };
+            let wid = if c.mode == core::Mode::Goal { "goal" } else { w.id };
             let _ = self.install_workflow(
                 a.conv,
                 wid,
                 a.steps_text,
                 "you, approving #" + to_string(id),
             );
-            if c.mode == "goal" && c.step_turn == 0 {
+            if c.mode == core::Mode::Goal && c.step_turn == 0 {
                 self.start_step(a.conv);
             }
         } else {
@@ -1888,7 +1888,7 @@ locus Session {
         let t = core::Turn {
             conv: id,
             n: n,
-            state: "running",
+            state: core::TurnState::Running,
             role: c.role,
             model: self.target(c.role),
             started: now,
@@ -1910,7 +1910,14 @@ locus Session {
             };
             self.record.events.push(skipped);
             self.save_event(skipped);
-            self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
+            self.end_turn(
+                turn_at,
+                n,
+                core::TurnState::Skipped,
+                "no backend is set; :settings",
+                0,
+                0,
+            );
             return;
         }
         if n == 1 && core::untitled(c.title) && !c.admin && !c.plan && !self.bare(id) {
@@ -1924,7 +1931,7 @@ locus Session {
             self.start_planning(id, n);
             return;
         }
-        if c.mode == "goal" {
+        if c.mode == core::Mode::Goal {
             self.start_replan(id, n, "note");
             return;
         }
@@ -2019,7 +2026,8 @@ locus Session {
                 + "A participant a proposal adds never checks in by itself; give it `every <name> <turns> <min>` only when it should speak up unasked. "
                 + "main, planner, guard, ops and admin are built in and stay: propose new participants beside them, never their removal. "
                 + "A proposal the harness refuses tells you why: correct it and propose again.\n\n"
-                + "Right now: session " + c.id + " (\"" + c.title + "\", mode " + c.mode + ")"
+                + "Right now: session " + c.id + " (\"" + c.title + "\", mode "
+                + core::Mode::name(c.mode) + ")"
                 + (if len(c.goal) > 0 { ", goal: " + c.goal } else { "" })
                 + ". Its workflow is " + w.id + "@" + to_string(w.revision) + ": "
                 + core::steps_text(w.steps)
@@ -2156,7 +2164,7 @@ locus Session {
                 + core::DESIGN
                 + "\n\n"
                 + "## Right now\n\nYou are standing in session " + c.id + " (\"" + c.title
-                + "\", mode " + c.mode + "), whose history follows. "
+                + "\", mode " + core::Mode::name(c.mode) + "), whose history follows. "
                 + "Your hands read the harness's record and write its configuration; nothing else. Read the settings, the sessions or the "
                 + "ledger through them before changing anything, and say in one line what you changed and why. A write asks the person "
                 + "unless their approve mode is auto or all. You cannot change the laws or the code; say so when asked.",
@@ -2339,7 +2347,7 @@ locus Session {
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         let t = std::str::trim(text);
         if len(t) == 0 {
-            if c.mode != "goal" {
+            if c.mode != core::Mode::Goal {
                 self.say("no goal; `/goal <objective>` sets one");
             } else {
                 let r = self.record.run_of(conv);
@@ -2354,7 +2362,7 @@ locus Session {
         }
         if t == "stop" {
             self.fence_run(conv);
-            c.mode = "chat";
+            c.mode = core::Mode::Chat;
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
             self.save_conversation(c);
@@ -2367,7 +2375,7 @@ locus Session {
             self.say("no backend is set; :settings");
             return;
         }
-        c.mode = "goal";
+        c.mode = core::Mode::Goal;
         c.goal = t;
         c.step_turn = 0;
         self.record.conversations.set(i, c) or discard;
@@ -2386,7 +2394,7 @@ locus Session {
             self.end_turn(
                 self.record.turn_index(conv, n),
                 n,
-                "done",
+                core::TurnState::Done,
                 "runs the flow " + w.id + "@" + to_string(w.revision),
                 0,
                 0,
@@ -2407,7 +2415,7 @@ locus Session {
         }
         let at = self.record.turn_index(id, n);
         let mut t = self.record.turns.get(at) or core::Turn { };
-        if t.state != "interrupted" {
+        if t.state != core::TurnState::Interrupted {
             return;
         }
         let age = core::clock() - t.started;
@@ -2420,7 +2428,7 @@ locus Session {
             );
             return;
         }
-        t.state = "resumed";
+        t.state = core::TurnState::Resumed;
         self.record.turns.set(at, t) or discard;
         self.save_turn(t);
         let i = self.record.index_of(id);
@@ -2431,7 +2439,7 @@ locus Session {
             "turn " + to_string(n) + " was interrupted " + core::dur_text(t.started, core::clock())
                 + " ago; running it again",
         );
-        if c.mode == "goal" && c.step_turn == n {
+        if c.mode == core::Mode::Goal && c.step_turn == n {
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
             self.save_conversation(c);
@@ -2461,7 +2469,7 @@ locus Session {
         while k > 0 {
             k = k - 1;
             let t = self.record.turns.get(k) or core::Turn { };
-            if t.conv == id && t.state == "running" {
+            if t.conv == id && t.state == core::TurnState::Running {
                 return true;
             }
         }
@@ -2586,7 +2594,7 @@ locus Session {
         let t = core::Turn {
             conv: id,
             n: n,
-            state: "running",
+            state: core::TurnState::Running,
             role: c.role,
             model: self.target(c.role),
             started: now,
@@ -2969,7 +2977,7 @@ locus Session {
             self.end_turn(
                 turn_at,
                 d.turn,
-                "failed",
+                core::TurnState::Failed,
                 "the planner failed: " + d.error,
                 d.input_tokens,
                 d.output_tokens,
@@ -2991,7 +2999,7 @@ locus Session {
                 self.end_turn(
                     turn_at,
                     d.turn,
-                    "failed",
+                    core::TurnState::Failed,
                     "no plan; try `/goal` again with more detail",
                     0,
                     0,
@@ -3012,7 +3020,7 @@ locus Session {
             self.end_turn(
                 turn_at,
                 d.turn,
-                "done",
+                core::TurnState::Done,
                 "Plan: " + title + "\n" + core::numbered_steps(parsed.steps),
                 0,
                 0,
@@ -3044,7 +3052,7 @@ locus Session {
         self.end_turn(
             turn_at,
             d.turn,
-            "done",
+            core::TurnState::Done,
             if len(reply) > 0 { reply } else { "(the planner gave no reply)" },
             0,
             0,
@@ -3084,7 +3092,7 @@ locus Session {
             }
         }
         if action == "finish" {
-            c.mode = "chat";
+            c.mode = core::Mode::Chat;
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
             self.save_conversation(c);
@@ -3098,7 +3106,7 @@ locus Session {
         if r1.step >= self.record.workflow_of(d.tag).steps.count() {
             // every step has settled and the planner added none: the goal is over.
             // Asking the planner again would ask forever when it has nothing to say
-            c.mode = "chat";
+            c.mode = core::Mode::Chat;
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
             self.save_conversation(c);
@@ -3257,7 +3265,7 @@ locus Session {
         let i = self.record.index_of(id);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         c.step_turn = turn;
-        c.state = "thinking";
+        c.state = core::SessionState::Thinking;
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         let now = core::clock();
@@ -3378,7 +3386,7 @@ locus Session {
         while i < n {
             let c = self.record.conversations.get(i) or core::Conversation { };
             i = i + 1;
-            if c.mode != "goal" {
+            if c.mode != core::Mode::Goal {
                 continue;
             }
             let r = self.record.run_of(c.id);
@@ -4366,7 +4374,13 @@ locus Session {
         self.record.events.set(call_at, call) or discard;
         self.save_event(call);
         self.save_event(exit);
-        t.state = if failed { "failed" } else if cancelled { "cancelled" } else { "done" };
+        t.state = if failed {
+            core::TurnState::Failed
+        } else if cancelled {
+            core::TurnState::Cancelled
+        } else {
+            core::TurnState::Done
+        };
         self.note_usage(d); // the main thread's call, to the ledger
         t.calls = t.calls + 1;
         t.tokens_in = t.tokens_in + d.input_tokens;
@@ -4376,19 +4390,19 @@ locus Session {
         self.save_turn(t);
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
-        c.state = if failed { "failed" } else { "idle" };
+        c.state = if failed { core::SessionState::Failed } else { core::SessionState::Idle };
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.note_context(d.tag, d.turn, d.input_tokens);
         if cancelled {
             self.settle_rounds(d.tag, d.turn, "cancelled");
-            if d.purpose == "work" && c.mode == "goal" {
+            if d.purpose == "work" && c.mode == core::Mode::Goal {
                 self.after_work(d.tag, d.turn, "work_failed", "cancelled by you");
             }
             self.send_queued();
             return;
         }
-        if d.purpose == "work" && c.mode == "goal" {
+        if d.purpose == "work" && c.mode == core::Mode::Goal {
             self.after_work(
                 d.tag,
                 d.turn,
@@ -4562,7 +4576,14 @@ locus Session {
     // @unbounded: the log grows with the session, one row per thing that happened
     @unbounded
 
-    fn end_turn(turn_at: Int, n: Int, state: String, answer: String, tin: Int, tout: Int) {
+    fn end_turn(
+        turn_at: Int,
+        n: Int,
+        state: core::TurnState,
+        answer: String,
+        tin: Int,
+        tout: Int
+    ) {
         let now = core::clock();
         let mut t = self.record.turns.get(turn_at) or core::Turn { };
         t.state = state;
@@ -4580,7 +4601,7 @@ locus Session {
             label: "wand",
             thread: "main",
             purpose: "reply",
-            status: state,
+            status: core::TurnState::name(state),
             detail: answer,
             at: now,
         };
@@ -4588,7 +4609,7 @@ locus Session {
         self.save_event(exit);
         let i = self.record.index_of(t.conv);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
-        c.state = state;
+        c.state = core::session_after(state);
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
     }
@@ -4784,7 +4805,7 @@ locus Session {
         }
         let mut c = self.record.conversations.get(i) or core::Conversation { id: id };
         c.turns = c.turns + 1;
-        c.state = "thinking";
+        c.state = core::SessionState::Thinking;
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
     }

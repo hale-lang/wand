@@ -14,7 +14,7 @@ fn main() {
     // the session and its turns
     let c = w.conversation();
     std::test::assert_eq_str(
-        c.hat + " " + c.mode,
+        c.hat + " " + core::Mode::name(c.mode),
         "backend chat",
         "its hat, and its mode once its goal was met",
     );

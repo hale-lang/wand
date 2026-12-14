@@ -2,11 +2,36 @@
 // In memory for now; the record of a session (its trace) is the next
 // increment, and this list will be read from it.
 
+/// Where a session stands between the person and its threads.
+@wire_case(snake)
+type SessionState = enum {
+    /// Nothing is running: it waits for the person.
+    Idle,
+    /// A turn is running.
+    Thinking,
+    /// A hand waits for the person's answer.
+    Waiting,
+    Done,
+    /// Its last turn failed.
+    Failed,
+    /// Its last turn was never asked of a model.
+    Skipped,
+    /// It was running when its agent stopped.
+    Interrupted,
+    /// A word a later wand wrote, kept as it is.
+    Other(String) `json:",other"`,
+};
+
+/// How a session is driven: the person's prompts one by one, or a goal the
+/// planner holds a plan for and runs step by step.
+@wire_case(snake)
+type Mode = enum { Chat, Goal };
+
 /// One conversation as the list shows it.
 type Conversation {
     id: String = "";
     title: String = "";
-    state: String = "idle"; // idle | thinking | waiting | done
+    state: SessionState = SessionState::Idle;
     role: String = "do.standard";
     turns: Int = 0;
     born: Time = `1970-01-01T00:00:00Z`;
@@ -15,7 +40,7 @@ type Conversation {
     confidence: Float = 0.0;
     /// chat: your prompts go to the main thread one by one. goal: the planner
     /// holds a plan and runs it step by step; your prompts are notes to it.
-    mode: String = "chat";
+    mode: Mode = Mode::Chat;
     goal: String = "";
     /// The hat the main thread wears in this conversation; "" is the empty hat.
     hat: String = "";
@@ -81,4 +106,15 @@ fn short_title(s: String) -> String {
         return t;
     }
     return t[0..48];
+}
+
+/// Where a session stands once a turn of its own has ended that way.
+fn session_after(turn: TurnState) -> SessionState {
+    return match turn {
+        .Done -> SessionState::Done,
+        .Failed -> SessionState::Failed,
+        .Skipped -> SessionState::Skipped,
+        .Interrupted -> SessionState::Interrupted,
+        _ -> SessionState::Idle,
+    };
 }
