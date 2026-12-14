@@ -200,36 +200,36 @@ locus Admin {
             }
             s.default_workflow = v;
         } else if f == "approve" {
-            if v != "ask" && v != "auto" && v != "all" {
+            s.approve = core::Approve::parse(v);
+            if !core::approve_known(s.approve) {
                 fail hands::HandError {
                     kind: "refused",
                     reason: "approve is one of: ask, auto, all",
                 };
             }
-            s.approve = v;
         } else if f == "read_roots" {
             s.read_roots = v;
         } else if f == "language_layer" {
-            if v != "auto" && v != "off" {
+            s.language_layer = core::LanguageLayer::parse(v);
+            if !core::layer_known(s.language_layer) {
                 fail hands::HandError {
                     kind: "refused",
                     reason: "language_layer is one of: auto, off",
                 };
             }
-            s.language_layer = v;
         } else if f == "admin_hello" {
-            if v != "on" && v != "off" {
+            s.admin_hello = core::Switch::parse(v);
+            if !core::switch_known(s.admin_hello) {
                 fail hands::HandError { kind: "refused", reason: "admin_hello is one of: on, off" };
             }
-            s.admin_hello = v;
         } else if f == "proposals" {
-            if v != "review" && v != "apply" {
+            s.proposals = core::Proposals::parse(v);
+            if !core::proposals_known(s.proposals) {
                 fail hands::HandError {
                     kind: "refused",
                     reason: "proposals is one of: review, apply",
                 };
             }
-            s.proposals = v;
         } else if f == "max_tokens"
             || f == "max_rounds"
             || f == "suggest_strength"
@@ -1135,11 +1135,11 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "max_tokens" -> to_string(s.max_tokens),
         "max_rounds" -> to_string(s.max_rounds),
         "suggest_strength" -> to_string(s.suggest_strength),
-        "approve" -> s.approve,
+        "approve" -> core::Approve::name(s.approve),
         "read_roots" -> s.read_roots,
-        "language_layer" -> s.language_layer,
-        "admin_hello" -> s.admin_hello,
-        "proposals" -> s.proposals,
+        "language_layer" -> core::LanguageLayer::name(s.language_layer),
+        "admin_hello" -> core::Switch::name(s.admin_hello),
+        "proposals" -> core::Proposals::name(s.proposals),
         "compact_at" -> to_string(s.compact_at),
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,

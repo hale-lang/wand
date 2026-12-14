@@ -38,7 +38,7 @@ type StreamAsk {
     ops_model: String = "";
     /// How asks are answered: ask (the person, always), auto (policy asks answer themselves; the ops
     /// position's own asks still reach the person), all (everything short of a refusal runs).
-    auto: String = "ask";
+    auto: core::Approve = core::Approve::Ask;
     /// The person's extra deny patterns for web fetches (Tool(Web::fetch) options: `deny = …`).
     web_deny: String = "";
     /// Other trees the person granted for reading, `;`-separated (/roots).

@@ -54,4 +54,32 @@ fn main() {
         core::Conversation::api_encode(later).contains("\"state\":\"hibernating\""),
         "and writes it back as it was",
     );
+
+    // the settings file: its words are the ones it always held, and a word
+    // typed by hand that is none of them costs that one setting, not the file
+    let kept = core::Settings::api_decode(
+        "{\"gateway\":\"g\",\"approve\":\"auto\",\"proposals\":\"apply\",\"admin_hello\":\"off\",\"language_layer\":\"off\"}",
+    ) or core::Settings { };
+    std::test::assert(
+        kept.approve == core::Approve::Auto && kept.proposals == core::Proposals::Apply,
+        "the settings' words read",
+    );
+    std::test::assert(
+        kept.admin_hello == core::Switch::Off && kept.language_layer == core::LanguageLayer::Off,
+        "each as its own",
+    );
+    let written = core::Settings::api_encode(kept);
+    std::test::assert(
+        written.contains("\"approve\":\"auto\"") && written.contains("\"admin_hello\":\"off\""),
+        "and are written as they were",
+    );
+    let odd = core::Settings::api_decode(
+        "{\"gateway\":\"mine\",\"approve\":\"always\",\"max_rounds\":77}",
+    ) or core::Settings { };
+    std::test::assert_eq_str(odd.gateway, "mine", "a file with an unknown word still reads");
+    std::test::assert_eq_int(odd.max_rounds, 77, "with everything else it holds");
+    std::test::assert(
+        core::with_known_words(odd).approve == core::Approve::Ask,
+        "and the unknown word reads as the default",
+    );
 }

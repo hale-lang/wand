@@ -260,7 +260,7 @@ locus Legs {
         sp.launch.identity = c.position;
         sp.launch.backend = "habitat";
         sp.launch.agents_dir = self.agents_root;
-        sp.settings.approve = "all";
+        sp.settings.approve = core::Approve::All;
         let why = core::launch_agent(
             self.agent_binary,
             self.agents_root,
