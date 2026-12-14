@@ -52,6 +52,11 @@ fn person_raw(p: core::Participant, row: PersonRow) -> String {
 /// one it wears now: for main that is the session's own.
 fn person_form(p: core::Participant, session: String) -> Form {
     let mut form = Form {
+        keys: if p.builtin {
+            "space cycles the hat"
+        } else {
+            "space cycles the hat  ·  d drops it from this session"
+        },
         title: "Participant(" + p.name + ")   in session " + session
             + (if p.builtin { "   built in: " + p.brief } else { "" }),
     };
@@ -105,15 +110,14 @@ fn person_hat_line(p: core::Participant, hat: String) -> String {
     return if p.name == "main" { "hat " + word } else { "meta hat " + p.name + " " + word };
 }
 
-/// The line to say to the agent for a row set to what was typed, "" when
-/// the row is not one that is typed into or the participant is built in
-/// and the row is not its hat.
-fn person_typed(p: core::Participant, row: PersonRow, typed: String) -> String {
+/// What to say to the agent for a row set to what was typed. A builtin
+/// participant's page changes its hat and nothing else.
+fn person_typed(p: core::Participant, row: PersonRow, typed: String) -> Said {
     let value = typed.trim();
     if p.builtin && row != PersonRow::Hat {
-        return "";
+        return Said { why: p.name + " is built in; only its hat changes" };
     }
-    return match row {
+    let line = match row {
         .Hat -> person_hat_line(p, value),
         .Role -> "meta role " + p.name + " " + value,
         .Brief -> "meta brief " + p.name + ": " + value,
@@ -121,6 +125,11 @@ fn person_typed(p: core::Participant, row: PersonRow, typed: String) -> String {
         .EveryMinutes -> f"meta every {p.name} {p.every_turns} {value}",
         .Tools -> "meta tools " + p.name + " " + (if len(value) > 0 { value } else { "all" }),
         _ -> "",
+    };
+    return if len(line) > 0 {
+        Said { line: line }
+    } else {
+        Said { why: "that row is not typed into" }
     };
 }
 

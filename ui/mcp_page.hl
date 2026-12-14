@@ -44,6 +44,7 @@ fn mcp_raw(m: core::McpServer, row: McpRow) -> String {
 fn mcp_form(s: core::Settings, name: String, offered: Int) -> Form {
     let m = mcp_open(s, name);
     let mut form = Form {
+        keys: "d removes this server",
         title: "MCP server(" + (if len(name) > 0 { name } else { "new" })
             + ")   its address and the file holding its bearer, kept in " + core::settings_path(),
     };

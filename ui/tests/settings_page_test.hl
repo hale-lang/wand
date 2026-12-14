@@ -127,7 +127,6 @@ fn main() {
         ui::SettingRow::index(ui::SettingRow::Approve),
         false,
         tui::TextInput { focus: false },
-        "",
         core::Palette { },
     );
     let text = ui::screen_text(screen);

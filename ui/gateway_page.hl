@@ -55,6 +55,7 @@ fn gateway_form(s: core::Settings, name: String, test: String) -> Form {
     let g = gateway_open(s, name);
     let cli = g.backend == "cli";
     let mut form = Form {
+        keys: "d removes this gateway",
         title: "Gateway(" + (if len(name) > 0 { name } else { "new" })
             + ")   a backend, its address and its key slot, kept in " + core::settings_path(),
     };

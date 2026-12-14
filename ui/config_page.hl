@@ -1,0 +1,51 @@
+// A session's own page: its title, the workflow it follows and that
+// workflow's steps. The session is the agent's to change, so an edit is a
+// line said to it.
+
+/// The rows of a session's page.
+type ConfigRow = enum { Title, Workflow, Steps };
+
+fn config_row(at: Int) -> ConfigRow {
+    for row in ConfigRow::variants {
+        if ConfigRow::index(row) == at {
+            return row;
+        }
+    }
+    return ConfigRow::Title;
+}
+
+/// A session's page as a form. `starting` is true on the way into a new
+/// session, where esc starts it.
+fn config_form(c: core::Conversation, w: core::Workflow, starting: Bool) -> Form {
+    let mut form = Form {
+        title: "Config(" + c.id + ") " + c.title,
+        back: if starting { "esc start the session" } else { "esc back" },
+    };
+    let flow = f"{w.id}@{w.revision}";
+    let steps = core::steps_text(w.steps);
+    form.rows.push(FormRow { label: "title", shown: c.title, raw: c.title }) or discard;
+    form.rows.push(FormRow { label: "workflow", shown: flow, raw: flow }) or discard;
+    form.rows.push(FormRow { label: "steps", shown: steps, raw: steps }) or discard;
+    return form;
+}
+
+/// What to say to the agent for a row set to what was typed. A workflow is
+/// named from the catalog; its revision, if typed, is not the person's to set.
+fn config_typed(s: core::Settings, row: ConfigRow, typed: String) -> Said {
+    return match row {
+        .Title -> if len(typed) == 0 {
+            Said { why: "a title cannot be empty" }
+        } else {
+            Said { line: "title " + typed }
+        },
+        .Workflow -> {
+            let (name, _) = typed.cut("@") or(typed, "");
+            if len(core::catalog_steps(s, name)) == 0 {
+                Said { why: "workflows: " + core::WORKFLOWS }
+            } else {
+                Said { line: "workflow " + name }
+            }
+        },
+        .Steps -> Said { line: "steps " + typed },
+    };
+}

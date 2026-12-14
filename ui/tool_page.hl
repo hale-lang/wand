@@ -20,6 +20,10 @@ fn tool_form(s: core::Settings, tool: String, by_default: String) -> Form {
         raw: row.policy,
     }) or discard;
     form.rows.push(FormRow { label: "options", shown: row.options, raw: row.options }) or discard;
+    form.notes.push(
+        "policies: " + core::POLICIES
+            + ", or `default` to clear   ·   options: key = value; key = value",
+    ) or discard;
     return form;
 }
 
