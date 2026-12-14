@@ -22,10 +22,20 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
+        # a mirror or a download that stalls would hold the job for hours: each
+        # try has five minutes, and there are three
+        patiently() {
+          for try in 1 2 3; do
+            if timeout 300 "$@"; then return 0; fi
+            echo "try $try of 3 failed or stalled: $*" >&2
+            sleep 5
+          done
+          return 1
+        }
         # the runner image carries a Microsoft apt source that goes unsigned now and then; not ours
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
+        patiently sudo apt-get update
+        patiently sudo apt-get install -y --no-install-recommends \
           clang-18 lld-18 libc6-dev libssl-dev \
           libffi8 libtinfo6 libzstd1 zlib1g-dev libstdc++6 ripgrep
         sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
@@ -57,8 +67,9 @@ runs:
         base="https://github.com/hale-lang/hale/releases/download/${{ steps.which.outputs.tag }}"
         mkdir -p ~/.hale/bin
         cd "$(mktemp -d)"
-        curl -fsSLO "$base/$name"
-        curl -fsSLO "$base/$name.sha256"
+        # a download that stalls is tried again rather than waited on
+        curl -fsSLO --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 "$base/$name"
+        curl -fsSLO --retry 3 --retry-all-errors --connect-timeout 20 --max-time 60 "$base/$name.sha256"
         # macOS has shasum, not sha256sum; both read the same .sha256 file
         if command -v sha256sum >/dev/null; then sha256sum -c "$name.sha256"; else shasum -a 256 -c "$name.sha256"; fi
         if [ "${{ runner.os }}" = macOS ]; then
@@ -76,7 +87,12 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        hale fetch
+        # the fetch clones over the network; macOS runners have no `timeout`, so the job's own limit holds there
+        if command -v timeout >/dev/null; then
+          timeout 300 hale fetch || timeout 300 hale fetch
+        else
+          hale fetch
+        fi
         for p in vendor-patches/*.patch; do
           [ -e "$p" ] || continue
           dep=$(basename "$p" | cut -d- -f1)

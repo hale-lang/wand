@@ -16,6 +16,7 @@ jobs:
   seeds:
     name: seeds
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
@@ -48,6 +49,7 @@ jobs:
   e2e:
     name: end to end
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
@@ -68,6 +70,7 @@ jobs:
   agent:
     name: agent
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
@@ -88,6 +91,7 @@ jobs:
   tui:
     name: tui
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
@@ -97,6 +101,7 @@ jobs:
   legs:
     name: legs
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
@@ -106,6 +111,7 @@ jobs:
   macos:
     name: macos
     runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
