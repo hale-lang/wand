@@ -1,0 +1,251 @@
+// The review page: the proposals that wait for the person, and one of
+// them opened beside what it would change. A proposal is for the plan (a
+// session's steps), the team (its participants) or the flows kept.
+
+/// The head of the table of proposals.
+fn proposals_listing(total: Int, pending: Int) -> Listing {
+    let mut list = Listing {
+        title: f"Proposals(all)[{total}]   pending {pending}",
+        header: "ID\tCONV\tFOR\tSTATE\tSUMMARY",
+        empty: "nothing to review",
+    };
+    for width in [5, 6, 9, 10, 0] {
+        list.widths.push(width) or discard;
+    }
+    return list;
+}
+
+/// A proposal's row in the table: what it is for, where it stands, what it
+/// says and who made it.
+fn proposal_cells(a: core::Amendment) -> String {
+    let kind = core::ProposalKind::name(a.kind);
+    let state = core::ProposalState::name(a.state);
+    return f"#{a.id}\t{a.conv}\t{kind}\t{state}\t{a.summary}   ({a.from})";
+}
+
+/// The steps a proposal would make: a plan's own, or those of the first
+/// flow it defines. A proposal for the team has none.
+fn proposed_steps(a: core::Amendment) -> bounded[core::Step; 32] {
+    if a.kind == core::ProposalKind::Plan {
+        return core::parse_steps(a.steps_text).steps;
+    }
+    if a.kind == core::ProposalKind::Flow {
+        for line in a.body.lines() {
+            let (_, defined) = line.trim().cut("define ") or("", "");
+            let (_, steps) = defined.cut(":") or("", "");
+            if len(steps.trim()) > 0 {
+                return core::parse_steps(steps).steps;
+            }
+        }
+    }
+    return core::parse_steps("").steps;
+}
+
+/// A participant as the team stands now: its role, its hat, and for one
+/// that was added its hands and how often it checks in.
+fn team_line(p: core::Participant) -> String {
+    let hat = if len(p.hat) > 0 { "  hat " + p.hat } else { "" };
+    if p.builtin {
+        return p.name + "  " + p.role + hat;
+    }
+    return p.name + "  " + p.role + hat + "  tools " + core::tools_text(p.tools) + "  "
+        + core::cadence_text(p);
+}
+
+/// How a line of a team proposal changes the team.
+type Change = enum { Add, Drop, Alter };
+
+fn change_of(line: String) -> Change {
+    let (verb, _) = line.trim().cut(" ") or(line, "");
+    return match verb {
+        "add" -> Change::Add,
+        "drop" -> Change::Drop,
+        _ -> Change::Alter,
+    };
+}
+
+fn change_mark(change: Change) -> String {
+    return match change {
+        .Add -> "+ ",
+        .Drop -> "− ",
+        .Alter -> "~ ",
+    };
+}
+
+/// The keys under an open proposal: one that is settled can only be left.
+fn proposal_keys(a: core::Amendment) -> String {
+    if a.state == core::ProposalState::Pending {
+        return "<a> approve   <x> reject   <e> rewrite it first   <esc> back";
+    }
+    return "<esc> back";
+}
+
+/// The most rows one wrapped item of a proposal takes.
+const PROPOSAL_ITEM_ROWS: Int = 8;
+
+/// Draw one proposal in the `h` rows from `y`: what it is, its stages as a
+/// graph where they fit, then what stands now and what is proposed. `now`
+/// is the session's workflow and `team` its participants, as they stand.
+fn draw_proposal(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    h: Int,
+    a: core::Amendment,
+    now: core::Workflow,
+    team: bounded[core::Participant; 16],
+    pal: core::Palette
+) {
+    let kind = core::ProposalKind::name(a.kind);
+    let state = core::ProposalState::name(a.state);
+    draw_title(s, 0, y, w, f"Proposal #{a.id} for the {kind} ({a.conv})  {state}  from {a.from}");
+    s.put(1, y + 1, fit(a.summary, w - 2), -1, -1, 0);
+    let mut row = y + 3;
+    // a plan or a flow is drawn as its stages first, where there is room; its briefs follow
+    let proposed = proposed_steps(a);
+    if proposed.count() > 0 {
+        // a plan is marked against the steps that stand; a flow is new whole
+        let against = if a.kind == core::ProposalKind::Plan {
+            now.steps
+        } else {
+            core::parse_steps("").steps
+        };
+        let took = draw_graph(
+            s,
+            2,
+            row,
+            w - 4,
+            (h - 6) / 2,
+            core::workflow_graph("", proposed, against),
+            pal,
+        );
+        if took > 0 {
+            row = row + took + 1;
+        }
+    }
+    match a.kind {
+        .Plan -> {
+            s.put(1, row, f"now  {now.id}@{now.revision}", -1, -1, BOLD);
+            row = row + 1;
+            for st in now.steps {
+                let step = st.name + " @" + core::at_text(st.at) + " "
+                    + core::StepKind::name(st.kind) + ": " + st.brief;
+                row = row
+                    + draw_wrapped_bg(s, 3, row, w - 4, step, 0, PROPOSAL_ITEM_ROWS, -1, -1, DIM);
+            }
+            row = row + 1;
+            s.put(1, row, "proposed", pal.prompt, -1, BOLD);
+            row = row + 1;
+            let mut stage = 1;
+            for part in a.steps_text.split(";") {
+                // a stage a line; its members, side by side, indented under it
+                let mut first = true;
+                for member in part.split("|") {
+                    let lead = if first { f"{stage}. " } else { "   ∥ " };
+                    row = row
+                        + draw_wrapped_bg(
+                            s,
+                            3,
+                            row,
+                            w - 4,
+                            lead + member.trim(),
+                            0,
+                            PROPOSAL_ITEM_ROWS,
+                                -1,
+                                -1,
+                            0,
+                        );
+                    first = false;
+                }
+                stage = stage + 1;
+            }
+        },
+        .Team -> {
+            s.put(1, row, "now", -1, -1, BOLD);
+            row = row + 1;
+            for p in team {
+                row = row
+                    + draw_wrapped_bg(
+                        s,
+                        3,
+                        row,
+                        w - 4,
+                        team_line(p),
+                        0,
+                        PROPOSAL_ITEM_ROWS,
+                            -1,
+                            -1,
+                        DIM,
+                    );
+            }
+            row = row + 1;
+            s.put(1, row, "proposed changes", pal.prompt, -1, BOLD);
+            row = row + 1;
+            for line in a.body.lines() {
+                let change = change_of(line);
+                let fg = match change {
+                    .Add -> pal.ok,
+                    .Drop -> pal.bad,
+                    .Alter -> -1,
+                };
+                row = row
+                    + draw_wrapped_bg(
+                        s,
+                        3,
+                        row,
+                        w - 4,
+                        change_mark(change) + line.trim(),
+                        0,
+                        PROPOSAL_ITEM_ROWS,
+                        fg,
+                            -1,
+                        0,
+                    );
+            }
+        },
+        .Flow -> {
+            s.put(1, row, "proposed", pal.prompt, -1, BOLD);
+            row = row + 1;
+            for line in a.body.lines() {
+                let text = line.trim();
+                if !text.starts_with("define ") {
+                    s.put(3, row, fit("then: /flow " + text, w - 4), -1, -1, 0);
+                    row = row + 1;
+                    continue;
+                }
+                let (name, steps) = text.trim_prefix("define ").cut(":") or(text, "");
+                row = row
+                    + draw_wrapped_bg(
+                        s,
+                        3,
+                        row,
+                        w - 4,
+                        "keep the flow " + name.trim(),
+                        0,
+                        PROPOSAL_ITEM_ROWS,
+                            -1,
+                            -1,
+                        0,
+                    );
+                let mut stage = 1;
+                for part in steps.split(";") {
+                    row = row
+                        + draw_wrapped_bg(
+                            s,
+                            5,
+                            row,
+                            w - 6,
+                            f"{stage}. " + part.trim(),
+                            0,
+                            PROPOSAL_ITEM_ROWS,
+                                -1,
+                                -1,
+                            0,
+                        );
+                    stage = stage + 1;
+                }
+            }
+        },
+    }
+    s.put(1, row + 1, proposal_keys(a), -1, -1, DIM);
+}

@@ -2669,225 +2669,35 @@ locus Wand {
     }
 
     fn draw_review(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.record.amendments.len();
         if self.open_amendment > 0 {
             let a = self.record.amendments.get(
                 self.record.amendment_index(self.open_amendment),
             ) or core::Amendment { };
-            let wf = self.record.workflow_of(a.conv);
-            ui::draw_title(
+            ui::draw_proposal(
                 s,
-                0,
                 y,
                 w,
-                f"Proposal #{a.id} for the {core::ProposalKind::name(a.kind)} ({a.conv})  {core::ProposalState::name(a.state)}  from {a.from}",
+                h,
+                a,
+                self.record.workflow_of(a.conv),
+                self.people(a.conv),
+                self.pal,
             );
-            s.put(1, y + 1, ui::fit(a.summary, w - 2), -1, -1, 0);
-            let mut row = y + 3;
-            // a plan or a flow is drawn as its stages first, where there is room; its briefs follow
-            let proposed = proposed_steps(a);
-            if proposed.count() > 0 {
-                let against = if a.kind == core::ProposalKind::Plan {
-                    wf.steps
-                } else {
-                    core::parse_steps("").steps
-                };
-                let took = ui::draw_graph(
-                    s,
-                    2,
-                    row,
-                    w - 4,
-                    (h - 6) / 2,
-                    core::workflow_graph("", proposed, against),
-                    self.pal,
-                );
-                if took > 0 {
-                    row = row + took + 1;
-                }
-            }
-            if a.kind == core::ProposalKind::Plan {
-                s.put(1, row, "now  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
-                row = row + 1;
-                for st in wf.steps {
-                    row = row
-                        + ui::draw_wrapped_bg(
-                            s,
-                            3,
-                            row,
-                            w - 4,
-                            st.name + " @" + core::at_text(st.at) + " "
-                                + core::StepKind::name(st.kind) + ": " + st.brief,
-                            0,
-                            8,
-                                -1,
-                                -1,
-                            DIM,
-                        );
-                }
-                row = row + 1;
-                s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
-                row = row + 1;
-                let mut stage = 1;
-                for part in std::str::split(a.steps_text, ";") {
-                    // a stage a line; its members, side by side, indented under it
-                    let mut first = true;
-                    for member in std::str::split(part, "|") {
-                        row = row
-                            + ui::draw_wrapped_bg(
-                                s,
-                                3,
-                                row,
-                                w - 4,
-                                (if first { to_string(stage) + ". " } else { "   ∥ " })
-                                    + std::str::trim(member), 0, 8, -1, -1, 0);
-                        first = false;
-                    }
-                    stage = stage + 1;
-                }
-            } else if a.kind == core::ProposalKind::Team {
-                s.put(1, row, "now", -1, -1, BOLD);
-                row = row + 1;
-                for q in self.people(a.conv) {
-                    row = row + ui::draw_wrapped_bg(s, 3, row, w - 4, q.name + "  " + q.role
-                            + (if len(q.hat) > 0 { "  hat " + q.hat } else { "" })
-                            + (
-                                if q.builtin {
-                                    ""
-                                } else {
-                                    "  tools " + core::tools_text(q.tools)
-                                }
-                            )
-                            + (if q.builtin { "" } else { "  " + core::cadence_text(q) }),
-                        0,
-                        8,
-                            -1,
-                            -1,
-                        DIM);
-                }
-                row = row + 1;
-                s.put(1, row, "proposed changes", self.pal.prompt, -1, BOLD);
-                row = row + 1;
-                for line in std::str::lines(a.body) {
-                    let (verb, _) = std::str::cut(std::str::trim(line), " ") or { (line, "") };
-                    row = row + ui::draw_wrapped_bg(s, 3, row, w - 4, (
-                        if verb == "add" {
-                            "+ "
-                        } else if verb == "drop" {
-                            "− "
-                        } else {
-                            "~ "
-                        }
-                    )
-                            + std::str::trim(line), 0, 8, if verb == "add" {
-                                self.pal.ok
-                            } else if verb == "drop" {
-                                self.pal.bad
-                            } else {
-                                    -1
-                            }, -1, 0);
-                }
+            return;
+        }
+        let n = self.record.amendments.len();
+        let mut list = ui::proposals_listing(n, self.record.pending_amendments(""));
+        list.first = ui::window_first(self.amend_sel, ui::listing_room(h));
+        for at in list.first..n {
+            let a = self.record.amendments.get(at) or core::Amendment { };
+            list.rows.push(ui::proposal_cells(a)) or { break; };
+            list.shades.push(if a.state == core::ProposalState::Pending {
+                ui::Shade::Plain
             } else {
-                s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
-                row = row + 1;
-                for line in std::str::lines(a.body) {
-                    let t = std::str::trim(line);
-                    if std::str::starts_with(t, "define ") {
-                        let (name, steps) = std::str::cut(
-                            std::str::trim_prefix(t, "define "),
-                            ":",
-                        ) or {
-                            (t, "")
-                        };
-                        row = row
-                            + ui::draw_wrapped_bg(
-                                s,
-                                3,
-                                row,
-                                w - 4,
-                                "keep the flow " + std::str::trim(name),
-                                0,
-                                8,
-                                    -1,
-                                    -1,
-                                0,
-                            );
-                        let mut stage = 1;
-                        for part in std::str::split(steps, ";") {
-                            row = row
-                                + ui::draw_wrapped_bg(
-                                    s,
-                                    5,
-                                    row,
-                                    w - 6,
-                                    to_string(stage) + ". " + std::str::trim(part),
-                                    0,
-                                    8,
-                                        -1,
-                                        -1,
-                                    0,
-                                );
-                            stage = stage + 1;
-                        }
-                    } else {
-                        s.put(3, row, ui::fit("then: /flow " + t, w - 4), -1, -1, 0);
-                        row = row + 1;
-                    }
-                }
-            }
-            row = row + 1;
-            s.put(
-                1,
-                row,
-                if a.state == core::ProposalState::Pending {
-                    "<a> approve   <x> reject   <e> rewrite it first   <esc> back"
-                } else {
-                    "<esc> back"
-                },
-                    -1,
-                    -1,
-                DIM,
-            );
-            return;
+                ui::Shade::Dim
+            }) or discard;
         }
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            "Proposals(all)[" + to_string(n) + "]   pending "
-                + to_string(self.record.pending_amendments("")),
-        );
-        let mut widths: bounded[Int; 8] = [];
-        widths.push(5) or discard;
-        widths.push(6) or discard;
-        widths.push(9) or discard;
-        widths.push(10) or discard;
-        widths.push(0) or discard;
-        ui::draw_cells(s, 1, y + 1, w - 1, "ID\tCONV\tFOR\tSTATE\tSUMMARY", widths, -1, -1, BOLD);
-        if n == 0 {
-            s.put(1, y + 3, "nothing to review", -1, -1, DIM);
-            return;
-        }
-        let mut i = 0;
-        while i < n && i < h - 2 {
-            let a = self.record.amendments.get(i) or core::Amendment { };
-            let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t"
-                + core::ProposalKind::name(a.kind) + "\t" + core::ProposalState::name(a.state)
-                + "\t" + a.summary + "   (" + a.from + ")";
-            let bg = if i == self.amend_sel { self.pal.selected_bg } else { -1 };
-            ui::draw_cells(
-                s,
-                1,
-                y + 2 + i,
-                w - 1,
-                cells,
-                widths,
-                    -1,
-                bg,
-                if a.state == core::ProposalState::Pending { 0 } else { DIM },
-            );
-            i = i + 1;
-        }
+        ui::draw_listing(s, y, w, h, list, self.amend_sel, self.pal);
     }
 
     // ---- the event log -------------------------------------------------------
@@ -7065,22 +6875,4 @@ fn main() {
 /// Whether a key clears the line being typed: ctrl-u or ctrl-k.
 fn clears(e: tui::Event) -> Bool {
     return e.key == "char" && e.ctrl && (e.ch == 117 || e.ch == 107);
-}
-
-/// The steps a proposal would install or keep: a plan's own, a flow's as it
-/// is defined; none for a change to the team.
-fn proposed_steps(a: core::Amendment) -> bounded[core::Step; 32] {
-    if a.kind == core::ProposalKind::Plan {
-        return core::parse_steps(a.steps_text).steps;
-    }
-    if a.kind == core::ProposalKind::Flow {
-        for line in a.body.lines() {
-            let (_, defined) = line.trim().cut("define ") or("", "");
-            let (_, steps) = defined.cut(":") or("", "");
-            if len(steps.trim()) > 0 {
-                return core::parse_steps(steps).steps;
-            }
-        }
-    }
-    return core::parse_steps("").steps;
 }

@@ -1,0 +1,133 @@
+// The review page: what a proposal's row says, and how one is laid out.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn drawn(a: core::Amendment, now: core::Workflow, team: bounded[core::Participant; 16]) -> String {
+    let screen = tui::Screen { };
+    screen.resize(110, 40);
+    screen.clear();
+    ui::draw_proposal(screen, 0, 110, 40, a, now, team, core::Palette { });
+    return ui::screen_text(screen);
+}
+
+fn main() {
+    let mut now = core::Workflow { id: "one-off", revision: 3 };
+    now.steps.push(core::Step { name: "Answer", brief: "Answer in the conversation." }) or discard;
+    let mut team: bounded[core::Participant; 16] = [];
+    team.push(core::Participant { name: "main", role: "do.standard", builtin: true }) or discard;
+    team.push(
+        core::Participant { name: "critic", role: "think.deep", hat: "auditor", every_turns: 4 },
+    ) or discard;
+
+    // the table
+    let plan = core::Amendment {
+        id: 7,
+        conv: "c1",
+        from: "planner",
+        summary: "split the work",
+        kind: core::ProposalKind::Plan,
+        steps_text: "Implement @assignee work: write it; Review @{reviewer} verdict: read it | Test @assignee work: run it",
+    };
+    std::test::assert_eq_str(
+        ui::proposal_cells(plan),
+        "#7\tc1\tplan\tpending\tsplit the work   (planner)",
+        "a proposal's row names what it is for and where it stands by their words",
+    );
+    std::test::assert_eq_str(
+        ui::proposals_listing(3, 1).title,
+        "Proposals(all)[3]   pending 1",
+        "the table counts those that wait",
+    );
+
+    // a plan: its stages, what stands now, what is proposed
+    std::test::assert_eq_int(ui::proposed_steps(plan).count(), 3, "a plan proposes its steps");
+    let plan_page = drawn(plan, now, team);
+    std::test::assert(
+        plan_page.contains("Proposal #7 for the plan (c1)  pending  from planner"),
+        "the title says what it is",
+    );
+    std::test::assert(
+        plan_page.contains("now  one-off@3")
+            && plan_page.contains("Answer @assignee work: Answer in the conversation."),
+        "what stands now is shown",
+    );
+    std::test::assert(
+        plan_page.contains("1. Implement")
+            && plan_page.contains("2. Review")
+            && plan_page.contains("∥ Test"),
+        "the proposed stages are numbered, members of one side by side",
+    );
+    std::test::assert(plan_page.contains("<a> approve"), "one that waits can be approved");
+    let settled = core::Amendment {
+        id: 8,
+        conv: "c1",
+        kind: core::ProposalKind::Plan,
+        steps_text: plan.steps_text,
+        state: core::ProposalState::Approved,
+    };
+    std::test::assert(
+        !drawn(settled, now, team).contains("<a> approve"),
+        "one that is settled can only be left",
+    );
+    std::test::assert_eq_str(ui::proposal_keys(settled), "<esc> back", "and its keys say so");
+
+    // a team: who is there now, and each change marked
+    let team_change = core::Amendment {
+        id: 9,
+        conv: "c1",
+        kind: core::ProposalKind::Team,
+        body: "add tester think.quick: run the tests\ndrop critic\nrole main do.deep",
+    };
+    std::test::assert_eq_int(
+        ui::proposed_steps(team_change).count(),
+        0,
+        "a team proposal has no steps",
+    );
+    std::test::assert(
+        ui::change_of("add tester think.quick: run the tests") == ui::Change::Add,
+        "a line that adds",
+    );
+    std::test::assert(ui::change_of("  drop critic") == ui::Change::Drop, "one that drops");
+    std::test::assert(ui::change_of("role main do.deep") == ui::Change::Alter, "any other alters");
+    std::test::assert_eq_str(
+        ui::team_line(team.at(0) or core::Participant { }),
+        "main  do.standard",
+        "a builtin is its name and role",
+    );
+    std::test::assert(
+        ui::team_line(team.at(1) or core::Participant { }).starts_with(
+            "critic  think.deep  hat auditor  tools ",
+        ),
+        "one that was added shows its hat and its hands",
+    );
+    let team_page = drawn(team_change, now, team);
+    std::test::assert(
+        team_page.contains("+ add tester")
+            && team_page.contains("− drop critic")
+            && team_page.contains("~ role main"),
+        "each change is marked for what it does",
+    );
+    std::test::assert(team_page.contains("proposed changes"), "under its heading");
+
+    // a flow: the flow it would keep, stage by stage, and what follows
+    let flow = core::Amendment {
+        id: 10,
+        conv: "c1",
+        kind: core::ProposalKind::Flow,
+        body: "define triage: Sort @assignee work: sort them; Fix @assignee work: fix one\nuse triage",
+    };
+    std::test::assert_eq_int(
+        ui::proposed_steps(flow).count(),
+        2,
+        "a flow proposes the steps it defines",
+    );
+    let flow_page = drawn(flow, now, team);
+    std::test::assert(
+        flow_page.contains("keep the flow triage")
+            && flow_page.contains("1. Sort")
+            && flow_page.contains("2. Fix"),
+        "the flow it would keep, stage by stage",
+    );
+    std::test::assert(flow_page.contains("then: /flow use triage"), "and what it would do after");
+}
