@@ -1,0 +1,182 @@
+// The setup walk: its steps in order, what each shows.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn drawn(setup: core::Setup, settings: core::Settings, editing: Bool) -> String {
+    let screen = tui::Screen { };
+    screen.resize(120, 30);
+    screen.clear();
+    ui::draw_setup_page(
+        screen,
+        0,
+        120,
+        30,
+        setup,
+        settings,
+        core::setup_options(setup.step, ""),
+        editing,
+        tui::TextInput { focus: false },
+        core::Palette { },
+    );
+    return ui::screen_text(screen);
+}
+
+fn main() {
+    // the walk: nine steps, each after the one before, the ends staying put
+    std::test::assert_eq_int(len(core::SetupStep::variants), 9, "nine steps");
+    std::test::assert(
+        core::setup_after(core::SetupStep::Backend) == core::SetupStep::Address,
+        "the address follows the backend",
+    );
+    std::test::assert(
+        core::setup_after(core::SetupStep::Layout) == core::SetupStep::Done,
+        "the last step follows the layout",
+    );
+    std::test::assert(
+        core::setup_after(core::SetupStep::Done) == core::SetupStep::Done,
+        "and nothing follows it",
+    );
+    std::test::assert(
+        core::setup_before(core::SetupStep::Test) == core::SetupStep::Key,
+        "back from the test is the key",
+    );
+    std::test::assert(
+        core::setup_before(core::SetupStep::Backend) == core::SetupStep::Backend,
+        "and the first has none before it",
+    );
+    std::test::assert_eq_str(
+        core::SetupStep::name(core::SetupStep::Key),
+        "key",
+        "a step is named by its word",
+    );
+
+    // a step that is a choice starts on what is set now
+    let settings = core::Settings {
+        gateway: "voice",
+        backend: "openrouter",
+        base: "https://openrouter.ai/api/v1",
+        key_slot: "or-key",
+        approve: core::Approve::Auto,
+    };
+    std::test::assert_eq_str(
+        core::setup_options(core::SetupStep::Approve, ""),
+        "ask auto all",
+        "the approve modes are the choices of their step",
+    );
+    std::test::assert_eq_str(
+        core::setup_options(core::SetupStep::Address, ""),
+        "",
+        "a step with a field has no choices",
+    );
+    std::test::assert(
+        core::setup_options(core::SetupStep::Theme, " mine").ends_with(" mine"),
+        "a theme the person defined is among the themes",
+    );
+    std::test::assert_eq_int(
+        core::setup_pick(settings, core::SetupStep::Approve, ""),
+        1,
+        "the highlight starts on the mode that is set",
+    );
+    std::test::assert_eq_int(
+        core::setup_pick(settings, core::SetupStep::Backend, ""),
+        core::word_index(core::SETUP_BACKENDS, "openrouter"),
+        "and on the backend that is set",
+    );
+    std::test::assert_eq_int(
+        core::setup_pick(settings, core::SetupStep::Roles, ""),
+        0,
+        "a step with nothing set starts at the top",
+    );
+
+    // what a choice reads
+    std::test::assert(
+        ui::setup_option(core::SetupStep::Backend, "voice", settings).starts_with("voice   "),
+        "a backend with what it is",
+    );
+    std::test::assert(
+        ui::setup_option(core::SetupStep::Roles, "do.standard", settings).ends_with("(none)"),
+        "a role with no model says so",
+    );
+    std::test::assert_eq_str(
+        ui::setup_option(core::SetupStep::Theme, "mine", settings),
+        "mine   (defined)",
+        "a theme the person defined is marked",
+    );
+    std::test::assert_eq_str(
+        ui::setup_option(core::SetupStep::Layout, "side", settings),
+        "side",
+        "any other is its word",
+    );
+
+    // the keys
+    std::test::assert_eq_str(
+        ui::setup_keys(core::SetupStep::Backend, false),
+        "up/down pick   enter next",
+        "the first step cannot go back",
+    );
+    std::test::assert_eq_str(
+        ui::setup_keys(core::SetupStep::Key, true),
+        "enter keep   esc cancel",
+        "a field being typed keeps or cancels",
+    );
+    std::test::assert_eq_str(
+        ui::setup_keys(core::SetupStep::Done, false),
+        "enter start",
+        "the last starts",
+    );
+
+    // drawn
+    let first = drawn(core::Setup { }, settings, false);
+    std::test::assert(
+        first.contains("Setup   step 1 of 9: backend   (openrouter)"),
+        "the title counts the steps and names this one",
+    );
+    std::test::assert(
+        first.contains("Which gateway should wand talk to?"),
+        "what the step settles",
+    );
+    std::test::assert(first.contains("voice   ") && first.contains("ollama"), "and its choices");
+    let key = drawn(core::Setup { step: core::SetupStep::Key }, settings, false);
+    std::test::assert(key.contains("key slot  or-key"), "the key step shows the slot named");
+    std::test::assert(
+        key.contains("present: ") || key.contains("missing: "),
+        "and whether the vault holds it",
+    );
+    let asking = drawn(
+        core::Setup { step: core::SetupStep::Test, test: "asking…" },
+        settings,
+        false,
+    );
+    std::test::assert(
+        asking.contains("asking https://openrouter.ai/api/v1 …"),
+        "the test says whom it asks",
+    );
+    let ok = drawn(
+        core::Setup {
+            step: core::SetupStep::Test,
+            test: "ok",
+            models: "coder\tchat\t200000\ngeneral\tchat\t128000",
+        },
+        settings,
+        false,
+    );
+    std::test::assert(
+        ok.contains("ok: the gateway answered") && ok.contains("coder   chat   200000"),
+        "then lists the models it was given",
+    );
+    let failed = drawn(
+        core::Setup { step: core::SetupStep::Test, test: "401 unauthorized" },
+        settings,
+        false,
+    );
+    std::test::assert(
+        failed.contains("failed: 401 unauthorized") && failed.contains("r to try again"),
+        "or says why it failed and what to do",
+    );
+    let done = drawn(core::Setup { step: core::SetupStep::Done }, settings, false);
+    std::test::assert(
+        done.contains("step 9 of 9: done") && done.contains("enter start"),
+        "the last step starts the session",
+    );
+}

@@ -7,8 +7,7 @@
 
 /// Where the walk is, and what it has learned.
 type Setup {
-    /// 0 backend, 1 base, 2 key slot, 3 test, 4 roles, 5 approve, 6 theme, 7 layout, 8 done
-    step: Int = 0;
+    step: SetupStep = SetupStep::Backend;
     /// The highlighted option of the step, where there is a list.
     pick: Int = 0;
     /// The gateway's models as the streamer listed them: `id<TAB>contract<TAB>context`, one per line.
@@ -19,19 +18,66 @@ type Setup {
     reconfigure: Bool = false;
 }
 
-const SETUP_STEPS: Int = 9;
+/// The steps of the walk, in order. Each has one thing to settle; the
+/// last only says that all is settled.
+@wire_case(snake)
+type SetupStep = enum {
+    Backend,
+    /// The gateway's base URL.
+    Address,
+    /// The vault slot that holds the gateway's key.
+    Key,
+    /// The gateway is asked for its models: that proves the address and the key.
+    Test,
+    Roles,
+    Approve,
+    Theme,
+    Layout,
+    Done,
+};
 
-fn setup_step_name(i: Int) -> String {
-    return match i {
-        0 -> "backend",
-        1 -> "address",
-        2 -> "key",
-        3 -> "test",
-        4 -> "roles",
-        5 -> "approve",
-        6 -> "theme",
-        7 -> "layout",
-        _ -> "done",
+/// The step at a place in the walk; past the end is the last.
+fn setup_step_at(at: Int) -> SetupStep {
+    for step in SetupStep::variants {
+        if SetupStep::index(step) == at {
+            return step;
+        }
+    }
+    return if at < 0 { SetupStep::Backend } else { SetupStep::Done };
+}
+
+/// The step after one, and the step before; the ends stay where they are.
+fn setup_after(step: SetupStep) -> SetupStep {
+    return setup_step_at(SetupStep::index(step) + 1);
+}
+
+fn setup_before(step: SetupStep) -> SetupStep {
+    return setup_step_at(SetupStep::index(step) - 1);
+}
+
+/// The options of a step that is a choice, space-separated; "" for a step
+/// that has none. `themes` are the themes the person defined, after the
+/// shipped ones.
+fn setup_options(step: SetupStep, themes: String) -> String {
+    return match step {
+        .Backend -> SETUP_BACKENDS,
+        .Roles -> ROLES,
+        .Approve -> "ask auto all",
+        .Theme -> std::str::trim(SHIPPED_THEMES + themes),
+        .Layout -> "side stack",
+        _ -> "",
+    };
+}
+
+/// Where the highlight starts on a step: on what is set now.
+fn setup_pick(s: Settings, step: SetupStep, themes: String) -> Int {
+    let options = setup_options(step, themes);
+    return match step {
+        .Backend -> word_index(options, s.backend),
+        .Approve -> word_index(options, Approve::name(s.approve)),
+        .Theme -> word_index(options, s.ui.theme),
+        .Layout -> word_index(options, s.ui.layout),
+        _ -> 0,
     };
 }
 

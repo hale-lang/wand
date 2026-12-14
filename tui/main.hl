@@ -2765,14 +2765,7 @@ locus Wand {
     /// The options of a step with a list, space-separated; "" when the step has none.
 
     fn setup_options() -> String {
-        return match self.setup.step {
-            0 -> core::SETUP_BACKENDS,
-            4 -> core::ROLES,
-            5 -> "ask auto all",
-            6 -> std::str::trim(core::SHIPPED_THEMES + self.defined_themes()),
-            7 -> "side stack",
-            _ -> "",
-        };
+        return core::setup_options(self.setup.step, self.defined_themes());
     }
 
     fn setup_key(e: tui::Event) -> Bool {
@@ -2788,9 +2781,9 @@ locus Wand {
                 self.editing = false;
                 self.edit.set_focus(false);
                 let mut next = self.settings;
-                if st == 1 {
+                if st == core::SetupStep::Address {
                     next = core::with_gateway_base(self.settings, std::str::trim_suffix(v, "/"));
-                } else if st == 2 {
+                } else if st == core::SetupStep::Key {
                     next = core::with_gateway_key_slot(self.settings, v);
                 }
                 self.save_and_adopt(next);
@@ -2805,7 +2798,9 @@ locus Wand {
             return false;
         }
         if e.key == "esc" {
-            if st == 0 || (self.setup.reconfigure && st <= 1) {
+            if st == core::SetupStep::Backend
+                || (self.setup.reconfigure && st == core::SetupStep::Address)
+            {
                 if self.settings.backend == "none" {
                     self.say_flash("wand needs a backend before it can do anything; pick one");
                     return false;
@@ -2813,7 +2808,7 @@ locus Wand {
                 self.close_setup();
                 return false;
             }
-            self.setup.step = st - 1;
+            self.setup.step = core::setup_before(st);
             self.setup.pick = self.setup_pick_for(self.setup.step);
             return false;
         }
@@ -2831,7 +2826,9 @@ locus Wand {
             }
             return false;
         }
-        if st == 4 && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left") {
+        if st == core::SetupStep::Roles
+            && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
+        {
             // the selected role takes the next (or previous) listed model; "" for the decision role means none
             let role = core::word_at(core::ROLES, self.setup.pick);
             let ids = core::listed_ids(self.setup.models)
@@ -2850,23 +2847,26 @@ locus Wand {
             );
             return false;
         }
-        if e.key == "char" && e.ch == 101 && (st == 1 || st == 2) {
+        if e.key == "char"
+            && e.ch == 101
+            && (st == core::SetupStep::Address || st == core::SetupStep::Key)
+        {
             self.setup_edit(st);
             return false;
         }
-        if e.key == "char" && e.ch == 114 && st == 3 {
+        if e.key == "char" && e.ch == 114 && st == core::SetupStep::Test {
             self.setup_test();
             return false;
         }
         if e.key == "enter" {
-            if st == 0 {
+            if st == core::SetupStep::Backend {
                 let name = core::word_at(core::SETUP_BACKENDS, self.setup.pick);
                 let next = core::backend_defaults(name, self.settings);
                 self.save_and_adopt(next);
                 self.setup_advance();
-            } else if st == 1 || st == 2 {
+            } else if st == core::SetupStep::Address || st == core::SetupStep::Key {
                 // enter keeps what is there when it is filled, else edits it
-                let filled = if st == 1 {
+                let filled = if st == core::SetupStep::Address {
                     len(self.settings.base) > 0
                 } else {
                     len(self.settings.key_slot) > 0
@@ -2876,7 +2876,7 @@ locus Wand {
                 } else {
                     self.setup_edit(st);
                 }
-            } else if st == 3 {
+            } else if st == core::SetupStep::Test {
                 if self.setup.test == "ok" {
                     self.setup_advance();
                 } else if self.setup.test == "asking…" {
@@ -2884,14 +2884,14 @@ locus Wand {
                 } else {
                     self.setup_test();
                 }
-            } else if st == 4 {
+            } else if st == core::SetupStep::Roles {
                 self.setup_advance();
-            } else if st == 5 {
+            } else if st == core::SetupStep::Approve {
                 let mut next = self.settings;
                 next.approve = core::Approve::parse(core::word_at("ask auto all", self.setup.pick));
                 self.save_and_adopt(next);
                 self.setup_advance();
-            } else if st == 6 {
+            } else if st == core::SetupStep::Theme {
                 self.save_and_adopt(
                     core::with_ui(
                         self.settings,
@@ -2901,7 +2901,7 @@ locus Wand {
                     ),
                 );
                 self.setup_advance();
-            } else if st == 7 {
+            } else if st == core::SetupStep::Layout {
                 self.save_and_adopt(
                     core::with_ui(
                         self.settings,
@@ -2921,8 +2921,14 @@ locus Wand {
 
     /// Start editing the address or the key slot.
 
-    fn setup_edit(st: Int) {
-        self.edit.set_value(if st == 1 { self.settings.base } else { self.settings.key_slot });
+    fn setup_edit(st: core::SetupStep) {
+        self.edit.set_value(
+            if st == core::SetupStep::Address {
+                self.settings.base
+            } else {
+                self.settings.key_slot
+            },
+        );
         self.edit.set_focus(true);
         self.editing = true;
     }
@@ -3002,10 +3008,10 @@ locus Wand {
     }
 
     fn setup_advance() {
-        if self.setup.step + 1 < core::SETUP_STEPS {
-            self.setup.step = self.setup.step + 1;
+        if self.setup.step != core::SetupStep::Done {
+            self.setup.step = core::setup_after(self.setup.step);
             self.setup.pick = self.setup_pick_for(self.setup.step);
-            if self.setup.step == 3 && self.setup.test != "ok" {
+            if self.setup.step == core::SetupStep::Test && self.setup.test != "ok" {
                 self.setup_test();
             }
         }
@@ -3013,163 +3019,23 @@ locus Wand {
 
     /// Where the highlight starts on a step: on what is set now.
 
-    fn setup_pick_for(st: Int) -> Int {
-        return match st {
-            0 -> core::word_index(core::SETUP_BACKENDS, self.settings.backend),
-            5 -> core::word_index("ask auto all", core::Approve::name(self.settings.approve)),
-            6 -> core::word_index(
-                std::str::trim(core::SHIPPED_THEMES + self.defined_themes()),
-                self.settings.ui.theme,
-            ),
-            7 -> core::word_index("side stack", self.settings.ui.layout),
-            _ -> 0,
-        };
+    fn setup_pick_for(step: core::SetupStep) -> Int {
+        return core::setup_pick(self.settings, step, self.defined_themes());
     }
 
     fn draw_setup(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let st = self.setup.step;
-        ui::draw_title(
+        ui::draw_setup_page(
             s,
-            0,
             y,
             w,
-            "Setup   step " + to_string(st + 1) + " of " + to_string(core::SETUP_STEPS) + ": "
-                + core::setup_step_name(st)
-                + "   (" + self.settings.backend + ")");
-        let mut row = y + 2;
-        let text = match st {
-            0 -> "Which gateway should wand talk to? Every one of these speaks the same wire; voice also offers a decision model for the guard and the ops position.",
-            1 -> "The address of the gateway: its base URL, up to and including /v1 where the API wants it.",
-            2 -> "The key lives in a Hale vault slot, a file wand never reads as text. Name the slot; then put the raw key in it, with no trailing newline, mode 600.",
-            3 -> "wand asks the gateway for its models. The listing proves the address and the key, and the roles bind from it.",
-            4 -> "The roles, bound from the listing. Space or the arrows change the selected role's model; the decision role may be none.",
-            5 -> "How asks are answered: ask (always you), auto (policy asks answer themselves; the ops position's own asks still reach you), all (everything short of a refusal runs).",
-            6 -> "The colors. More can be defined on the fly later, by the admin position.",
-            7 -> "Where the events and toolset panes sit: beside the transcript, or under it.",
-            _ -> "That is everything a model needs. Press enter to start; ctrl-a in any session switches it to the admin position, which can tune the rest in conversation.",
-        };
-        row = row + ui::draw_wrapped(s, 2, row, w - 4, text, 0, 6, -1, 0) + 1;
-        let options = self.setup_options();
-        if len(options) > 0 {
-            let n = core::word_count(options);
-            let mut i = 0;
-            while i < n {
-                let name = core::word_at(options, i);
-                let selected = i == self.setup.pick;
-                let bg = if selected { self.pal.selected_bg } else { -1 };
-                if selected {
-                    s.fill(1, row, w - 2, 1, bg);
-                }
-                let line = match st {
-                    0 -> name + "   " + core::backend_blurb(name),
-                    4 -> name + "   "
-                        + (
-                            if len(core::model_for(self.settings, name)) > 0 {
-                                core::model_for(self.settings, name)
-                            } else {
-                                "(none)"
-                            }
-                        ),
-                    6 -> name
-                        + (
-                            if len(core::shipped_theme(name)) == 0 && name != "dark" {
-                                "   (defined)"
-                            } else {
-                                ""
-                            }
-                        ),
-                    _ -> name,
-                };
-                s.put(3, row, ui::fit(line, w - 5), -1, bg, if selected { BOLD } else { 0 });
-                row = row + 1;
-                i = i + 1;
-            }
-            row = row + 1;
-        }
-        if st == 1 || st == 2 {
-            let label = if st == 1 { "address  " } else { "key slot " };
-            s.put(3, row, label, -1, -1, DIM);
-            if self.editing {
-                self.edit.draw(s, 13, row, w - 15);
-            } else {
-                let v = if st == 1 { self.settings.base } else { self.settings.key_slot };
-                s.put(13, row, if len(v) > 0 { v } else { "(empty)" }, -1, -1, 0);
-            }
-            row = row + 2;
-            if st == 2 && len(self.settings.key_slot) > 0 {
-                let present = core::vault_slot_present(self.settings.key_slot);
-                s.put(
-                    3,
-                    row,
-                    if present { "present: " } else { "missing: " },
-                    if present { self.pal.ok } else { self.pal.bad },
-                        -1,
-                    BOLD,
-                );
-                s.put(
-                    12,
-                    row,
-                    ui::fit(core::vault_slot_path(self.settings.key_slot), w - 14),
-                        -1,
-                        -1,
-                    0,
-                );
-                row = row + 1;
-                if !present {
-                    row = row + ui::draw_wrapped(s, 3, row, w - 5,
-                        if core::local_backend(self.settings.backend) {
-                            "a local server ignores the key, but the slot must exist: printf local > "
-                                + core::vault_slot_path(self.settings.key_slot) + " && chmod 600 "
-                                + core::vault_slot_path(self.settings.key_slot)
-                        } else {
-                            "write the key there: printf '%s' '<the key>' > "
-                                + core::vault_slot_path(self.settings.key_slot) + " && chmod 600 "
-                                + core::vault_slot_path(self.settings.key_slot)
-                        }, 0, 4, -1, DIM);
-                }
-            }
-        }
-        if st == 3 {
-            let t = self.setup.test;
-            if t == "ok" {
-                s.put(3, row, "ok: the gateway answered", self.pal.ok, -1, BOLD);
-                row = row + 1;
-                for line in std::str::lines(self.setup.models) {
-                    if row >= y + h - 3 {
-                        break;
-                    }
-                    s.put(5, row, ui::fit(std::str::replace(line, "\t", "   "), w - 7), -1, -1, 0);
-                    row = row + 1;
-                }
-            } else if t == "asking…" {
-                s.put(3, row, "asking " + self.settings.base + " …", -1, -1, DIM);
-            } else if len(t) > 0 {
-                s.put(3, row, "failed: ", self.pal.bad, -1, BOLD);
-                row = row + ui::draw_wrapped(s, 11, row, w - 13, t, 0, 4, -1, 0);
-                row = row + 1;
-                s.put(
-                    3,
-                    row,
-                    "check the address and the key, esc to go back, r to try again",
-                        -1,
-                        -1,
-                    DIM,
-                );
-            }
-        }
-        let hint = match st {
-            0 -> "up/down pick   enter next",
-            1 | 2 -> if self.editing {
-                "enter keep   esc cancel"
-            } else {
-                "e edit   enter next   esc back"
-            },
-            3 -> "r test again   enter next when ok   esc back",
-            4 -> "up/down select a role   space/arrows change its model   enter next   esc back",
-            8 -> "enter start",
-            _ -> "up/down pick   enter next   esc back",
-        };
-        s.put(2, y + h - 2, hint, -1, -1, DIM);
+            h,
+            self.setup,
+            self.settings,
+            self.setup_options(),
+            self.editing,
+            self.edit,
+            self.pal,
+        );
     }
 
     // ---- admin ----------------------------------------------------------------
