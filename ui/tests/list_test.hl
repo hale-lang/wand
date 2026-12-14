@@ -71,6 +71,101 @@ fn main() {
     std::test::assert_eq_int(ui::moved(1, 2, tui::Event { key: "char", ch: 107 }), 0, "k is up");
     std::test::assert_eq_int(ui::moved(1, 2, key("enter")), 1, "another key leaves it");
 
+    // a long table holds a window that keeps the selected row in view
+    std::test::assert_eq_int(
+        ui::listing_room(24),
+        20,
+        "a table has the lines its title, headings, foot and keys leave",
+    );
+    std::test::assert_eq_int(
+        ui::window_first(5, 20),
+        0,
+        "a selection in the first screenful starts at the top",
+    );
+    std::test::assert_eq_int(ui::window_first(20, 20), 1, "one past it scrolls by one");
+    std::test::assert_eq_int(
+        ui::window_first(57, 20),
+        38,
+        "and the selected row is the last in view",
+    );
+
+    // what a table's rows say
+    let now = `2026-12-14T12:00:00Z`;
+    let live = core::AgentRecord {
+        id: "a1",
+        live: true,
+        session: "c1",
+        title: "fix",
+        state: "thinking",
+        workspace: "/w",
+        changed: `2026-12-14T11:58:00Z`,
+    };
+    let lost = core::AgentRecord {
+        id: "a2",
+        live: false,
+        session: "c2",
+        title: "old",
+        state: "thinking",
+        workspace: "/w",
+        changed: `2026-12-14T11:00:00Z`,
+    };
+    std::test::assert(
+        ui::agent_cells(live, now).starts_with("a1\tyes\tc1\tfix\tthinking\t/w\t"),
+        "a live agent says its state",
+    );
+    std::test::assert(
+        ui::agent_cells(lost, now).starts_with("a2\tgone\tc2\told\tlost\t"),
+        "one that went without ending was lost",
+    );
+    let conv = core::Conversation {
+        id: "c3",
+        title: "a title",
+        state: core::SessionState::Waiting,
+        role: "do.standard",
+        turns: 4,
+    };
+    std::test::assert(
+        ui::conversation_cells(conv, now).starts_with("c3\ta title\twaiting\tdo.standard\t4\t"),
+        "a conversation's state is its word, not its type's",
+    );
+    std::test::assert_eq_str(
+        ui::conversations_listing("", 0, 100).title,
+        "Conversations(all)[0]",
+        "all of them, unless narrowed",
+    );
+    std::test::assert_eq_str(
+        ui::conversations_listing("fix", 2, 100).title,
+        "Conversations(/fix)[2]",
+        "narrowed, the title says by what",
+    );
+
+    // an empty table says so; a gone agent's row is greyed unless the cursor is on it
+    let bare = tui::Screen { };
+    bare.resize(100, 12);
+    bare.clear();
+    ui::draw_listing(bare, 0, 100, 12, ui::agents_listing("/w", 0, 100), 0, core::Palette { });
+    std::test::assert(
+        ui::screen_text(bare).contains("no agents registered here"),
+        "an empty table says so",
+    );
+    let mut agents = ui::agents_listing("/w", 2, 100);
+    agents.rows.push(ui::agent_cells(live, now)) or discard;
+    agents.shades.push(ui::Shade::Plain) or discard;
+    agents.rows.push(ui::agent_cells(lost, now)) or discard;
+    agents.shades.push(ui::Shade::Gone) or discard;
+    bare.clear();
+    ui::draw_listing(bare, 0, 100, 12, agents, 0, core::Palette { });
+    std::test::assert_eq_int(
+        (bare.cells.get(3 * bare.w + 1) or tui::Cell { }).fg,
+        ui::GONE_FG,
+        "a gone agent's row is greyed",
+    );
+    std::test::assert_eq_int(
+        (bare.cells.get(2 * bare.w + 1) or tui::Cell { }).bg,
+        core::Palette { }.selected_bg,
+        "the selected row is lit",
+    );
+
     // drawn: title, headings, rows, the adding row, the keys at the foot
     let screen = tui::Screen { };
     screen.resize(100, 12);
@@ -82,6 +177,6 @@ fn main() {
     std::test::assert(text.contains("voice ◂ roles") && text.contains("claude -p"), "and the rows");
     std::test::assert(text.contains("+ add a gateway"), "and the row that adds one");
     std::test::assert(text.contains("enter opens"), "and the keys");
-    let lit = (screen.cells.get(4 * screen.w + 3) or tui::Cell { }).bg;
+    let lit = (screen.cells.get(3 * screen.w + 3) or tui::Cell { }).bg;
     std::test::assert_eq_int(lit, core::Palette { }.selected_bg, "the selected row is lit");
 }

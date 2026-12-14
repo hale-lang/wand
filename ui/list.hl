@@ -1,19 +1,53 @@
-// A list of things kept: a row for each, and a last row that adds one.
-// Enter on a row opens its page; the gateways, the MCP servers, the hats
-// and the kept participants are each such a list.
+// A listing: a title, column headings and a row for each thing, one of
+// them under the cursor. The lists of things kept (gateways, MCP servers,
+// hats, kept participants) end with a row that adds one; the tables
+// (agents, conversations) can be longer than the screen, and hold only the
+// rows in view.
+
+/// How a row is drawn when the cursor is not on it.
+type Shade = enum {
+    Plain,
+    /// Less to do with here: a session of another tree.
+    Dim,
+    /// No longer there: an agent that has gone.
+    Gone,
+};
+
+/// The most rows a listing holds: more than a screen is tall.
+const LISTING_ROWS: Int = 128;
 
 type Listing {
     title: String = "";
     /// The column headings, tab-separated, as each row's cells are.
     header: String = "";
     widths: bounded[Int; 8];
-    rows: bounded[String; 64];
+    rows: bounded[String; 128];
+    /// Each row's shade, in order; a row with none is plain.
+    shades: bounded[Shade; 128];
     /// What each row is called: what enter opens and `d` removes.
-    names: bounded[String; 64];
-    /// The words of the last row, the one that adds a thing.
+    names: bounded[String; 128];
+    /// Which row of the whole the first row held is: a long table holds a window.
+    first: Int = 0;
+    /// The words of the last row, the one that adds a thing; "" for a list without one.
     add: String = "";
+    /// What to say when there is nothing to list.
+    empty: String = "";
+    /// A line above the keys, about the row the cursor is on.
+    foot: String = "";
     /// What the keys do, for the line at the foot of the list.
     keys: String = "";
+}
+
+/// How many rows of a listing fit in `h` lines: all but the title, the
+/// headings, the foot and the keys.
+fn listing_room(h: Int) -> Int {
+    let room = h - 4;
+    return if room > LISTING_ROWS { LISTING_ROWS } else if room < 1 { 1 } else { room };
+}
+
+/// The first row to hold so that the selected one is in view.
+fn window_first(selected: Int, room: Int) -> Int {
+    return if selected >= room { selected - room + 1 } else { 0 };
 }
 
 /// The name of the row the cursor is on, "" on the row that adds one.
@@ -35,8 +69,8 @@ fn moved(selected: Int, last: Int, e: tui::Event) -> Int {
     return selected;
 }
 
-/// Draw a listing in the `h` rows from `y`: its title, its headings, its
-/// rows with the selected one lit, and the keys' line at the foot.
+/// Draw a listing in the `h` lines from `y`: its title, its headings, its
+/// rows with the selected one lit, and the foot and keys on the last lines.
 fn draw_listing(
     s: tui::Screen,
     y: Int,
@@ -49,22 +83,108 @@ fn draw_listing(
     draw_title(s, 0, y, w, list.title);
     draw_cells(s, 1, y + 1, w - 1, list.header, list.widths, -1, -1, BOLD);
     let n = list.rows.count();
-    for i in 0..(n + 1) {
-        if i >= h - 4 {
+    if n == 0 && len(list.add) == 0 {
+        s.put(1, y + 3, fit(list.empty, w - 2), -1, -1, DIM);
+    }
+    let room = listing_room(h);
+    for i in 0..n {
+        if i >= room {
             break;
         }
-        let row_y = y + 3 + i;
-        let bg = if i == selected { pal.selected_bg } else { -1 };
-        if i == selected {
-            s.fill(1, row_y, w - 1, 1, pal.selected_bg);
-        }
-        if i < n {
-            draw_cells(s, 1, row_y, w - 1, list.rows.at(i) or "", list.widths, -1, bg, 0);
-        } else {
-            s.put(2, row_y, list.add, -1, bg, DIM);
-        }
+        let here = list.first + i == selected;
+        let shade = list.shades.at(i) or Shade::Plain;
+        draw_cells(
+            s,
+            1,
+            y + 2 + i,
+            w - 1,
+            list.rows.at(i) or "",
+            list.widths,
+            if shade == Shade::Gone && !here { GONE_FG } else { -1 },
+            if here { pal.selected_bg } else { -1 },
+            if shade == Shade::Dim { DIM } else { 0 },
+        );
     }
+    if len(list.add) > 0 && n < room {
+        let here = list.first + n == selected;
+        if here {
+            s.fill(1, y + 2 + n, w - 1, 1, pal.selected_bg);
+        }
+        s.put(2, y + 2 + n, list.add, -1, if here { pal.selected_bg } else { -1 }, DIM);
+    }
+    s.put(1, y + h - 2, fit(list.foot, w - 2), -1, -1, DIM);
     s.put(1, y + h - 1, fit(list.keys, w - 2), -1, -1, DIM);
+}
+
+/// The colour of a row whose thing has gone.
+const GONE_FG: Int = 8;
+
+/// The head of the table of agents registered under `root`: `total` of them.
+fn agents_listing(root: String, total: Int, w: Int) -> Listing {
+    let mut list = Listing {
+        title: f"Agents({root})[{total}]",
+        header: "AGENT\tLIVE\tSESSION\tTITLE\tSTATE\tTREE\tAGE",
+        empty: "no agents registered here",
+        keys: "enter attaches to a live agent, or opens a gone one's record   r asks again   esc back",
+    };
+    for width in [26, 6, 8, w - 26 - 6 - 8 - 10 - 30 - 8, 10, 30, 0] {
+        list.widths.push(width) or discard;
+    }
+    return list;
+}
+
+/// An agent's row: a live one says its state, a gone one whether it ended
+/// or was lost, and how long ago either was.
+fn agent_cells(r: core::AgentRecord, now: Time) -> String {
+    let ended = core::is_set(r.ended);
+    let state = if r.live { r.state } else if ended { "ended" } else { "lost" };
+    let since = if !r.live && ended { r.ended } else { r.changed };
+    let live = if r.live { "yes" } else { "gone" };
+    return f"{r.id}\t{live}\t{r.session}\t{r.title}\t{state}\t{r.workspace}\t"
+        + core::age_text(since, now);
+}
+
+/// The head of the table of every session stored on this host.
+fn host_listing(total: Int, w: Int) -> Listing {
+    let mut list = Listing {
+        title: f"Conversations(this host)[{total}]   every tree an agent here has worked in",
+        header: "TREE\tID\tTITLE\tSTATE\tMODE\tTURNS\tLAST",
+        empty: "no sessions stored on this host yet",
+        keys: "enter opens: here, in an agent live in that tree, or read-only  ·  r reads again  ·  esc back",
+    };
+    for width in [30, 6, w - 30 - 6 - 13 - 6 - 7 - 8, 13, 6, 7, 0] {
+        list.widths.push(width) or discard;
+    }
+    return list;
+}
+
+/// A stored session's row in the host's table.
+fn host_cells(c: core::HostConv, now: Time) -> String {
+    let state = core::SessionState::name(c.state);
+    let mode = core::Mode::name(c.mode);
+    return core::tree_short(c.tree) + f"\t{c.id}\t{c.title}\t{state}\t{mode}\t{c.turns}\t"
+        + core::ago_text(c.at, now);
+}
+
+/// The head of the table of this tree's conversations; `filter` is what
+/// they were narrowed by, "" for all of them.
+fn conversations_listing(filter: String, total: Int, w: Int) -> Listing {
+    let scope = if len(filter) > 0 { "/" + filter } else { "all" };
+    let mut list = Listing {
+        title: f"Conversations({scope})[{total}]",
+        header: "ID\tTITLE\tSTATE\tROLE\tTURNS\tAGE",
+        empty: "no conversations yet — press n, or :new <title>",
+    };
+    for width in [6, w - 6 - 13 - 13 - 7 - 6, 13, 13, 7, 0] {
+        list.widths.push(width) or discard;
+    }
+    return list;
+}
+
+/// A conversation's row in its tree's table.
+fn conversation_cells(c: core::Conversation, now: Time) -> String {
+    let state = core::SessionState::name(c.state);
+    return f"{c.id}\t{c.title}\t{state}\t{c.role}\t{c.turns}\t" + core::age_text(c.born, now);
 }
 
 /// The gateways kept, the one bare roles answer from marked. `w` is the
