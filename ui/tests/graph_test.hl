@@ -1,0 +1,74 @@
+// A graph as it is drawn: the cards, the rails between ranks, and the
+// fallback to one rank under another when the width will not hold them
+// side by side.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+const PLAN: String = "Design @main work: d; Build @{coder} work: b | Test @{tester} work: t; Check @{lead} verdict: c";
+
+/// What a plan draws as in a box of `w` by `h`: the rows it took, then the screen.
+fn drawn(w: Int, h: Int, steps: String, now: String) -> String {
+    let s = tui::Screen { };
+    s.resize(w, h);
+    s.clear();
+    let g = core::workflow_graph("", core::parse_steps(steps).steps, core::parse_steps(now).steps);
+    let rows = ui::draw_graph(s, 0, 0, w, h, g, core::Palette { });
+    return f"{rows}\n" + ui::screen_text(s).trim_end() + "\n";
+}
+
+fn main() {
+    // wide enough: the stages side by side, a rail fanning out to two members and back in
+    std::test::assert_eq_str(
+        drawn(60, 8, PLAN, ""),
+        "8\n"
+            + "╭──────────╮     ╭───────────╮     ╭──────────╮\n"
+            + "│ ● Design │──┬─▸│ ● Build   │──┬─▸│ ✓ Check  │\n"
+            + "│ @{main}  │  │  │ @{coder}  │  │  │ @{lead}  │\n"
+            + "╰──────────╯  │  ╰───────────╯  │  ╰──────────╯\n"
+            + "              │  ╭───────────╮  │\n"
+            + "              └─▸│ ● Test    │──┘\n"
+            + "                 │ @{tester} │\n"
+            + "                 ╰───────────╯\n",
+        "side by side",
+    );
+
+    // too narrow for that: one stage under another, and what is new says so on its border
+    std::test::assert_eq_str(
+        drawn(40, 30, PLAN, "Design @main work: d"),
+        "16\n"
+            + "╭──────────╮\n"
+            + "│ ● Design │\n"
+            + "│ @{main}  │\n"
+            + "╰──────────╯\n"
+            + "      ├──────────────┐\n"
+            + "      ▾              ▾\n"
+            + "╭─ new ─────╮  ╭─ new ─────╮\n"
+            + "│ ● Build   │  │ ● Test    │\n"
+            + "│ @{coder}  │  │ @{tester} │\n"
+            + "╰───────────╯  ╰───────────╯\n"
+            + "      ├──────────────┘\n"
+            + "      ▾\n"
+            + "╭─ new ────╮\n"
+            + "│ ✓ Check  │\n"
+            + "│ @{lead}  │\n"
+            + "╰──────────╯\n",
+        "one under another",
+    );
+
+    // not tall enough for every stage: what fits, and how much does not
+    let cut = drawn(40, 9, PLAN, "");
+    std::test::assert(
+        cut.starts_with("9\n") && cut.contains("… 1 more stage"),
+        "a graph too tall says what it left out",
+    );
+
+    // no room in either direction: nothing is drawn, and the caller is told
+    std::test::assert_eq_str(drawn(20, 30, PLAN, ""), "0\n\n", "a box too narrow draws nothing");
+    std::test::assert_eq_str(drawn(60, 3, PLAN, ""), "0\n\n", "nor one too short");
+
+    // a long name is cut to the card, never past it
+    let long = drawn(80, 4, "A step with a very long name indeed and then some @main work: x", "");
+    std::test::assert(long.contains("…"), "a label wider than a card is cut");
+    std::test::assert(!long.contains("indeed and then some"), "and the cut is at the card's edge");
+}

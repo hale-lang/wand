@@ -21,3 +21,4 @@ __pycache__/
 /.hale/
 /e2e/gateway/gateway
 /e2e/harness/harness
+/ui/ui
