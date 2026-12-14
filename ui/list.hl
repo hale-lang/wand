@@ -198,7 +198,7 @@ fn gateways_listing(s: core::Settings, w: Int) -> Listing {
         title: f"Gateways[{s.endpoints.count()}]   kept in " + core::settings_path(),
         header: "NAME\tBACKEND\tADDRESS OR COMMAND\tKEY SLOT",
         add: "+ add a gateway",
-        keys: "enter opens  ·  d removes  ·  esc back to the settings",
+        keys: "enter opens  ·  d removes  ·  esc back",
     };
     for width in [18, 12, w - 18 - 12 - 22 - 2, 0] {
         list.widths.push(width) or discard;
@@ -220,7 +220,7 @@ fn mcps_listing(s: core::Settings, w: Int, offered: bounded[Int; 8]) -> Listing 
         title: f"MCP servers[{s.mcp.count()}]   kept in " + core::settings_path(),
         header: "NAME\tURL\tTOKEN FILE\tTOOLS",
         add: "+ add a server",
-        keys: "enter opens  ·  d removes  ·  esc back to the settings",
+        keys: "enter opens  ·  d removes  ·  esc back",
     };
     for width in [18, w - 18 - 40 - 10 - 2, 40, 0] {
         list.widths.push(width) or discard;
@@ -241,7 +241,7 @@ fn hats_listing(s: core::Settings, worn: String) -> Listing {
         title: f"Hats[{s.hats.count()}]   a file each, in " + core::hats_dir(),
         header: "NAME\tROLE\tTEXT",
         add: "+ add a hat",
-        keys: "enter opens  ·  w wears / takes off  ·  d drops  ·  esc back to the settings",
+        keys: "enter opens  ·  w wears / takes off  ·  d drops  ·  esc back",
     };
     for width in [18, 14, 0] {
         list.widths.push(width) or discard;
@@ -264,7 +264,7 @@ fn roster_listing(s: core::Settings) -> Listing {
             + "; /meta add <name> brings one into a session",
         header: "NAME\tROLE\tEVERY\tHAT\tBRIEF",
         add: "+ add a participant",
-        keys: "enter opens  ·  a adds to this session  ·  d removes  ·  esc back to the settings",
+        keys: "enter opens  ·  a adds to this session  ·  d removes  ·  esc back",
     };
     for width in [16, 13, 16, 14, 0] {
         list.widths.push(width) or discard;
