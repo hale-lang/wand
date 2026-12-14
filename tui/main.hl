@@ -46,7 +46,7 @@ const SESSION_COMMANDS: String = """
 
 /// `:` commands leave the session or act on wand as a whole, k9s-style.
 const WAND_COMMANDS: String = """
-    conversations	the sessions (also `ls`)
+    conversations	the sessions of this tree (also `ls`); `conversations all` (or `a` in the list) is every session on this host, whatever tree it lives in
     new	start a session; `new <title>` names it, else the planner names it from the first prompt
     open	open a session: `open c3`; alone it lists them
     resume	reopen a session: `resume c3`; alone it lists them; an interrupted turn runs again
@@ -202,6 +202,10 @@ locus Wand {
         /// The agents listed, and the one under the cursor.
         agents: core::Agents = core::Agents { };
         agent_sel: Int = 0;
+        /// Every session on this host, by tree, and the order it is listed in (latest first).
+        host_convs: core::HostConvs = core::HostConvs { };
+        host_order: core::Ints = core::Ints { };
+        host_sel: Int = 0;
         /// The last seven days of spend per gateway, for the usage view.
         usage: core::WeekUsage = core::WeekUsage { };
         /// No agent behind this screen: a gone agent's record, read-only.
@@ -372,6 +376,175 @@ locus Wand {
         if self.agent_sel >= self.agents.len() {
             self.agent_sel = 0;
         }
+    }
+
+    /// Every session on this host: each tree an agent has worked in, read
+    /// from its `.wand`, latest first.
+    // @unbounded: one row per stored session of every tree, read when the view opens
+    @unbounded
+    fn open_everywhere() {
+        if self.nerves {
+            self.say_flash(
+                "this screen follows an agent over the nerves: its host's trees are not this one's to read",
+            );
+            return;
+        }
+        self.host_convs.clear();
+        self.host_order.clear();
+        for tree in core::host_trees(self.agents_root, self.workspace) {
+            for id in core::stored_conversation_ids(tree + "/.wand") {
+                let c = core::host_conv(tree, id);
+                if len(c.id) > 0 {
+                    self.host_convs.push(c);
+                }
+            }
+        }
+        // the order, latest first: positions only, so no row is copied to sort it
+        let n = self.host_convs.len();
+        let mut i = 0;
+        while i < n {
+            let at = (self.host_convs.get(i) or core::HostConv { }).at;
+            let mut k = self.host_order.len();
+            self.host_order.push(i);
+            while k > 0 {
+                let before = self.host_order.get(k - 1) or 0;
+                if (self.host_convs.get(before) or core::HostConv { }).at >= at {
+                    break;
+                }
+                self.host_order.set(k, before) or discard;
+                self.host_order.set(k - 1, i) or discard;
+                k = k - 1;
+            }
+            i = i + 1;
+        }
+        self.host_sel = 0;
+        if self.view != "everywhere" {
+            self.back = self.view;
+        }
+        self.view = "everywhere";
+    }
+
+    fn host_row(row: Int) -> core::HostConv {
+        return self.host_convs.get(self.host_order.get(row) or - 1) or core::HostConv { };
+    }
+
+    fn draw_everywhere(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.host_order.len();
+        draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Conversations(this host)[" + to_string(n)
+                + "]   every tree an agent here has worked in",
+        );
+        let mut widths: bounded[Int; 8] = [];
+        widths.push(30) or discard;
+        widths.push(6) or discard;
+        widths.push(w - 30 - 6 - 13 - 6 - 7 - 8) or discard;
+        widths.push(13) or discard;
+        widths.push(6) or discard;
+        widths.push(7) or discard;
+        widths.push(0) or discard;
+        draw_cells(
+            s,
+            1,
+            y + 1,
+            w - 1,
+            "TREE\tID\tTITLE\tSTATE\tMODE\tTURNS\tLAST",
+            widths,
+                -1,
+                -1,
+            BOLD,
+        );
+        if n == 0 {
+            s.put(1, y + 3, "no sessions stored on this host yet", -1, -1, DIM);
+            return;
+        }
+        let now = core::clock();
+        let rows = h - 4;
+        let first = if self.host_sel >= rows { self.host_sel - rows + 1 } else { 0 };
+        let mut row = first;
+        while row < n && row - first < rows {
+            let c = self.host_row(row);
+            let here = c.tree == core::tree_canon(self.workspace);
+            let cells = core::tree_short(c.tree) + "\t" + c.id + "\t" + c.title + "\t" + c.state
+                + "\t"
+                + c.mode + "\t" + to_string(c.turns) + "\t" + core::ago_text(c.at, now);
+            draw_cells(
+                s,
+                1,
+                y + 2 + (row - first),
+                w - 1,
+                cells,
+                widths,
+                    -1,
+                if row == self.host_sel { self.pal.selected_bg } else { -1 },
+                if here { 0 } else { DIM },
+            );
+            row = row + 1;
+        }
+        let sel = self.host_row(self.host_sel);
+        s.put(1, y + h - 2, fit(sel.tree, w - 2), -1, -1, DIM);
+        s.put(
+            1,
+            y + h - 1,
+            fit(
+                "enter opens: here, in an agent live in that tree, or read-only  ·  r reads again  ·  esc back",
+                w - 2,
+            ),
+                -1,
+                -1,
+            DIM,
+        );
+    }
+
+    fn everywhere_key(e: tui::Event) -> Bool {
+        let n = self.host_order.len();
+        if e.key == "esc" {
+            self.view = if self.back == "everywhere" || len(self.back) == 0 {
+                "conversations"
+            } else {
+                self.back
+            };
+            return false;
+        }
+        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.host_sel + 1 < n {
+            self.host_sel = self.host_sel + 1;
+        }
+        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.host_sel > 0 {
+            self.host_sel = self.host_sel - 1;
+        }
+        if e.key == "char" && e.ch == 114 {
+            self.open_everywhere();
+        }
+        if e.key == "enter" && n > 0 {
+            let c = self.host_row(self.host_sel);
+            if c.tree == core::tree_canon(self.workspace) && !self.offline {
+                self.send("", "open " + c.id);
+                self.view = "conversation";
+                return false;
+            }
+            // another tree: an agent live there takes the screen; else its record, read-only
+            for id in core::registered(self.agents_root) {
+                let mut r = core::read_record(self.agents_root, id);
+                if core::tree_canon(r.workspace) == c.tree && core::alive(r) {
+                    r.session = c.id;
+                    self.attach(r);
+                    return false;
+                }
+            }
+            self.offline = true;
+            self.workspace = c.tree;
+            self.record.clear();
+            self.record.load_at(c.tree + "/.wand", true);
+            self.current = c.id;
+            self.view = "conversation";
+            self.say_flash(
+                "no agent is live in " + core::tree_short(c.tree) + ": its record is read-only",
+            );
+        }
+        return false;
     }
 
     fn draw_agents(s: tui::Screen, y: Int, w: Int, h: Int) {
@@ -1110,6 +1283,7 @@ locus Wand {
             "review" -> self.review_key(e),
             "help" -> self.help_key(e),
             "agents" -> self.agents_key(e),
+            "everywhere" -> self.everywhere_key(e),
             "usage" -> self.usage_key(e),
             "event" -> self.event_view_key(e),
             "config"
@@ -1362,7 +1536,15 @@ locus Wand {
                 false
             },
             "conversations" | "conv" | "c" | "list" | "ls" -> {
-                self.view = "conversations";
+                if std::str::trim(rest) == "all" {
+                    self.open_everywhere();
+                } else {
+                    self.view = "conversations";
+                }
+                false
+            },
+            "everywhere" | "all" -> {
+                self.open_everywhere();
                 false
             },
             "agents" | "ag" -> {
@@ -1599,6 +1781,11 @@ locus Wand {
         }
         if e.key == "char" && e.ch == 102 {
             return self.open_prompt("filter:");
+        }
+        if e.key == "char" && e.ch == 97 {
+            // a: every session on this host, whatever tree it lives in
+            self.open_everywhere();
+            return false;
         }
         if e.key == "char" && e.ch == 100 {
             let id = self.visible_id(self.selected);
@@ -4935,6 +5122,8 @@ locus Wand {
             self.draw_help(s, body_y, w, body_h);
         } else if self.view == "agents" {
             self.draw_agents(s, body_y, w, body_h);
+        } else if self.view == "everywhere" {
+            self.draw_everywhere(s, body_y, w, body_h);
         } else if self.view == "usage" {
             self.draw_usage(s, body_y, w, body_h);
         } else if self.view == "event" {

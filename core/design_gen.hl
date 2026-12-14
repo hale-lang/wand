@@ -417,7 +417,10 @@ const DESIGN: String = """
     `:delete`, `:agents`, `:attach`, `:settings`, `:gateways`, `:mcp`,
     `:hats`, `:participants`, `:usage`, `:setup`, `:auto`, `:roots`, `:ui`,
     `:events`, `:detach`, `:stop`, `:quit`). A verb typed at the wrong one is named, not
-    run. `?` is the help. The prompt line names the mode you are in: `>` is a
+    run. `:conversations` lists the sessions of the tree you are in;
+    `:conversations all` (or `a` in that list) lists every session on this
+    host, whatever tree it lives in, latest first: enter opens one here, in an
+    agent live in its tree, or read-only when none is. `?` is the help. The prompt line names the mode you are in: `>` is a
     chat, `goal >` a running goal, `admin >` the admin position.
 
     | key | in a session |

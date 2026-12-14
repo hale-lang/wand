@@ -1,0 +1,90 @@
+// Every session on this host: the trees the registry's agents have worked
+// in, and what each tree's `.wand` holds. A screen lists them in one place.
+
+/// One session of some tree on this host, as its record last said.
+type HostConv {
+    /// The tree it lives in, absolute.
+    tree: String = "";
+    id: String = "";
+    title: String = "";
+    state: String = "";
+    mode: String = "";
+    turns: Int = 0;
+    /// When its record was last written to.
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+@form(vec)
+locus HostConvs {
+    capacity { heap items of HostConv; }
+}
+
+/// A tree's path as one name: macOS reaches `/private/tmp` and `/private/var`
+/// as `/tmp` and `/var` too, and a tree is listed once.
+fn tree_canon(tree: String) -> String {
+    let t = std::str::trim_suffix(tree, "/");
+    if (std::str::starts_with(t, "/tmp/") || std::str::starts_with(t, "/var/"))
+        && std::io::fs::file_exists("/private" + t)
+    {
+        return "/private" + t;
+    }
+    return t;
+}
+
+/// The trees agents of this host have worked in, each once, with `here` first.
+fn host_trees(agents_root: String, here: String) -> bounded[String; 128] {
+    let mut out: bounded[String; 128] = [];
+    if len(here) > 0 {
+        out.push(tree_canon(here)) or discard;
+    }
+    for id in registered(agents_root) {
+        let w = tree_canon(read_record(agents_root, id).workspace);
+        if len(w) == 0 {
+            continue;
+        }
+        let mut seen = false;
+        for t in out {
+            if t == w {
+                seen = true;
+            }
+        }
+        if !seen {
+            out.push(w) or { break; };
+        }
+    }
+    return out;
+}
+
+/// One stored session as its file's last rows say; an empty one when the file does not read.
+fn host_conv(tree: String, id: String) -> HostConv {
+    let text = std::str::trim(read_conversation(tree + "/.wand", id));
+    if len(text) == 0 {
+        return HostConv { };
+    }
+    // the session's latest row about itself, and the file's last row for when it was touched
+    let (_, tail) = std::str::cut_last(text, "{\"kind\":\"conversation\"") or { ("", "") };
+    if len(tail) == 0 {
+        return HostConv { };
+    }
+    let (row, _) = std::str::cut(tail, "\n") or { (tail, "") };
+    let r = Row::api_decode("{\"kind\":\"conversation\"" + row) or { return HostConv { }; };
+    let (_, last) = std::str::cut_last(text, "\n") or { ("", text) };
+    let touched = (Row::api_decode(last) or r).at;
+    let c = r.conversation;
+    return HostConv {
+        tree: tree,
+        id: c.id,
+        title: c.title,
+        state: c.state,
+        mode: c.mode,
+        turns: c.turns,
+        at: if touched > r.at { touched } else { r.at },
+    };
+}
+
+/// A tree's path, short enough for a column: its last two parts.
+fn tree_short(tree: String) -> String {
+    let (head, leaf) = std::str::cut_last(tree, "/") or { ("", tree) };
+    let (_, parent) = std::str::cut_last(head, "/") or { ("", head) };
+    return if len(parent) > 0 { parent + "/" + leaf } else { leaf };
+}
