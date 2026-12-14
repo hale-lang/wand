@@ -45,6 +45,35 @@ const SESSION_COMMANDS: String = """
     help	keys and commands
     """;
 
+/// The page the screen shows: a list, a session, or a page that edits one thing.
+@wire_case(snake)
+type View = enum {
+    Conversations,
+    Conversation,
+    Everywhere,
+    Agents,
+    Turn,
+    Events,
+    Event,
+    Workflow,
+    Review,
+    Usage,
+    Help,
+    Setup,
+    Settings,
+    Config,
+    Tool,
+    Gateways,
+    Gateway,
+    Mcps,
+    Mcp,
+    Hats,
+    Hat,
+    Roster,
+    Rostered,
+    Person,
+};
+
 /// `:` commands leave the session or act on wand as a whole, k9s-style.
 const WAND_COMMANDS: String = """
     conversations	the sessions of this tree (also `ls`); `conversations all` (or `a` in the list) is every session on this host, whatever tree it lives in
@@ -103,7 +132,7 @@ const SPINNER: [String; 4] = ["◐", "◓", "◑", "◒"];
 locus Wand {
     params {
         /// Which resource is on screen: conversations | conversation
-        view: String = "conversations";
+        view: View = View::Conversations;
         current: String = ""; // the open conversation's id
         selected: Int = 0;
         /// When not -1, the top visible row of the open conversation's log.
@@ -123,7 +152,7 @@ locus Wand {
         editing: Bool = false;
         edit: tui::TextInput = tui::TextInput { focus: false };
         /// The view to return to from config.
-        back: String = "conversations";
+        back: View = View::Conversations;
         started: Time = `1970-01-01T00:00:00Z`;
         settings: core::Settings = core::Settings { };
         record: core::Record = core::Record { };
@@ -339,7 +368,11 @@ locus Wand {
             } else {
                 self.record.most_recent()
             };
-            self.view = if len(self.current) > 0 { "conversation" } else { "conversations" };
+            self.view = if len(self.current) > 0 {
+                View::Conversation
+            } else {
+                View::Conversations
+            };
             self.say_flash(
                 "this agent is gone; its record is read-only (:agents lists the live ones)",
             );
@@ -419,10 +452,10 @@ locus Wand {
             i = i + 1;
         }
         self.host_sel = 0;
-        if self.view != "everywhere" {
+        if self.view != View::Everywhere {
             self.back = self.view;
         }
-        self.view = "everywhere";
+        self.view = View::Everywhere;
     }
 
     fn host_row(row: Int) -> core::HostConv {
@@ -505,8 +538,8 @@ locus Wand {
     fn everywhere_key(e: tui::Event) -> Bool {
         let n = self.host_order.len();
         if e.key == "esc" {
-            self.view = if self.back == "everywhere" || len(self.back) == 0 {
-                "conversations"
+            self.view = if self.back == View::Everywhere {
+                View::Conversations
             } else {
                 self.back
             };
@@ -525,7 +558,7 @@ locus Wand {
             let c = self.host_row(self.host_sel);
             if c.tree == core::tree_canon(self.workspace) && !self.offline {
                 self.send("", "open " + c.id);
-                self.view = "conversation";
+                self.view = View::Conversation;
                 return false;
             }
             // another tree: an agent live there takes the screen; else its record, read-only
@@ -542,7 +575,7 @@ locus Wand {
             self.record.clear();
             self.record.load_at(c.tree + "/.wand", true);
             self.current = c.id;
-            self.view = "conversation";
+            self.view = View::Conversation;
             self.say_flash(
                 "no agent is live in " + core::tree_short(c.tree) + ": its record is read-only",
             );
@@ -832,7 +865,11 @@ locus Wand {
             self.record.clear();
             self.record.load_at(r.workspace + "/.wand", true);
             self.current = if len(r.session) > 0 { r.session } else { self.record.most_recent() };
-            self.view = if len(self.current) > 0 { "conversation" } else { "conversations" };
+            self.view = if len(self.current) > 0 {
+                View::Conversation
+            } else {
+                View::Conversations
+            };
             self.say_flash("agent " + r.id + " is gone; its record is read-only");
             return false;
         }
@@ -1019,7 +1056,7 @@ locus Wand {
 
     fn on_opened(w: core::Where) {
         self.current = w.conv;
-        self.view = "conversation";
+        self.view = View::Conversation;
         self.offset = -1;
         self.ask.set_focus(true);
         self.refresh_offer();
@@ -1031,7 +1068,7 @@ locus Wand {
         if self.current == w.conv {
             self.current = "";
         }
-        self.view = "conversations";
+        self.view = View::Conversations;
         let n = self.visible_count();
         if self.selected >= n {
             self.selected = if n > 0 { n - 1 } else { 0 };
@@ -1233,7 +1270,7 @@ locus Wand {
                 self.close_prompt();
                 return false;
             }
-            if self.view == "conversation" && self.focus == "ask" && len(self.ask.value) > 0 {
+            if self.view == View::Conversation && self.focus == "ask" && len(self.ask.value) > 0 {
                 self.ask.set_value("");
                 self.hist_pos = -1;
                 return false;
@@ -1250,7 +1287,7 @@ locus Wand {
             self.say_flash("ctrl-c again to quit");
             return false;
         }
-        let mid_sentence = self.view == "conversation"
+        let mid_sentence = self.view == View::Conversation
             && self.focus == "ask"
             && len(self.ask.value) > 0
             || len(self.prompt) > 0 || self.editing;
@@ -1269,42 +1306,42 @@ locus Wand {
         if len(self.prompt) > 0 {
             return self.prompt_key(e);
         }
-        let typing = self.view == "conversation" && len(self.ask.value) > 0 || self.editing;
+        let typing = self.view == View::Conversation && len(self.ask.value) > 0 || self.editing;
         if e.key == "char" && !e.ctrl && e.ch == 58 && !typing {
             return self.open_prompt(":");
         }
         if e.key == "char" && !e.ctrl && e.ch == 47 && !typing {
             return self.open_prompt("/");
         }
-        if e.key == "char" && !e.ctrl && e.ch == 63 && self.view == "conversations" {
+        if e.key == "char" && !e.ctrl && e.ch == 63 && self.view == View::Conversations {
             self.back = self.view;
-            self.view = "help";
+            self.view = View::Help;
             return false;
         }
         return match self.view {
-            "conversation" -> self.conversation_key(e, s),
-            "turn" -> self.turn_key(e, s),
-            "events" -> self.events_key(e),
-            "workflow" -> self.workflow_key(e),
-            "review" -> self.review_key(e),
-            "help" -> self.help_key(e),
-            "agents" -> self.agents_key(e),
-            "everywhere" -> self.everywhere_key(e),
-            "usage" -> self.usage_key(e),
-            "event" -> self.event_view_key(e),
-            "config"
-                | "settings"
-                | "tool"
-                | "gateway"
-                | "mcp"
-                | "hat"
-                | "rostered"
-                | "person" -> self.config_key(e),
-            "gateways" -> self.gateways_key(e),
-            "mcps" -> self.mcps_key(e),
-            "hats" -> self.hats_key(e),
-            "roster" -> self.roster_key(e),
-            "setup" -> self.setup_key(e),
+            View::Conversation -> self.conversation_key(e, s),
+            View::Turn -> self.turn_key(e, s),
+            View::Events -> self.events_key(e),
+            View::Workflow -> self.workflow_key(e),
+            View::Review -> self.review_key(e),
+            View::Help -> self.help_key(e),
+            View::Agents -> self.agents_key(e),
+            View::Everywhere -> self.everywhere_key(e),
+            View::Usage -> self.usage_key(e),
+            View::Event -> self.event_view_key(e),
+            View::Config
+                | View::Settings
+                | View::Tool
+                | View::Gateway
+                | View::Mcp
+                | View::Hat
+                | View::Rostered
+                | View::Person -> self.config_key(e),
+            View::Gateways -> self.gateways_key(e),
+            View::Mcps -> self.mcps_key(e),
+            View::Hats -> self.hats_key(e),
+            View::Roster -> self.roster_key(e),
+            View::Setup -> self.setup_key(e),
             _ -> self.list_key(e, s),
         };
     }
@@ -1313,7 +1350,7 @@ locus Wand {
     /// dragged; the wheel scrolls the transcript. x and y are 1-based cells.
 
     fn mouse(e: tui::Event, s: tui::Screen) {
-        if self.view != "conversation" {
+        if self.view != View::Conversation {
             return;
         }
         let w = s.w;
@@ -1552,14 +1589,14 @@ locus Wand {
             },
             "help" | "h" | "?" -> {
                 self.back = self.view;
-                self.view = "help";
+                self.view = View::Help;
                 false
             },
             "conversations" | "conv" | "c" | "list" | "ls" -> {
                 if std::str::trim(rest) == "all" {
                     self.open_everywhere();
                 } else {
-                    self.view = "conversations";
+                    self.view = View::Conversations;
                 }
                 false
             },
@@ -1571,38 +1608,38 @@ locus Wand {
                 self.load_agents();
                 self.agent_sel = 0;
                 self.back = self.view;
-                self.view = "agents";
+                self.view = View::Agents;
                 false
             },
             "usage" -> {
                 self.usage = core::week_usage(core::clock());
                 self.back = self.view;
-                self.view = "usage";
+                self.view = View::Usage;
                 false
             },
             "gateways" -> {
                 self.back = self.view;
-                self.view = "gateways";
+                self.view = View::Gateways;
                 self.gw_sel = 0;
                 false
             },
             "mcp" -> {
                 self.back = self.view;
-                self.view = "mcps";
+                self.view = View::Mcps;
                 self.mcp_sel = 0;
                 false
             },
             "hats" -> {
                 self.adopt(core::load_settings());
                 self.back = self.view;
-                self.view = "hats";
+                self.view = View::Hats;
                 self.hat_sel = 0;
                 false
             },
             "participants" -> {
                 self.adopt(core::load_settings());
                 self.back = self.view;
-                self.view = "roster";
+                self.view = View::Roster;
                 self.roster_sel = 0;
                 false
             },
@@ -1698,7 +1735,7 @@ locus Wand {
             },
             "resume" -> {
                 if len(rest) == 0 {
-                    self.view = "conversations";
+                    self.view = View::Conversations;
                     self.say_flash("pick the session to resume; enter opens it");
                 } else {
                     self.send("", "open " + rest);
@@ -1707,7 +1744,7 @@ locus Wand {
             },
             "open" | "o" -> {
                 if len(rest) == 0 {
-                    self.view = "conversations";
+                    self.view = View::Conversations;
                 } else {
                     self.send("", "open " + rest);
                 }
@@ -1718,14 +1755,14 @@ locus Wand {
                 false
             },
             "events" | "ev" | "log" -> {
-                self.view = "events";
+                self.view = View::Events;
                 false
             },
             "workflow" | "wf" -> {
                 if len(self.target_id()) > 0 {
                     self.current = self.target_id();
                     self.back = self.view;
-                    self.view = "workflow";
+                    self.view = View::Workflow;
                 } else {
                     self.say_flash("no session selected");
                 }
@@ -1737,7 +1774,7 @@ locus Wand {
             },
             "review" | "rv" -> {
                 self.back = self.view;
-                self.view = "review";
+                self.view = View::Review;
                 self.amend_sel = 0;
                 false
             },
@@ -1746,7 +1783,7 @@ locus Wand {
                 false
             },
             "settings" | "set" | "s" -> {
-                self.open_form("settings");
+                self.open_form(View::Settings);
                 false
             },
             "setup" | "onboard" -> {
@@ -1845,7 +1882,7 @@ locus Wand {
             }
             if len(self.current) > 0 && self.record.index_of(self.current) >= 0 {
                 // back to the session that was open
-                self.view = "conversation";
+                self.view = View::Conversation;
                 self.focus = "ask";
                 self.ask.set_focus(true);
                 return false;
@@ -1903,7 +1940,7 @@ locus Wand {
                 self.send(self.current, "cancel");
                 return false;
             }
-            self.view = "conversations";
+            self.view = View::Conversations;
             self.offset = -1;
             return false;
         }
@@ -2076,8 +2113,8 @@ locus Wand {
 
     fn help_key(e: tui::Event) -> Bool {
         if e.key == "esc" || (e.key == "char" && (e.ch == 113 || e.ch == 63)) {
-            self.view = if self.back == "help" { "conversations" } else { self.back };
-            self.back = "conversations";
+            self.view = if self.back == View::Help { View::Conversations } else { self.back };
+            self.back = View::Conversations;
         }
         return false;
     }
@@ -2160,8 +2197,8 @@ locus Wand {
         if e.key == "enter" && n > 0 {
             self.open_event = if self.ev_sel < 0 { n - 1 } else { self.ev_sel };
             self.event_scroll = 0;
-            self.back = "conversation";
-            self.view = "event";
+            self.back = View::Conversation;
+            self.view = View::Event;
         }
         return false;
     }
@@ -2171,7 +2208,7 @@ locus Wand {
     fn event_view_key(e: tui::Event) -> Bool {
         let n = self.conv_event_count(self.current);
         if e.key == "esc" {
-            self.view = "conversation";
+            self.view = View::Conversation;
             self.focus = "events";
             self.ev_sel = self.open_event;
             return false;
@@ -2195,8 +2232,8 @@ locus Wand {
             if ev.turn > 0 {
                 self.open_turn = ev.turn;
                 self.event_sel = self.turn_event_position(ev);
-                self.back = "conversation";
-                self.view = "turn";
+                self.back = View::Conversation;
+                self.view = View::Turn;
             }
         }
         return false;
@@ -2411,8 +2448,8 @@ locus Wand {
             }
             let t = self.tools.get(self.tool_sel) or core::Tool { };
             self.open_tool = t.name;
-            self.back = "conversation";
-            self.open_form("tool");
+            self.back = View::Conversation;
+            self.open_form(View::Tool);
         }
         return false;
     }
@@ -2572,8 +2609,8 @@ locus Wand {
 
     fn turn_key(e: tui::Event, s: tui::Screen) -> Bool {
         if e.key == "esc" {
-            self.view = if self.back == "events" { "events" } else { "conversation" };
-            self.back = "conversations";
+            self.view = if self.back == View::Events { View::Events } else { View::Conversation };
+            self.back = View::Conversations;
             return false;
         }
         let n = self.record.event_count(self.current, self.open_turn);
@@ -2597,7 +2634,7 @@ locus Wand {
     fn workflow_key(e: tui::Event) -> Bool {
         if e.key == "esc" {
             self.view = self.back;
-            self.back = "conversations";
+            self.back = View::Conversations;
             return false;
         }
         return false;
@@ -2665,7 +2702,7 @@ locus Wand {
                 return false;
             }
             self.view = self.back;
-            self.back = "conversations";
+            self.back = View::Conversations;
             return false;
         }
         if self.open_amendment > 0 {
@@ -2920,7 +2957,7 @@ locus Wand {
     fn events_key(e: tui::Event) -> Bool {
         let n = self.record.events.len();
         if e.key == "esc" {
-            self.view = "conversations";
+            self.view = View::Conversations;
             return false;
         }
         if e.key == "down" || (e.key == "char" && e.ch == 106) {
@@ -2938,8 +2975,8 @@ locus Wand {
             self.current = ev.conv;
             self.open_turn = ev.turn;
             self.event_sel = ev.seq - 1;
-            self.back = "events";
-            self.view = "turn";
+            self.back = View::Events;
+            self.view = View::Turn;
         }
         return false;
     }
@@ -3168,8 +3205,8 @@ locus Wand {
         self.setup.pick = core::word_index(core::SETUP_BACKENDS, self.settings.backend);
         self.editing = false;
         self.edit.set_focus(false);
-        self.back = if reconfigure { self.view } else { "conversations" };
-        self.view = "setup";
+        self.back = if reconfigure { self.view } else { View::Conversations };
+        self.view = View::Setup;
         self.ask.set_focus(false);
     }
 
@@ -3374,7 +3411,7 @@ locus Wand {
     // @unbounded: one listing per test asked for, a line of model ids
     @unbounded
     fn on_models(l: core::ModelsListing) {
-        if self.view == "gateway" && l.base == self.gateway_edit().base {
+        if self.view == View::Gateway && l.base == self.gateway_edit().base {
             // the gateway page's test: what the gateway serves, nothing bound
             self.gw_test = if len(l.error) > 0 {
                 l.error
@@ -3706,9 +3743,9 @@ locus Wand {
 
     fn target_id() -> String {
         // a page opened from a session acts on that session, not on the list's row
-        if self.view == "conversation" || self.view == "config" || self.view == "person"
-            || self.view == "hat" || self.view == "hats" || self.view == "rostered"
-            || self.view == "roster"
+        if self.view == View::Conversation || self.view == View::Config || self.view == View::Person
+            || self.view == View::Hat || self.view == View::Hats || self.view == View::Rostered
+            || self.view == View::Roster
         {
             return self.current;
         }
@@ -3721,13 +3758,13 @@ locus Wand {
             return;
         }
         self.current = id;
-        self.open_form("config");
+        self.open_form(View::Config);
     }
 
     /// Open a form view (config of a conversation, or the global settings).
 
-    fn open_form(which: String) {
-        if self.view != "config" && self.view != "settings" && self.view != "tool" {
+    fn open_form(which: View) {
+        if self.view != View::Config && self.view != View::Settings && self.view != View::Tool {
             self.back = self.view;
         }
         self.view = which;
@@ -3741,27 +3778,27 @@ locus Wand {
     }
 
     fn form_fields() -> Int {
-        if self.view == "gateway" {
+        if self.view == View::Gateway {
             return 6;
         }
-        if self.view == "mcp" {
+        if self.view == View::Mcp {
             return 4;
         }
-        if self.view == "hat" {
+        if self.view == View::Hat {
             // name, role, wear; a row per section; add one, allow its sources, its file
             return 3 + self.hat_secs().count() + 3;
         }
-        if self.view == "rostered" {
+        if self.view == View::Rostered {
             return 8;
         }
-        if self.view == "person" {
+        if self.view == View::Person {
             return if self.person().builtin { 1 } else { 9 };
         }
-        if self.view == "settings" {
+        if self.view == View::Settings {
             // the four pages' rows, then the fixed rows
             return 4 + 17;
         }
-        if self.view == "tool" {
+        if self.view == View::Tool {
             return 2;
         }
         return CONFIG_FIELDS;
@@ -3788,41 +3825,41 @@ locus Wand {
             return false;
         }
         if e.key == "esc" {
-            if self.view == "gateway" {
+            if self.view == View::Gateway {
                 // back to the gateways list, on this gateway's row
-                self.view = "gateways";
+                self.view = View::Gateways;
                 self.gw_sel = self.gateway_row_of(self.open_gateway);
                 return false;
             }
-            if self.view == "mcp" {
-                self.view = "mcps";
+            if self.view == View::Mcp {
+                self.view = View::Mcps;
                 self.mcp_sel = self.mcp_row_of(self.open_mcp);
                 return false;
             }
-            if self.view == "hat" {
-                self.view = "hats";
+            if self.view == View::Hat {
+                self.view = View::Hats;
                 self.hat_sel = self.hat_row_of(self.open_hat);
                 return false;
             }
-            if self.view == "rostered" {
-                self.view = "roster";
+            if self.view == View::Rostered {
+                self.view = View::Roster;
                 self.roster_sel = self.roster_row_of(self.open_rostered);
                 return false;
             }
-            if self.view == "person" {
+            if self.view == View::Person {
                 self.view = self.back;
                 self.focus = "people";
                 return false;
             }
             self.view = self.back;
-            if self.back == "conversation" {
+            if self.back == View::Conversation {
                 self.focus = "ask";
                 self.ask.set_focus(true);
             }
-            self.back = "conversations";
+            self.back = View::Conversations;
             return false;
         }
-        if self.view == "settings"
+        if self.view == View::Settings
             && (e.key == "enter" || (e.key == "char" && e.ch == 32))
             && (self.config_field == 4 + 10 || self.config_field == 4 + 15
                     || self.config_field == 4 + 16)
@@ -3847,24 +3884,24 @@ locus Wand {
             self.save_and_adopt(next);
             return false;
         }
-        if self.view == "settings" && e.key == "enter" && self.config_field < 4 {
+        if self.view == View::Settings && e.key == "enter" && self.config_field < 4 {
             // the four rows open their pages: gateways, MCP servers, hats, participants
             if self.config_field == 0 {
-                self.view = "gateways";
+                self.view = View::Gateways;
                 self.gw_sel = 0;
             } else if self.config_field == 1 {
-                self.view = "mcps";
+                self.view = View::Mcps;
                 self.mcp_sel = 0;
             } else if self.config_field == 2 {
-                self.view = "hats";
+                self.view = View::Hats;
                 self.hat_sel = 0;
             } else {
-                self.view = "roster";
+                self.view = View::Roster;
                 self.roster_sel = 0;
             }
             return false;
         }
-        if self.view == "hat" {
+        if self.view == View::Hat {
             let n = self.hat_secs().count();
             if e.key == "enter" && self.config_field == 2 {
                 self.wear_hat(self.open_hat);
@@ -3887,7 +3924,7 @@ locus Wand {
                 return false;
             }
         }
-        if self.view == "rostered" {
+        if self.view == View::Rostered {
             if self.config_field == 5
                 && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
             {
@@ -3911,7 +3948,7 @@ locus Wand {
                 return false;
             }
         }
-        if self.view == "person" {
+        if self.view == View::Person {
             let q = self.person();
             if self.config_field == 0
                 && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
@@ -3951,7 +3988,7 @@ locus Wand {
                 return false;
             }
         }
-        if self.view == "mcp" {
+        if self.view == View::Mcp {
             if e.key == "enter" && self.config_field == 3 {
                 if len(self.open_mcp) == 0 {
                     self.say_flash("name the server first");
@@ -3966,7 +4003,7 @@ locus Wand {
                 return false;
             }
         }
-        if self.view == "gateway" {
+        if self.view == View::Gateway {
             if self.config_field == 1
                 && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
             {
@@ -3989,15 +4026,15 @@ locus Wand {
         if e.key == "enter" {
             // the editor opens on the value itself, never on a placeholder
             self.edit.set_value(
-                if self.view == "gateway" {
+                if self.view == View::Gateway {
                     self.gateway_raw(self.config_field)
-                } else if self.view == "mcp" {
+                } else if self.view == View::Mcp {
                     self.mcp_raw(self.config_field)
-                } else if self.view == "hat" {
+                } else if self.view == View::Hat {
                     self.hat_raw(self.config_field)
-                } else if self.view == "rostered" {
+                } else if self.view == View::Rostered {
                     self.rostered_raw(self.config_field)
-                } else if self.view == "person" {
+                } else if self.view == View::Person {
                     self.person_raw(self.config_field)
                 } else {
                     self.field_value(self.config_field)
@@ -4023,7 +4060,7 @@ locus Wand {
     }
 
     fn field_name(i: Int) -> String {
-        if self.view == "gateway" {
+        if self.view == View::Gateway {
             let cli = self.gateway_edit().backend == "cli";
             return match i {
                 0 -> "name",
@@ -4035,14 +4072,14 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "tool" {
+        if self.view == View::Tool {
             return match i {
                 0 -> "policy",
                 1 -> "options",
                 _ -> "",
             };
         }
-        if self.view == "mcp" {
+        if self.view == View::Mcp {
             return match i {
                 0 -> "name",
                 1 -> "url",
@@ -4051,7 +4088,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "hat" {
+        if self.view == View::Hat {
             let secs = self.hat_secs();
             let n = secs.count();
             if i >= 3 && i < 3 + n {
@@ -4068,7 +4105,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "rostered" {
+        if self.view == View::Rostered {
             return match i {
                 0 -> "name",
                 1 -> "role",
@@ -4081,7 +4118,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "person" {
+        if self.view == View::Person {
             return match i {
                 0 -> "hat",
                 1 -> "role",
@@ -4095,7 +4132,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "settings" {
+        if self.view == View::Settings {
             if i == 0 {
                 return "gateways";
             }
@@ -4138,7 +4175,7 @@ locus Wand {
     }
 
     fn field_value(i: Int) -> String {
-        if self.view == "gateway" {
+        if self.view == View::Gateway {
             let g = self.gateway_edit();
             return match i {
                 0 -> if len(g.name) > 0 { g.name } else { "(enter to name it)" },
@@ -4162,7 +4199,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "tool" {
+        if self.view == View::Tool {
             let row = core::tool_setting(self.settings, self.open_tool);
             return match i {
                 0 -> if len(row.policy) > 0 {
@@ -4174,7 +4211,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "hat" {
+        if self.view == View::Hat {
             let h = self.hat_edit();
             let secs = self.hat_secs();
             let n = secs.count();
@@ -4217,7 +4254,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "rostered" {
+        if self.view == View::Rostered {
             let r = self.rostered_edit();
             return match i {
                 0 -> if len(r.name) > 0 { r.name } else { "(enter to name it)" },
@@ -4245,7 +4282,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "person" {
+        if self.view == View::Person {
             let q = self.person();
             let hat = if q.name == "main" { self.main_hat() } else { q.hat };
             return match i {
@@ -4271,7 +4308,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "mcp" {
+        if self.view == View::Mcp {
             let m = self.mcp_edit();
             return match i {
                 0 -> if len(m.name) > 0 { m.name } else { "(enter to name it)" },
@@ -4290,7 +4327,7 @@ locus Wand {
                 _ -> "",
             };
         }
-        if self.view == "settings" {
+        if self.view == View::Settings {
             if i == 0 {
                 let n = self.settings.endpoints.count();
                 return to_string(n) + (if n == 1 { " gateway" } else { " gateways" })
@@ -4368,31 +4405,31 @@ locus Wand {
     }
 
     fn save_field(value: String) {
-        if self.view == "gateway" {
+        if self.view == View::Gateway {
             self.save_gateway_field(value);
             return;
         }
-        if self.view == "mcp" {
+        if self.view == View::Mcp {
             self.save_mcp_field(value);
             return;
         }
-        if self.view == "hat" {
+        if self.view == View::Hat {
             self.save_hat_field(value);
             return;
         }
-        if self.view == "rostered" {
+        if self.view == View::Rostered {
             self.save_rostered_field(value);
             return;
         }
-        if self.view == "person" {
+        if self.view == View::Person {
             self.save_person_field(value);
             return;
         }
-        if self.view == "settings" {
+        if self.view == View::Settings {
             self.save_setting(value);
             return;
         }
-        if self.view == "tool" {
+        if self.view == View::Tool {
             self.save_tool_setting(value);
             return;
         }
@@ -4506,7 +4543,7 @@ locus Wand {
     fn open_gateway_page(name: String) {
         self.open_gateway = name;
         self.gw_test = "";
-        self.view = "gateway";
+        self.view = View::Gateway;
         self.config_field = if len(name) > 0 { 1 } else { 0 };
     }
 
@@ -4641,8 +4678,8 @@ locus Wand {
         }
         self.save_and_adopt(core::without_endpoint(self.settings, name));
         self.say_flash("gateway " + name + " removed");
-        if self.view == "gateway" {
-            self.view = "gateways";
+        if self.view == View::Gateway {
+            self.view = View::Gateways;
         }
         if self.gw_sel > self.gateway_rows() {
             self.gw_sel = self.gateway_rows();
@@ -4697,7 +4734,7 @@ locus Wand {
     fn gateways_key(e: tui::Event) -> Bool {
         let n = self.gateway_rows();
         if e.key == "esc" {
-            self.view = "settings";
+            self.view = View::Settings;
             self.config_field = 0;
             return false;
         }
@@ -4764,7 +4801,7 @@ locus Wand {
     fn mcps_key(e: tui::Event) -> Bool {
         let n = self.settings.mcp.count();
         if e.key == "esc" {
-            self.view = "settings";
+            self.view = View::Settings;
             self.config_field = 1;
             return false;
         }
@@ -4839,7 +4876,7 @@ locus Wand {
 
     fn open_mcp_page(name: String) {
         self.open_mcp = name;
-        self.view = "mcp";
+        self.view = View::Mcp;
         self.config_field = if len(name) > 0 { 1 } else { 0 };
     }
 
@@ -4894,8 +4931,8 @@ locus Wand {
         }
         self.save_and_adopt(core::without_mcp(self.settings, name));
         self.say_flash("mcp server " + name + " removed");
-        if self.view == "mcp" {
-            self.view = "mcps";
+        if self.view == View::Mcp {
+            self.view = View::Mcps;
         }
         if self.mcp_sel > self.settings.mcp.count() {
             self.mcp_sel = self.settings.mcp.count();
@@ -5011,9 +5048,9 @@ locus Wand {
     }
 
     fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
-        if self.view == "settings" {
+        if self.view == View::Settings {
             draw_title(s, 0, y, w, "Settings  " + core::settings_path());
-        } else if self.view == "gateway" {
+        } else if self.view == View::Gateway {
             draw_title(
                 s,
                 0,
@@ -5023,7 +5060,7 @@ locus Wand {
                     + ")   a backend, its address and its key slot, kept in "
                     + core::settings_path(),
             );
-        } else if self.view == "hat" {
+        } else if self.view == View::Hat {
             draw_title(
                 s,
                 0,
@@ -5033,7 +5070,7 @@ locus Wand {
                     + ")   the context a speaker wears: who it is, its standing instructions, kept in "
                     + core::settings_path(),
             );
-        } else if self.view == "rostered" {
+        } else if self.view == View::Rostered {
             draw_title(
                 s,
                 0,
@@ -5043,7 +5080,7 @@ locus Wand {
                     + (if len(self.open_rostered) > 0 { self.open_rostered } else { "new" })
                     + ")   kept to add to any session, in " + core::settings_path(),
             );
-        } else if self.view == "person" {
+        } else if self.view == View::Person {
             let q = self.person();
             draw_title(
                 s,
@@ -5053,7 +5090,7 @@ locus Wand {
                 "Participant(" + q.name + ")   in session " + self.current
                     + (if q.builtin { "   built in: " + q.brief } else { "" }),
             );
-        } else if self.view == "mcp" {
+        } else if self.view == View::Mcp {
             draw_title(
                 s,
                 0,
@@ -5063,7 +5100,7 @@ locus Wand {
                     + ")   its address and the file holding its bearer, kept in "
                     + core::settings_path(),
             );
-        } else if self.view == "tool" {
+        } else if self.view == View::Tool {
             draw_title(
                 s,
                 0,
@@ -5099,36 +5136,36 @@ locus Wand {
         }
         let hint = if self.editing {
             "enter save  ·  esc cancel"
-        } else if self.view == "config" && self.back == "conversation" {
+        } else if self.view == View::Config && self.back == View::Conversation {
             "enter edit  ·  esc start the session"
-        } else if self.view == "settings" && self.config_field <= self.gateway_rows() {
+        } else if self.view == View::Settings && self.config_field <= self.gateway_rows() {
             "enter opens the gateway  ·  d removes it  ·  esc back"
-        } else if self.view == "gateway" {
+        } else if self.view == View::Gateway {
             "enter edit (or act)  ·  space cycles the backend  ·  d removes this gateway  ·  esc back"
-        } else if self.view == "mcp" {
+        } else if self.view == View::Mcp {
             "enter edit (or act)  ·  d removes this server  ·  esc back"
-        } else if self.view == "hat" {
+        } else if self.view == View::Hat {
             "enter edit (or act)  ·  a section saved empty goes  ·  d drops this hat  ·  esc back"
-        } else if self.view == "rostered" {
+        } else if self.view == View::Rostered {
             "enter edit (or act)  ·  space cycles the hat  ·  d removes from the roster  ·  esc back"
-        } else if self.view == "person" {
+        } else if self.view == View::Person {
             if self.person().builtin {
                 "space cycles the hat  ·  esc back"
             } else {
                 "enter edit (or act)  ·  space cycles the hat  ·  d drops it from this session  ·  esc back"
             }
-        } else if self.view == "settings" && self.config_field < 4 {
+        } else if self.view == View::Settings && self.config_field < 4 {
             "enter opens the page  ·  esc back"
         } else {
             "enter edit  ·  esc back"
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
-        if self.view == "hat" || self.view == "person" || self.view == "rostered" {
+        if self.view == View::Hat || self.view == View::Person || self.view == View::Rostered {
             s.put(
                 2,
                 y + 5 + fields,
                 fit(
-                    if self.view == "hat" {
+                    if self.view == View::Hat {
                         "a hat is a file of sections; a section is its words, or a source they come from "
                             + "(file:, cmd:, url:, hat:), loaded when its wearer first turns or every turn. "
                             + "/hat refresh loads again"
@@ -5143,7 +5180,7 @@ locus Wand {
                 DIM,
             );
         }
-        if self.view == "mcp" {
+        if self.view == View::Mcp {
             let m = self.mcp_edit();
             if len(m.token_file) > 0 {
                 s.put(
@@ -5176,7 +5213,7 @@ locus Wand {
                 DIM,
             );
         }
-        if self.view == "gateway" {
+        if self.view == View::Gateway {
             let g = self.gateway_edit();
             s.put(2, y + 4 + fields, "backends: " + core::SETUP_BACKENDS, -1, -1, DIM);
             if g.backend == "cli" {
@@ -5229,7 +5266,7 @@ locus Wand {
                 DIM,
             );
         }
-        if self.view == "tool" {
+        if self.view == View::Tool {
             let t = self.tool_named(self.open_tool);
             s.put(
                 2,
@@ -5327,39 +5364,41 @@ locus Wand {
         self.draw_header(s, w);
         let body_y = HEADER_ROWS + 1;
         let body_h = h - body_y - 1;
-        if self.view == "conversation" {
+        if self.view == View::Conversation {
             self.draw_conversation(s, body_y, w, body_h);
-        } else if self.view == "turn" {
+        } else if self.view == View::Turn {
             self.draw_turn(s, body_y, w, body_h);
-        } else if self.view == "events" {
+        } else if self.view == View::Events {
             self.draw_events(s, body_y, w, body_h);
-        } else if self.view == "workflow" {
+        } else if self.view == View::Workflow {
             self.draw_workflow(s, body_y, w, body_h);
-        } else if self.view == "review" {
+        } else if self.view == View::Review {
             self.draw_review(s, body_y, w, body_h);
-        } else if self.view == "help" {
+        } else if self.view == View::Help {
             self.draw_help(s, body_y, w, body_h);
-        } else if self.view == "agents" {
+        } else if self.view == View::Agents {
             self.draw_agents(s, body_y, w, body_h);
-        } else if self.view == "everywhere" {
+        } else if self.view == View::Everywhere {
             self.draw_everywhere(s, body_y, w, body_h);
-        } else if self.view == "usage" {
+        } else if self.view == View::Usage {
             self.draw_usage(s, body_y, w, body_h);
-        } else if self.view == "event" {
+        } else if self.view == View::Event {
             self.draw_event_view(s, body_y, w, body_h);
-        } else if self.view == "setup" {
+        } else if self.view == View::Setup {
             self.draw_setup(s, body_y, w, body_h);
-        } else if self.view == "gateways" {
+        } else if self.view == View::Gateways {
             self.draw_gateways(s, body_y, w, body_h);
-        } else if self.view == "mcps" {
+        } else if self.view == View::Mcps {
             self.draw_mcps(s, body_y, w, body_h);
-        } else if self.view == "hats" {
+        } else if self.view == View::Hats {
             self.draw_hats(s, body_y, w, body_h);
-        } else if self.view == "roster" {
+        } else if self.view == View::Roster {
             self.draw_roster(s, body_y, w, body_h);
-        } else if self.view == "config" || self.view == "settings" || self.view == "tool"
-            || self.view == "gateway" || self.view == "mcp" || self.view == "hat"
-            || self.view == "rostered" || self.view == "person"
+        } else if self.view == View::Config
+            || self.view == View::Settings
+            || self.view == View::Tool
+            || self.view == View::Gateway || self.view == View::Mcp || self.view == View::Hat
+            || self.view == View::Rostered || self.view == View::Person
         {
             self.draw_config(s, body_y, w, body_h);
         } else {
@@ -6140,7 +6179,7 @@ locus Wand {
         } else if e.key == "enter" {
             self.adopt(core::load_settings());
             self.back = self.view;
-            self.view = "hats";
+            self.view = View::Hats;
             self.hat_sel = self.hat_row_of(self.main_hat());
         }
         return false;
@@ -6289,7 +6328,7 @@ locus Wand {
             self.adopt(core::load_settings());
             self.open_person = p.name;
             self.back = self.view;
-            self.view = "person";
+            self.view = View::Person;
             self.config_field = 0;
         } else if e.key == "char" && e.ch == 32 {
             let p = list.at(self.people_sel) or core::Participant { };
@@ -6433,7 +6472,7 @@ locus Wand {
 
     fn open_hat_page(name: String) {
         self.open_hat = name;
-        self.view = "hat";
+        self.view = View::Hat;
         self.config_field = if len(name) > 0 { 3 } else { 0 };
     }
 
@@ -6525,8 +6564,8 @@ locus Wand {
             self.send(self.target_id(), "hat off");
         }
         self.say_flash("hat " + name + " dropped");
-        if self.view == "hat" {
-            self.view = "hats";
+        if self.view == View::Hat {
+            self.view = View::Hats;
         }
         if self.hat_sel > self.settings.hats.count() {
             self.hat_sel = self.settings.hats.count();
@@ -6574,7 +6613,7 @@ locus Wand {
     fn hats_key(e: tui::Event) -> Bool {
         let n = self.settings.hats.count();
         if e.key == "esc" {
-            self.view = "settings";
+            self.view = View::Settings;
             self.config_field = 2;
             return false;
         }
@@ -6634,7 +6673,7 @@ locus Wand {
 
     fn open_rostered_page(name: String) {
         self.open_rostered = name;
-        self.view = "rostered";
+        self.view = View::Rostered;
         self.config_field = if len(name) > 0 { 1 } else { 0 };
     }
 
@@ -6709,8 +6748,8 @@ locus Wand {
         }
         self.save_and_adopt(core::without_participant(self.settings, name));
         self.say_flash(name + " removed from the roster");
-        if self.view == "rostered" {
-            self.view = "roster";
+        if self.view == View::Rostered {
+            self.view = View::Roster;
         }
         if self.roster_sel > self.settings.participants.count() {
             self.roster_sel = self.settings.participants.count();
@@ -6768,7 +6807,7 @@ locus Wand {
     fn roster_key(e: tui::Event) -> Bool {
         let n = self.settings.participants.count();
         if e.key == "esc" {
-            self.view = "settings";
+            self.view = View::Settings;
             self.config_field = 3;
             return false;
         }
@@ -6849,7 +6888,7 @@ locus Wand {
     fn flow_pane_key(e: tui::Event) -> Bool {
         if e.key == "enter" {
             self.back = self.view;
-            self.view = "workflow";
+            self.view = View::Workflow;
         }
         return false;
     }
@@ -7855,7 +7894,7 @@ locus Wand {
             } else {
                 ""
             };
-            let typing = self.view == "conversation"
+            let typing = self.view == View::Conversation
                 && self.focus == "ask"
                 && len(self.ask.value) > 0;
             let keys = if typing {
@@ -7876,7 +7915,7 @@ locus Wand {
             );
             return;
         }
-        if self.view == "conversation" && len(self.flash) == 0 {
+        if self.view == View::Conversation && len(self.flash) == 0 {
             // the status bar: the model, where the workflow is, what the session has spent
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
@@ -7959,53 +7998,53 @@ locus Wand {
         }
         let crumb = self.pal_of("strip").prompt;
         let mut x = 1;
-        if self.view == "events" {
+        if self.view == View::Events {
             s.put(x, y, " events ", crumb, -1, REVERSE);
             x = x + 9;
         } else {
             s.put(x, y, " conversations ", crumb, -1, REVERSE);
             x = x + 16;
         }
-        if self.view == "conversation"
-            || self.view == "config"
-            || self.view == "turn"
-            || self.view == "workflow"
-            || self.view == "event"
-            || self.view == "tool"
+        if self.view == View::Conversation
+            || self.view == View::Config
+            || self.view == View::Turn
+            || self.view == View::Workflow
+            || self.view == View::Event
+            || self.view == View::Tool
         {
             s.put(x, y, " " + self.current + " ", -1, -1, REVERSE);
             x = x + len(self.current) + 3;
         }
-        if self.view == "workflow" {
+        if self.view == View::Workflow {
             s.put(x, y, " workflow ", -1, -1, REVERSE);
             x = x + 11;
         }
-        if self.view == "review" {
+        if self.view == View::Review {
             s.put(x, y, " review ", -1, -1, REVERSE);
             x = x + 9;
         }
-        if self.view == "turn" {
+        if self.view == View::Turn {
             let crumb = " turn #" + to_string(self.open_turn) + " ";
             s.put(x, y, crumb, -1, -1, REVERSE);
             x = x + len(crumb) + 1;
         }
-        if self.view == "setup" {
+        if self.view == View::Setup {
             s.put(x, y, " setup ", -1, -1, REVERSE);
             x = x + 8;
         }
-        if self.view == "config" {
+        if self.view == View::Config {
             s.put(x, y, " config ", -1, -1, REVERSE);
             x = x + 9;
         }
-        if self.view == "settings" {
+        if self.view == View::Settings {
             s.put(x, y, " settings ", -1, -1, REVERSE);
             x = x + 11;
         }
-        if self.view == "tool" {
+        if self.view == View::Tool {
             s.put(x, y, " " + self.open_tool + " ", -1, -1, REVERSE);
             x = x + len(self.open_tool) + 3;
         }
-        if self.view == "event" {
+        if self.view == View::Event {
             s.put(x, y, " event ", -1, -1, REVERSE);
             x = x + 8;
         }
