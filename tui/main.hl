@@ -151,6 +151,8 @@ locus Wand {
         edit: tui::TextInput = tui::TextInput { focus: false };
         /// The view to return to from config.
         back: View = View::Conversations;
+        /// Where a list of things kept was opened from: esc on it goes back there.
+        list_from: View = View::Settings;
         started: Time = `1970-01-01T00:00:00Z`;
         settings: core::Settings = core::Settings { };
         record: core::Record = core::Record { };
@@ -1416,29 +1418,21 @@ locus Wand {
                 false
             },
             "gateways" -> {
-                self.back = self.view;
-                self.view = View::Gateways;
-                self.gw_sel = 0;
+                self.open_listing(View::Gateways);
                 false
             },
             "mcp" -> {
-                self.back = self.view;
-                self.view = View::Mcps;
-                self.mcp_sel = 0;
+                self.open_listing(View::Mcps);
                 false
             },
             "hats" -> {
                 self.adopt(core::load_settings());
-                self.back = self.view;
-                self.view = View::Hats;
-                self.hat_sel = 0;
+                self.open_listing(View::Hats);
                 false
             },
             "participants" -> {
                 self.adopt(core::load_settings());
-                self.back = self.view;
-                self.view = View::Roster;
-                self.roster_sel = 0;
+                self.open_listing(View::Roster);
                 false
             },
             "attach" -> {
@@ -3435,24 +3429,12 @@ locus Wand {
             }
             if press == ui::Press::Open && e.key == "enter" {
                 // a row that stands for a page of its own: its list opens
-                match row {
-                    .Gateways -> {
-                        self.view = View::Gateways;
-                        self.gw_sel = 0;
-                    },
-                    .Mcps -> {
-                        self.view = View::Mcps;
-                        self.mcp_sel = 0;
-                    },
-                    .Hats -> {
-                        self.view = View::Hats;
-                        self.hat_sel = 0;
-                    },
-                    _ -> {
-                        self.view = View::Roster;
-                        self.roster_sel = 0;
-                    },
-                }
+                self.open_listing(match row {
+                    .Gateways -> View::Gateways,
+                    .Mcps -> View::Mcps,
+                    .Hats -> View::Hats,
+                    _ -> View::Roster,
+                });
                 return false;
             }
         }
@@ -3824,12 +3806,37 @@ locus Wand {
         }
     }
 
+    /// Open a list of things kept with the cursor on its first row,
+    /// remembering where from. Opened from another of the lists or from one
+    /// of their pages, it keeps where the first was opened from.
+    fn open_listing(which: View) {
+        let within = match self.view {
+            .Gateways | .Mcps | .Hats | .Roster | .Gateway | .Mcp | .Hat | .Rostered -> true,
+            _ -> false,
+        };
+        if !within {
+            self.list_from = self.view;
+        }
+        self.view = which;
+        self.set_listing_sel(0);
+    }
+
     /// A key on a list of things kept: the cursor moves, enter opens the
     /// row's page (the last row a new one), `d` removes, esc goes back to
-    /// the row of the settings the list was opened from.
+    /// where the list was opened from: the settings' row for it, or the
+    /// page its command was typed on.
     fn listing_key(e: tui::Event) -> Bool {
         let list = self.listing(0);
         if e.key == "esc" {
+            if self.list_from != View::Settings {
+                // opened by its command: back to where the person was
+                self.view = self.list_from;
+                if self.view == View::Conversation {
+                    self.focus = "ask";
+                    self.ask.set_focus(true);
+                }
+                return false;
+            }
             let row = match self.view {
                 .Mcps -> ui::SettingRow::Mcps,
                 .Hats -> ui::SettingRow::Hats,
