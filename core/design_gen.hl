@@ -823,6 +823,7 @@ const DESIGN: String = """
     - `compact_at` (default 70): Autocompact: when a turn's context passes this percent of the model's window (as the gateway lists it), the history is summarized. 0 turns it off.
     - `parallel` (default 2): How many members of a stage run at once under a goal, unless a session says otherwise.
     - `language_layer` (default "auto"): The language layer: auto | off. On `auto`, a thread that holds the hands in a repository whose manifest names a language wand has a primer for (Hale, by `hale.toml`) reads that primer under its hat.
+    - `admin_hello` (default "on"): Whether the admin thread says hello when a session is switched to it: on | off. Off, switching to admin sends nothing, and the admin waits for your prompt.
     - `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
     - `ui` (default UiSettings { }): How the screen is laid out and colored.
     - `themes` (default (table)): Themes defined on the fly, beside the shipped ones (dark, light, mono).

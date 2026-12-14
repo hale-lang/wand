@@ -14,7 +14,7 @@ api Admin {
     /// The settings file as it is.
     rpc Admin::settings_get;
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
-    /// suggest_strength, approve, read_roots, language_layer, compact_at) and `value`.
+    /// suggest_strength, approve, read_roots, language_layer, admin_hello, compact_at) and `value`.
     rpc Admin::settings_set;
     /// Bind a role to a model: `role` (do.standard, think.deep, think.quick, decision), `model` (a gateway model id).
     rpc Admin::role_bind;
@@ -209,6 +209,11 @@ locus Admin {
                 };
             }
             s.language_layer = v;
+        } else if f == "admin_hello" {
+            if v != "on" && v != "off" {
+                fail hands::HandError { kind: "refused", reason: "admin_hello is one of: on, off" };
+            }
+            s.admin_hello = v;
         } else if f == "max_tokens"
             || f == "max_rounds"
             || f == "suggest_strength"
@@ -291,7 +296,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, compact_at",
+                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, compact_at",
             };
         }
         let why = core::save_settings(s);
@@ -975,6 +980,7 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "approve" -> s.approve,
         "read_roots" -> s.read_roots,
         "language_layer" -> s.language_layer,
+        "admin_hello" -> s.admin_hello,
         "compact_at" -> to_string(s.compact_at),
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,

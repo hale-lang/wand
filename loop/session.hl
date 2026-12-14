@@ -1825,8 +1825,10 @@ locus Session {
         } else {
             "admin off: prompts go to the main thread again"
         });
-        if on && self.settings.backend != "none" && !self.turn_running(conv) {
-            // the admin says hello: what it sees and can do from here
+        if on && self.settings.backend != "none" && self.settings.admin_hello != "off"
+            && !self.turn_running(conv)
+        {
+            // the admin says hello: what it sees and can do from here (a setting turns it off)
             let n = self.begin_turn(
                 conv,
                 "wand",

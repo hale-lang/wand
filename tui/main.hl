@@ -3590,7 +3590,7 @@ locus Wand {
         }
         if self.view == "settings" {
             // the four pages' rows, then the fixed rows
-            return 4 + 15;
+            return 4 + 16;
         }
         if self.view == "tool" {
             return 2;
@@ -3926,6 +3926,7 @@ locus Wand {
                 12 -> "compact at %",
                 13 -> "resume within min",
                 14 -> "parallel members",
+                15 -> "admin says hello",
                 _ -> "",
             };
         }
@@ -4150,6 +4151,7 @@ locus Wand {
                 12 -> to_string(self.settings.compact_at),
                 13 -> to_string(self.settings.resume_within),
                 14 -> to_string(self.settings.parallel),
+                15 -> self.settings.admin_hello,
                 _ -> "",
             };
         }
@@ -4766,6 +4768,16 @@ locus Wand {
                 self.say_flash("resume within is a number of minutes (0 never resumes by itself)");
                 return;
             };
+        }
+        if k == 15 {
+            let v = std::str::lower(std::str::trim(value));
+            if v != "on" && v != "off" {
+                self.say_flash(
+                    "on: the admin introduces itself when switched to; off: it waits for your prompt",
+                );
+                return;
+            }
+            next.admin_hello = v;
         }
         if k == 14 {
             next.parallel = std::str::parse_int(std::str::trim(value)) or {
