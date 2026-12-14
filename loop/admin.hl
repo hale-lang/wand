@@ -130,17 +130,17 @@ locus Admin {
         // every event row, latest version of each, in file order
         let mut lines: bounded[String; 4096] = [];
         for line in std::str::lines(text) {
-            let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
-            if r.kind != "event" || !r.has_event {
+            let r = core::Row::api_decode(line) or core::Row { };
+            if r.kind != core::RowKind::Event || !r.has_event {
                 continue;
             }
             let e = r.event;
-            if len(kinds) > 0 && !hands::name_in(kinds, e.kind) {
+            if len(kinds) > 0 && !hands::name_in(kinds, core::EventKind::name(e.kind)) {
                 continue;
             }
             lines.push(
                 core::time_hms(e.at) + "  #" + to_string(e.turn) + "." + to_string(e.seq) + "  "
-                    + e.kind
+                    + core::EventKind::name(e.kind)
                     + "  "
                     + core::head_text(core::event_summary(e), 160),
             ) or { break; };
@@ -435,10 +435,13 @@ locus Admin {
         let mut r = core::Run { };
         for line in std::str::lines(record) {
             let row = core::Row::api_decode(line) or { continue; };
-            if row.kind == "workflow" && row.has_workflow && row.workflow.revision >= w.revision {
+            if row.kind == core::RowKind::Workflow
+                && row.has_workflow
+                && row.workflow.revision >= w.revision
+            {
                 w = row.workflow;
             }
-            if row.kind == "run" && row.has_run {
+            if row.kind == core::RowKind::Run && row.has_run {
                 r = row.run;
             }
         }
@@ -1181,8 +1184,8 @@ fn team_names(record: String) -> String {
         if !std::str::starts_with(line, "{\"kind\":\"participant\"") {
             continue;
         }
-        let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
-        if r.kind == "participant" && r.has_participant {
+        let r = core::Row::api_decode(line) or core::Row { };
+        if r.kind == core::RowKind::Participant && r.has_participant {
             let p = r.participant;
             // the latest row decides: a name that left is taken out again
             out = std::str::replace(" " + out + " ", " " + p.name + " ", " ");
@@ -1202,8 +1205,8 @@ fn team_text(record: String) -> String {
         if !std::str::starts_with(line, "{\"kind\":\"participant\"") {
             continue;
         }
-        let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
-        if r.kind != "participant" || !r.has_participant {
+        let r = core::Row::api_decode(line) or core::Row { };
+        if r.kind != core::RowKind::Participant || !r.has_participant {
             continue;
         }
         let p = r.participant;
@@ -1307,8 +1310,8 @@ fn fold_session(id: String) -> FoldedSession {
     let mut f = FoldedSession { };
     let mut tokens: bounded[Int; 1024] = [];
     for line in std::str::lines(core::read_conversation(core::wand_dir(), id)) {
-        let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
-        if r.kind == "conversation" && r.has_conversation {
+        let r = core::Row::api_decode(line) or core::Row { };
+        if r.kind == core::RowKind::Conversation && r.has_conversation {
             let c = r.conversation;
             f.id = c.id;
             f.title = c.title;
@@ -1317,7 +1320,7 @@ fn fold_session(id: String) -> FoldedSession {
             f.turns = c.turns;
             f.born = c.born;
         }
-        if r.kind == "turn" && r.has_turn {
+        if r.kind == core::RowKind::Turn && r.has_turn {
             let t = r.turn;
             while tokens.count() < t.n {
                 tokens.push(0) or { break; };

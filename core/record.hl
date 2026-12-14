@@ -101,47 +101,50 @@ locus Record {
     /// `settle` marks what was in flight as interrupted, which is what a
     /// process that loads a record from disk knows to be true.
     fn apply(r: Row, settle: Bool) {
-        if r.kind == "conversation" && r.has_conversation {
+        if r.kind == RowKind::Conversation && r.has_conversation {
             let mut c = r.conversation;
             if settle && c.state == SessionState::Thinking {
                 c.state = SessionState::Interrupted;
             }
             self.put_conversation(c);
         }
-        if r.kind == "turn" && r.has_turn {
+        if r.kind == RowKind::Turn && r.has_turn {
             let mut t = r.turn;
             if settle && t.state == TurnState::Running {
                 t.state = TurnState::Interrupted;
             }
             self.put_turn(t);
         }
-        if r.kind == "event" && r.has_event {
+        if r.kind == RowKind::Event && r.has_event {
             let mut e = r.event;
             if settle {
                 let open = status_open(e.status);
                 if open
                     && (
-                        e.kind == "exit" || e.kind == "model" || e.kind == "call" || e.kind == "ask"
-                            || e.kind == "planner" || e.kind == "compact"
+                        e.kind == EventKind::Exit
+                            || e.kind == EventKind::Model
+                            || e.kind == EventKind::Call
+                            || e.kind == EventKind::Ask
+                            || e.kind == EventKind::Planner || e.kind == EventKind::Compact
                     ) {
                         e.status = "interrupted";
                     }
             }
             self.put_event(e);
         }
-        if r.kind == "workflow" && r.has_workflow {
+        if r.kind == RowKind::Workflow && r.has_workflow {
             self.put_workflow(r.workflow);
         }
-        if r.kind == "run" && r.has_run {
+        if r.kind == RowKind::Run && r.has_run {
             self.put_run(r.run);
         }
-        if r.kind == "amendment" && r.has_amendment {
+        if r.kind == RowKind::Amendment && r.has_amendment {
             self.put_amendment(r.amendment);
         }
-        if r.kind == "participant" && r.has_participant {
+        if r.kind == RowKind::Participant && r.has_participant {
             self.put_participant(r.participant);
         }
-        if r.kind == "load" && r.has_load {
+        if r.kind == RowKind::Load && r.has_load {
             self.put_load(r.load);
         }
     }
@@ -168,7 +171,7 @@ locus Record {
                 self.made = n;
             }
             for line in std::str::lines(read_conversation(base, id)) {
-                let r = Row::api_decode(line) or Row { kind: "bad" };
+                let r = Row::api_decode(line) or Row { };
                 self.apply(r, settle);
             }
         }

@@ -434,7 +434,7 @@ fn goal_outcome(record: String) -> String {
     let mut out = "";
     for line in std::str::lines(record) {
         let r = Row::api_decode(line) or { continue; };
-        if r.kind == "run" && r.has_run {
+        if r.kind == RowKind::Run && r.has_run {
             let mut failed = false;
             let mut all_done = true;
             for st in r.run.states {
@@ -455,9 +455,9 @@ fn last_reply(record: String) -> String {
     let mut out = "";
     for line in std::str::lines(record) {
         let r = Row::api_decode(line) or { continue; };
-        if r.kind == "event"
+        if r.kind == RowKind::Event
             && r.has_event
-            && r.event.kind == "exit"
+            && r.event.kind == EventKind::Exit
             && len(std::str::trim(r.event.detail)) > 0
         {
             out = r.event.detail;
