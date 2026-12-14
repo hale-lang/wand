@@ -111,7 +111,15 @@ locus Session {
             }
         }
         if verb == "prompt" {
-            self.make_turn(rest);
+            // one turn of the person's at a time in a session: a prompt sent while one
+            // runs waits for it. A goal is the exception: its steps are turns, and a
+            // prompt then is a note to the planner beside them.
+            let c = self.record.conversation(conv);
+            if c.mode != core::Mode::Goal && self.turn_running(conv) {
+                self.enqueue(rest);
+            } else {
+                self.make_turn(rest);
+            }
         } else if verb == "answer" {
             self.answer_ask(std::str::trim(rest));
         } else if verb == "cancel" {
@@ -2261,7 +2269,13 @@ locus Session {
             // a caller with a session of its own is that session's planner; one over MCP has none
             self.propose(
                 act.target,
-                if len(act.conv) > 0 { "planner" } else { "mcp" },
+                if len(act.thread) > 0 {
+                    act.thread
+                } else if len(act.conv) > 0 {
+                    "planner"
+                } else {
+                    "mcp"
+                },
                 core::ProposalKind::parse(act.action) or core::ProposalKind::Plan,
                 act.changed,
                 act.objective,
@@ -3880,7 +3894,7 @@ locus Session {
                 turn: t.turn,
                 seq: seq + 1,
                 kind: core::EventKind::Result,
-                thread: "main",
+                thread: self.turn_thread(t.conv, t.turn),
                 purpose: t.name,
                 label: t.name,
                 status: t.status + "  " + core::size_text(t.bytes) + " · " + to_string(t.ms) + "ms",
@@ -4433,7 +4447,14 @@ locus Session {
         self.save_turn(t);
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
-        c.state = if failed { core::SessionState::Failed } else { core::SessionState::Idle };
+        // the session rests only when no other turn of its own is still running
+        c.state = if failed {
+            core::SessionState::Failed
+        } else if self.turn_running(d.tag) {
+            core::SessionState::Thinking
+        } else {
+            core::SessionState::Idle
+        };
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.note_context(d.tag, d.turn, d.input_tokens);
@@ -4465,6 +4486,7 @@ locus Session {
             && d.purpose != model::Purpose::Meta
             && d.purpose != model::Purpose::Planning
             && !self.bare(d.tag)
+            && !self.turn_running(d.tag)
         {
             self.ask_planner_for_next(d.tag, d.turn);
         }

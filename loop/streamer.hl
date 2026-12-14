@@ -959,7 +959,7 @@ locus Worker {
         name: String,
         args: String
     ) -> hands::Receipt {
-        let adm = Admin { root: a.root, manage: a.manage, own: a.conv };
+        let adm = Admin { root: a.root, manage: a.manage, own: a.conv, thread: a.thread };
         // the rows themselves keep the ledger and tell the session and the screens
         return adm.dispatch(name, args);
     }

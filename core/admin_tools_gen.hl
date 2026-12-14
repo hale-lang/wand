@@ -401,7 +401,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__role_bind",
-          "description": "Bind a role to a model: `role` (do.standard, think.deep, think.quick, decision), `model` (a gateway model id).",
+          "description": "Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; \"\" unbinds it).",
           "parameters": {
             "type": "object",
             "properties": {

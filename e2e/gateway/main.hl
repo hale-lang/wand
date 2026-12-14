@@ -33,6 +33,8 @@ type Rule {
     say: String = "";
     /// The tool calls it makes instead of saying anything.
     calls: bounded[Call; 8];
+    /// How long the model takes to begin its answer, in milliseconds.
+    delay_ms: Int = 0;
 }
 
 /// What a request gets when no rule answers it.
@@ -59,6 +61,11 @@ locus Gateway {
         self.served = self.served + 1;
         std::io::fs::write_file(f"{self.dir}/requests/{self.served}.json", req.body) or discard;
         let rule = self.answer(req.body);
+        let mut waited = 0;
+        while waited < rule.delay_ms {
+            std::time::sleep(50ms);
+            waited = waited + 50;
+        }
         let out = std::http::SseWriter { conn_fd: req.conn_fd };
         for chunk in chunks(rule) {
             out.event(std::http::SseEvent { data: chunk }) or { return out.end(); };
