@@ -617,7 +617,7 @@ fn steps_from_json(array: String) -> String {
                     "|",
                     "/",
                 )
-                + " @assignee " + (if kind_known(kind) { kind } else { "work" }) + ": "
+                + " @assignee " + StepKind::name(StepKind::parse(kind) or StepKind::Work) + ": "
                 + std::str::replace(brief, "|", "/");
             last_with = if len(with) > 0 { with } else { name };
             prev = name;

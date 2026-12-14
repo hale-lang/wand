@@ -55,6 +55,22 @@ fn main() {
         "and writes it back as it was",
     );
 
+    // a plan's steps and how they stand
+    let step = core::Step::api_encode(core::Step { name: "Check", kind: core::StepKind::Verdict });
+    std::test::assert(step.contains("\"kind\":\"verdict\""), "a step's kind by its word");
+    let run = core::Run::api_decode(
+        "{\"conv\":\"c1\",\"states\":[\"done\",\"active\",\"pending\"]}",
+    ) or core::Run { };
+    std::test::assert_eq_int(run.states.count(), 3, "a run's states read");
+    std::test::assert(
+        (run.states.at(1) or core::StepState::Pending) == core::StepState::Active,
+        "each as its own",
+    );
+    std::test::assert(
+        core::Run::api_encode(run).contains("[\"done\",\"active\",\"pending\"]"),
+        "and are written as they were",
+    );
+
     // the settings file: its words are the ones it always held, and a word
     // typed by hand that is none of them costs that one setting, not the file
     let kept = core::Settings::api_decode(

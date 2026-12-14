@@ -456,7 +456,7 @@ locus World {
     fn steps() -> String {
         let mut out = "";
         for state in self.record.run_of(self.conv).states {
-            out = out + (if len(out) > 0 { " " } else { "" }) + state;
+            out = out + (if len(out) > 0 { " " } else { "" }) + core::StepState::name(state);
         }
         return out;
     }

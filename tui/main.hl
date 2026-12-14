@@ -2619,7 +2619,7 @@ locus Wand {
         let mut row = y + 2;
         let mut k = 0;
         for st in wf.steps {
-            let state = r.states.at(k) or "pending";
+            let state = r.states.at(k) or core::StepState::Pending;
             let bg = if k == r.step { self.pal.selected_bg } else { -1 };
             s.fill(1, row, w - 1, 1, bg);
             s.put(
@@ -2627,7 +2627,7 @@ locus Wand {
                 row,
                 core::state_sigil(state) + " " + fit(st.name, 14)
                     + fit("@" + core::at_text(st.at), 14)
-                    + fit(st.kind, 9) + fit(state, 9),
+                    + fit(core::StepKind::name(st.kind), 9) + fit(core::StepState::name(state), 9),
                     -1,
                 bg,
                 0,
@@ -2740,7 +2740,8 @@ locus Wand {
                             3,
                             row,
                             w - 4,
-                            st.name + " @" + core::at_text(st.at) + " " + st.kind + ": " + st.brief,
+                            st.name + " @" + core::at_text(st.at) + " "
+                                + core::StepKind::name(st.kind) + ": " + st.brief,
                             0,
                             8,
                                 -1,
@@ -5785,7 +5786,7 @@ locus Wand {
         let n = wf.steps.count();
         let mut done = 0;
         for st in r.states {
-            if st == "done" {
+            if st == core::StepState::Done {
                 done = done + 1;
             }
         }
@@ -5832,7 +5833,7 @@ locus Wand {
         let mut x = x0 + 2;
         let mut k = 0;
         for st in wf.steps {
-            let state = r.states.at(k) or "pending";
+            let state = r.states.at(k) or core::StepState::Pending;
             let label = " " + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + " ";
             let under = core::at_text(st.at);
             let seg = tui::str_width(label);
@@ -5846,14 +5847,14 @@ locus Wand {
                 break;
             }
             let fg = match state {
-                "done" -> DONE_FG,
-                "failed" -> pal.fail,
+                core::StepState::Done -> DONE_FG,
+                core::StepState::Failed -> pal.fail,
                 _ -> -1,
             };
-            if state == "active" {
+            if state == core::StepState::Active {
                 s.put(x, y, label, -1, pal.selected_bg, BOLD);
             } else {
-                s.put(x, y, label, fg, -1, if state == "pending" { DIM } else { 0 });
+                s.put(x, y, label, fg, -1, if state == core::StepState::Pending { DIM } else { 0 });
             }
             s.put(x + 1, y + 1, under, -1, -1, DIM);
             x = x + seg_w;
@@ -5899,7 +5900,7 @@ locus Wand {
         let mut k = 0;
         while k < n && row < y + h {
             let st = wf.steps.at(k) or core::Step { };
-            let state = r.states.at(k) or "pending";
+            let state = r.states.at(k) or core::StepState::Pending;
             let size = core::stage_size(wf, st.stage);
             let first = k == 0 || (wf.steps.at(k - 1) or core::Step { }).stage != st.stage;
             let last = k + 1 >= n || (wf.steps.at(k + 1) or core::Step { }).stage != st.stage;
@@ -5921,16 +5922,16 @@ locus Wand {
                 "├ "
             };
             let fg = match state {
-                "done" -> DONE_FG,
-                "failed" -> pal.fail,
+                core::StepState::Done -> DONE_FG,
+                core::StepState::Failed -> pal.fail,
                 _ -> -1,
             };
             let child = r.children.at(k) or "";
             let tail = if len(child) > 0 {
                 "  ⇒ " + child
-            } else if st.kind == "route" {
+            } else if st.kind == core::StepKind::Route {
                 "  → " + core::names_after(wf, k)
-            } else if state == "done" {
+            } else if state == core::StepState::Done {
                 let found = std::str::trim(r.results.at(k) or "");
                 if len(found) > 0 { "  " + found } else { "" }
             } else {
@@ -5938,7 +5939,7 @@ locus Wand {
             };
             let line = joint + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + "  "
                 + core::at_text(st.at);
-            if state == "active" {
+            if state == core::StepState::Active {
                 s.put(x, row, fit(line, w), -1, pal.selected_bg, BOLD);
             } else {
                 s.put(
@@ -5947,7 +5948,11 @@ locus Wand {
                     fit(line, w),
                     fg,
                         -1,
-                    if state == "pending" || state == "skipped" { DIM } else { 0 },
+                    if state == core::StepState::Pending || state == core::StepState::Skipped {
+                        DIM
+                    } else {
+                        0
+                    },
                 );
             }
             if len(tail) > 0 {
@@ -8356,13 +8361,13 @@ fn live_fg(live: Bool) -> Int {
 }
 
 /// A step's kind beside its name, for the kinds that are not plain work.
-fn kind_mark(kind: String) -> String {
+fn kind_mark(kind: core::StepKind) -> String {
     return match kind {
-        "verdict" -> " ✔?",
-        "route" -> " ⑂",
-        "aggregate" -> " ⊕",
-        "loop" -> " ↻",
-        _ -> "",
+        .Verdict -> " ✔?",
+        .Route -> " ⑂",
+        .Aggregate -> " ⊕",
+        .Loop -> " ↻",
+        .Work -> "",
     };
 }
 

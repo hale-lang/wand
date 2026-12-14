@@ -454,13 +454,13 @@ locus Admin {
         let mut i = 0;
         while i < n {
             let st = w.steps.at(i) or core::Step { };
-            let state = r.states.at(i) or "pending";
+            let state = r.states.at(i) or core::StepState::Pending;
             let found = std::str::trim(r.results.at(i) or "");
             out = std::str::builder_append(
                 out,
                 to_string(i + 1) + ". [stage " + to_string(st.stage + 1) + "] " + st.name + " @"
-                    + core::at_text(st.at) + " " + st.kind
-                    + ": " + st.brief + "  —  " + state
+                    + core::at_text(st.at) + " " + core::StepKind::name(st.kind)
+                    + ": " + st.brief + "  —  " + core::StepState::name(state)
                     + (if len(found) > 0 { "  →  " + found } else { "" }) + "\n",
             );
             i = i + 1;
