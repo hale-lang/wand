@@ -59,6 +59,10 @@ type Amendment {
     /// The proposed steps, in the grammar.
     steps_text: String = "";
     base_revision: Int = 1;
+    /// What it would change: plan (the steps above), team (participants: one
+    /// `/meta` verb a line in `body`) or flow (one `/flow` verb a line in `body`).
+    kind: String = "plan";
+    body: String = "";
     state: String = "pending"; // pending | approved | rejected
     at: Time = `1970-01-01T00:00:00Z`;
 }
@@ -435,4 +439,114 @@ fn members_in(w: Workflow, r: Run, stage: Int, state: String) -> Int {
 /// their own), as against the planner's own plans.
 fn flow_chosen(id: String) -> Bool {
     return len(id) > 0 && id != "dynamic" && id != "goal" && id != "answer" && id != "custom";
+}
+
+/// The `/meta` verbs a proposal for the team may use: each changes one
+/// participant, and each is one line.
+const TEAM_VERBS: String = "add drop on off role hat tools brief every";
+
+/// The `/flow` verbs a proposal for a flow may use.
+const FLOW_VERBS: String = "define use";
+
+/// Why a proposal's lines do not read, or "" when each starts with a verb its kind allows.
+fn proposal_refusal(kind: String, body: String) -> String {
+    let verbs = if kind == "team" { TEAM_VERBS } else { FLOW_VERBS };
+    let mut any = false;
+    for line in std::str::lines(body) {
+        let t = std::str::trim(line);
+        if len(t) == 0 {
+            continue;
+        }
+        any = true;
+        let (verb, rest) = std::str::cut(t, " ") or { (t, "") };
+        let mut known = false;
+        for v in std::str::split(verbs, " ") {
+            if v == verb {
+                known = true;
+            }
+        }
+        if !known {
+            return "`" + verb + "` is not one of: " + verbs;
+        }
+        if len(std::str::trim(rest)) == 0 {
+            return "`" + verb + "` names nothing";
+        }
+        if kind == "team" {
+            let why = team_line_refusal(verb, std::str::trim(rest));
+            if len(why) > 0 {
+                return why;
+            }
+        }
+    }
+    return if any { "" } else { "nothing is proposed" };
+}
+
+/// The participants every session is born with: they stay, and a proposal
+/// may change only the role and the hat of one.
+const BUILTIN_PARTICIPANTS: String = "main planner guard ops admin";
+
+/// Whether a role reads `<mode>.<size>`: think, tools or do; quick, standard or deep.
+fn role_shaped(role: String) -> Bool {
+    let (mode, size) = std::str::cut(role, ".") or { ("", "") };
+    return (mode == "think" || mode == "tools" || mode == "do")
+        && (size == "quick" || size == "standard" || size == "deep");
+}
+
+/// Why one line of a team proposal would not take, or "".
+fn team_line_refusal(verb: String, rest: String) -> String {
+    let (name0, value0) = std::str::cut(
+        rest,
+        if verb == "add" || verb == "brief" { ":" } else { " " },
+    ) or {
+        (rest, "")
+    };
+    let name = std::str::lower(std::str::trim(name0));
+    let value = std::str::trim(value0);
+    if len(name) == 0 || std::str::contains(name, " ") {
+        return "`" + verb + " " + rest + "`: a participant's name is one word";
+    }
+    let mut builtin = false;
+    for b in std::str::split(BUILTIN_PARTICIPANTS, " ") {
+        if b == name {
+            builtin = true;
+        }
+    }
+    if builtin && verb != "role" && verb != "hat" {
+        return name + " is built in and stays: only its role and its hat change (`role " + name
+            + " <role>`, `hat " + name + " <hat>`); add participants beside it";
+    }
+    if (verb == "role" || verb == "hat" || verb == "tools" || verb == "every" || verb == "brief")
+        && len(value) == 0
+    {
+        return "`" + verb + " " + rest + "` names a participant and nothing to set: `" + verb
+            + " <name> <value>`";
+    }
+    if verb == "add" && len(value) == 0 {
+        return "`add " + name + "` needs what it is for: `add " + name + ": <brief>`";
+    }
+    if verb == "role" && !role_shaped(value) {
+        return "`" + value + "` is not a role: a role is <mode>.<size>, mode think, tools or do, "
+            + "size quick, standard or deep (do.standard writes code, think.deep reasons)";
+    }
+    if verb == "tools" {
+        let e = tools_edited("", value);
+        if len(e.unknown) > 0 {
+            return "`" + e.unknown
+                + "` names no hand: reads, none, all, a family (files, git, toolchain, ops, web) or a row (Files::edit)";
+        }
+    }
+    return "";
+}
+
+/// The participant a line of a team proposal is about.
+fn team_line_name(line: String) -> String {
+    let t = std::str::trim(line);
+    let (verb, rest) = std::str::cut(t, " ") or { (t, "") };
+    let (name, _) = std::str::cut(
+        std::str::trim(rest),
+        if verb == "add" || verb == "brief" { ":" } else { " " },
+    ) or {
+        (std::str::trim(rest), "")
+    };
+    return std::str::lower(std::str::trim(name));
 }

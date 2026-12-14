@@ -184,6 +184,13 @@ locus Session {
             self.start_compact(conv, "you");
         } else if verb == "admin" {
             self.admin_command(conv, rest);
+        } else if verb == "plan" {
+            self.plan_command(conv, rest);
+        } else if verb == "revise" {
+            let (id, body) = std::str::cut(std::str::trim(rest), " ") or {
+                (std::str::trim(rest), "")
+            };
+            self.revise_proposal(std::str::parse_int(id) or 0, body);
         } else if verb == "amend" {
             self.propose_amendment(conv, "planner", rest);
         } else if verb == "step" {
@@ -1642,7 +1649,96 @@ locus Session {
             "amendment",
             "#" + to_string(a.id) + " proposed by " + from + ": " + a.steps_text,
         );
-        self.say("amendment #" + to_string(a.id) + " awaits your review (:review)");
+        self.say("proposal #" + to_string(a.id) + " awaits your review (:review)");
+    }
+
+    /// A change to the team or to the flows kept, proposed for the person's
+    /// review: `body` is one verb a line, run as written when it is approved.
+    // @unbounded: one row per proposal
+    @unbounded
+    fn propose(conv: String, from: String, kind: String, summary: String, body: String) {
+        if len(conv) == 0 || self.record.index_of(conv) < 0 {
+            return;
+        }
+        if kind == "plan" {
+            self.propose_amendment(conv, from, body);
+            let last = self.record.amendments.len();
+            if len(summary) > 0 && last > 0 {
+                let mut p = self.record.amendments.get(last - 1) or core::Amendment { };
+                if p.conv == conv && p.state == "pending" && p.kind == "plan" {
+                    p.summary = summary;
+                    self.record.amendments.set(last - 1, p) or discard;
+                    self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: p });
+                }
+            }
+            self.apply_if_set(conv);
+            return;
+        }
+        let why = core::proposal_refusal(kind, body);
+        if len(why) > 0 {
+            self.say(why);
+            return;
+        }
+        let a = core::Amendment {
+            id: self.record.amendments.len() + 1,
+            conv: conv,
+            from: from,
+            summary: summary,
+            kind: kind,
+            body: std::str::trim(body),
+            at: core::clock(),
+        };
+        self.record.amendments.push(a);
+        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        self.plan_event(
+            conv,
+            "proposal",
+            "#" + to_string(a.id) + " for the " + kind + ", by " + from + ": " + summary,
+        );
+        self.say("proposal #" + to_string(a.id) + " awaits your review (:review)");
+        self.apply_if_set(conv);
+    }
+
+    /// Under `proposals: apply`, what was just proposed takes effect at once.
+    fn apply_if_set(conv: String) {
+        if self.settings.proposals != "apply" {
+            return;
+        }
+        let last = self.record.amendments.len();
+        let a = self.record.amendments.get(last - 1) or core::Amendment { };
+        if last > 0 && a.conv == conv && a.state == "pending" {
+            self.decide_amendment(a.id, true);
+        }
+    }
+
+    /// `revise <id> <text>`: the person rewrites a pending proposal before approving it.
+    fn revise_proposal(id: Int, text: String) {
+        let i = self.record.amendment_index(id);
+        let mut a = self.record.amendments.get(i) or core::Amendment { };
+        if i < 0 || a.state != "pending" {
+            self.say("no pending proposal #" + to_string(id));
+            return;
+        }
+        let body = std::str::trim(text);
+        if a.kind == "plan" {
+            let parsed = core::parse_steps(body);
+            if len(parsed.why) > 0 {
+                self.say(parsed.why);
+                return;
+            }
+            a.steps_text = core::steps_text(parsed.steps);
+        } else {
+            let why = core::proposal_refusal(a.kind, body);
+            if len(why) > 0 {
+                self.say(why);
+                return;
+            }
+            a.body = body;
+        }
+        a.from = a.from + ", revised by you";
+        self.record.amendments.set(i, a) or discard;
+        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        self.say("proposal #" + to_string(id) + " revised; approve it when it reads right");
     }
 
     fn decide_amendment(id: Int, approve: Bool) {
@@ -1652,12 +1748,33 @@ locus Session {
         }
         let mut a = self.record.amendments.get(i) or core::Amendment { };
         if a.state != "pending" {
-            self.say("amendment #" + to_string(id) + " is already " + a.state);
+            self.say("proposal #" + to_string(id) + " is already " + a.state);
             return;
         }
         a.state = if approve { "approved" } else { "rejected" };
         self.record.amendments.set(i, a) or discard;
         self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        if approve && a.kind != "plan" {
+            // the team's or a flow's: each line is the verb the person would have typed
+            self.plan_event(
+                a.conv,
+                "proposal",
+                "#" + to_string(id) + " approved by you: " + a.summary,
+            );
+            for line in std::str::lines(a.body) {
+                let t = std::str::trim(line);
+                if len(t) == 0 {
+                    continue;
+                }
+                if a.kind == "team" {
+                    self.meta_command(a.conv, t);
+                } else {
+                    self.flow_command(a.conv, t);
+                }
+            }
+            self.say("proposal #" + to_string(id) + " applied");
+            return;
+        }
         if approve {
             let w = self.record.workflow_of(a.conv);
             let c = self.record.conversations.get(
@@ -1676,7 +1793,7 @@ locus Session {
         } else {
             self.plan_event(a.conv, "amendment", "#" + to_string(id) + " rejected by you");
         }
-        self.say("amendment #" + to_string(id) + " " + a.state);
+        self.say("proposal #" + to_string(id) + " " + a.state);
     }
 
     /// `:step done` or `:step fail`: the person, as the lead, settles the
@@ -1740,7 +1857,7 @@ locus Session {
             kind: "entry",
             label: "you",
             thread: "you",
-            purpose: if c.admin { "admin" } else { "ask" },
+            purpose: if c.admin { "admin" } else if c.plan { "planning" } else { "ask" },
             detail: prompt,
             at: now,
         };
@@ -1775,11 +1892,15 @@ locus Session {
             self.end_turn(turn_at, n, "skipped", "no backend is set; :settings", 0, 0);
             return;
         }
-        if n == 1 && core::untitled(c.title) && !c.admin && !self.bare(id) {
+        if n == 1 && core::untitled(c.title) && !c.admin && !c.plan && !self.bare(id) {
             self.start_title(id, n, prompt);
         }
         if c.admin {
             self.start_admin(id, n);
+            return;
+        }
+        if c.plan {
+            self.start_planning(id, n);
             return;
         }
         if c.mode == "goal" {
@@ -1794,6 +1915,159 @@ locus Session {
     }
 
     /// `/ui theme <name>`, `/ui layout side|stack`, `/ui side left|right`.
+
+    /// `/plan`, `/plan on`, `/plan off`: plan mode. Prompts go to the planner,
+    /// which shapes the team and the workflow with the person and proposes
+    /// what it would change; nothing it proposes takes effect unreviewed.
+    fn plan_command(conv: String, text: String) {
+        if len(conv) == 0 {
+            self.say("no session selected");
+            return;
+        }
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        let t = std::str::trim(text);
+        if t != "off" && t != "on" && len(t) > 0 {
+            self.say("/plan, /plan on, /plan off");
+            return;
+        }
+        let on = if len(t) == 0 { !c.plan } else { t == "on" };
+        if on == c.plan {
+            self.say(if on { "already in plan mode" } else { "not in plan mode" });
+            return;
+        }
+        c.plan = on;
+        if on {
+            c.admin = false;
+        }
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.plan_event(
+            conv,
+            "plan",
+            if on { "plan mode on, by you" } else { "plan mode off, by you" },
+        );
+        self.say(if on {
+            "plan mode: the prompt line reads `plan >` and you are talking to the planner; what it proposes waits in :review; /plan off returns"
+        } else {
+            "plan mode off: prompts go to the main thread again"
+        });
+    }
+
+    /// A turn of the planner in plan mode: it has read the conversation with
+    /// main, holds the plan and the team to read and the proposals to make,
+    /// and remembers what it and the person said in plan mode before.
+    // @unbounded: one turn's history, as long as the record it reads
+    @unbounded
+    fn start_planning(id: String, n: Int) {
+        let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
+        let now = core::clock();
+        let w = self.record.workflow_of(id);
+        let role = self.thread_role(id, "planner", "think.deep");
+        let mut quoted = std::str::builder_new();
+        for t in self.history_main(id, n) {
+            quoted = std::str::builder_append(
+                quoted,
+                (
+                    if t.role == "user" {
+                        "person: "
+                    } else if t.role == "assistant" {
+                        "main: "
+                    } else {
+                        ""
+                    }
+                )
+                    + t.content + "\n\n",
+            );
+        }
+        let mut history: bounded[model::Turn; 256] = [];
+        history.push(model::Turn {
+            role: "system",
+            content: "You are the planner of a coding harness's session, and the person has switched to plan mode to work with you directly. "
+                + "You help them shape two things: the team (the participants of the session: who they are, the role each speaks in, the hat each wears, the hands each may hold, how often each checks in) "
+                + "and the workflow (the plan's steps, and flows kept for later). "
+                + "You do not do the work and you change nothing yourself. Read first: Admin::team_show for the team, the hats and the flows kept, Admin::plan_show for the plan, and the files hands for the tree when the shape of the work depends on it. "
+                + "Then talk it through in plain words: say what you would set up and why, ask when a choice is the person's. "
+                + "When a change is worth making, propose it with Admin::propose_team, Admin::propose_plan or Admin::propose_flow, one proposal per coherent change with a one-sentence summary; "
+                + "it waits for the person's review (they approve, reject or revise it), so say what you proposed and stop there. Do not propose the same thing twice. "
+                + "The step grammar: `Name @who kind: brief`, `;` between stages, `|` between the members of a stage that run side by side; who is main, agent (a child agent), or {name} for a participant or a hat; kind is work, verdict, route, aggregate or loop. "
+                + "A participant is added with `add <name>: <what it is for>`, then shaped a line at a time: `role <name> do.standard`, `hat <name> <hat>`, `tools <name> reads`, `every <name> <turns> <min>`. "
+                + "A role is <mode>.<size>: mode think, tools or do; size quick, standard or deep. A participant that performs work steps needs a `do.` role (do.standard is the usual one); a reviewer or an adviser a `think.` one. "
+                + "Toolsets: with no tools line a participant holds the session's whole toolset, which is right for one that does the work. `tools <name> <list>` replaces its toolset with exactly that list, so a builder given only `toolchain` could not write a file. To take one thing away write it with a minus (`tools builder -Ops::exec` is everything but the shell). Read-only is exactly `tools <name> reads`, and `none` takes every hand. "
+                + "A hat gives a participant its discipline or its language, and only a hat that team_show lists can be worn. "
+                + "main, planner, guard, ops and admin are built in and stay: propose new participants beside them, never their removal. "
+                + "A proposal the harness refuses tells you why: correct it and propose again.\n\n"
+                + "Right now: session " + c.id + " (\"" + c.title + "\", mode " + c.mode + ")"
+                + (if len(c.goal) > 0 { ", goal: " + c.goal } else { "" })
+                + ". Its workflow is " + w.id + "@" + to_string(w.revision) + ": "
+                + core::steps_text(w.steps)
+                + self.hat_layer(id, "planner", self.record.participant(id, "planner").hat),
+        }) or discard;
+        let said = std::str::builder_finish(quoted);
+        if len(said) > 0 {
+            history.push(model::Turn {
+                role: "user",
+                content: "The conversation the person has had with the main thread so far, for your reference:\n\n"
+                    + said,
+            }) or discard;
+        }
+        // what the person and the planner have said in plan mode before
+        let total = self.record.events.len();
+        let mut k = 0;
+        let mut asked_turn = 0;
+        let mut asked = "";
+        while k < total {
+            let e = self.record.events.get(k) or core::TurnEvent { };
+            k = k + 1;
+            if e.conv != id || e.turn > n || e.turn <= c.compacted {
+                continue;
+            }
+            if e.kind == "entry" && e.purpose == "planning" {
+                if e.turn == n {
+                    history.push(model::Turn { role: "user", content: e.detail }) or discard;
+                } else {
+                    asked_turn = e.turn;
+                    asked = e.detail;
+                }
+            }
+            if e.kind == "exit"
+                && e.thread == "planner"
+                && e.status == "done"
+                && e.turn == asked_turn
+            {
+                history.push(model::Turn { role: "user", content: asked }) or { break; };
+                history.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+            }
+        }
+        let call = core::TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 3,
+            kind: "model",
+            label: role + " → " + self.target(role),
+            thread: "planner",
+            purpose: "planning",
+            status: "streaming",
+            detail: "plan mode, " + to_string(history.count()) + " messages",
+            at: now,
+        };
+        self.record.events.push(call);
+        self.save_event(call);
+        let exit = core::TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 4,
+            kind: "exit",
+            label: "planner",
+            thread: "planner",
+            purpose: "reply",
+            status: "streaming",
+            at: now,
+        };
+        self.record.events.push(exit);
+        self.save_event(exit);
+        self.ask_thread(id, n, "planner", "planning", role, history);
+    }
 
     fn admin_command(conv: String, text: String) {
         if len(conv) == 0 {
@@ -1813,6 +2087,9 @@ locus Session {
             return;
         }
         c.admin = on;
+        if on {
+            c.plan = false;
+        }
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.plan_event(
@@ -1921,6 +2198,16 @@ locus Session {
                 if len(w.id) > 0 { w.id } else { "custom" },
                 act.objective,
                 by,
+            );
+        }
+        if std::str::starts_with(act.name, "Admin::propose_") && len(act.target) > 0 {
+            // a caller with a session of its own is that session's planner; one over MCP has none
+            self.propose(
+                act.target,
+                if len(act.conv) > 0 { "planner" } else { "mcp" },
+                act.action,
+                act.changed,
+                act.objective,
             );
         }
         if act.name == "Admin::hat_refresh" && len(act.target) > 0 {
@@ -2443,7 +2730,9 @@ locus Session {
     fn turn_is_admin(id: String, n: Int) -> Bool {
         let eat = self.record.event_index(id, n, 1);
         let entry = self.record.events.get(eat) or core::TurnEvent { };
-        if entry.purpose == "admin" || entry.thread == "admin" || entry.purpose == "meta" {
+        if entry.purpose == "admin" || entry.thread == "admin" || entry.purpose == "meta"
+            || entry.purpose == "planning"
+        {
             return true;
         }
         let xat = self.record.event_index(id, n, 4);
@@ -3395,7 +3684,7 @@ locus Session {
             ops_gateway: op.name,
             // a thread that holds the hands reads the tree's language under its hat
             messages: model::messages_json(
-                if purpose != "meta" && purpose != "admin"
+                if purpose != "meta" && purpose != "admin" && purpose != "planning"
                     && (std::str::starts_with(role, "do.") || purpose == "work")
                 {
                     with_language(history, core::language_layer(self.settings, self.root))
@@ -3413,6 +3702,12 @@ locus Session {
                 } else {
                     core::allowed_tools(held, core::denied_tools(self.settings))
                 }
+            } else if purpose == "planning" {
+                // the planner in plan mode: it reads, and it proposes
+                hands::tools_json_merge(
+                    core::admin_tools_only(core::PROPOSE_ROWS),
+                    hands::tools_json_only(core::ADMIN_READS),
+                )
             } else if purpose == "admin" {
                 if self.admin_allowed {
                     hands::tools_json_merge(
@@ -4086,7 +4381,12 @@ locus Session {
             );
             return;
         }
-        if !failed && !cut_off && d.purpose != "meta" && !self.bare(d.tag) {
+        if !failed
+            && !cut_off
+            && d.purpose != "meta"
+            && d.purpose != "planning"
+            && !self.bare(d.tag)
+        {
             self.ask_planner_for_next(d.tag, d.turn);
         }
         self.send_queued();

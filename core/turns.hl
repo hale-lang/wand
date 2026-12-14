@@ -324,7 +324,13 @@ fn call_label(name: String, args: String) -> String {
         "Git::commit" -> "message",
         "Work::done" -> "summary",
         "Work::fail" -> "reason",
-        "Admin::events" | "Admin::goal" | "Admin::hat_refresh" -> "conv",
+        "Admin::events"
+            | "Admin::goal"
+            | "Admin::hat_refresh"
+            | "Admin::team_show"
+            | "Admin::propose_plan"
+            | "Admin::propose_team"
+            | "Admin::propose_flow" -> "conv",
         "Admin::settings_set" | "Admin::role_bind" | "Admin::policy_set" -> "field",
         "Admin::kb" -> "topic",
         "Admin::kb_search" -> "query",

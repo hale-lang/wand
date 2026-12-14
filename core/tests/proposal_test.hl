@@ -1,0 +1,62 @@
+// A proposal's lines are checked before the person ever sees it.
+import ".." as core;
+
+fn main() {
+    std::test::assert_eq_str(
+        core::proposal_refusal(
+            "team",
+            "add builder: writes the library\nrole builder do.standard\nhat builder hale\ntools builder -Ops::exec\nadd reviewer: reads the build\ntools reviewer reads\nevery reviewer 0 0",
+        ),
+        "",
+        "a team change in the participant verbs reads",
+    );
+    std::test::assert(len(core::proposal_refusal("team", "")) > 0, "nothing proposed is refused");
+    std::test::assert(
+        len(core::proposal_refusal("team", "hire builder")) > 0,
+        "an unknown verb is refused",
+    );
+    std::test::assert(
+        len(core::proposal_refusal("team", "drop main")) > 0,
+        "a built-in participant stays",
+    );
+    std::test::assert_eq_str(
+        core::proposal_refusal("team", "role main do.deep"),
+        "",
+        "but its role may change",
+    );
+    std::test::assert(
+        len(core::proposal_refusal("team", "role builder do.hale")) > 0,
+        "a role is mode.size",
+    );
+    std::test::assert(
+        len(core::proposal_refusal("team", "tools reviewer bogus")) > 0,
+        "a toolset names real hands",
+    );
+    std::test::assert(
+        len(core::proposal_refusal("team", "add builder")) > 0,
+        "a participant is added with what it is for",
+    );
+    std::test::assert_eq_str(
+        core::proposal_refusal("flow", "define ship: Build @{builder} work: build it\nuse ship"),
+        "",
+        "a flow is defined and may be used",
+    );
+    std::test::assert(
+        len(core::proposal_refusal("flow", "delete ship")) > 0,
+        "a flow proposal only defines and uses",
+    );
+    std::test::assert(
+        len(core::proposal_refusal("team", "hat skeptic")) > 0,
+        "a hat line names who and which",
+    );
+    std::test::assert_eq_str(
+        core::team_line_name("add Builder: writes"),
+        "builder",
+        "who a line is about",
+    );
+    std::test::assert_eq_str(
+        core::team_line_name("tools reviewer reads"),
+        "reviewer",
+        "for any verb",
+    );
+}

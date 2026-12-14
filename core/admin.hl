@@ -41,10 +41,10 @@ type TextOut {
 }
 
 /// One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,
-/// suggest_strength, approve, read_roots, language_layer, admin_hello, compact_at.
+/// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at.
 type FieldReq {
     /// The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,
-    /// max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello or compact_at.
+    /// max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals or compact_at.
     field: String;
     /// Its new value. endpoint is `name backend address [key_slot]` (the name alone removes one), mcp is
     /// `name url [token_file]`, hat is `name: text`.
@@ -143,6 +143,43 @@ type GoalReq {
     objective: String = "";
 }
 
+/// A new plan for a session, proposed: the person reviews it before it runs.
+type ProposePlanReq {
+    /// The session, `c4`; another session than the caller's own needs the manage ring.
+    conv: String;
+    /// Why, in a sentence: what the person reads first.
+    summary: String;
+    /// The steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a
+    /// stage's members; who is main, agent, or `{name}` for a participant or a hat.
+    steps: String;
+}
+
+/// Changes to a session's team, proposed: the person reviews them before they take effect.
+type ProposeTeamReq {
+    /// The session, `c4`; another session than the caller's own needs the manage ring.
+    conv: String;
+    /// Why, in a sentence: what the person reads first.
+    summary: String;
+    /// One change a line, each a participant verb: `add <name>: <brief>`, `drop <name>`,
+    /// `role <name> <mode>.<size>`, `hat <name> <hat>|off`, `tools <name> reads|none|all|<hands>|-<hand>`,
+    /// `brief <name>: <text>`, `every <name> <turns> [<min>]`, `on <name>`, `off <name>`.
+    changes: String;
+}
+
+/// A flow to keep, proposed: the person reviews it before it is kept.
+type ProposeFlowReq {
+    /// The session, `c4`; another session than the caller's own needs the manage ring.
+    conv: String;
+    /// Why, in a sentence: what the person reads first.
+    summary: String;
+    /// The flow's name, one word.
+    name: String;
+    /// Its steps in the flow grammar.
+    steps: String;
+    /// Whether the session should also start using it once it is kept.
+    use_now: Bool = false;
+}
+
 /// A session whose wearers load their hats' sources again.
 type HatRefreshReq {
     /// The session, `c4`; another session than the caller's own needs the manage ring.
@@ -175,6 +212,9 @@ const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";
 /// The admin rows the main thread holds too: its plan, to read and to amend (an ask).
 const PLAN_ROWS: String = "Admin::plan_show,Admin::plan_amend";
+/// The rows the planner holds in plan mode: it reads the plan and the team,
+/// and proposes; nothing it holds changes anything by itself.
+const PROPOSE_ROWS: String = "Admin::plan_show,Admin::team_show,Admin::propose_plan,Admin::propose_team,Admin::propose_flow";
 
 /// The admin rows named, as a `tools` array, from the generated listing.
 fn admin_tools_only(names: String) -> String {

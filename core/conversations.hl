@@ -29,6 +29,9 @@ type Conversation {
     parallel: Int = 0;
     /// Switched to admin: prompts go to the admin thread, with the Admin hands.
     admin: Bool = false;
+    /// Switched to plan: prompts go to the planner, which shapes the team and
+    /// the workflow with you and proposes what it would change.
+    plan: Bool = false;
     /// Turns up to this one reach the model as one summary; 0 when none do.
     compacted: Int = 0;
     /// The last call's prompt size, and the model's window when the gateway said.

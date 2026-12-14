@@ -28,6 +28,7 @@ const DONE_FG: Int = 34;
 const SESSION_COMMANDS: String = """
     goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
     admin	the admin position, which stays on until `admin off` (also ctrl-a)
+    plan	plan mode: you talk to the planner, which shapes the team (participants, roles, hats, toolsets) and the workflow with you and proposes what it would change; every proposal waits in :review until you approve it. `plan off` returns to the main thread
     compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
     title	rename this session: `title <name>`
     config	this session's title, workflow and steps (also ctrl-e)
@@ -36,7 +37,7 @@ const SESSION_COMMANDS: String = """
     parallel	`parallel <n>` sets how many members of a stage this session runs at once (the settings' `parallel` is the default); alone it says what it is
     meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta tools <name> reads|none|all|<hands>|-<hand>` narrows the session's toolset for one, `meta now [name]`, `meta off|drop <name>`; a prompt that starts `@<name>` speaks to one
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
-    review	amendments awaiting you
+    review	proposals awaiting you: for the plan, the team or a flow, each shown beside what is there now; approve, reject, or rewrite then approve
     step	settle the active step: `step done` or `step fail`
     hat	the main thread's hat: `hat <name>` wears one, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; a hat is a file of sections (:hats), and a section may load from a source: `hat allow <name>` lets its commands run, `hat refresh [who]` loads again, `hat loads` lists what is loaded; alone it lists the hats
     watch	`watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's answer fresh for a `watch[name]` pane of a layout; `watch drop <name>`; alone it lists them
@@ -1462,9 +1463,19 @@ locus Wand {
                 self.selected = 0;
                 return false;
             }
+            if kind == "revise:" {
+                if len(text) > 0 && self.open_amendment > 0 {
+                    self.send(
+                        "",
+                        "revise " + to_string(self.open_amendment) + " "
+                            + std::str::replace(text, "\\n", "\n"),
+                    );
+                }
+                return false;
+            }
             return self.command(kind, text);
         }
-        if e.key == "tab" && self.prompt != "filter:" {
+        if e.key == "tab" && self.prompt != "filter:" && self.prompt != "revise:" {
             // complete the one command the typed prefix matches
             let only = core::command_completion(
                 self.scope_commands(),
@@ -1647,6 +1658,17 @@ locus Wand {
             },
             "admin" -> {
                 self.send(self.target_id(), "admin " + rest);
+                false
+            },
+            "plan" -> {
+                // plan mode: the prompt goes to the planner, and the screen reads as it does
+                let c = self.record.conversations.get(
+                    self.record.index_of(self.target_id()),
+                ) or core::Conversation { };
+                let t = std::str::trim(rest);
+                let on = if len(t) == 0 { !c.plan } else { t == "on" };
+                self.send(self.target_id(), "plan " + (if on { "on" } else { "off" }));
+                self.set_pov(if on { "planner" } else { "" });
                 false
             },
             "ui" -> {
@@ -2629,6 +2651,23 @@ locus Wand {
                 self.send("", "decide " + to_string(self.open_amendment) + " reject");
                 self.open_amendment = 0;
             }
+            if e.key == "char" && e.ch == 101 {
+                // e: rewrite it on one line before approving, a line break written \n
+                let a = self.record.amendments.get(
+                    self.record.amendment_index(self.open_amendment),
+                ) or core::Amendment { };
+                if a.state == "pending" {
+                    self.prompt = "revise:";
+                    self.prompt_input.set_value(
+                        std::str::replace(
+                            if a.kind == "plan" { a.steps_text } else { a.body },
+                            "\n",
+                            "\\n",
+                        ),
+                    );
+                    self.prompt_input.set_focus(true);
+                }
+            }
             return false;
         }
         if e.key == "down" || (e.key == "char" && e.ch == 106) {
@@ -2661,38 +2700,156 @@ locus Wand {
                 0,
                 y,
                 w,
-                "Amendment #" + to_string(a.id) + " (" + a.conv + ")  " + a.state + "  from "
-                    + a.from,
+                "Proposal #" + to_string(a.id) + " for the " + a.kind + " (" + a.conv + ")  "
+                    + a.state + "  from " + a.from,
             );
-            s.put(1, y + 2, "current  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
+            s.put(1, y + 1, fit(a.summary, w - 2), -1, -1, 0);
             let mut row = y + 3;
-            for st in wf.steps {
-                s.put(
-                    3,
-                    row,
-                    fit(
-                        st.name + " @" + core::at_text(st.at) + " " + st.kind + ": " + st.brief,
-                        w - 4,
-                    ),
-                        -1,
-                        -1,
-                    DIM,
-                );
+            if a.kind == "plan" {
+                s.put(1, row, "now  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
                 row = row + 1;
-            }
-            row = row + 1;
-            s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
-            row = row + 1;
-            for part in std::str::split(a.steps_text, ";") {
-                s.put(3, row, fit(std::str::trim(part), w - 4), -1, -1, 0);
+                for st in wf.steps {
+                    s.put(
+                        3,
+                        row,
+                        fit(
+                            st.name + " @" + core::at_text(st.at) + " " + st.kind + ": " + st.brief,
+                            w - 4,
+                        ),
+                            -1,
+                            -1,
+                        DIM,
+                    );
+                    row = row + 1;
+                }
                 row = row + 1;
+                s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
+                row = row + 1;
+                let mut stage = 1;
+                for part in std::str::split(a.steps_text, ";") {
+                    // a stage a line; its members, side by side, indented under it
+                    let mut first = true;
+                    for member in std::str::split(part, "|") {
+                        s.put(
+                            3,
+                            row,
+                            fit(
+                                (if first { to_string(stage) + ". " } else { "   ∥ " })
+                                    + std::str::trim(member),
+                                w - 4,
+                            ),
+                                -1,
+                                -1,
+                            0,
+                        );
+                        row = row + 1;
+                        first = false;
+                    }
+                    stage = stage + 1;
+                }
+            } else if a.kind == "team" {
+                s.put(1, row, "now", -1, -1, BOLD);
+                row = row + 1;
+                for q in self.people(a.conv) {
+                    s.put(
+                        3,
+                        row,
+                        fit(
+                            q.name + "  " + q.role
+                                + (if len(q.hat) > 0 { "  hat " + q.hat } else { "" })
+                                + (
+                                    if q.builtin {
+                                        ""
+                                    } else {
+                                        "  tools " + core::tools_text(q.tools)
+                                    }
+                                )
+                                + (if q.builtin { "" } else { "  " + core::cadence_text(q) }),
+                            w - 4,
+                        ),
+                            -1,
+                            -1,
+                        DIM,
+                    );
+                    row = row + 1;
+                }
+                row = row + 1;
+                s.put(1, row, "proposed changes", self.pal.prompt, -1, BOLD);
+                row = row + 1;
+                for line in std::str::lines(a.body) {
+                    let (verb, _) = std::str::cut(std::str::trim(line), " ") or { (line, "") };
+                    s.put(
+                        3,
+                        row,
+                        fit(
+                            (
+                                if verb == "add" {
+                                    "+ "
+                                } else if verb == "drop" {
+                                    "− "
+                                } else {
+                                    "~ "
+                                }
+                            )
+                                + std::str::trim(line), w - 4),
+                        if verb == "add" {
+                            self.pal.ok
+                        } else if verb == "drop" {
+                            self.pal.bad
+                        } else {
+                                -1
+                        },
+                            -1,
+                        0,
+                    );
+                    row = row + 1;
+                }
+            } else {
+                s.put(1, row, "proposed", self.pal.prompt, -1, BOLD);
+                row = row + 1;
+                for line in std::str::lines(a.body) {
+                    let t = std::str::trim(line);
+                    if std::str::starts_with(t, "define ") {
+                        let (name, steps) = std::str::cut(
+                            std::str::trim_prefix(t, "define "),
+                            ":",
+                        ) or {
+                            (t, "")
+                        };
+                        s.put(
+                            3,
+                            row,
+                            fit("keep the flow " + std::str::trim(name), w - 4),
+                                -1,
+                                -1,
+                            0,
+                        );
+                        row = row + 1;
+                        let mut stage = 1;
+                        for part in std::str::split(steps, ";") {
+                            s.put(
+                                5,
+                                row,
+                                fit(to_string(stage) + ". " + std::str::trim(part), w - 6),
+                                    -1,
+                                    -1,
+                                0,
+                            );
+                            row = row + 1;
+                            stage = stage + 1;
+                        }
+                    } else {
+                        s.put(3, row, fit("then: /flow " + t, w - 4), -1, -1, 0);
+                        row = row + 1;
+                    }
+                }
             }
             row = row + 1;
             s.put(
                 1,
                 row,
                 if a.state == "pending" {
-                    "<a> approve   <x> reject   <esc> back"
+                    "<a> approve   <x> reject   <e> rewrite it first   <esc> back"
                 } else {
                     "<esc> back"
                 },
@@ -2707,7 +2864,7 @@ locus Wand {
             0,
             y,
             w,
-            "Amendments(all)[" + to_string(n) + "]   pending "
+            "Proposals(all)[" + to_string(n) + "]   pending "
                 + to_string(self.record.pending_amendments("")),
         );
         let mut widths: bounded[Int; 8] = [];
@@ -2716,7 +2873,7 @@ locus Wand {
         widths.push(9) or discard;
         widths.push(10) or discard;
         widths.push(0) or discard;
-        draw_cells(s, 1, y + 1, w - 1, "ID\tCONV\tFROM\tSTATE\tSUMMARY", widths, -1, -1, BOLD);
+        draw_cells(s, 1, y + 1, w - 1, "ID\tCONV\tFOR\tSTATE\tSUMMARY", widths, -1, -1, BOLD);
         if n == 0 {
             s.put(1, y + 3, "nothing to review", -1, -1, DIM);
             return;
@@ -2724,8 +2881,8 @@ locus Wand {
         let mut i = 0;
         while i < n && i < h - 2 {
             let a = self.record.amendments.get(i) or core::Amendment { };
-            let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t" + a.from + "\t" + a.state
-                + "\t" + a.summary;
+            let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t" + a.kind + "\t" + a.state
+                + "\t" + a.summary + "   (" + a.from + ")";
             let bg = if i == self.amend_sel { self.pal.selected_bg } else { -1 };
             draw_cells(
                 s,
@@ -3590,7 +3747,7 @@ locus Wand {
         }
         if self.view == "settings" {
             // the four pages' rows, then the fixed rows
-            return 4 + 16;
+            return 4 + 17;
         }
         if self.view == "tool" {
             return 2;
@@ -3927,6 +4084,7 @@ locus Wand {
                 13 -> "resume within min",
                 14 -> "parallel members",
                 15 -> "admin says hello",
+                16 -> "proposals",
                 _ -> "",
             };
         }
@@ -4152,6 +4310,7 @@ locus Wand {
                 13 -> to_string(self.settings.resume_within),
                 14 -> to_string(self.settings.parallel),
                 15 -> self.settings.admin_hello,
+                16 -> self.settings.proposals,
                 _ -> "",
             };
         }
@@ -4768,6 +4927,16 @@ locus Wand {
                 self.say_flash("resume within is a number of minutes (0 never resumes by itself)");
                 return;
             };
+        }
+        if k == 16 {
+            let v = std::str::lower(std::str::trim(value));
+            if v != "review" && v != "apply" {
+                self.say_flash(
+                    "review: a proposal waits for you in :review; apply: it takes effect as it arrives",
+                );
+                return;
+            }
+            next.proposals = v;
         }
         if k == 15 {
             let v = std::str::lower(std::str::trim(value));
@@ -5405,7 +5574,9 @@ locus Wand {
                 + " turns"
                 + (
                     if pending > 0 {
-                        "   ⚠ " + to_string(pending) + " amendment(s) to review (:review)"
+                        "   ⚠ " + to_string(pending)
+                            + (if pending == 1 { " proposal" } else { " proposals" })
+                            + " to review (:review)"
                     } else {
                         ""
                     }
@@ -5450,6 +5621,8 @@ locus Wand {
         let to = self.pov_person();
         let prefix = if c.admin {
             " ADMIN "
+        } else if c.plan {
+            "plan >"
         } else if len(to.name) > 0 {
             "@" + to.name + " >"
         } else if c.mode == "goal" {

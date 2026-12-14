@@ -301,6 +301,105 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__propose_flow",
+          "description": "Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string",
+                "description": "The session, `c4`; another session than the caller's own needs the manage ring."
+              },
+              "summary": {
+                "type": "string",
+                "description": "Why, in a sentence: what the person reads first."
+              },
+              "name": {
+                "type": "string",
+                "description": "The flow's name, one word."
+              },
+              "steps": {
+                "type": "string",
+                "description": "Its steps in the flow grammar."
+              },
+              "use_now": {
+                "type": "boolean",
+                "description": "Whether the session should also start using it once it is kept."
+              }
+            },
+            "required": [
+              "conv",
+              "summary",
+              "name",
+              "steps"
+            ],
+            "description": "A flow to keep, proposed: the person reviews it before it is kept."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__propose_plan",
+          "description": "Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string",
+                "description": "The session, `c4`; another session than the caller's own needs the manage ring."
+              },
+              "summary": {
+                "type": "string",
+                "description": "Why, in a sentence: what the person reads first."
+              },
+              "steps": {
+                "type": "string",
+                "description": "The steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a\nstage's members; who is main, agent, or `{name}` for a participant or a hat."
+              }
+            },
+            "required": [
+              "conv",
+              "summary",
+              "steps"
+            ],
+            "description": "A new plan for a session, proposed: the person reviews it before it runs."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__propose_team",
+          "description": "Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string",
+                "description": "The session, `c4`; another session than the caller's own needs the manage ring."
+              },
+              "summary": {
+                "type": "string",
+                "description": "Why, in a sentence: what the person reads first."
+              },
+              "changes": {
+                "type": "string",
+                "description": "One change a line, each a participant verb: `add <name>: <brief>`, `drop <name>`,\n`role <name> <mode>.<size>`, `hat <name> <hat>|off`, `tools <name> reads|none|all|<hands>|-<hand>`,\n`brief <name>: <text>`, `every <name> <turns> [<min>]`, `on <name>`, `off <name>`."
+              }
+            },
+            "required": [
+              "conv",
+              "summary",
+              "changes"
+            ],
+            "description": "Changes to a session's team, proposed: the person reviews them before they take effect."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__role_bind",
           "description": "Bind a role to a model: `role` (do.standard, think.deep, think.quick, decision), `model` (a gateway model id).",
           "parameters": {
@@ -353,13 +452,13 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__settings_set",
-          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, compact_at) and `value`.",
+          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at) and `value`.",
           "parameters": {
             "type": "object",
             "properties": {
               "field": {
                 "type": "string",
-                "description": "The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,\nmax_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello or compact_at."
+                "description": "The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,\nmax_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals or compact_at."
               },
               "value": {
                 "type": "string",
@@ -370,7 +469,27 @@ const ADMIN_TOOLS_JSON: String = """
               "field",
               "value"
             ],
-            "description": "One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, compact_at."
+            "description": "One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__team_show",
+          "description": "A session's team: its participants with their roles, hats, toolsets and cadence, then the hats and the flows kept.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string",
+                "description": "The session whose plan to show, `c4`."
+              }
+            },
+            "required": [
+              "conv"
+            ],
+            "description": "The session whose plan is read."
           }
         }
       },

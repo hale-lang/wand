@@ -238,7 +238,9 @@ locus Worker {
             gateway: a.gateway,
             hold_transient: true,
             // a step's worker that stops in plain words is asked once to settle the step
-            hold_stop: a.purpose == "work" && std::str::contains(a.tools, "Work__done"),
+            // and the planner in plan mode, once, when it describes a proposal it did not file
+            hold_stop: (a.purpose == "work" && std::str::contains(a.tools, "Work__done"))
+                || a.purpose == "planning",
         };
         // the decision model may live on another gateway than the role's
         let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a), kind: guard_kind(a) };
@@ -254,6 +256,7 @@ locus Worker {
         let mut drops = 0;
         let mut nudged = false;
         let mut empties = 0;
+        let mut proposed = false;
         let budget = if a.max_rounds < 1 { 1 } else { a.max_rounds };
         while round < budget {
             // the screen sees each call to the model as a row of its own
@@ -370,8 +373,12 @@ locus Worker {
                                     }
                                 )
                                 + ": no text and no tool call arrived. Keep the reasoning short and act now: "
-                                + "make the next tool call, or call Work::done if the step is complete, "
-                                + "or Work::fail with the reason if it cannot be."
+                                + (if a.purpose == "planning" {
+                                    "make the next tool call, or answer the person in plain words."
+                                } else {
+                                    "make the next tool call, or call Work::done if the step is complete, "
+                                        + "or Work::fail with the reason if it cannot be."
+                                })
                         ) + "]",
                     );
                     continue;
@@ -385,6 +392,47 @@ locus Worker {
                         + " times with no answer and no tool call (finish: "
                         + (if len(end.finish) > 0 { end.finish } else { "none" })
                         + "); the step is not done",
+                };
+                return;
+            }
+            if end.held && a.purpose == "planning" {
+                // plan mode: words about a proposal are not a proposal. Asked once to file
+                // what it described; talk that proposes nothing is an answer as it stands.
+                if !nudged && !proposed && !std::io::fs::file_exists(cancel) && round + 1 < budget
+                    && std::str::contains(std::str::lower(end.text), "propos")
+                {
+                    nudged = true;
+                    model::DeltaArrived <- model::StreamDelta {
+                        tag: a.conv, turn: a.turn, thread: a.thread, purpose: "round",
+                        round: round + 1, finish: "tool_calls", text: "0",
+                        input_tokens: end.input_tokens, output_tokens: end.output_tokens,
+                        gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    };
+                    round = round + 1;
+                    messages = model::messages_plus(
+                        messages,
+                        "[" + model::assistant_message(end.text) + ", " + model::tool_message_user(
+                            "You described a proposal but filed none: nothing reaches the person's review until you call "
+                                + "Admin::propose_team, Admin::propose_plan or Admin::propose_flow. File what you described now, "
+                                + "one call per proposal, then say in a line or two what you filed. If you mean to propose "
+                                + "nothing yet, say so plainly instead."
+                        ) + "]",
+                    );
+                    model::DeltaArrived <- model::StreamDelta {
+                        tag: a.conv,
+                        turn: a.turn,
+                        thread: a.thread,
+                        purpose: a.purpose,
+                        closes: true,
+                        said: "\n\n",
+                    };
+                    continue;
+                }
+                model::DeltaArrived <- model::StreamDelta {
+                    tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
+                    finish: end.finish,
+                    input_tokens: end.input_tokens, output_tokens: end.output_tokens,
+                    gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
                 };
                 return;
             }
@@ -490,9 +538,14 @@ locus Worker {
                 } else if std::str::starts_with(name, "Work::") {
                     allow = "off"; // a verdict hand runs nothing: there is nothing to judge
                 } else if std::str::starts_with(name, "Admin::") {
-                    // the admin's authority is the person's: the guard does not sit between them,
-                    // and no thread but the admin's reaches these rows
-                    allow = if a.thread == "admin" { "off" } else { "denied" };
+                    // the harness's own rows are the person's authority: the guard does not sit
+                    // between them, and a thread reaches only the rows it was offered (the
+                    // admin its own, the planner its proposals, main its plan)
+                    allow = if std::str::contains(a.tools, "\"" + wire + "\"") {
+                        "off"
+                    } else {
+                        "denied"
+                    };
                 } else if len(mcp_server_of(a.mcp, wire).name) > 0 {
                     // a tool of an MCP server: not the guard's to judge, the person's, unless
                     // the approve mode answers for them; the guard still reads what comes back
@@ -602,8 +655,20 @@ locus Worker {
                             + "(p(safe) = " + to_string(safe)
                             + "). Do not retry it; explain to the person instead.",
                     };
+                } else if std::str::starts_with(name, "Admin::")
+                    && !std::str::contains(a.tools, "\"" + wire + "\"")
+                {
+                    // a row of the harness's own that this thread was not offered is not its to call
+                    r = hands::Receipt {
+                        ok: false,
+                        content: "refused: " + name
+                            + " is not one of the hands you hold in this turn",
+                    };
                 } else if std::str::starts_with(name, "Admin::") {
                     r = self.admin_dispatch(m, a, name, args);
+                    if r.ok && std::str::starts_with(name, "Admin::propose_") {
+                        proposed = true;
+                    }
                 } else {
                     let server = mcp_server_of(a.mcp, wire);
                     let tool = std::str::trim_prefix(wire, server.name + "__");

@@ -286,6 +286,30 @@ another role, so the admin or the planner speaks through a different model
 than the settings bind to `think.deep`. A check-in lands in the transcript
 in its own colour, and stays out of what main reads.
 
+**Plan mode.** `/plan` turns the prompt to the planner: the line reads
+`plan >`, the transcript reads as the planner's, and what you type is a
+conversation with it about two things, the team (who is in the session,
+the role each speaks in, the hat each wears, the hands each may hold, how
+often each checks in) and the workflow (the plan's steps, and flows kept
+for later). It reads the team, the plan and the tree, talks the shape
+through with you, and proposes. It changes nothing itself. `/plan off`
+returns to the main thread.
+
+**Proposals.** What the planner would change arrives as a proposal, for the
+team, the plan or a flow, and waits. The session's title says how many
+wait, and `/review` lists them. A proposal's page shows what is there now
+beside what is proposed: the plan as stages and their members, the team as
+its roster and the changes to it, a flow as its stages. `a` approves, `x`
+rejects, `e` rewrites it on one line first. A proposal is checked before
+you ever see it (a role that is no role, a hat that does not exist, a
+participant never added, a built-in one dropped are refused, and the
+planner is told why), and approving one runs exactly the verbs it shows,
+the ones you would have typed. The setting `proposals` is `review` by
+default; `apply` lets a proposal take effect as it arrives. Over MCP the
+same rows (`Admin::team_show`, `Admin::propose_team`,
+`Admin::propose_plan`, `Admin::propose_flow`) let another harness propose,
+and you still review.
+
 **A participant's toolset.** A participant you add holds the session's own
 toolset, and you may narrow it, never widen it: `/meta tools scout reads`
 leaves it the hands that change nothing, `/meta tools scout files git` two

@@ -14,7 +14,7 @@ api Admin {
     /// The settings file as it is.
     rpc Admin::settings_get;
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
-    /// suggest_strength, approve, read_roots, language_layer, admin_hello, compact_at) and `value`.
+    /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at) and `value`.
     rpc Admin::settings_set;
     /// Bind a role to a model: `role` (do.standard, think.deep, think.quick, decision), `model` (a gateway model id).
     rpc Admin::role_bind;
@@ -32,6 +32,14 @@ api Admin {
     rpc Admin::plan_show;
     /// Replace a session's plan (another session's needs the manage ring, `--manage`) with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
     rpc Admin::plan_amend;
+    /// A session's team: its participants with their roles, hats, toolsets and cadence, then the hats and the flows kept.
+    rpc Admin::team_show;
+    /// Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review.
+    rpc Admin::propose_plan;
+    /// Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves.
+    rpc Admin::propose_team;
+    /// Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves.
+    rpc Admin::propose_flow;
     /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     rpc Admin::ui_get;
     /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
@@ -214,6 +222,14 @@ locus Admin {
                 fail hands::HandError { kind: "refused", reason: "admin_hello is one of: on, off" };
             }
             s.admin_hello = v;
+        } else if f == "proposals" {
+            if v != "review" && v != "apply" {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "proposals is one of: review, apply",
+                };
+            }
+            s.proposals = v;
         } else if f == "max_tokens"
             || f == "max_rounds"
             || f == "suggest_strength"
@@ -296,7 +312,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, compact_at",
+                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at",
             };
         }
         let why = core::save_settings(s);
@@ -469,6 +485,120 @@ locus Admin {
             "",
             req.steps,
         );
+    }
+
+    fn team_show(req: core::PlanReq) -> core::TextOut fallible(hands::HandError) {
+        let record = core::read_conversation(core::wand_dir(), req.conv);
+        if len(record) == 0 {
+            fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
+        }
+        let s = core::load_layers().settings;
+        return core::TextOut {
+            text: "participants of " + req.conv + ":\n" + team_text(record)
+                + "\nhats kept: " + hat_names(s) + "\nflows kept: " + flow_names(s),
+        };
+    }
+
+    fn propose_plan(req: core::ProposePlanReq) -> core::ChangeOut fallible(hands::HandError) {
+        self.proposable(req.conv) or raise;
+        let parsed = core::parse_steps(req.steps);
+        if len(parsed.why) > 0 {
+            fail hands::HandError { kind: "refused", reason: parsed.why };
+        }
+        return self.acted(
+            "Admin::propose_plan",
+            one_line(req.summary, "a new plan"),
+            req.conv,
+            "plan",
+            core::steps_text(parsed.steps),
+        );
+    }
+
+    fn propose_team(req: core::ProposeTeamReq) -> core::ChangeOut fallible(hands::HandError) {
+        self.proposable(req.conv) or raise;
+        let why = core::proposal_refusal("team", req.changes);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "refused", reason: why };
+        }
+        // every line is about a participant the session has, or one this proposal adds
+        let mut known = " " + core::BUILTIN_PARTICIPANTS + " " + team_names(
+            core::read_conversation(core::wand_dir(), req.conv),
+        ) + " ";
+        for line in std::str::lines(req.changes) {
+            let t = std::str::trim(line);
+            if len(t) == 0 {
+                continue;
+            }
+            let who = core::team_line_name(t);
+            if std::str::starts_with(t, "add ") {
+                known = known + who + " ";
+            } else if !std::str::contains(known, " " + who + " ") {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "`" + t + "`: no participant named " + who
+                        + " (add it first, on a line above: `add " + who + ": <what it is for>`)",
+                };
+            }
+        }
+        // a hat proposed is one that exists
+        let settings = core::load_layers().settings;
+        for line in std::str::lines(req.changes) {
+            let t = std::str::trim(line);
+            if std::str::starts_with(t, "hat ") {
+                let (_, hat0) = std::str::cut(std::str::trim_prefix(t, "hat "), " ") or {
+                    ("", "")
+                };
+                let hat = std::str::trim(hat0);
+                let missing = if hat == "off" || hat == "none" {
+                    ""
+                } else {
+                    core::hats_unknown(settings, hat)
+                };
+                if len(missing) > 0 {
+                    fail hands::HandError {
+                        kind: "refused",
+                        reason: "no hat named " + missing + "; the hats kept: "
+                            + hat_names(settings),
+                    };
+                }
+            }
+        }
+        return self.acted(
+            "Admin::propose_team",
+            one_line(req.summary, "changes to the team"),
+            req.conv,
+            "team",
+            std::str::trim(req.changes),
+        );
+    }
+
+    fn propose_flow(req: core::ProposeFlowReq) -> core::ChangeOut fallible(hands::HandError) {
+        self.proposable(req.conv) or raise;
+        let name = std::str::lower(std::str::trim(req.name));
+        if len(name) == 0 || std::str::contains(name, " ") {
+            fail hands::HandError { kind: "refused", reason: "a flow's name is one word" };
+        }
+        let parsed = core::parse_steps(req.steps);
+        if len(parsed.why) > 0 {
+            fail hands::HandError { kind: "refused", reason: parsed.why };
+        }
+        return self.acted(
+            "Admin::propose_flow",
+            one_line(req.summary, "the flow " + name),
+            req.conv,
+            "flow",
+            "define " + name + ": " + core::steps_text(parsed.steps)
+                + (if req.use_now { "\nuse " + name } else { "" }),
+        );
+    }
+
+    /// A proposal names a session that exists and that the caller may steer.
+    fn proposable(conv: String) -> Bool fallible(hands::HandError) {
+        self.manage_ring(conv) or raise;
+        if len(core::read_conversation(core::wand_dir(), conv)) == 0 {
+            fail hands::HandError { kind: "not_found", reason: "no session " + conv };
+        }
+        return true;
     }
 
     fn hat_refresh(req: core::HatRefreshReq) -> core::ChangeOut fallible(hands::HandError) {
@@ -847,6 +977,34 @@ locus Admin {
                 let out = self.plan_amend(req) or { return failed_admin(err, t0); };
                 core::ChangeOut::api_encode(out)
             },
+            "Admin::team_show" -> {
+                let req = core::PlanReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.team_show(req) or { return failed_admin(err, t0); };
+                core::TextOut::api_encode(out)
+            },
+            "Admin::propose_plan" -> {
+                let req = core::ProposePlanReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.propose_plan(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
+            },
+            "Admin::propose_team" -> {
+                let req = core::ProposeTeamReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.propose_team(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
+            },
+            "Admin::propose_flow" -> {
+                let req = core::ProposeFlowReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.propose_flow(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
+            },
             "Admin::hat_refresh" -> {
                 let req = core::HatRefreshReq::api_decode(a) or {
                     return bad(name, err.kind, err.field, t0);
@@ -981,6 +1139,7 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "read_roots" -> s.read_roots,
         "language_layer" -> s.language_layer,
         "admin_hello" -> s.admin_hello,
+        "proposals" -> s.proposals,
         "compact_at" -> to_string(s.compact_at),
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,
@@ -988,6 +1147,105 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "hat" -> hats_text(s),
         "participant" -> participants_text(s),
         _ -> "",
+    };
+}
+
+/// A summary on one line, or the fallback when none was given.
+fn one_line(summary: String, fallback: String) -> String {
+    let t = std::str::trim(std::str::replace(summary, "\n", " "));
+    return if len(t) > 0 { core::head_text(t, 200) } else { fallback };
+}
+
+fn hat_names(s: core::Settings) -> String {
+    let mut out = "";
+    for h in s.hats {
+        out = out + (if len(out) > 0 { ", " } else { "" }) + h.name;
+    }
+    return (if len(out) > 0 { out + ", " } else { "" }) + core::BUILTIN_HATS + " (built in)";
+}
+
+fn flow_names(s: core::Settings) -> String {
+    let mut out = "";
+    for f in s.flows {
+        out = out + (if len(out) > 0 { ", " } else { "" }) + f.name;
+    }
+    return if len(out) > 0 { out } else { "none" };
+}
+
+/// The names of a session's participants that have not left, space-separated.
+// @unbounded: one name per participant row of a session
+@unbounded
+fn team_names(record: String) -> String {
+    let mut out = "";
+    for line in std::str::lines(record) {
+        if !std::str::starts_with(line, "{\"kind\":\"participant\"") {
+            continue;
+        }
+        let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
+        if r.kind == "participant" && r.has_participant {
+            let p = r.participant;
+            // the latest row decides: a name that left is taken out again
+            out = std::str::replace(" " + out + " ", " " + p.name + " ", " ");
+            out = std::str::trim(out) + (if p.gone { "" } else { " " + p.name });
+        }
+    }
+    return std::str::trim(out);
+}
+
+/// A session's participants as its record last has them, a line each.
+// @unbounded: one line per participant of a session
+@unbounded
+fn team_text(record: String) -> String {
+    let mut names: bounded[String; 64] = [];
+    let mut rows: bounded[String; 64] = [];
+    for line in std::str::lines(record) {
+        if !std::str::starts_with(line, "{\"kind\":\"participant\"") {
+            continue;
+        }
+        let r = core::Row::api_decode(line) or core::Row { kind: "bad" };
+        if r.kind != "participant" || !r.has_participant {
+            continue;
+        }
+        let p = r.participant;
+        let text = if p.gone {
+            ""
+        } else {
+            "- " + p.name + (if p.builtin { " (built in)" } else { "" }) + ": role " + p.role
+                + (if len(p.hat) > 0 { ", hat " + p.hat } else { "" })
+                + (if p.builtin { "" } else { ", tools " + core::tools_text(p.tools) })
+                + (if p.builtin {
+                    ""
+                } else {
+                    ", " + (if p.on { core::cadence_text(p) } else { "off" })
+                })
+                + (if len(p.brief) > 0 { ": " + p.brief } else { "" })
+        };
+        let mut at = -1;
+        let mut i = 0;
+        for n in names {
+            if n == p.name {
+                at = i;
+            }
+            i = i + 1;
+        }
+        if at < 0 {
+            names.push(p.name) or discard;
+            rows.push(text) or discard;
+        } else {
+            rows.set(at, text) or discard;
+        }
+    }
+    let mut out = std::str::builder_new();
+    for row in rows {
+        if len(row) > 0 {
+            out = std::str::builder_append(out, row + "\n");
+        }
+    }
+    let text = std::str::builder_finish(out);
+    return if len(text) > 0 {
+        text
+    } else {
+        "- main, planner, guard, ops, admin (built in), nobody added\n"
     };
 }
 
