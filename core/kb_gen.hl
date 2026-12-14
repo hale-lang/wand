@@ -420,6 +420,11 @@ const KB_JSON: String = """
       "text": "An MCP server's page: its rows and what an edit does to the settings. A\nserver is named before anything else about it is set.\n\nDeclares: McpRow, mcp_row, mcp_open, mcp_raw, mcp_form, mcp_edited"
      },
      {
+      "topic": "module/ui/person_page.hl",
+      "title": "module ui/person_page.hl",
+      "text": "A session participant's page. A participant belongs to its session, so\nnothing here edits the settings: an edit is a line said to the agent, the\nsame `/hat` or `/meta` line a person could type at the prompt.\n\nDeclares: PersonRow, person_row, person_press, person_raw, person_form, person_hat_line, person_typed, person_pressed"
+     },
+     {
       "topic": "module/ui/roster_page.hl",
       "title": "module ui/roster_page.hl",
       "text": "A kept participant's page: its rows and what an edit does to the\nsettings. A participant on the roster is a description; adding it to a\nsession is what makes it speak.\n\nDeclares: RosterRow, roster_row, HAT_NOTE, next_hat, roster_raw, roster_form, roster_edited, roster_hat_cycled"

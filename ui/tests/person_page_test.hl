@@ -1,0 +1,103 @@
+// A session participant's page: what it shows and what it says to the agent.
+import ".." as ui;
+import "../../core" as core;
+
+fn main() {
+    let critic = core::Participant {
+        name: "critic",
+        role: "think.deep",
+        every_turns: 4,
+        every_min: 20,
+        on: true,
+    };
+
+    // an edit is the line a person could have typed
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::Role, " think.quick "),
+        "meta role critic think.quick",
+        "its role",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::Brief, "watch the tests"),
+        "meta brief critic: watch the tests",
+        "its brief",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::EveryTurns, "2"),
+        "meta every critic 2 20",
+        "how often by turns keeps the minutes",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::EveryMinutes, "5"),
+        "meta every critic 4 5",
+        "and by minutes keeps the turns",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::Tools, ""),
+        "meta tools critic all",
+        "tools typed empty are the session's again",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::Hat, "auditor"),
+        "meta hat critic auditor",
+        "a hat by name",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::Hat, ""),
+        "meta hat critic off",
+        "and no hat is `off`",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(critic, ui::PersonRow::Save, "x"),
+        "",
+        "a row that acts is not typed into",
+    );
+
+    // the rows that act
+    std::test::assert_eq_str(
+        ui::person_pressed(critic, ui::PersonRow::On),
+        "meta off critic",
+        "one that is on is turned off",
+    );
+    std::test::assert_eq_str(
+        ui::person_pressed(core::Participant { name: "critic", on: false }, ui::PersonRow::On),
+        "meta on critic",
+        "and one that is off, on",
+    );
+    std::test::assert_eq_str(
+        ui::person_pressed(critic, ui::PersonRow::CheckIn),
+        "meta now critic",
+        "a check-in asked for",
+    );
+    std::test::assert_eq_str(
+        ui::person_pressed(critic, ui::PersonRow::Save),
+        "meta save critic",
+        "kept on the roster",
+    );
+    std::test::assert_eq_str(
+        ui::person_pressed(critic, ui::PersonRow::Role),
+        "",
+        "a row that is typed into does nothing on its own",
+    );
+
+    // main is built in: its hat is the session's, and nothing else is its page's to change
+    let main = core::Participant { name: "main", builtin: true, brief: "does the work" };
+    std::test::assert_eq_str(
+        ui::person_typed(main, ui::PersonRow::Hat, "auditor"),
+        "hat auditor",
+        "main wears the session's hat",
+    );
+    std::test::assert_eq_str(
+        ui::person_typed(main, ui::PersonRow::Role, "think.quick"),
+        "",
+        "a builtin's role is not its page's",
+    );
+    let page = ui::person_form(main, "c1");
+    std::test::assert_eq_int(page.rows.count(), 1, "a builtin's page is its hat alone");
+    std::test::assert(page.title.contains("built in: does the work"), "and says what it is for");
+    std::test::assert_eq_int(
+        ui::person_form(critic, "c1").rows.count(),
+        9,
+        "an added participant has every row",
+    );
+}

@@ -3869,7 +3869,7 @@ locus Wand {
             return ui::roster_form(self.settings, self.open_rostered).rows.count();
         }
         if self.view == View::Person {
-            return if self.person().builtin { 1 } else { 9 };
+            return self.person_form().rows.count();
         }
         if self.view == View::Settings {
             return self.settings_form().rows.count();
@@ -4013,36 +4013,21 @@ locus Wand {
             }
         }
         if self.view == View::Person {
-            let q = self.person();
-            if self.config_field == 0
-                && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
-            {
-                let cur = if q.name == "main" { self.main_hat() } else { q.hat };
-                let next = self.next_hat(cur, e.key == "left");
-                if q.name == "main" {
-                    self.send(
-                        self.target_id(),
-                        "hat " + (if len(next) > 0 { next } else { "off" }),
-                    );
-                } else {
-                    self.send(
-                        self.target_id(),
-                        "meta hat " + q.name + " " + (if len(next) > 0 { next } else { "off" }),
-                    );
+            let q = self.person_worn();
+            let row = ui::person_row(self.config_field);
+            let space = e.key == "char" && e.ch == 32;
+            if row == ui::PersonRow::Hat && (space || e.key == "right" || e.key == "left") {
+                self.send(
+                    self.target_id(),
+                    ui::person_hat_line(q, self.next_hat(q.hat, e.key == "left")),
+                );
+                return false;
+            }
+            if e.key == "enter" && ui::person_press(row) == ui::Press::Act {
+                self.send(self.target_id(), ui::person_pressed(q, row));
+                if row == ui::PersonRow::CheckIn {
+                    self.say_flash("asked " + q.name + " to check in");
                 }
-                return false;
-            }
-            if e.key == "enter" && self.config_field == 5 {
-                self.send(self.target_id(), "meta " + (if q.on { "off " } else { "on " }) + q.name);
-                return false;
-            }
-            if e.key == "enter" && self.config_field == 6 {
-                self.send(self.target_id(), "meta now " + q.name);
-                self.say_flash("asked " + q.name + " to check in");
-                return false;
-            }
-            if e.key == "enter" && self.config_field == 7 {
-                self.send(self.target_id(), "meta save " + q.name);
                 return false;
             }
             if e.key == "char" && e.ch == 100 && !q.builtin {
@@ -4166,18 +4151,7 @@ locus Wand {
             ).label;
         }
         if self.view == View::Person {
-            return match i {
-                0 -> "hat",
-                1 -> "role",
-                2 -> "brief",
-                3 -> "every (turns)",
-                4 -> "every (minutes)",
-                5 -> "on",
-                6 -> "check in now",
-                7 -> "save to the roster",
-                8 -> "tools",
-                _ -> "",
-            };
+            return (self.person_form().rows.at(i) or ui::FormRow { }).label;
         }
         if self.view == View::Settings {
             return (self.settings_form().rows.at(i) or ui::FormRow { }).label;
@@ -4246,30 +4220,7 @@ locus Wand {
             ).shown;
         }
         if self.view == View::Person {
-            let q = self.person();
-            let hat = if q.name == "main" { self.main_hat() } else { q.hat };
-            return match i {
-                0 -> if len(hat) > 0 {
-                    hat
-                } else {
-                    "none  (space cycles the hats kept; :hats defines them)"
-                },
-                1 -> q.role,
-                2 -> q.brief,
-                3 -> to_string(q.every_turns)
-                    + (if q.every_turns == 0 { "  (never by turns)" } else { "" }),
-                4 -> to_string(q.every_min)
-                    + (if q.every_min == 0 { "  (never by the clock)" } else { "" }),
-                5 -> if q.on { "yes  (enter turns it off)" } else { "no  (enter turns it on)" },
-                6 -> "enter asks " + q.name + " to check in now",
-                7 -> "enter keeps " + q.name + " for any session (:participants)",
-                8 -> if len(q.tools) == 0 {
-                    "the session's  (enter narrows: reads, none, files git, -Ops::exec)"
-                } else {
-                    q.tools + "  (all gives the session's back)"
-                },
-                _ -> "",
-            };
+            return (self.person_form().rows.at(i) or ui::FormRow { }).shown;
         }
         if self.view == View::Mcp {
             return (self.mcp_form().rows.at(i) or ui::FormRow { }).shown;
@@ -4820,6 +4771,24 @@ locus Wand {
             );
             return;
         }
+        if self.view == View::Person {
+            ui::draw_form(
+                s,
+                y,
+                w,
+                self.person_form(),
+                self.config_field,
+                self.editing,
+                self.edit,
+                if self.person().builtin {
+                    "space cycles the hat"
+                } else {
+                    "space cycles the hat  ·  d drops it from this session"
+                },
+                self.pal,
+            );
+            return;
+        }
         if self.view == View::Hat {
             ui::draw_title(
                 s,
@@ -4829,16 +4798,6 @@ locus Wand {
                 "Hat(" + (if len(self.open_hat) > 0 { self.open_hat } else { "new" })
                     + ")   the context a speaker wears: who it is, its standing instructions, kept in "
                     + core::settings_path(),
-            );
-        } else if self.view == View::Person {
-            let q = self.person();
-            ui::draw_title(
-                s,
-                0,
-                y,
-                w,
-                "Participant(" + q.name + ")   in session " + self.current
-                    + (if q.builtin { "   built in: " + q.brief } else { "" }),
             );
         } else {
             let c = self.record.conversations.get(
@@ -4871,29 +4830,18 @@ locus Wand {
             "enter edit  ·  esc start the session"
         } else if self.view == View::Hat {
             "enter edit (or act)  ·  a section saved empty goes  ·  d drops this hat  ·  esc back"
-        } else if self.view == View::Person {
-            if self.person().builtin {
-                "space cycles the hat  ·  esc back"
-            } else {
-                "enter edit (or act)  ·  space cycles the hat  ·  d drops it from this session  ·  esc back"
-            }
         } else {
             "enter edit  ·  esc back"
         };
         s.put(2, y + 3 + fields, hint, -1, -1, DIM);
-        if self.view == View::Hat || self.view == View::Person {
+        if self.view == View::Hat {
             s.put(
                 2,
                 y + 5 + fields,
                 ui::fit(
-                    if self.view == View::Hat {
-                        "a hat is a file of sections; a section is its words, or a source they come from "
-                            + "(file:, cmd:, url:, hat:), loaded when its wearer first turns or every turn. "
-                            + "/hat refresh loads again"
-                    } else {
-                        "a hat is one layer of its wearer's system prompt, under wand's own and before the task; "
-                            + "the empty hat adds nothing. /hat <name> and /meta hat <who> <name> do the same from the prompt"
-                    },
+                    "a hat is a file of sections; a section is its words, or a source they come from "
+                        + "(file:, cmd:, url:, hat:), loaded when its wearer first turns or every turn. "
+                        + "/hat refresh loads again",
                     w - 3,
                 ),
                     -1,
@@ -6069,6 +6017,20 @@ locus Wand {
         return core::Participant { name: self.open_person, builtin: true };
     }
 
+    /// The participant whose page is open, wearing what it wears now: main's
+    /// hat is the session's own.
+    fn person_worn() -> core::Participant {
+        let mut q = self.person();
+        if q.name == "main" {
+            q.hat = self.main_hat();
+        }
+        return q;
+    }
+
+    fn person_form() -> ui::Form {
+        return ui::person_form(self.person_worn(), self.current);
+    }
+
     /// The hat after `cur` among the hats kept, the empty hat between the last and the first.
     fn next_hat(cur: String, back: Bool) -> String {
         return ui::next_hat(self.settings, cur, back);
@@ -6462,45 +6424,20 @@ locus Wand {
     }
 
     fn person_raw(i: Int) -> String {
-        let q = self.person();
-        return match i {
-            1 -> q.role,
-            2 -> q.brief,
-            3 -> to_string(q.every_turns),
-            4 -> to_string(q.every_min),
-            8 -> q.tools,
-            _ -> "",
-        };
+        return ui::person_raw(self.person_worn(), ui::person_row(i));
     }
 
     /// A field of a session participant's page saved: each goes to the agent as its /meta verb.
     fn save_person_field(value: String) {
-        let v = std::str::trim(value);
-        let q = self.person();
-        if q.builtin && self.config_field != 0 {
-            self.say_flash(q.name + " is built in; only its hat changes");
+        let q = self.person_worn();
+        let line = ui::person_typed(q, ui::person_row(self.config_field), value);
+        if len(line) == 0 {
+            if q.builtin {
+                self.say_flash(q.name + " is built in; only its hat changes");
+            }
             return;
         }
-        if self.config_field == 1 {
-            self.send(self.target_id(), "meta role " + q.name + " " + v);
-        } else if self.config_field == 2 {
-            self.send(self.target_id(), "meta brief " + q.name + ": " + v);
-        } else if self.config_field == 3 {
-            self.send(
-                self.target_id(),
-                "meta every " + q.name + " " + v + " " + to_string(q.every_min),
-            );
-        } else if self.config_field == 4 {
-            self.send(
-                self.target_id(),
-                "meta every " + q.name + " " + to_string(q.every_turns) + " " + v,
-            );
-        } else if self.config_field == 8 {
-            self.send(
-                self.target_id(),
-                "meta tools " + q.name + " " + (if len(v) > 0 { v } else { "all" }),
-            );
-        }
+        self.send(self.target_id(), line);
     }
 
     fn flow_pane_key(e: tui::Event) -> Bool {
