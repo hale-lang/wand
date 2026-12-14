@@ -5433,6 +5433,18 @@ locus Wand {
             self.splash = false;
         }
         self.draw_header(s, w);
+        // whatever waits for the person, on every page, blinking on the header's spare row
+        ui::draw_alert(
+            s,
+            w,
+            HEADER_ROWS - 1,
+            ui::alert_text(
+                if len(self.pending.ask_path) > 0 { self.pending.name } else { "" },
+                self.record.pending_amendments(""),
+            ),
+            (self.ticks / 5) - ((self.ticks / 5) / 2) * 2 == 0,
+            self.pal,
+        );
         let body_y = HEADER_ROWS + 1;
         let body_h = h - body_y - 1;
         if self.view == View::Conversation {

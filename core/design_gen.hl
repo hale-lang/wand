@@ -301,8 +301,9 @@ const DESIGN: String = """
     returns to the main thread.
 
     **Proposals.** What the planner would change arrives as a proposal, for the
-    team, the plan or a flow, and waits. The session's title says how many
-    wait, and `/review` lists them. A proposal's page shows what is there now
+    team, the plan or a flow, and waits. `/review` lists them, and while any
+    waits an alert blinks at the top right of every page, as it does while a
+    hand waits for your yes or no. A proposal's page shows what is there now
     beside what is proposed: the plan as stages and their members, the team as
     its roster and the changes to it, a flow as its stages. A plan or a flow is
     drawn first as a small graph, a card a step, the stages side by side with
