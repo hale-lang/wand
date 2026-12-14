@@ -1,0 +1,142 @@
+// The settings page: its rows, what an edit makes of the settings, and
+// what it refuses.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn settings() -> core::Settings {
+    let mut s = core::Settings { gateway: "voice", backend: "voice", model: "coder" };
+    s.endpoints.push(
+        core::Endpoint { name: "voice", backend: "voice", base: "http://gateway" },
+    ) or discard;
+    s.endpoints.push(
+        core::Endpoint { name: "claude", backend: "cli", base: "claude -p" },
+    ) or discard;
+    return s;
+}
+
+fn main() {
+    let s = settings();
+    let form = ui::settings_form(s, "backend");
+    std::test::assert_eq_int(
+        form.rows.count(),
+        21,
+        "a row a setting, and one for each page it opens",
+    );
+    let hats = form.rows.at(2) or ui::FormRow { };
+    std::test::assert_eq_str(
+        hats.label + ": " + hats.shown,
+        "hats: 0 hats, this session wears backend",
+        "a page's row counts what the page holds",
+    );
+    std::test::assert(hats.press == ui::Press::Open, "and opens it");
+    let approve = form.rows.at(ui::SettingRow::index(ui::SettingRow::Approve)) or ui::FormRow { };
+    std::test::assert_eq_str(approve.raw, "ask", "a row's value alone is what is typed");
+    std::test::assert(
+        approve.shown.contains("every ask reaches you"),
+        "what it shows says what it means",
+    );
+    std::test::assert(approve.press == ui::Press::Cycle, "a setting of a few words cycles");
+
+    // edits
+    let rounds = ui::setting_edited(s, ui::SettingRow::MaxRounds, " 80 ");
+    std::test::assert_eq_str(rounds.why, "", "a number where a number goes");
+    std::test::assert_eq_int(rounds.settings.max_rounds, 80, "is the setting");
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::MaxRounds, "many").why) > 0,
+        "a word where a number goes is refused",
+    );
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::CompactAt, "140").why) > 0,
+        "a percent stays a percent",
+    );
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::Parallel, "0").why) > 0,
+        "at least one member runs",
+    );
+
+    let role = ui::setting_edited(s, ui::SettingRow::RoleDeep, "sonnet@claude");
+    std::test::assert_eq_str(
+        core::endpoint_for(role.settings, "think.deep").name,
+        "claude",
+        "a role is bound to a model on a gateway by name",
+    );
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::RoleDeep, "sonnet@nowhere").why) > 0,
+        "a gateway that is not there is refused",
+    );
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::Gateway, "nowhere").why) > 0,
+        "as is one for the bare roles",
+    );
+    std::test::assert_eq_str(
+        ui::setting_edited(s, ui::SettingRow::Gateway, "claude").settings.gateway,
+        "claude",
+        "one that is there is taken",
+    );
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::Approve, "always").why) > 0,
+        "a word that is none of a setting's own is refused",
+    );
+    std::test::assert(
+        ui::setting_edited(
+            s,
+            ui::SettingRow::Approve,
+            "ALL",
+        ).settings.approve == core::Approve::All,
+        "typed in any case",
+    );
+    std::test::assert(
+        len(ui::setting_edited(s, ui::SettingRow::Hats, "x").why) > 0,
+        "a row that opens a page takes no typing",
+    );
+
+    // cycling
+    let once = ui::setting_cycled(s, ui::SettingRow::Approve);
+    let thrice = ui::setting_cycled(
+        ui::setting_cycled(once, ui::SettingRow::Approve),
+        ui::SettingRow::Approve,
+    );
+    std::test::assert(
+        once.approve == core::Approve::Auto && thrice.approve == core::Approve::Ask,
+        "approve goes round: ask, auto, all",
+    );
+    std::test::assert(
+        ui::setting_cycled(s, ui::SettingRow::Proposals).proposals == core::Proposals::Apply,
+        "proposals flips",
+    );
+    std::test::assert(
+        ui::setting_cycled(s, ui::SettingRow::AdminHello).admin_hello == core::Switch::Off,
+        "as does the admin's hello",
+    );
+    std::test::assert_eq_int(
+        ui::setting_cycled(s, ui::SettingRow::MaxRounds).max_rounds,
+        s.max_rounds,
+        "a row that does not cycle is left alone",
+    );
+
+    // drawn
+    let screen = tui::Screen { };
+    screen.resize(90, 30);
+    screen.clear();
+    ui::draw_form(
+        screen,
+        0,
+        90,
+        form,
+        ui::SettingRow::index(ui::SettingRow::Approve),
+        false,
+        tui::TextInput { focus: false },
+        "",
+        core::Palette { },
+    );
+    let text = ui::screen_text(screen);
+    std::test::assert(
+        text.contains("approve mode           ask  (every ask reaches you)"),
+        "a row is its label and what it shows",
+    );
+    std::test::assert(
+        text.contains("enter or space changes it  ·  esc back"),
+        "the keys' line is the selected row's",
+    );
+}

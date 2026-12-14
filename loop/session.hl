@@ -2583,21 +2583,6 @@ locus Session {
         self.say("queued; it goes when this turn settles (esc cancels the turn)");
     }
 
-    /// How many prompts wait in the queue.
-
-    fn queued_count() -> Int {
-        if len(self.queue) == 0 {
-            return 0;
-        }
-        let mut n = 0;
-        for line in std::str::lines(self.queue) {
-            if len(std::str::trim(line)) > 0 {
-                n = n + 1;
-            }
-        }
-        return n;
-    }
-
     /// The next queued prompt goes, if any.
     // @unbounded: the queue is a few lines the person typed
     @unbounded

@@ -1,0 +1,304 @@
+// The settings page: its rows, what each shows, and what an edit does to
+// the settings. Nothing here saves anything or draws anything: the rows are
+// a form for `draw_form`, and an edit gives back the settings it would
+// make, or why it would not.
+
+/// The rows of the settings page, in the order they are shown.
+type SettingRow = enum {
+    Gateways,
+    Mcps,
+    Hats,
+    Participants,
+    Gateway,
+    Model,
+    DefaultWorkflow,
+    MaxTokens,
+    RoleDo,
+    RoleDeep,
+    RoleQuick,
+    RoleDecision,
+    MaxRounds,
+    SuggestStrength,
+    Approve,
+    ReadRoots,
+    CompactAt,
+    ResumeWithin,
+    Parallel,
+    AdminHello,
+    Proposals,
+};
+
+/// The row at a position of the page; the first when there is none there.
+fn setting_row(at: Int) -> SettingRow {
+    for row in SettingRow::variants {
+        if SettingRow::index(row) == at {
+            return row;
+        }
+    }
+    return SettingRow::Gateways;
+}
+
+fn setting_label(row: SettingRow) -> String {
+    return match row {
+        .Gateways -> "gateways",
+        .Mcps -> "mcp servers",
+        .Hats -> "hats",
+        .Participants -> "participants",
+        .Gateway -> "roles' gateway",
+        .Model -> "model (fallback)",
+        .DefaultWorkflow -> "default workflow",
+        .MaxTokens -> "max tokens",
+        .RoleDo -> "role do.standard",
+        .RoleDeep -> "role think.deep",
+        .RoleQuick -> "role think.quick",
+        .RoleDecision -> "role decision",
+        .MaxRounds -> "max rounds per turn",
+        .SuggestStrength -> "suggest strength %",
+        .Approve -> "approve mode",
+        .ReadRoots -> "read roots",
+        .CompactAt -> "compact at %",
+        .ResumeWithin -> "resume within min",
+        .Parallel -> "parallel members",
+        .AdminHello -> "admin says hello",
+        .Proposals -> "proposals",
+    };
+}
+
+fn setting_press(row: SettingRow) -> Press {
+    return match row {
+        .Gateways | .Mcps | .Hats | .Participants -> Press::Open,
+        .Approve | .AdminHello | .Proposals -> Press::Cycle,
+        _ -> Press::Edit,
+    };
+}
+
+/// The role a row binds; "" for a row that binds none.
+fn setting_role(row: SettingRow) -> String {
+    return match row {
+        .RoleDo -> "do.standard",
+        .RoleDeep -> "think.deep",
+        .RoleQuick -> "think.quick",
+        .RoleDecision -> "decision",
+        _ -> "",
+    };
+}
+
+/// A row's value alone, as it is typed.
+fn setting_raw(s: core::Settings, row: SettingRow) -> String {
+    return match row {
+        .Gateway -> s.gateway,
+        .Model -> core::default_model(s),
+        .DefaultWorkflow -> s.default_workflow,
+        .MaxTokens -> to_string(s.max_tokens),
+        .RoleDo | .RoleDeep | .RoleQuick | .RoleDecision -> core::role_text(s, setting_role(row)),
+        .MaxRounds -> to_string(s.max_rounds),
+        .SuggestStrength -> to_string(s.suggest_strength),
+        .Approve -> core::Approve::name(s.approve),
+        .ReadRoots -> s.read_roots,
+        .CompactAt -> to_string(s.compact_at),
+        .ResumeWithin -> to_string(s.resume_within),
+        .Parallel -> to_string(s.parallel),
+        .AdminHello -> core::Switch::name(s.admin_hello),
+        .Proposals -> core::Proposals::name(s.proposals),
+        _ -> "",
+    };
+}
+
+/// A count and its noun: `1 hat`, `3 hats`.
+fn counted(n: Int, one: String, many: String) -> String {
+    return to_string(n) + " " + (if n == 1 { one } else { many });
+}
+
+/// A row's value as the page shows it. `worn` is the hat the session in
+/// hand wears, "" for none.
+fn setting_shown(s: core::Settings, row: SettingRow, worn: String) -> String {
+    return match row {
+        .Gateways -> counted(s.endpoints.count(), "gateway", "gateways")
+            + (if len(s.gateway) > 0 { ", bare roles on " + s.gateway } else { "" }),
+        .Mcps -> counted(s.mcp.count(), "server", "servers"),
+        .Hats -> counted(s.hats.count(), "hat", "hats")
+            + (if len(worn) > 0 { ", this session wears " + worn } else { "" }),
+        .Participants -> counted(s.participants.count(), "participant kept", "participants kept"),
+        .Gateway -> if len(s.gateway) > 0 {
+            s.gateway
+        } else {
+            "(none yet: add a gateway above, or :setup)"
+        },
+        .MaxTokens -> if s.max_tokens > 0 {
+            to_string(s.max_tokens)
+        } else {
+            "0  (the model's own maximum)"
+        },
+        .Approve -> core::Approve::name(s.approve) + "  (" + core::approve_meaning(s.approve) + ")",
+        .AdminHello -> core::Switch::name(s.admin_hello)
+            + (if s.admin_hello == core::Switch::Off {
+                "  (switching to admin sends nothing)"
+            } else {
+                "  (the admin introduces itself when switched to)"
+            }),
+        .Proposals -> core::Proposals::name(s.proposals)
+            + (if s.proposals == core::Proposals::Apply {
+                "  (a proposal takes effect as it arrives)"
+            } else {
+                "  (a proposal waits for you in /review)"
+            }),
+        _ -> setting_raw(s, row),
+    };
+}
+
+/// The settings page as a form.
+fn settings_form(s: core::Settings, worn: String) -> Form {
+    let mut form = Form { title: "Settings  " + core::settings_path() };
+    for row in SettingRow::variants {
+        form.rows.push(FormRow {
+            label: setting_label(row),
+            shown: setting_shown(s, row, worn),
+            raw: setting_raw(s, row),
+            press: setting_press(row),
+        }) or { break; };
+    }
+    return form;
+}
+
+/// What an edit would make of the settings, or why it would not.
+type SettingEdit {
+    settings: core::Settings = core::Settings { };
+    why: String = "";
+}
+
+fn refused(why: String) -> SettingEdit {
+    return SettingEdit { why: why };
+}
+
+/// A row's value typed as a number: -1 when it is not one.
+fn typed_number(value: String) -> Int {
+    let n = value.trim().parse_int() or - 1;
+    return if n < 0 { -1 } else { n };
+}
+
+/// The settings with one row set to what was typed.
+fn setting_edited(s: core::Settings, row: SettingRow, typed: String) -> SettingEdit {
+    let value = typed.trim();
+    let mut next = core::copy_settings(s);
+    let n = typed_number(value);
+    match row {
+        .Gateway -> {
+            if !core::has_endpoint(s, value) {
+                return refused(
+                    "the roles' gateway is one of the gateways, by name (:gateways lists them)",
+                );
+            }
+            next = core::with_gateway(s, value);
+        },
+        .Model -> {
+            next.model = value;
+        },
+        .DefaultWorkflow -> {
+            if len(core::catalog_steps(s, value)) == 0 {
+                return refused("workflows: " + core::WORKFLOWS);
+            }
+            next.default_workflow = value;
+        },
+        .MaxTokens -> {
+            if n < 0 {
+                return refused("max tokens is a number; 0 for the model's own maximum");
+            }
+            next.max_tokens = n;
+        },
+        .RoleDo | .RoleDeep | .RoleQuick | .RoleDecision -> {
+            let why = core::role_refusal(s, setting_role(row), value);
+            if len(why) > 0 {
+                return refused(why);
+            }
+            next = core::with_role(s, setting_role(row), value);
+        },
+        .MaxRounds -> {
+            if n < 0 {
+                return refused("max rounds is a number of tool rounds per turn");
+            }
+            next.max_rounds = n;
+        },
+        .SuggestStrength -> {
+            if n < 0 || n > 100 {
+                return refused("suggest strength is a percentage, 0 to 100");
+            }
+            next.suggest_strength = n;
+        },
+        .Approve -> {
+            next.approve = core::Approve::parse(value.lower());
+            if !core::approve_known(next.approve) {
+                return refused("approve is one of: ask, auto, all");
+            }
+        },
+        .ReadRoots -> {
+            next.read_roots = value;
+        },
+        .CompactAt -> {
+            if n < 0 || n > 100 {
+                return refused(
+                    "compact at is a percent of the model's context, 0 to 100 (0 is off)",
+                );
+            }
+            next.compact_at = n;
+        },
+        .ResumeWithin -> {
+            if n < 0 {
+                return refused("resume within is a number of minutes (0 never resumes by itself)");
+            }
+            next.resume_within = n;
+        },
+        .Parallel -> {
+            if n < 1 || n > 32 {
+                return refused("parallel is how many members of a stage run at once, 1 to 32");
+            }
+            next.parallel = n;
+        },
+        .AdminHello -> {
+            next.admin_hello = core::Switch::parse(value.lower());
+            if !core::switch_known(next.admin_hello) {
+                return refused(
+                    "on: the admin introduces itself when switched to; off: it waits for your prompt",
+                );
+            }
+        },
+        .Proposals -> {
+            next.proposals = core::Proposals::parse(value.lower());
+            if !core::proposals_known(next.proposals) {
+                return refused(
+                    "review: a proposal waits for you in /review; apply: it takes effect as it arrives",
+                );
+            }
+        },
+        _ -> {
+            return refused("that row opens a page of its own");
+        },
+    }
+    return SettingEdit { settings: next };
+}
+
+/// The settings with a row that holds one of a few words moved to the next.
+fn setting_cycled(s: core::Settings, row: SettingRow) -> core::Settings {
+    let mut next = core::copy_settings(s);
+    match row {
+        .Approve -> {
+            next.approve = core::approve_next(s.approve);
+        },
+        .AdminHello -> {
+            next.admin_hello = if s.admin_hello == core::Switch::Off {
+                core::Switch::On
+            } else {
+                core::Switch::Off
+            };
+        },
+        .Proposals -> {
+            next.proposals = if s.proposals == core::Proposals::Apply {
+                core::Proposals::Review
+            } else {
+                core::Proposals::Apply
+            };
+        },
+        _ -> {
+        },
+    }
+    return next;
+}

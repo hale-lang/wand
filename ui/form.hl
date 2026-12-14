@@ -1,0 +1,106 @@
+// A form: a page that is a title, rows of a label and a value, and a line
+// that says what the keys do. The pages that edit one thing (the settings,
+// a gateway, a hat, a participant) are each a form; what their rows are and
+// what an edit does to them is each page's own, and the drawing is here.
+
+/// What pressing enter on a row does.
+type Press = enum {
+    /// Opens the row's value for typing.
+    Edit,
+    /// Moves to the next of the few words the row can hold; space does too.
+    Cycle,
+    /// Opens another page.
+    Open,
+    /// Does something at once.
+    Act,
+    /// Nothing: the row only says something.
+    Nothing,
+};
+
+/// One row of a form.
+type FormRow {
+    label: String = "";
+    /// The value as the page shows it, with whatever it has to say about it.
+    shown: String = "";
+    /// The value alone: what the editor opens on.
+    raw: String = "";
+    press: Press = Press::Edit;
+}
+
+type Form {
+    title: String = "";
+    rows: bounded[FormRow; 48];
+    /// A line under the rows, about the page as a whole; "" for none.
+    note: String = "";
+}
+
+/// What the keys do on a row, for the line under the form.
+fn press_hint(press: Press) -> String {
+    return match press {
+        .Edit -> "enter edit",
+        .Cycle -> "enter or space changes it",
+        .Open -> "enter opens the page",
+        .Act -> "enter does it",
+        .Nothing -> "",
+    };
+}
+
+/// Where a form's labels end and its values begin.
+const LABEL_WIDTH: Int = 22;
+
+/// Draw a form from row `y`: its title, its rows with the selected one lit
+/// (or open in `edit` while it is being typed), the keys' line and the
+/// note. `keys` is what the page adds to the keys' line ("d drops this hat").
+fn draw_form(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    form: Form,
+    selected: Int,
+    editing: Bool,
+    edit: tui::TextInput,
+    keys: String,
+    pal: core::Palette
+) {
+    draw_title(s, 0, y, w, form.title);
+    let mut i = 0;
+    let mut press = Press::Nothing;
+    for row in form.rows {
+        let row_y = y + 2 + i;
+        let here = i == selected;
+        if here {
+            press = row.press;
+        }
+        if here && !editing {
+            s.fill(1, row_y, w - 1, 1, pal.selected_bg);
+            s.put(2, row_y, fit(row.label, LABEL_WIDTH), -1, pal.selected_bg, 0);
+            s.put(
+                LABEL_WIDTH + 3,
+                row_y,
+                fit(row.shown, w - LABEL_WIDTH - 4),
+                    -1,
+                pal.selected_bg,
+                0,
+            );
+        } else {
+            s.put(2, row_y, fit(row.label, LABEL_WIDTH), -1, -1, DIM);
+            if here && editing {
+                edit.draw(s, 15, row_y, w - 16);
+            } else {
+                s.put(LABEL_WIDTH + 3, row_y, fit(row.shown, w - LABEL_WIDTH - 4), -1, -1, 0);
+            }
+        }
+        i = i + 1;
+    }
+    let hint = if editing {
+        "enter save  ·  ctrl-u clears  ·  esc cancel"
+    } else {
+        press_hint(press) + (if len(press_hint(press)) > 0 && len(keys) > 0 { "  ·  " } else { "" })
+            + keys
+            + "  ·  esc back"
+    };
+    s.put(2, y + 3 + i, fit(hint.trim_prefix("  ·  "), w - 3), -1, -1, DIM);
+    if len(form.note) > 0 {
+        s.put(2, y + 5 + i, fit(form.note, w - 3), -1, -1, DIM);
+    }
+}
