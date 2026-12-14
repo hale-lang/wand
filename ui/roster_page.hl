@@ -1,0 +1,196 @@
+// A kept participant's page: its rows and what an edit does to the
+// settings. A participant on the roster is a description; adding it to a
+// session is what makes it speak.
+
+/// The rows of a kept participant's page, in the order they are shown.
+type RosterRow = enum {
+    Name,
+    Role,
+    Brief,
+    EveryTurns,
+    EveryMinutes,
+    Hat,
+    /// Enter adds this participant to the session in view.
+    Add,
+    Tools,
+};
+
+fn roster_row(at: Int) -> RosterRow {
+    for row in RosterRow::variants {
+        if RosterRow::index(row) == at {
+            return row;
+        }
+    }
+    return RosterRow::Name;
+}
+
+/// What a hat is, for the pages that put one on somebody.
+const HAT_NOTE: String = "a hat is one layer of its wearer's system prompt, under wand's own and before the task; the empty hat adds nothing. /hat <name> and /meta hat <who> <name> do the same from the prompt";
+
+/// The hat after `current` among the hats kept, the empty hat ("") being
+/// one of the round: none, the first, …, the last, none.
+fn next_hat(s: core::Settings, current: String, back: Bool) -> String {
+    let n = s.hats.count();
+    if n == 0 {
+        return "";
+    }
+    let mut at = -1; // -1 is the empty hat
+    for i in 0..n {
+        if (s.hats.at(i) or core::Hat { }).name == current {
+            at = i;
+        }
+    }
+    let next = if back {
+        if at <= -1 { n - 1 } else { at - 1 }
+    } else {
+        if at >= n - 1 { -1 } else { at + 1 }
+    };
+    if next < 0 {
+        return "";
+    }
+    return (s.hats.at(next) or core::Hat { }).name;
+}
+
+/// A row's value alone, as it is typed.
+fn roster_raw(p: core::SavedParticipant, row: RosterRow) -> String {
+    return match row {
+        .Name -> p.name,
+        .Role -> p.role,
+        .Brief -> p.brief,
+        .EveryTurns -> to_string(p.every_turns),
+        .EveryMinutes -> to_string(p.every_min),
+        .Hat -> p.hat,
+        .Tools -> p.tools,
+        .Add -> "",
+    };
+}
+
+/// A kept participant's page as a form.
+fn roster_form(s: core::Settings, name: String) -> Form {
+    let p = core::participant_named(s, name);
+    let mut form = Form {
+        title: "Participant(" + (if len(name) > 0 { name } else { "new" })
+            + ")   kept to add to any session, in " + core::settings_path(),
+    };
+    for row in RosterRow::variants {
+        let label = match row {
+            .Name -> "name",
+            .Role -> "role",
+            .Brief -> "brief",
+            .EveryTurns -> "every (turns)",
+            .EveryMinutes -> "every (minutes)",
+            .Hat -> "hat",
+            .Add -> "add to this session",
+            .Tools -> "tools",
+        };
+        let shown = match row {
+            .Name -> if len(p.name) > 0 { p.name } else { "(enter to name it)" },
+            .Role -> p.role,
+            .Brief -> if len(p.brief) > 0 {
+                p.brief
+            } else {
+                "(enter to write it: what this participant watches for)"
+            },
+            .EveryTurns -> to_string(p.every_turns)
+                + (if p.every_turns == 0 { "  (never by turns)" } else { "" }),
+            .EveryMinutes -> to_string(p.every_min)
+                + (if p.every_min == 0 { "  (never by the clock)" } else { "" }),
+            .Hat -> if len(p.hat) > 0 { p.hat } else { "none  (space cycles the hats kept)" },
+            .Add -> if len(p.name) == 0 {
+                "name it first"
+            } else {
+                "enter adds " + p.name + " to this session"
+            },
+            .Tools -> if len(p.tools) == 0 {
+                "the session's  (enter narrows: reads, none, files git, -Ops::exec)"
+            } else {
+                p.tools + "  (all gives the session's back)"
+            },
+        };
+        form.rows.push(FormRow {
+            label: label,
+            shown: shown,
+            raw: roster_raw(p, row),
+            press: if row == RosterRow::Add { Press::Act } else { Press::Edit },
+        }) or { break; };
+    }
+    form.notes.push(HAT_NOTE) or discard;
+    return form;
+}
+
+/// The settings with one row of the kept participant `name` set to what
+/// was typed.
+fn roster_edited(s: core::Settings, name: String, row: RosterRow, typed: String) -> Edited {
+    let value = typed.trim();
+    let mut p = core::participant_named(s, name);
+    if row == RosterRow::Name {
+        let word = value.lower();
+        if len(word) == 0 || word.contains(" ") {
+            return refused("a participant's name is one word");
+        }
+        if word == name {
+            return Edited { settings: core::copy_settings(s), name: name };
+        }
+        if len(name) == 0 {
+            return Edited {
+                settings: core::with_participant(s, core::SavedParticipant { name: word }),
+                name: word,
+            };
+        }
+        // renamed, it is the same participant under its new name
+        p.name = word;
+        return Edited {
+            settings: core::with_participant(core::without_participant(s, name), p),
+            name: word,
+        };
+    }
+    if len(name) == 0 {
+        return refused("name the participant first");
+    }
+    match row {
+        .Role -> {
+            p.role = value;
+        },
+        .Brief -> {
+            p.brief = value;
+        },
+        .EveryTurns -> {
+            p.every_turns = std::str::parse_int(value) or 0;
+        },
+        .EveryMinutes -> {
+            p.every_min = std::str::parse_int(value) or 0;
+        },
+        .Hat -> {
+            let unknown = core::hats_unknown(s, value);
+            if len(unknown) > 0 {
+                return refused("no hat named " + unknown + "; :hats defines one");
+            }
+            p.hat = value;
+        },
+        .Tools -> {
+            let edit = core::tools_edited(p.tools, value);
+            if len(edit.unknown) > 0 {
+                return refused(
+                    "no hand or family named " + edit.unknown
+                        + "; a row (Files::edit), a family (files, git), reads, all or none",
+                );
+            }
+            p.tools = edit.tools;
+        },
+        _ -> {
+            return refused("that row is not typed into");
+        },
+    }
+    return Edited { settings: core::with_participant(s, p), name: name };
+}
+
+/// The settings with the kept participant's hat moved to the next (or the
+/// previous) of the hats kept.
+fn roster_hat_cycled(s: core::Settings, name: String, back: Bool) -> Edited {
+    if len(name) == 0 {
+        return refused("name the participant first");
+    }
+    let mut p = core::participant_named(s, name);
+    p.hat = next_hat(s, p.hat, back);
+    return Edited { settings: core::with_participant(s, p), name: name };
+}

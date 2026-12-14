@@ -1,0 +1,106 @@
+// A kept participant's page: naming one, editing it, and what it refuses.
+import ".." as ui;
+import "../../core" as core;
+
+fn main() {
+    let mut s = core::Settings { };
+    s.hats.push(core::Hat { name: "auditor" }) or discard;
+    s.hats.push(core::Hat { name: "tester" }) or discard;
+
+    // named first, in lower case, and renamed whole
+    std::test::assert(
+        len(ui::roster_edited(s, "", ui::RosterRow::Brief, "watch the tests").why) > 0,
+        "a participant is named before it is set",
+    );
+    std::test::assert(
+        len(ui::roster_edited(s, "", ui::RosterRow::Name, "two words").why) > 0,
+        "its name is one word",
+    );
+    let named = ui::roster_edited(s, "", ui::RosterRow::Name, "Critic");
+    std::test::assert_eq_str(named.name, "critic", "and is kept in lower case");
+    let briefed = ui::roster_edited(
+        named.settings,
+        "critic",
+        ui::RosterRow::Brief,
+        " watch the tests ",
+    );
+    let renamed = ui::roster_edited(briefed.settings, "critic", ui::RosterRow::Name, "skeptic");
+    std::test::assert_eq_str(
+        core::participant_named(renamed.settings, "skeptic").brief,
+        "watch the tests",
+        "renamed, it keeps its brief",
+    );
+    std::test::assert_eq_str(
+        core::participant_named(renamed.settings, "critic").brief,
+        "",
+        "under its new name only",
+    );
+
+    // how often it speaks: a number, and anything else is never
+    let often = ui::roster_edited(briefed.settings, "critic", ui::RosterRow::EveryTurns, "2");
+    std::test::assert_eq_int(
+        core::participant_named(often.settings, "critic").every_turns,
+        2,
+        "every so many turns",
+    );
+    let never = ui::roster_edited(briefed.settings, "critic", ui::RosterRow::EveryMinutes, "never");
+    std::test::assert_eq_int(
+        core::participant_named(never.settings, "critic").every_min,
+        0,
+        "what is no number is never",
+    );
+    let page = ui::roster_form(never.settings, "critic");
+    std::test::assert(
+        (page.rows.at(4) or ui::FormRow { }).shown.contains("never by the clock"),
+        "and the page says so",
+    );
+
+    // a hat it wears is one that is kept; space goes round them and back to none
+    std::test::assert(
+        len(ui::roster_edited(briefed.settings, "critic", ui::RosterRow::Hat, "wizard").why) > 0,
+        "a hat nobody kept is refused",
+    );
+    let hatted = ui::roster_edited(briefed.settings, "critic", ui::RosterRow::Hat, "auditor");
+    std::test::assert_eq_str(
+        core::participant_named(hatted.settings, "critic").hat,
+        "auditor",
+        "a kept hat is put on",
+    );
+    let second = ui::roster_hat_cycled(hatted.settings, "critic", false);
+    let none = ui::roster_hat_cycled(second.settings, "critic", false);
+    let last = ui::roster_hat_cycled(none.settings, "critic", true);
+    std::test::assert_eq_str(
+        core::participant_named(second.settings, "critic").hat,
+        "tester",
+        "space moves to the next hat",
+    );
+    std::test::assert_eq_str(
+        core::participant_named(none.settings, "critic").hat,
+        "",
+        "after the last comes none",
+    );
+    std::test::assert_eq_str(
+        core::participant_named(last.settings, "critic").hat,
+        "tester",
+        "and back from none is the last",
+    );
+
+    // its hands: narrowed by word, refused when the word is no hand
+    let narrowed = ui::roster_edited(briefed.settings, "critic", ui::RosterRow::Tools, "reads");
+    std::test::assert(
+        len(core::participant_named(narrowed.settings, "critic").tools) > 0,
+        "its hands can be narrowed",
+    );
+    std::test::assert(
+        len(
+            ui::roster_edited(briefed.settings, "critic", ui::RosterRow::Tools, "telekinesis").why,
+        ) > 0,
+        "a word that names no hand is refused",
+    );
+    let widened = ui::roster_edited(narrowed.settings, "critic", ui::RosterRow::Tools, "all");
+    std::test::assert_eq_str(
+        core::participant_named(widened.settings, "critic").tools,
+        "",
+        "`all` gives the session's back",
+    );
+}
