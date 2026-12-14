@@ -325,6 +325,13 @@ main locus Agent {
 
 fn main() {
     let sp = core::load_layers();
+    if std::env::arg(1) == "mcp-source" {
+        // one read from a server the settings name, for a hat's `mcp:` source: the
+        // session loads sources by running a program, and never dials itself
+        let (text, why) = loop::mcp_source(sp.settings, std::env::arg(2));
+        println(if len(why) > 0 { why } else { text });
+        std::process::exit(if len(why) > 0 { 1 } else { 0 });
+    }
     let l = sp.launch;
     let root = core::agents_dir(l.agents_dir);
     let host = core::load_host();

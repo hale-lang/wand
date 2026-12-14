@@ -354,7 +354,10 @@ You own the service layer. Prefer small changes.
 
 The sources are `file:` (in the working tree, or `~/` or absolute), `cmd:`
 (a shell command, in the working tree, ten seconds at most), `url:`,
-`hat:` (another hat's own words) and any scheme the settings name under
+`hat:` (another hat's own words), `mcp:` (an MCP server the settings
+already hold: `mcp:notes/notes://team/rules` reads a resource of the
+server `notes`, `mcp:notes/lookup {"q": "deploy"}` calls one of its tools
+and takes the text it answers) and any scheme the settings name under
 `sources` (`{"dna": {"command": "prog section {arg}"}}`: the program is run
 with the source's argument as one argument, never through a shell). wand
 reads nothing into a heading; what a section is for is the hat's business.
@@ -367,7 +370,7 @@ what was loaded, for one wearer or all, and the next turn loads it again;
 `Admin::hat_refresh` is the same over MCP. `/hat loads` lists what each
 wearer holds. Words written in the file itself are read at every turn.
 
-A `cmd:` or `url:` source runs only once you allow it: `/hat allow <name>`
+A `cmd:` or `url:` source, or an `mcp:` tool call, runs only once you allow it: `/hat allow <name>`
 approves the sources that hat has now, and a source that is rewritten
 waits again. A source that fails, or waits, leaves its section out of the
 prompt and says why in the events, once.

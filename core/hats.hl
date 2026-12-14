@@ -14,7 +14,9 @@
 type Section {
     heading: String = "";
     /// Where its words come from: `file:<path>`, `cmd:<shell>`, `url:<url>`,
-    /// `hat:<name>`, or `<scheme>:<arg>` for a scheme the settings name. "" is
+    /// `hat:<name>`, `mcp:<server>/<resource uri>` or `mcp:<server>/<tool> {json}`
+    /// for a server the settings hold, or `<scheme>:<arg>` for a scheme the
+    /// settings name. "" is
     /// the words written under the heading.
     source: String = "";
     /// A sourced section loads at its wearer's first turn; this one at every turn.
@@ -287,6 +289,12 @@ fn source_arg(source: String) -> String {
 /// A source that runs what a hat's author wrote: the person approves it once.
 fn source_needs_ok(source: String) -> Bool {
     let k = source_kind(source);
+    if k == "mcp" {
+        // reading a resource changes nothing; a tool may, so a tool call waits
+        let (_, rest) = std::str::cut(source_arg(source), "/") or { ("", "") };
+        let (head, _) = std::str::cut(std::str::trim(rest), " ") or { (std::str::trim(rest), "") };
+        return !std::str::contains(head, "://");
+    }
     return k == "cmd" || k == "url";
 }
 
@@ -400,11 +408,21 @@ fn load_source(s: Settings, source: String, root: String) -> Loaded {
     if kind == "url" {
         return ran("curl\n-fsSL\n--max-time\n8\n--\n" + arg, root);
     }
+    if kind == "mcp" {
+        // a server the settings already hold, asked by this same program in a
+        // process of its own; the record it was started from goes along
+        let config = flag_value("--config");
+        return ran(
+            std::env::arg(0) + "\nmcp-source\n" + arg
+                + (if len(config) > 0 { "\n--config\n" + config } else { "" }),
+            root,
+        );
+    }
     let g = scheme_named(s, kind);
     if len(g.name) == 0 {
         return Loaded {
             why: "no source kind `" + kind
-                + "` (file, cmd, url, hat, or a scheme the settings name)",
+                + "` (file, cmd, url, hat, mcp, or a scheme the settings name)",
         };
     }
     let mut argv = std::str::builder_new();

@@ -140,3 +140,66 @@ fn mcp_call(m: core::McpServer, wire: String, args: String) -> hands::Receipt {
         bytes: len(out),
     };
 }
+
+/// What a hat's `mcp:` source names, read from a server the settings hold:
+/// `<server>/<uri>` reads a resource (the argument has a `://`), and
+/// `<server>/<tool> {json}` calls a tool. The text that came back, or ""
+/// with the reason in the second value.
+// @unbounded: one piece of text per content row the server answers with
+@unbounded
+fn mcp_source(s: core::Settings, arg: String) -> (String, String) {
+    let (name, rest0) = std::str::cut(arg, "/") or { (arg, "") };
+    let rest = std::str::trim(rest0);
+    let mut m = core::McpServer { };
+    for g in s.mcp {
+        if g.name == std::str::trim(name) {
+            m = core::McpServer { name: g.name, url: g.url, token_file: g.token_file };
+        }
+    }
+    if len(m.url) == 0 {
+        return ("", "no MCP server named " + name + " in the settings (:settings, MCP servers)");
+    }
+    if len(rest) == 0 {
+        return ("", "an mcp source is <server>/<resource uri> or <server>/<tool> {json}");
+    }
+    let (head, args0) = std::str::cut(rest, " ") or { (rest, "") };
+    let reads = std::str::contains(head, "://");
+    let b = std::json::Builder { };
+    b.begin_object();
+    if reads {
+        b.string_field("uri", rest);
+    } else {
+        b.string_field("name", head);
+        b.raw_field(
+            "arguments",
+            if len(std::str::trim(args0)) > 0 { std::str::trim(args0) } else { "{}" },
+        );
+    }
+    b.end_object();
+    let (result, why) = mcp_post(
+        m,
+        if reads { "resources/read" } else { "tools/call" },
+        b.result(),
+    );
+    if len(why) > 0 {
+        return ("", why);
+    }
+    if !reads && std::str::trim(std::json::find_field_raw(result, "isError")) == "true" {
+        return ("", m.name + ": the tool " + head + " answered with an error");
+    }
+    let mut text = std::str::builder_new();
+    let mut it = std::json::array_first(
+        std::json::find_field_raw(result, if reads { "contents" } else { "content" }),
+    );
+    while !it.done {
+        let piece = std::json::find_string_field(it.element, "text");
+        if len(piece) > 0 {
+            text = std::str::builder_append(
+                text,
+                (if std::str::builder_len(text) > 0 { "\n" } else { "" }) + piece,
+            );
+        }
+        it = std::json::array_next(it);
+    }
+    return (std::str::builder_finish(text), "");
+}

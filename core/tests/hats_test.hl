@@ -84,6 +84,14 @@ fn main() {
         "cmd:echo three issues",
         "what a hat waits on",
     );
+    std::test::assert(
+        core::source_ok(s, "mcp:notes/notes://team/rules"),
+        "reading an MCP resource needs no approval",
+    );
+    std::test::assert(
+        !core::source_ok(s, "mcp:notes/lookup {\"q\": \"deploy\"}"),
+        "calling an MCP tool waits for the person",
+    );
     let ok = core::with_sources_ok(s, h);
     std::test::assert(core::source_ok(ok, "cmd:echo three issues"), "approved, it runs");
     std::test::assert(
