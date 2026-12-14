@@ -1,8 +1,6 @@
 // The alert: one line that says something waits for the person, and
 // blinks so it is seen from across the room.
 
-const REVERSE: Int = 16;
-
 /// What waits for the person, in one line; "" when nothing does. `hand` is
 /// the hand waiting for a yes or a no ("" for none), `proposals` how many
 /// proposals wait for review.

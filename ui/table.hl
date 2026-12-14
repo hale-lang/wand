@@ -6,9 +6,10 @@ import "vendor/pond/tui" as tui;
 import "../core" as core;
 import "../hands" as hands;
 
-const ATTR_BOLD: Int = 1;
-const ATTR_DIM: Int = 2;
-const ATTR_REVERSE: Int = 16;
+/// The attributes a cell is drawn with, as the screen counts them.
+const BOLD: Int = 1;
+const DIM: Int = 2;
+const REVERSE: Int = 16;
 
 /// `s` cut or padded to exactly `w` display columns.
 fn fit(s: String, w: Int) -> String {
@@ -45,7 +46,7 @@ fn draw_cells(
     bg: Int,
     attrs: Int
 ) {
-    if bg >= 0 || attrs == ATTR_REVERSE {
+    if bg >= 0 || attrs == REVERSE {
         s.fill(x, y, w, 1, bg);
     }
     let mut col = x;
@@ -66,7 +67,7 @@ fn draw_cells(
 /// The resource title line: ` core::Conversations(all)[3] ` reversed, k9s-style.
 fn draw_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String) {
     s.fill(x, y, w, 1, -1);
-    s.put(x + 1, y, fit(" " + title + " ", w - 2), -1, -1, ATTR_REVERSE);
+    s.put(x + 1, y, fit(" " + title + " ", w - 2), -1, -1, REVERSE);
 }
 
 // ---- word wrap ----------------------------------------------------------------
@@ -198,12 +199,12 @@ fn draw_event_row(
     if selected {
         s.fill(x, y, w, 1, bg);
     }
-    s.put(x, y, core::time_hms(e.at), -1, bg, ATTR_DIM);
+    s.put(x, y, core::time_hms(e.at), -1, bg, DIM);
     let fg = core::event_color(e, pal);
     let attrs = if e.kind == core::EventKind::Entry {
-        ATTR_BOLD
+        BOLD
     } else if e.kind == core::EventKind::Reasoning {
-        ATTR_DIM
+        DIM
     } else {
         0
     };
