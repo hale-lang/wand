@@ -1,0 +1,87 @@
+// The lists of things kept: what they show, where the cursor goes, how they draw.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn key(name: String) -> tui::Event {
+    return tui::Event { key: name };
+}
+
+fn main() {
+    let mut s = core::Settings { gateway: "voice" };
+    s.endpoints.push(
+        core::Endpoint {
+            name: "voice",
+            backend: "voice",
+            base: "http://gateway",
+            key_slot: "voice-key",
+        },
+    ) or discard;
+    s.endpoints.push(core::Endpoint { name: "cc", backend: "cli", base: "claude -p" }) or discard;
+    s.hats.push(core::Hat { name: "auditor", text: "# Stance\nDoubt every claim." }) or discard;
+    s.participants.push(
+        core::SavedParticipant {
+            name: "critic",
+            role: "think.deep",
+            every_turns: 4,
+            every_min: 20,
+        },
+    ) or discard;
+    s.mcp.push(core::McpServer { name: "notes", url: "http://127.0.0.1:9/mcp" }) or discard;
+
+    // a row for each, named, and the roles' gateway marked
+    let gateways = ui::gateways_listing(s, 100);
+    std::test::assert_eq_int(gateways.rows.count(), 2, "a row per gateway");
+    std::test::assert(
+        (gateways.rows.at(0) or "").starts_with("voice ◂ roles\t"),
+        "the roles' gateway is marked",
+    );
+    std::test::assert((gateways.rows.at(1) or "").starts_with("cc\tcli\t"), "the others are not");
+    std::test::assert_eq_str(ui::listing_name(gateways, 1), "cc", "a row is known by its name");
+    std::test::assert_eq_str(ui::listing_name(gateways, 2), "", "the adding row has none");
+
+    // the other lists
+    let hats = ui::hats_listing(s, "auditor");
+    std::test::assert(
+        (hats.rows.at(0) or "").starts_with("auditor ◂ worn\t-\t"),
+        "the hat that is worn is marked, and has no role of its own",
+    );
+    std::test::assert(
+        !(hats.rows.at(0) or "").contains("\n"),
+        "a hat's text is one line in the list",
+    );
+    let roster = ui::roster_listing(s);
+    std::test::assert(
+        (roster.rows.at(0) or "").contains("4 turns/20 min\t-\t"),
+        "a participant's cadence and its hat, or none",
+    );
+    let mut offered: bounded[Int; 8] = [];
+    offered.push(3) or discard;
+    std::test::assert(
+        (ui::mcps_listing(s, 100, offered).rows.at(0) or "").ends_with("\t3"),
+        "a server's row ends with the tools it offers",
+    );
+
+    // the cursor: down to the adding row and no further, up to the first and no further
+    std::test::assert_eq_int(ui::moved(0, 2, key("down")), 1, "down moves down");
+    std::test::assert_eq_int(ui::moved(2, 2, key("down")), 2, "and stops on the adding row");
+    std::test::assert_eq_int(ui::moved(1, 2, key("up")), 0, "up moves up");
+    std::test::assert_eq_int(ui::moved(0, 2, key("up")), 0, "and stops on the first");
+    std::test::assert_eq_int(ui::moved(1, 2, tui::Event { key: "char", ch: 106 }), 2, "j is down");
+    std::test::assert_eq_int(ui::moved(1, 2, tui::Event { key: "char", ch: 107 }), 0, "k is up");
+    std::test::assert_eq_int(ui::moved(1, 2, key("enter")), 1, "another key leaves it");
+
+    // drawn: title, headings, rows, the adding row, the keys at the foot
+    let screen = tui::Screen { };
+    screen.resize(100, 12);
+    screen.clear();
+    ui::draw_listing(screen, 0, 100, 12, gateways, 1, core::Palette { });
+    let text = ui::screen_text(screen);
+    std::test::assert(text.contains("Gateways[2]"), "the title counts them");
+    std::test::assert(text.contains("NAME") && text.contains("KEY SLOT"), "the headings are drawn");
+    std::test::assert(text.contains("voice ◂ roles") && text.contains("claude -p"), "and the rows");
+    std::test::assert(text.contains("+ add a gateway"), "and the row that adds one");
+    std::test::assert(text.contains("enter opens"), "and the keys");
+    let lit = (screen.cells.get(4 * screen.w + 3) or tui::Cell { }).bg;
+    std::test::assert_eq_int(lit, core::Palette { }.selected_bg, "the selected row is lit");
+}
