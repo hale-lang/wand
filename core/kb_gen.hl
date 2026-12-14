@@ -405,6 +405,11 @@ const KB_JSON: String = """
       "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form"
      },
      {
+      "topic": "module/ui/gateway_page.hl",
+      "title": "module ui/gateway_page.hl",
+      "text": "A gateway's page: its rows, what each shows, and what an edit does to the\nsettings. A gateway is named before anything else about it is set, and\nthe one bare roles answer from cannot be removed.\n\nDeclares: GatewayRow, gateway_row, gateway_press, gateway_open, gateway_raw, gateway_form, CLI_NOTE, GatewayEdit, gateway_refused, gateway_edited, gateway_backend_cycled, gateway_for_roles, gateway_removed"
+     },
+     {
       "topic": "module/ui/graph.hl",
       "title": "module ui/graph.hl",
       "text": "A graph, drawn: each node a small card, the ranks side by side with\narrows between them when the width allows, one under another when it\ndoes not. Pure drawing over a screen: it keeps nothing, and what it\ndraws for a given graph and size is always the same.\n\nDeclares: CARD_ROWS, CARD_MIN, CARD_MAX, GAP, GAP_ROWS, BESIDE, draw_graph, card_width, draw_across, draw_down, draw_card, tone_color, rail, line, clip, screen_text"

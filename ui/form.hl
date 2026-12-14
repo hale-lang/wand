@@ -30,8 +30,8 @@ type FormRow {
 type Form {
     title: String = "";
     rows: bounded[FormRow; 48];
-    /// A line under the rows, about the page as a whole; "" for none.
-    note: String = "";
+    /// Lines under the rows, about the page as a whole.
+    notes: bounded[String; 4];
 }
 
 /// What the keys do on a row, for the line under the form.
@@ -100,7 +100,9 @@ fn draw_form(
             + "  ·  esc back"
     };
     s.put(2, y + 3 + i, fit(hint.trim_prefix("  ·  "), w - 3), -1, -1, DIM);
-    if len(form.note) > 0 {
-        s.put(2, y + 5 + i, fit(form.note, w - 3), -1, -1, DIM);
+    let mut at = y + 5 + i;
+    for note in form.notes {
+        s.put(2, at, fit(note, w - 3), -1, -1, DIM);
+        at = at + 1;
     }
 }

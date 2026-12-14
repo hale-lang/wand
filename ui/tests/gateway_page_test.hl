@@ -1,0 +1,123 @@
+// A gateway's page: naming one, editing it, and what it refuses.
+import ".." as ui;
+import "../../core" as core;
+
+fn settings() -> core::Settings {
+    let mut s = core::Settings { gateway: "voice", backend: "voice" };
+    s.endpoints.push(
+        core::Endpoint {
+            name: "voice",
+            backend: "voice",
+            base: "http://gateway",
+            key_slot: "voice-key",
+        },
+    ) or discard;
+    return core::normalize_settings(s);
+}
+
+fn main() {
+    let s = settings();
+
+    // a new gateway is named first
+    let unnamed = ui::gateway_form(s, "", "");
+    std::test::assert_eq_str(
+        (unnamed.rows.at(0) or ui::FormRow { }).shown,
+        "(enter to name it)",
+        "a new gateway has no name yet",
+    );
+    std::test::assert(
+        len(ui::gateway_edited(s, "", ui::GatewayRow::Address, "http://x").why) > 0,
+        "and nothing else is set before it has one",
+    );
+    std::test::assert(
+        len(ui::gateway_edited(s, "", ui::GatewayRow::Name, "two words").why) > 0,
+        "a name is one word",
+    );
+    std::test::assert(
+        len(ui::gateway_edited(s, "", ui::GatewayRow::Name, "voice").why) > 0,
+        "and not one already taken",
+    );
+
+    let named = ui::gateway_edited(s, "", ui::GatewayRow::Name, "claude");
+    std::test::assert_eq_str(named.name, "claude", "named, the page is on that gateway");
+    std::test::assert(core::has_endpoint(named.settings, "claude"), "and the settings hold it");
+    std::test::assert_eq_str(named.settings.gateway, "voice", "bare roles stay where they were");
+
+    // its backend, its address, its key
+    let cli = ui::gateway_edited(named.settings, "claude", ui::GatewayRow::Backend, "cli");
+    std::test::assert_eq_str(
+        core::endpoint_named(cli.settings, "claude").backend,
+        "cli",
+        "a backend wand knows is taken",
+    );
+    std::test::assert(
+        len(
+            ui::gateway_edited(named.settings, "claude", ui::GatewayRow::Backend, "telepathy").why,
+        ) > 0,
+        "one it does not is refused",
+    );
+    let command = ui::gateway_edited(
+        cli.settings,
+        "claude",
+        ui::GatewayRow::Address,
+        "claude -p --model {model}",
+    );
+    std::test::assert_eq_str(
+        core::endpoint_named(command.settings, "claude").base,
+        "claude -p --model {model}",
+        "a cli gateway's address is its command, as typed",
+    );
+    std::test::assert(
+        len(ui::gateway_edited(cli.settings, "claude", ui::GatewayRow::KeySlot, "k").why) > 0,
+        "and it holds its own key",
+    );
+    let page = ui::gateway_form(command.settings, "claude", "");
+    std::test::assert_eq_str(
+        (page.rows.at(2) or ui::FormRow { }).label,
+        "command",
+        "its address row says so",
+    );
+
+    // cycling the backend goes round the ones wand knows, both ways
+    let forward = ui::gateway_backend_cycled(named.settings, "claude", false);
+    let back = ui::gateway_backend_cycled(forward.settings, "claude", true);
+    std::test::assert(
+        core::endpoint_named(forward.settings, "claude").backend != "voice",
+        "space moves to the next backend",
+    );
+    std::test::assert_eq_str(
+        core::endpoint_named(back.settings, "claude").backend,
+        "voice",
+        "and back again",
+    );
+
+    // renaming keeps what it was
+    let renamed = ui::gateway_edited(command.settings, "claude", ui::GatewayRow::Name, "cc");
+    std::test::assert_eq_str(renamed.name, "cc", "a gateway may be renamed");
+    std::test::assert_eq_str(
+        core::endpoint_named(renamed.settings, "cc").backend,
+        "cli",
+        "and is what it was under its new name",
+    );
+    std::test::assert(!core::has_endpoint(renamed.settings, "claude"), "the old name is gone");
+
+    // bare roles, and removal
+    let moved = ui::gateway_for_roles(named.settings, "claude");
+    std::test::assert_eq_str(
+        moved.settings.gateway,
+        "claude",
+        "bare roles can be moved to a gateway",
+    );
+    std::test::assert(
+        len(ui::gateway_for_roles(s, "voice").why) > 0,
+        "moving them where they are says so",
+    );
+    std::test::assert(
+        len(ui::gateway_removed(s, "voice").why) > 0,
+        "the gateway bare roles answer from cannot be removed",
+    );
+    std::test::assert(
+        !core::has_endpoint(ui::gateway_removed(named.settings, "claude").settings, "claude"),
+        "another can",
+    );
+}

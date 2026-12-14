@@ -1,0 +1,217 @@
+// A gateway's page: its rows, what each shows, and what an edit does to the
+// settings. A gateway is named before anything else about it is set, and
+// the one bare roles answer from cannot be removed.
+
+/// The rows of a gateway's page, in the order they are shown.
+type GatewayRow = enum {
+    Name,
+    Backend,
+    Address,
+    KeySlot,
+    /// Whether bare roles answer from this gateway; enter makes it so.
+    Roles,
+    /// Enter asks the gateway which models it serves.
+    Test,
+};
+
+fn gateway_row(at: Int) -> GatewayRow {
+    for row in GatewayRow::variants {
+        if GatewayRow::index(row) == at {
+            return row;
+        }
+    }
+    return GatewayRow::Name;
+}
+
+fn gateway_press(row: GatewayRow) -> Press {
+    return match row {
+        .Backend -> Press::Cycle,
+        .Roles | .Test -> Press::Act,
+        _ -> Press::Edit,
+    };
+}
+
+/// The gateway a page is open on: the one named, or a new one not yet named.
+fn gateway_open(s: core::Settings, name: String) -> core::Endpoint {
+    if len(name) > 0 {
+        return core::endpoint_named(s, name);
+    }
+    return core::endpoint_defaults(core::Endpoint { name: "", backend: "voice" });
+}
+
+/// A row's value alone, as it is typed.
+fn gateway_raw(g: core::Endpoint, row: GatewayRow) -> String {
+    return match row {
+        .Name -> g.name,
+        .Backend -> g.backend,
+        .Address -> g.base,
+        .KeySlot -> g.key_slot,
+        _ -> "",
+    };
+}
+
+/// A gateway's page as a form. `test` is what the last test said, "" for none yet.
+fn gateway_form(s: core::Settings, name: String, test: String) -> Form {
+    let g = gateway_open(s, name);
+    let cli = g.backend == "cli";
+    let mut form = Form {
+        title: "Gateway(" + (if len(name) > 0 { name } else { "new" })
+            + ")   a backend, its address and its key slot, kept in " + core::settings_path(),
+    };
+    for row in GatewayRow::variants {
+        let label = match row {
+            .Name -> "name",
+            .Backend -> "backend",
+            .Address -> if cli { "command" } else { "base url" },
+            .KeySlot -> "key slot",
+            .Roles -> "bare roles use it",
+            .Test -> "test",
+        };
+        let shown = match row {
+            .Name -> if len(g.name) > 0 { g.name } else { "(enter to name it)" },
+            .Backend -> g.backend,
+            .Address -> if len(g.base) > 0 { g.base } else { "(enter to set it)" },
+            .KeySlot -> if cli { "(none: the command holds its own)" } else { g.key_slot },
+            .Roles -> if len(g.name) > 0 && g.name == s.gateway {
+                "yes  (a bare `model` in a role row answers here)"
+            } else {
+                "no   (enter makes it so)"
+            },
+            .Test -> if len(test) > 0 {
+                test
+            } else {
+                "enter lists the models this gateway serves"
+            },
+        };
+        form.rows.push(FormRow {
+            label: label, shown: shown, raw: gateway_raw(g, row), press: gateway_press(row),
+        }) or { break; };
+    }
+    form.notes.push("backends: " + core::SETUP_BACKENDS) or discard;
+    if cli {
+        form.notes.push(CLI_NOTE) or discard;
+    }
+    form.notes.push(
+        "roles: a row `model@" + (if len(g.name) > 0 { g.name } else { "name" })
+            + "` sends that role here; bare rows go to the roles' gateway, "
+            + (if len(s.gateway) > 0 { s.gateway } else { "none yet" }),
+    ) or discard;
+    return form;
+}
+
+/// What a cli gateway is, for whoever is setting one up.
+const CLI_NOTE: String = "cli: the command runs once per call in the session's tree, the conversation on its stdin; its stdout is the answer. `{model}` takes the role's model (`claude -p --model {model}`); a role written `@name` leaves the command's own default";
+
+/// What an edit to a gateway makes: the settings, the gateway's name after
+/// it (an edit may name or rename it), or why it was refused.
+type GatewayEdit {
+    settings: core::Settings = core::Settings { };
+    name: String = "";
+    why: String = "";
+}
+
+fn gateway_refused(why: String) -> GatewayEdit {
+    return GatewayEdit { why: why };
+}
+
+/// The settings with one row of the gateway `name` set to what was typed.
+fn gateway_edited(s: core::Settings, name: String, row: GatewayRow, typed: String) -> GatewayEdit {
+    let value = typed.trim();
+    let mut g = gateway_open(s, name);
+    if row == GatewayRow::Name {
+        if len(value) == 0 || value.contains(" ") || value.contains("@") || value == "cli" {
+            return gateway_refused(
+                "a gateway's name is one word, without `@` (and not `cli`, the flags' own)",
+            );
+        }
+        if value == name {
+            return GatewayEdit { settings: core::copy_settings(s), name: name };
+        }
+        if core::has_endpoint(s, value) {
+            return gateway_refused("a gateway named " + value + " exists already");
+        }
+        if len(name) > 0 {
+            return GatewayEdit {
+                settings: core::normalize_settings(core::rename_gateway(s, name, value)),
+                name: value,
+            };
+        }
+        g.name = value;
+        let mut next = core::with_endpoint(s, g);
+        if len(next.gateway) == 0 || !core::has_endpoint(next, next.gateway) {
+            next.gateway = value; // the first gateway is the one bare roles answer from
+        }
+        return GatewayEdit { settings: core::normalize_settings(next), name: value };
+    }
+    if len(name) == 0 {
+        return gateway_refused("name the gateway first");
+    }
+    match row {
+        .Backend -> {
+            if !core::backend_known(value) || value == "none" {
+                return gateway_refused(
+                    "backends: " + core::SETUP_BACKENDS + "   (space cycles them)",
+                );
+            }
+            g.backend = value;
+            g = core::endpoint_defaults(g);
+        },
+        .Address -> {
+            g.base = if g.backend == "cli" { value } else { core::gateway_base(value) };
+        },
+        .KeySlot -> {
+            if g.backend == "cli" {
+                return gateway_refused("a cli gateway holds its own key; wand sends none");
+            }
+            g.key_slot = value;
+        },
+        _ -> {
+            return gateway_refused("that row is not typed into");
+        },
+    }
+    return GatewayEdit {
+        settings: core::normalize_settings(core::with_endpoint(s, g)),
+        name: name,
+    };
+}
+
+/// The settings with the gateway's backend moved to the next (or the
+/// previous) of the backends wand knows, with that backend's defaults.
+fn gateway_backend_cycled(s: core::Settings, name: String, back: Bool) -> GatewayEdit {
+    if len(name) == 0 {
+        return gateway_refused("name the gateway first");
+    }
+    let mut g = gateway_open(s, name);
+    let total = core::word_count(core::SETUP_BACKENDS);
+    let at = core::word_index(core::SETUP_BACKENDS, g.backend);
+    let step = if back { at + total - 1 } else { at + 1 };
+    g.backend = core::word_at(core::SETUP_BACKENDS, step - (step / total) * total);
+    g = core::endpoint_defaults(g);
+    return GatewayEdit {
+        settings: core::normalize_settings(core::with_endpoint(s, g)),
+        name: name,
+    };
+}
+
+/// The settings with bare roles answering from the gateway `name`.
+fn gateway_for_roles(s: core::Settings, name: String) -> GatewayEdit {
+    if len(name) == 0 {
+        return gateway_refused("name the gateway first");
+    }
+    if s.gateway == name {
+        return gateway_refused(
+            "bare roles use this gateway already; open another gateway to move them",
+        );
+    }
+    return GatewayEdit { settings: core::with_gateway(s, name), name: name };
+}
+
+/// The settings without the gateway `name`.
+fn gateway_removed(s: core::Settings, name: String) -> GatewayEdit {
+    if name == s.gateway {
+        return gateway_refused(
+            "bare roles answer from " + name + "; make another gateway theirs first",
+        );
+    }
+    return GatewayEdit { settings: core::without_endpoint(s, name), name: "" };
+}
