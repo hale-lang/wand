@@ -2677,11 +2677,11 @@ locus Wand {
                 let a = self.record.amendments.get(
                     self.record.amendment_index(self.open_amendment),
                 ) or core::Amendment { };
-                if a.state == "pending" {
+                if a.state == core::ProposalState::Pending {
                     self.prompt = "revise:";
                     self.prompt_input.set_value(
                         std::str::replace(
-                            if a.kind == "plan" { a.steps_text } else { a.body },
+                            if a.kind == core::ProposalKind::Plan { a.steps_text } else { a.body },
                             "\n",
                             "\\n",
                         ),
@@ -2721,12 +2721,11 @@ locus Wand {
                 0,
                 y,
                 w,
-                "Proposal #" + to_string(a.id) + " for the " + a.kind + " (" + a.conv + ")  "
-                    + a.state + "  from " + a.from,
+                f"Proposal #{a.id} for the {core::ProposalKind::name(a.kind)} ({a.conv})  {core::ProposalState::name(a.state)}  from {a.from}",
             );
             s.put(1, y + 1, fit(a.summary, w - 2), -1, -1, 0);
             let mut row = y + 3;
-            if a.kind == "plan" {
+            if a.kind == core::ProposalKind::Plan {
                 s.put(1, row, "now  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
                 row = row + 1;
                 for st in wf.steps {
@@ -2764,7 +2763,7 @@ locus Wand {
                     }
                     stage = stage + 1;
                 }
-            } else if a.kind == "team" {
+            } else if a.kind == core::ProposalKind::Team {
                 s.put(1, row, "now", -1, -1, BOLD);
                 row = row + 1;
                 for q in self.people(a.conv) {
@@ -2858,7 +2857,7 @@ locus Wand {
             s.put(
                 1,
                 row,
-                if a.state == "pending" {
+                if a.state == core::ProposalState::Pending {
                     "<a> approve   <x> reject   <e> rewrite it first   <esc> back"
                 } else {
                     "<esc> back"
@@ -2891,7 +2890,8 @@ locus Wand {
         let mut i = 0;
         while i < n && i < h - 2 {
             let a = self.record.amendments.get(i) or core::Amendment { };
-            let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t" + a.kind + "\t" + a.state
+            let cells = "#" + to_string(a.id) + "\t" + a.conv + "\t"
+                + core::ProposalKind::name(a.kind) + "\t" + core::ProposalState::name(a.state)
                 + "\t" + a.summary + "   (" + a.from + ")";
             let bg = if i == self.amend_sel { self.pal.selected_bg } else { -1 };
             draw_cells(
@@ -2903,7 +2903,7 @@ locus Wand {
                 widths,
                     -1,
                 bg,
-                if a.state == "pending" { 0 } else { DIM },
+                if a.state == core::ProposalState::Pending { 0 } else { DIM },
             );
             i = i + 1;
         }

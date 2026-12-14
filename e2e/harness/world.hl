@@ -442,6 +442,12 @@ locus World {
         return self.record.amendments.get(self.record.amendment_index(id)) or core::Amendment { };
     }
 
+    /// A proposal in a few words: what it is for, where it stands, who made it.
+    fn proposal_line(id: Int) -> String {
+        let a = self.proposal(id);
+        return f"{core::ProposalKind::name(a.kind)} {core::ProposalState::name(a.state)} {a.from}";
+    }
+
     fn conversation() -> core::Conversation {
         return self.record.conversation(self.conv);
     }
