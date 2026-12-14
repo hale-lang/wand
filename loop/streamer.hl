@@ -574,7 +574,10 @@ locus Worker {
                     );
                 // auto-approve: a policy ask answers itself; `all` answers the ops position's too
                 let auto_yes = would_ask
-                    && (a.auto == "all" || (a.auto == "auto" && verdict != "ask"));
+                    && (
+                        a.auto == core::Approve::All
+                            || (a.auto == core::Approve::Auto && verdict != "ask")
+                    );
                 let needs_person = would_ask && !auto_yes;
                 let ask_path = if needs_person {
                     ask_file(a.root, a.conv, a.turn, round, index)

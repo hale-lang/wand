@@ -2,6 +2,7 @@
 // is made, waits for the person, and takes effect when approved; plan mode
 // turns the prompt to the planner, which proposes and changes nothing.
 import ".." as e2e;
+import "../../../core" as core;
 
 fn team(conv: String, changes: String) -> String {
     let b = std::json::Builder { };
@@ -144,7 +145,7 @@ fn main() {
 
     // proposals: apply
     let mut s = w.settings();
-    s.proposals = "apply";
+    s.proposals = core::Proposals::Apply;
     w.use_settings(s);
     std::time::sleep(300ms);
     let _ = w.admin("propose_team", team(conv, "add extra: an extra hand"));

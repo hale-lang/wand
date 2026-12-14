@@ -3316,7 +3316,7 @@ locus Wand {
                 self.setup_advance();
             } else if st == 5 {
                 let mut next = self.settings;
-                next.approve = core::word_at("ask auto all", self.setup.pick);
+                next.approve = core::Approve::parse(core::word_at("ask auto all", self.setup.pick));
                 self.save_and_adopt(next);
                 self.setup_advance();
             } else if st == 6 {
@@ -3444,7 +3444,7 @@ locus Wand {
     fn setup_pick_for(st: Int) -> Int {
         return match st {
             0 -> core::word_index(core::SETUP_BACKENDS, self.settings.backend),
-            5 -> core::word_index("ask auto all", self.settings.approve),
+            5 -> core::word_index("ask auto all", core::Approve::name(self.settings.approve)),
             6 -> core::word_index(
                 std::str::trim(core::SHIPPED_THEMES + self.defined_themes()),
                 self.settings.ui.theme,
@@ -3661,19 +3661,15 @@ locus Wand {
 
     fn set_approve(word: String) {
         let w = std::str::trim(word);
-        if len(w) > 0 && w != "ask" && w != "auto" && w != "all" {
+        let next = if len(w) > 0 {
+            core::Approve::parse(w)
+        } else {
+            core::approve_next(self.settings.approve)
+        };
+        if !core::approve_known(next) {
             self.say_flash("approve is one of: ask, auto, all");
             return;
         }
-        let next = if len(w) > 0 {
-            w
-        } else {
-            match self.settings.approve {
-                "ask" -> "auto",
-                "auto" -> "all",
-                _ -> "ask",
-            }
-        };
         let mut s = self.settings;
         s.approve = next;
         let why = core::save_settings(s);
@@ -3683,11 +3679,7 @@ locus Wand {
         }
         self.adopt(s);
         self.reload_session();
-        self.say_flash("approve: " + next + match next {
-            "auto" -> "  (policy asks answer themselves; the ops position's asks still reach you)",
-            "all" -> "  (everything short of a refusal runs)",
-            _ -> "  (every ask reaches you)",
-        });
+        self.say_flash(f"approve: {core::Approve::name(next)}  ({core::approve_meaning(next)})");
     }
 
     /// The approve mode answers a waiting ask itself when it can: `all`
@@ -3837,18 +3829,18 @@ locus Wand {
             // a setting with a few words cycles through them: no typing
             let mut next = self.settings;
             if self.config_field == 4 + 10 {
-                next.approve = match self.settings.approve {
-                    "ask" -> "auto",
-                    "auto" -> "all",
-                    _ -> "ask",
-                };
+                next.approve = core::approve_next(self.settings.approve);
             } else if self.config_field == 4 + 15 {
-                next.admin_hello = if self.settings.admin_hello == "off" { "on" } else { "off" };
-            } else {
-                next.proposals = if self.settings.proposals == "apply" {
-                    "review"
+                next.admin_hello = if self.settings.admin_hello == core::Switch::Off {
+                    core::Switch::On
                 } else {
-                    "apply"
+                    core::Switch::Off
+                };
+            } else {
+                next.proposals = if self.settings.proposals == core::Proposals::Apply {
+                    core::Proposals::Review
+                } else {
+                    core::Proposals::Apply
                 };
             }
             self.save_and_adopt(next);
@@ -4352,13 +4344,13 @@ locus Wand {
                 7 -> core::role_text(self.settings, "decision"),
                 8 -> to_string(self.settings.max_rounds),
                 9 -> to_string(self.settings.suggest_strength),
-                10 -> self.settings.approve,
+                10 -> core::Approve::name(self.settings.approve),
                 11 -> self.settings.read_roots,
                 12 -> to_string(self.settings.compact_at),
                 13 -> to_string(self.settings.resume_within),
                 14 -> to_string(self.settings.parallel),
-                15 -> self.settings.admin_hello,
-                16 -> self.settings.proposals,
+                15 -> core::Switch::name(self.settings.admin_hello),
+                16 -> core::Proposals::name(self.settings.proposals),
                 _ -> "",
             };
         }
@@ -4952,12 +4944,11 @@ locus Wand {
             };
         }
         if k == 10 {
-            let w = std::str::trim(value);
-            if w != "ask" && w != "auto" && w != "all" {
+            next.approve = core::Approve::parse(std::str::trim(value));
+            if !core::approve_known(next.approve) {
                 self.say_flash("approve is one of: ask, auto, all");
                 return;
             }
-            next.approve = w;
         }
         if k == 11 {
             next.read_roots = std::str::trim(value);
@@ -4977,24 +4968,22 @@ locus Wand {
             };
         }
         if k == 16 {
-            let v = std::str::lower(std::str::trim(value));
-            if v != "review" && v != "apply" {
+            next.proposals = core::Proposals::parse(std::str::lower(std::str::trim(value)));
+            if !core::proposals_known(next.proposals) {
                 self.say_flash(
                     "review: a proposal waits for you in /review; apply: it takes effect as it arrives",
                 );
                 return;
             }
-            next.proposals = v;
         }
         if k == 15 {
-            let v = std::str::lower(std::str::trim(value));
-            if v != "on" && v != "off" {
+            next.admin_hello = core::Switch::parse(std::str::lower(std::str::trim(value)));
+            if !core::switch_known(next.admin_hello) {
                 self.say_flash(
                     "on: the admin introduces itself when switched to; off: it waits for your prompt",
                 );
                 return;
             }
-            next.admin_hello = v;
         }
         if k == 14 {
             next.parallel = std::str::parse_int(std::str::trim(value)) or {
@@ -7596,7 +7585,8 @@ locus Wand {
         let marked = self.marked_count();
         let to = self.pov_person();
         let title = if admin {
-            "Admin hands[" + to_string(n) + "]  writes follow approve:" + self.settings.approve
+            "Admin hands[" + to_string(n) + "]  writes follow approve:"
+                + core::Approve::name(self.settings.approve)
         } else if len(to.name) > 0 {
             "Toolset · " + to.name + "  "
                 + (if len(to.tools) == 0 { "the session's" } else { "its own" })
@@ -7663,7 +7653,7 @@ locus Wand {
         while i < n && i - first < rows {
             let mut t = self.shown_tool(i);
             t.policy = if admin {
-                if t.policy == "ask" && self.settings.approve != "ask" {
+                if t.policy == "ask" && self.settings.approve != core::Approve::Ask {
                     "auto"
                 } else {
                     t.policy
@@ -7904,10 +7894,10 @@ locus Wand {
             if queued > 0 {
                 segs.push(Seg { text: "queued:" + to_string(queued), fg: pal.prompt }) or discard;
             }
-            if self.settings.approve != "ask" {
+            if self.settings.approve != core::Approve::Ask {
                 segs.push(Seg {
-                    text: "approve:" + self.settings.approve,
-                    fg: if self.settings.approve == "all" { pal.ok } else { pal.tool },
+                    text: "approve:" + core::Approve::name(self.settings.approve),
+                    fg: if self.settings.approve == core::Approve::All { pal.ok } else { pal.tool },
                 }) or discard;
             }
             segs.push(Seg { text: self.target(c.role), fg: pal.model }) or discard;

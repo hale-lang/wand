@@ -1710,7 +1710,7 @@ locus Session {
 
     /// Under `proposals: apply`, what was just proposed takes effect at once.
     fn apply_if_set(conv: String) {
-        if self.settings.proposals != "apply" {
+        if self.settings.proposals != core::Proposals::Apply {
             return;
         }
         let last = self.record.amendments.len();
@@ -2132,7 +2132,7 @@ locus Session {
         } else {
             "admin off: prompts go to the main thread again"
         });
-        if on && self.settings.backend != "none" && self.settings.admin_hello != "off"
+        if on && self.settings.backend != "none" && self.settings.admin_hello != core::Switch::Off
             && !self.turn_running(conv)
         {
             // the admin says hello: what it sees and can do from here (a setting turns it off)
@@ -3025,7 +3025,7 @@ locus Session {
                 0,
                 0,
             );
-            if self.settings.approve == "ask" {
+            if self.settings.approve == core::Approve::Ask {
                 self.propose_amendment(d.tag, "planner", core::steps_text(parsed.steps));
                 self.say(
                     "the plan awaits your review (/review); the goal starts when you approve it",
@@ -3079,7 +3079,7 @@ locus Session {
                     "amendment",
                     "the planner's amendment did not parse: " + parsed.why,
                 );
-            } else if self.settings.approve == "ask" {
+            } else if self.settings.approve == core::Approve::Ask {
                 self.propose_amendment(d.tag, "planner", core::steps_text(kept));
                 return;
             } else {
@@ -4145,10 +4145,10 @@ locus Session {
         }
         let mode = self.settings.approve;
         let ops_ask = self.pending.verdict == "ask";
-        if mode == "all" || (mode == "auto" && !ops_ask) {
+        if mode == core::Approve::All || (mode == core::Approve::Auto && !ops_ask) {
             let name = self.pending.name;
             self.answer_ask("yes");
-            self.say("allowed " + name + " (approve: " + mode + ")");
+            self.say(f"allowed {name} (approve: {core::Approve::name(mode)})");
         }
     }
 

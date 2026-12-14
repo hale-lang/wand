@@ -190,7 +190,10 @@ fn apply_flags(sp: Spawn) -> Spawn {
     }
     let v_approve = flag_value("--approve");
     if len(v_approve) > 0 {
-        s.approve = v_approve;
+        let named = Approve::parse(v_approve.trim());
+        if approve_known(named) {
+            s.approve = named;
+        }
     }
     let v_roots = flag_value("--roots");
     if flag_present("--roots") {

@@ -20,7 +20,7 @@ fn base_settings(gateway: String) -> core::Settings {
         key_slot: "test-key",
         model: "m1",
         default_workflow: "bare",
-        approve: "all",
+        approve: core::Approve::All,
     };
     s.endpoints.push(core::Endpoint {
         name: "test", backend: "openai", base: gateway, key_slot: "test-key",

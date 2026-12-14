@@ -28,10 +28,8 @@ type Settings {
     /// How sure the planner must be, in percent, before its guess at your next
     /// prompt is offered as ghost text.
     suggest_strength: Int = 70;
-    /// How asks are answered: ask | auto | all. `auto` lets a policy ask
-    /// answer itself and still brings the ops position's own asks to you;
-    /// `all` runs everything short of a refusal.
-    approve: String = "ask";
+    /// How asks are answered.
+    approve: Approve = Approve::Ask;
     /// Other trees the file hands may read, absolute, `;`-separated.
     read_roots: String = "";
     /// Autocompact: when a turn's context passes this percent of the model's
@@ -39,16 +37,13 @@ type Settings {
     compact_at: Int = 70;
     /// How many members of a stage run at once under a goal, unless a session says otherwise.
     parallel: Int = 2;
-    /// The language layer: auto | off. On `auto`, a thread that holds the hands in
-    /// a repository whose manifest names a language wand has a primer for (Hale,
-    /// by `hale.toml`) reads that primer under its hat.
-    language_layer: String = "auto";
-    /// Whether the admin thread says hello when a session is switched to it: on | off.
+    /// Whether a thread that holds the hands reads the primer of the tree's language.
+    language_layer: LanguageLayer = LanguageLayer::Auto;
+    /// Whether the admin thread says hello when a session is switched to it.
     /// Off, switching to admin sends nothing, and the admin waits for your prompt.
-    admin_hello: String = "on";
-    /// What happens to a proposal for the plan, the team or a flow: review
-    /// (it waits for you, `/review`) | apply (it takes effect as it arrives).
-    proposals: String = "review";
+    admin_hello: Switch = Switch::On;
+    /// What happens to a proposal for the plan, the team or a flow.
+    proposals: Proposals = Proposals::Review;
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
     resume_within: Int = 15;
@@ -82,6 +77,105 @@ type Settings {
     /// own options as `key = value` pairs separated by `;`. On the wire a map
     /// keyed by the hand: {"Web::fetch": {"policy": "ask", "options": "deny = *.internal"}}.
     tools: bounded[ToolSetting; 64] indexed_by tool;
+}
+
+/// How a hand's ask is answered. A word the settings file holds that is none
+/// of these is kept as `Other` while it is read, and reads as the default.
+@wire_case(snake)
+type Approve = enum {
+    /// Every ask comes to the person.
+    Ask,
+    /// A policy ask answers itself; the ops position's own asks still come to the person.
+    Auto,
+    /// Everything short of a refusal runs.
+    All,
+    Other(String) `json:",other"`,
+};
+
+/// The language layer. On `auto`, a thread that holds the hands in a
+/// repository whose manifest names a language wand has a primer for (Hale,
+/// by `hale.toml`) reads that primer under its hat.
+@wire_case(snake)
+type LanguageLayer = enum { Auto, Off, Other(String) `json:",other"` };
+
+/// A setting that is on or off.
+@wire_case(snake)
+type Switch = enum { On, Off, Other(String) `json:",other"` };
+
+/// What happens to a proposal: it waits for the person's review, or it
+/// takes effect as it arrives.
+@wire_case(snake)
+type Proposals = enum { Review, Apply, Other(String) `json:",other"` };
+
+/// Whether an approve mode is one of its own words: `Approve::parse` keeps
+/// any other word as `Other`.
+fn approve_known(a: Approve) -> Bool {
+    return match a {
+        .Other(_) -> false,
+        _ -> true,
+    };
+}
+
+/// The approve mode after this one, as a key cycles them: ask, auto, all.
+fn approve_next(a: Approve) -> Approve {
+    return match a {
+        .Ask -> Approve::Auto,
+        .Auto -> Approve::All,
+        _ -> Approve::Ask,
+    };
+}
+
+/// What an approve mode means, in a few words.
+fn approve_meaning(a: Approve) -> String {
+    return match a {
+        .Auto -> "policy asks answer themselves; the ops position's asks still reach you",
+        .All -> "everything short of a refusal runs",
+        _ -> "every ask reaches you",
+    };
+}
+
+fn layer_known(l: LanguageLayer) -> Bool {
+    return match l {
+        .Other(_) -> false,
+        _ -> true,
+    };
+}
+
+fn switch_known(w: Switch) -> Bool {
+    return match w {
+        .Other(_) -> false,
+        _ -> true,
+    };
+}
+
+fn proposals_known(p: Proposals) -> Bool {
+    return match p {
+        .Other(_) -> false,
+        _ -> true,
+    };
+}
+
+/// The settings with every word that is none of its setting's own replaced
+/// by that setting's default: what a file edited by hand may hold.
+fn with_known_words(s: Settings) -> Settings {
+    let mut out = copy_settings(s);
+    out.approve = match s.approve {
+        .Other(_) -> Approve::Ask,
+        _ -> s.approve,
+    };
+    out.language_layer = match s.language_layer {
+        .Other(_) -> LanguageLayer::Auto,
+        _ -> s.language_layer,
+    };
+    out.admin_hello = match s.admin_hello {
+        .Other(_) -> Switch::On,
+        _ -> s.admin_hello,
+    };
+    out.proposals = match s.proposals {
+        .Other(_) -> Proposals::Review,
+        _ -> s.proposals,
+    };
+    return out;
 }
 
 /// One hand's settings.
@@ -384,7 +478,7 @@ fn has_endpoint(s: Settings, name: String) -> Bool {
 /// exists, else the first; and the three fields mirror the one it names.
 /// Under the flags' gateway (`cli`) the three fields stand on their own.
 fn normalize_settings(s: Settings) -> Settings {
-    let mut out = copy_settings(s);
+    let mut out = with_known_words(s);
     if out.gateway == "cli" {
         return out;
     }
@@ -733,7 +827,7 @@ fn hats_role(s: Settings, names: String, role: String) -> String {
 /// The language layer for a working tree: the primer of the language its
 /// manifest names, "" when the setting is off or there is none for it.
 fn language_layer(s: Settings, root: String) -> String {
-    if s.language_layer == "off" {
+    if s.language_layer == LanguageLayer::Off {
         return "";
     }
     if std::io::fs::file_exists(root + "/hale.toml") {
