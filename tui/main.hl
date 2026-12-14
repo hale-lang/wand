@@ -6228,173 +6228,66 @@ locus Wand {
     fn draw_crumbs(s: tui::Screen, y: Int, w: Int) {
         s.fill(0, y, w, 1, -1);
         if len(self.pending.ask_path) > 0 {
-            let what = if len(self.pending.command) > 0 {
-                self.pending.command
-            } else {
-                core::short_args(self.pending.args)
-            };
-            let why = if len(self.pending.reason) > 0 {
-                "  —  " + self.pending.reason
-            } else {
-                ""
-            };
             let typing = self.view == View::Conversation
                 && self.focus == "ask"
                 && len(self.ask.value) > 0;
-            let keys = if typing {
-                "   (clear the line, then y or n)"
-            } else {
-                "   [y] allow  [n] decline"
-            };
             s.put(
                 1,
                 y,
-                ui::fit(
-                    "? " + self.pending.name + "  " + what + why + keys,
-                    w - 2,
-                ),
+                ui::fit(ui::ask_text(self.pending, typing), w - 2),
                 self.pal.prompt,
                     -1,
                 BOLD,
             );
             return;
         }
+        let strip = self.pal_of("strip");
         if self.view == View::Conversation && len(self.flash) == 0 {
-            // the status bar: the model, where the workflow is, what the session has spent
+            // the status bar: each fact in its own colour from the strip's palette
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
-            let wf = self.record.workflow_of(self.current);
-            let r = self.record.run_of(self.current);
-            let n = wf.steps.count();
-            let here = if r.step < n {
-                (wf.steps.at(r.step) or core::Step { }).name
-            } else {
-                "settled"
+            let status = ui::Status {
+                conversation: c,
+                workflow: self.record.workflow_of(self.current),
+                run: self.record.run_of(self.current),
+                approve: self.settings.approve,
+                queued: self.queued,
+                target: self.target(c.role),
+                tokens: self.session_tokens(self.current),
             };
-            // each fact in its own colour from the strip's palette, right-aligned
-            let pal = self.pal_of("strip");
-            let queued = self.queued;
-            let mut segs: bounded[Seg; 12] = [];
-            if c.admin {
-                segs.push(Seg { text: "ADMIN", fg: pal.ops, attrs: BOLD }) or discard;
-            }
-            if queued > 0 {
-                segs.push(Seg { text: "queued:" + to_string(queued), fg: pal.prompt }) or discard;
-            }
-            if self.settings.approve != core::Approve::Ask {
-                segs.push(Seg {
-                    text: "approve:" + core::Approve::name(self.settings.approve),
-                    fg: if self.settings.approve == core::Approve::All { pal.ok } else { pal.tool },
-                }) or discard;
-            }
-            segs.push(Seg { text: self.target(c.role), fg: pal.model }) or discard;
-            let used = c.context_used;
-            let room = c.context_length;
-            let ctx_fg = if room > 0 && used * 10 >= room * 8 {
-                pal.bad
-            } else if room > 0 && used * 2 >= room {
-                pal.tool
-            } else {
-                pal.quiet
-            };
-            segs.push(Seg {
-                text: "ctx " + core::size_text(used) + "/"
-                    + (if room > 0 { core::size_text(room) } else { "?" })
-                    + (
-                        if c.compacted > 0 {
-                            " (compacted to " + to_string(c.compacted) + ")"
-                        } else {
-                            ""
-                        }
-                    ),
-                fg: ctx_fg,
-            }) or discard;
-            segs.push(Seg {
-                text: wf.id + "@" + to_string(wf.revision) + " " + here,
-                fg: pal.planner,
-            }) or discard;
-            segs.push(Seg {
-                text: core::size_text(self.session_tokens(self.current)) + " tok",
-                fg: pal.quiet,
-            }) or discard;
-            segs.push(Seg { text: "/help", fg: -1, attrs: DIM }) or discard;
-            let mut width = 0;
-            let total = segs.count();
-            let mut i = 0;
-            while i < total {
-                width = width + tui::str_width((segs.at(i) or Seg { }).text)
-                    + (if i > 0 { 5 } else { 0 });
-                i = i + 1;
-            }
-            let mut x = w - width - 1;
-            i = 0;
-            while i < total {
-                let seg = segs.at(i) or Seg { };
-                if i > 0 {
-                    s.put(x, y, "  ·  ", -1, -1, DIM);
-                    x = x + 5;
-                }
-                s.put(x, y, seg.text, seg.fg, -1, seg.attrs);
-                x = x + tui::str_width(seg.text);
-                i = i + 1;
-            }
+            ui::draw_segs(s, y, w, ui::status_segs(status, strip));
         }
-        let crumb = self.pal_of("strip").prompt;
-        let mut x = 1;
-        if self.view == View::Events {
-            s.put(x, y, " events ", crumb, -1, REVERSE);
-            x = x + 9;
-        } else {
-            s.put(x, y, " conversations ", crumb, -1, REVERSE);
-            x = x + 16;
+        ui::draw_crumbs(s, y, self.crumbs(), self.flash, strip.prompt, self.pal.prompt);
+    }
+
+    /// Where the person is, outermost first: the list they came from, the
+    /// session when the page is one of a session's, and the page.
+    fn crumbs() -> bounded[String; 6] {
+        let mut crumbs: bounded[String; 6] = [];
+        crumbs.push(if self.view == View::Events { "events" } else { "conversations" }) or discard;
+        let of_session = match self.view {
+            .Conversation | .Config | .Turn | .Workflow | .Event | .Tool -> true,
+            _ -> false,
+        };
+        if of_session {
+            crumbs.push(self.current) or discard;
         }
-        if self.view == View::Conversation
-            || self.view == View::Config
-            || self.view == View::Turn
-            || self.view == View::Workflow
-            || self.view == View::Event
-            || self.view == View::Tool
-        {
-            s.put(x, y, " " + self.current + " ", -1, -1, REVERSE);
-            x = x + len(self.current) + 3;
+        let page = match self.view {
+            .Workflow -> "workflow",
+            .Review -> "review",
+            .Turn -> f"turn #{self.open_turn}",
+            .Setup -> "setup",
+            .Config -> "config",
+            .Settings -> "settings",
+            .Tool -> self.open_tool,
+            .Event -> "event",
+            _ -> "",
+        };
+        if len(page) > 0 {
+            crumbs.push(page) or discard;
         }
-        if self.view == View::Workflow {
-            s.put(x, y, " workflow ", -1, -1, REVERSE);
-            x = x + 11;
-        }
-        if self.view == View::Review {
-            s.put(x, y, " review ", -1, -1, REVERSE);
-            x = x + 9;
-        }
-        if self.view == View::Turn {
-            let crumb = " turn #" + to_string(self.open_turn) + " ";
-            s.put(x, y, crumb, -1, -1, REVERSE);
-            x = x + len(crumb) + 1;
-        }
-        if self.view == View::Setup {
-            s.put(x, y, " setup ", -1, -1, REVERSE);
-            x = x + 8;
-        }
-        if self.view == View::Config {
-            s.put(x, y, " config ", -1, -1, REVERSE);
-            x = x + 9;
-        }
-        if self.view == View::Settings {
-            s.put(x, y, " settings ", -1, -1, REVERSE);
-            x = x + 11;
-        }
-        if self.view == View::Tool {
-            s.put(x, y, " " + self.open_tool + " ", -1, -1, REVERSE);
-            x = x + len(self.open_tool) + 3;
-        }
-        if self.view == View::Event {
-            s.put(x, y, " event ", -1, -1, REVERSE);
-            x = x + 8;
-        }
-        if len(self.flash) > 0 {
-            s.put(x + 1, y, self.flash, self.pal.prompt, -1, 0);
-        }
+        return crumbs;
     }
 
     // ---- helpers -------------------------------------------------------------
@@ -6741,13 +6634,6 @@ fn last_line_width(text: String, w: Int) -> Int {
         col = col + 1;
     }
     return if col > width { width } else { col };
-}
-
-/// One fact of the status bar: its text, its colour and its attributes.
-type Seg {
-    text: String = "";
-    fg: Int = -1;
-    attrs: Int = 0;
 }
 
 /// The directory of a path, with its slash; "" for a bare name.
