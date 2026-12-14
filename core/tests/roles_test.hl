@@ -1,0 +1,50 @@
+// Roles: any `<mode>.<size>` may be bound to a model, on a gateway by name.
+import ".." as core;
+
+fn main() {
+    let mut s = core::Settings { gateway: "voice" };
+    s.endpoints.push(
+        core::Endpoint { name: "voice", backend: "voice", base: "http://gateway" },
+    ) or discard;
+    s.endpoints.push(
+        core::Endpoint { name: "claude", backend: "cli", base: "claude -p --model {model}" },
+    ) or discard;
+
+    std::test::assert_eq_str(
+        core::role_refusal(s, "do.deep", "sonnet@claude"),
+        "",
+        "a role beyond the usual four binds",
+    );
+    std::test::assert_eq_str(
+        core::role_refusal(s, "decision", "decide"),
+        "",
+        "the decision role is a role",
+    );
+    std::test::assert(len(core::role_refusal(s, "do.huge", "sonnet")) > 0, "a role is mode.size");
+    std::test::assert(
+        len(core::role_refusal(s, "do.deep", "sonnet@nowhere")) > 0,
+        "a gateway named must exist",
+    );
+
+    let bound = core::with_role(s, "do.deep", "sonnet@claude");
+    std::test::assert_eq_str(core::model_for(bound, "do.deep"), "sonnet", "the role's model");
+    std::test::assert_eq_str(
+        core::endpoint_for(bound, "do.deep").name,
+        "claude",
+        "answered from the gateway it names",
+    );
+    std::test::assert_eq_str(
+        core::endpoint_for(bound, "do.standard").name,
+        "voice",
+        "another role is where it was",
+    );
+    std::test::assert(
+        core::roles_line(bound).contains("do.deep sonnet@claude"),
+        "the roles bound, in a line",
+    );
+    std::test::assert_eq_str(
+        core::endpoint_for(core::with_role(bound, "do.deep", ""), "do.deep").name,
+        "voice",
+        "unbound, it takes the default again",
+    );
+}
