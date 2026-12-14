@@ -516,7 +516,7 @@ locus Admin {
 
     fn propose_team(req: core::ProposeTeamReq) -> core::ChangeOut fallible(hands::HandError) {
         self.proposable(req.conv) or raise;
-        let why = core::proposal_refusal("team", req.changes);
+        let why = core::proposal_refusal(core::ProposalKind::Team, req.changes);
         if len(why) > 0 {
             fail hands::HandError { kind: "refused", reason: why };
         }

@@ -37,11 +37,11 @@ fn main() {
         "a participant a proposal added",
     );
     std::test::assert_eq_str(
-        w.proposal(1).kind + " " + w.proposal(1).state,
-        "team approved",
+        w.proposal_line(1),
+        "team approved mcp",
         "a proposal that was approved",
     );
-    std::test::assert_eq_str(w.proposal(2).state, "pending", "and one still waiting");
+    std::test::assert_eq_str(w.proposal_line(2), "team pending mcp", "and one still waiting");
 
     // the plan, and what a hat's source gave
     std::test::assert_eq_str(w.steps(), "done", "the plan's steps and how they stand");

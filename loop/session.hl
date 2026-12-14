@@ -1656,16 +1656,25 @@ locus Session {
     /// review: `body` is one verb a line, run as written when it is approved.
     // @unbounded: one row per proposal
     @unbounded
-    fn propose(conv: String, from: String, kind: String, summary: String, body: String) {
+    fn propose(
+        conv: String,
+        from: String,
+        kind: core::ProposalKind,
+        summary: String,
+        body: String
+    ) {
         if len(conv) == 0 || self.record.index_of(conv) < 0 {
             return;
         }
-        if kind == "plan" {
+        if kind == core::ProposalKind::Plan {
             self.propose_amendment(conv, from, body);
             let last = self.record.amendments.len();
             if len(summary) > 0 && last > 0 {
                 let mut p = self.record.amendments.get(last - 1) or core::Amendment { };
-                if p.conv == conv && p.state == "pending" && p.kind == "plan" {
+                if p.conv == conv
+                    && p.state == core::ProposalState::Pending
+                    && p.kind == core::ProposalKind::Plan
+                {
                     p.summary = summary;
                     self.record.amendments.set(last - 1, p) or discard;
                     self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: p });
@@ -1693,7 +1702,7 @@ locus Session {
         self.plan_event(
             conv,
             "proposal",
-            "#" + to_string(a.id) + " for the " + kind + ", by " + from + ": " + summary,
+            f"#{a.id} for the {core::ProposalKind::name(kind)}, by {from}: {summary}",
         );
         self.say("proposal #" + to_string(a.id) + " awaits your review (/review)");
         self.apply_if_set(conv);
@@ -1706,7 +1715,7 @@ locus Session {
         }
         let last = self.record.amendments.len();
         let a = self.record.amendments.get(last - 1) or core::Amendment { };
-        if last > 0 && a.conv == conv && a.state == "pending" {
+        if last > 0 && a.conv == conv && a.state == core::ProposalState::Pending {
             self.decide_amendment(a.id, true);
         }
     }
@@ -1715,12 +1724,12 @@ locus Session {
     fn revise_proposal(id: Int, text: String) {
         let i = self.record.amendment_index(id);
         let mut a = self.record.amendments.get(i) or core::Amendment { };
-        if i < 0 || a.state != "pending" {
+        if i < 0 || a.state != core::ProposalState::Pending {
             self.say("no pending proposal #" + to_string(id));
             return;
         }
         let body = std::str::trim(text);
-        if a.kind == "plan" {
+        if a.kind == core::ProposalKind::Plan {
             let parsed = core::parse_steps(body);
             if len(parsed.why) > 0 {
                 self.say(parsed.why);
@@ -1747,14 +1756,18 @@ locus Session {
             return;
         }
         let mut a = self.record.amendments.get(i) or core::Amendment { };
-        if a.state != "pending" {
-            self.say("proposal #" + to_string(id) + " is already " + a.state);
+        if a.state != core::ProposalState::Pending {
+            self.say(f"proposal #{id} is already {core::ProposalState::name(a.state)}");
             return;
         }
-        a.state = if approve { "approved" } else { "rejected" };
+        a.state = if approve {
+            core::ProposalState::Approved
+        } else {
+            core::ProposalState::Rejected
+        };
         self.record.amendments.set(i, a) or discard;
         self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
-        if approve && a.kind != "plan" {
+        if approve && a.kind != core::ProposalKind::Plan {
             // the team's or a flow's: each line is the verb the person would have typed
             self.plan_event(
                 a.conv,
@@ -1766,7 +1779,7 @@ locus Session {
                 if len(t) == 0 {
                     continue;
                 }
-                if a.kind == "team" {
+                if a.kind == core::ProposalKind::Team {
                     self.meta_command(a.conv, t);
                     // one added by a proposal is there for the plan's steps: it does not
                     // check in by itself unless the proposal gives it a cadence
@@ -1801,7 +1814,7 @@ locus Session {
         } else {
             self.plan_event(a.conv, "amendment", "#" + to_string(id) + " rejected by you");
         }
-        self.say("proposal #" + to_string(id) + " " + a.state);
+        self.say(f"proposal #{id} {core::ProposalState::name(a.state)}");
     }
 
     /// `:step done` or `:step fail`: the person, as the lead, settles the
@@ -2214,7 +2227,7 @@ locus Session {
             self.propose(
                 act.target,
                 if len(act.conv) > 0 { "planner" } else { "mcp" },
-                act.action,
+                core::ProposalKind::parse(act.action) or core::ProposalKind::Plan,
                 act.changed,
                 act.objective,
             );

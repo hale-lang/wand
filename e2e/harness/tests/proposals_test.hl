@@ -52,8 +52,8 @@ fn main() {
     std::time::sleep(300ms);
     let _ = w.load();
     std::test::assert_eq_str(
-        w.proposal(1).state + " " + w.proposal(1).kind + " " + w.proposal(1).from,
-        "pending team mcp",
+        w.proposal_line(1),
+        "team pending mcp",
         "and waits for the person",
     );
     std::test::assert_eq_str(w.participant("builder").name, "", "nothing has changed yet");
@@ -64,7 +64,11 @@ fn main() {
     w.tell("decide 1 approve");
     std::time::sleep(300ms);
     let _ = w.load();
-    std::test::assert_eq_str(w.proposal(1).state, "approved", "approved by the person");
+    std::test::assert_eq_str(
+        w.proposal_line(1),
+        "team approved mcp, revised by you",
+        "approved by the person",
+    );
     std::test::assert_eq_str(
         w.participant("builder").role,
         "do.deep",
@@ -85,7 +89,7 @@ fn main() {
     let _ = w.admin("propose_team", team(conv, "add ghost: haunts"));
     std::time::sleep(300ms);
     w.tell("decide 2 reject");
-    std::test::assert_eq_str(w.proposal(2).state, "rejected", "rejected by the person");
+    std::test::assert_eq_str(w.proposal_line(2), "team rejected mcp", "rejected by the person");
     std::test::assert_eq_str(w.participant("ghost").name, "", "and nobody joined");
 
     // a plan
@@ -132,8 +136,8 @@ fn main() {
     );
     let last = w.record.amendments.len();
     std::test::assert_eq_str(
-        w.proposal(last).from + " " + w.proposal(last).state,
-        "planner pending",
+        w.proposal_line(last),
+        "team pending planner",
         "the planner's proposal waits like any other",
     );
     w.tell("plan off");
