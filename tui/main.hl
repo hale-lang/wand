@@ -13,6 +13,7 @@ import "../core" as core;
 import "../model" as model;
 import "../hands" as hands;
 import "../link" as link;
+import "../ui" as ui;
 
 /// The transcript's speaker column: a name of ten cells and the space after it.
 const GUTTER: Int = 11;
@@ -2767,6 +2768,27 @@ locus Wand {
             );
             s.put(1, y + 1, fit(a.summary, w - 2), -1, -1, 0);
             let mut row = y + 3;
+            // a plan or a flow is drawn as its stages first, where there is room; its briefs follow
+            let proposed = proposed_steps(a);
+            if proposed.count() > 0 {
+                let against = if a.kind == core::ProposalKind::Plan {
+                    wf.steps
+                } else {
+                    core::parse_steps("").steps
+                };
+                let took = ui::draw_graph(
+                    s,
+                    2,
+                    row,
+                    w - 4,
+                    (h - 6) / 2,
+                    core::workflow_graph("", proposed, against),
+                    self.pal,
+                );
+                if took > 0 {
+                    row = row + took + 1;
+                }
+            }
             if a.kind == core::ProposalKind::Plan {
                 s.put(1, row, "now  " + wf.id + "@" + to_string(wf.revision), -1, -1, BOLD);
                 row = row + 1;
@@ -8535,4 +8557,22 @@ fn main() {
 /// Whether a key clears the line being typed: ctrl-u or ctrl-k.
 fn clears(e: tui::Event) -> Bool {
     return e.key == "char" && e.ctrl && (e.ch == 117 || e.ch == 107);
+}
+
+/// The steps a proposal would install or keep: a plan's own, a flow's as it
+/// is defined; none for a change to the team.
+fn proposed_steps(a: core::Amendment) -> bounded[core::Step; 32] {
+    if a.kind == core::ProposalKind::Plan {
+        return core::parse_steps(a.steps_text).steps;
+    }
+    if a.kind == core::ProposalKind::Flow {
+        for line in a.body.lines() {
+            let (_, defined) = line.trim().cut("define ") or("", "");
+            let (_, steps) = defined.cut(":") or("", "");
+            if len(steps.trim()) > 0 {
+                return core::parse_steps(steps).steps;
+            }
+        }
+    }
+    return core::parse_steps("").steps;
 }

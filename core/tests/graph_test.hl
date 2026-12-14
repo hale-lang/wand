@@ -1,0 +1,50 @@
+// A plan as a graph: stages are ranks, members stand together, every member
+// of a stage leads to every member of the next.
+import ".." as core;
+
+fn main() {
+    let steps = core::parse_steps(
+        "Design @main work: d; Build @{coder} work: b | Test @{tester} work: t; Check @{lead} verdict: c | Tidy @main loop: l",
+    ).steps;
+    let g = core::workflow_graph("a plan", steps, core::parse_steps("Design @main work: d").steps);
+    std::test::assert_eq_int(g.nodes.count(), 5, "a node a step");
+    std::test::assert_eq_int(core::rank_count(g), 3, "a rank a stage");
+    std::test::assert_eq_int(core::rank_size(g, 1), 2, "the members of a stage share its rank");
+    // 1 -> 2 members, then 2 -> 2 members
+    std::test::assert_eq_int(
+        g.edges.count(),
+        6,
+        "every member leads to every member of the next stage",
+    );
+
+    let design = g.nodes.at(0) or core::GraphNode { };
+    let check = g.nodes.at(3) or core::GraphNode { };
+    let tidy = g.nodes.at(4) or core::GraphNode { };
+    std::test::assert_eq_str(
+        design.label + " " + design.sub + " " + design.badge,
+        "Design @{main} ●",
+        "a step's name, who performs it, its kind's mark",
+    );
+    std::test::assert_eq_str(
+        check.badge + tidy.badge,
+        "✓↻",
+        "a verdict and a loop have marks of their own",
+    );
+    std::test::assert(
+        design.tone == core::Tone::Neutral,
+        "a step the plan already has is drawn plain",
+    );
+    std::test::assert(check.tone == core::Tone::Added, "one it does not is drawn as added");
+
+    let fresh = core::workflow_graph("", steps, core::parse_steps("").steps);
+    std::test::assert(
+        (fresh.nodes.at(3) or core::GraphNode { }).tone == core::Tone::Neutral,
+        "with nothing to compare against, nothing is marked",
+    );
+
+    let replaced = core::workflow_graph("", steps, core::parse_steps("Answer @main work: a").steps);
+    std::test::assert(
+        (replaced.nodes.at(0) or core::GraphNode { }).tone == core::Tone::Neutral,
+        "a plan that keeps none of the old steps is all new: nothing is marked",
+    );
+}

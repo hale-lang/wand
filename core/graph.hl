@@ -1,0 +1,122 @@
+// A small graph, for drawing: nodes in ranks, edges between them. It says
+// nothing about what the nodes are; a workflow is one thing that can be
+// shown as one (`workflow_graph`), and anything else that has stages and
+// arrows can be another.
+
+/// How a node stands, for whoever draws it: a colour where there is one,
+/// and a mark where there is not.
+@wire_case(snake)
+type Tone = enum {
+    Neutral,
+    /// Running now.
+    Active,
+    Ok,
+    Bad,
+    /// Not there before: new in what is proposed.
+    Added,
+    /// There before, and gone in what is proposed.
+    Removed,
+    /// Set aside: skipped, or not yet reached.
+    Quiet,
+};
+
+/// One node: a card with a mark, a label and a line under it.
+type GraphNode {
+    id: String = "";
+    label: String = "";
+    /// The line under the label: who, or what kind.
+    sub: String = "";
+    /// The column (or row) it stands in, 0-based; nodes of one rank are drawn together.
+    rank: Int = 0;
+    /// One glyph before the label; "" for none.
+    badge: String = "";
+    tone: Tone = Tone::Neutral;
+}
+
+/// One edge, from a node to a node of a later rank.
+type GraphEdge {
+    from: String = "";
+    to: String = "";
+}
+
+type Graph {
+    title: String = "";
+    nodes: bounded[GraphNode; 32];
+    edges: bounded[GraphEdge; 64];
+}
+
+/// The mark a step's kind is drawn with.
+fn kind_badge(kind: StepKind) -> String {
+    return match kind {
+        .Work -> "●",
+        .Verdict -> "✓",
+        .Route -> "⑂",
+        .Aggregate -> "⊕",
+        .Loop -> "↻",
+    };
+}
+
+/// A plan as a graph: a stage is a rank, the members of a stage stand
+/// together in it, and every member of a stage leads to every member of the
+/// next. Where the plan keeps some of the steps `now` has, the ones it adds
+/// are drawn as added; a plan that shares no step with `now` is all new,
+/// and marking every card would say nothing.
+fn workflow_graph(title: String, steps: bounded[Step; 32], now: bounded[Step; 32]) -> Graph {
+    let mut g = Graph { title: title };
+    let mut carried = 0;
+    for st in steps {
+        for old in now {
+            if old.name == st.name {
+                carried = carried + 1;
+            }
+        }
+    }
+    let mut i = 0;
+    for st in steps {
+        let mut known = carried == 0;
+        for old in now {
+            if old.name == st.name {
+                known = true;
+            }
+        }
+        g.nodes.push(GraphNode {
+            id: f"s{i}",
+            label: st.name,
+            sub: "@" + at_text(st.at),
+            rank: st.stage,
+            badge: kind_badge(st.kind),
+            tone: if known { Tone::Neutral } else { Tone::Added },
+        }) or { break; };
+        i = i + 1;
+    }
+    for a in g.nodes {
+        for b in g.nodes {
+            if b.rank == a.rank + 1 {
+                g.edges.push(GraphEdge { from: a.id, to: b.id }) or { break; };
+            }
+        }
+    }
+    return g;
+}
+
+/// How many ranks a graph has: one more than its highest.
+fn rank_count(g: Graph) -> Int {
+    let mut top = -1;
+    for n in g.nodes {
+        if n.rank > top {
+            top = n.rank;
+        }
+    }
+    return top + 1;
+}
+
+/// How many nodes stand in a rank.
+fn rank_size(g: Graph, rank: Int) -> Int {
+    let mut count = 0;
+    for n in g.nodes {
+        if n.rank == rank {
+            count = count + 1;
+        }
+    }
+    return count;
+}

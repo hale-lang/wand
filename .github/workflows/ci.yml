@@ -23,7 +23,7 @@ jobs:
         run: hale fmt --check .
       - name: Check and verify every seed
         run: |
-          for s in core loop link agent tui legs model hands e2e/gateway e2e/harness; do
+          for s in core loop link agent ui tui legs model hands e2e/gateway e2e/harness; do
             hale check "./$s" && hale verify "./$s"
           done
           # what the Hale primer shows is real code: the tower and the fleet compile and verify
@@ -33,8 +33,8 @@ jobs:
           hale fleet check ./hands/primer/fleet/fleet
       - name: The fleet's claims hold
         run: hale fleet check
-      - name: Test the hands and the model client
-        run: hale test ./core && hale test ./hands && hale test ./model
+      - name: Test the shared seeds
+        run: hale test ./core && hale test ./hands && hale test ./model && hale test ./ui
       - name: The generated files are their sources'
         run: |
           bash hands/tools.sh >/dev/null

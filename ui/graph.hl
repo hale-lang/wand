@@ -1,0 +1,309 @@
+// A graph, drawn: each node a small card, the ranks side by side with
+// arrows between them when the width allows, one under another when it
+// does not. Pure drawing over a screen: it keeps nothing, and what it
+// draws for a given graph and size is always the same.
+
+import "vendor/pond/tui" as tui;
+import "../core" as core;
+import "../hands" as hands;
+
+const BOLD: Int = 1;
+const DIM: Int = 2;
+
+/// A card is this many rows: its top, its label, the line under it, its bottom.
+const CARD_ROWS: Int = 4;
+/// The narrowest and the widest a card is drawn.
+const CARD_MIN: Int = 12;
+const CARD_MAX: Int = 26;
+/// Between two ranks side by side: a stub, the rail, a stub and the arrowhead.
+const GAP: Int = 5;
+/// Between two ranks one under another: the rail, then the arrowheads.
+const GAP_ROWS: Int = 2;
+/// Between two cards of one rank drawn in a row.
+const BESIDE: Int = 2;
+
+/// Draw `g` in the box at (`x`, `y`), `w` by `h`: how many rows it took, 0
+/// when the box cannot hold it in either direction and nothing was drawn.
+fn draw_graph(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    g: core::Graph,
+    pal: core::Palette
+) -> Int {
+    let ranks = core::rank_count(g);
+    if ranks == 0 {
+        return 0;
+    }
+    // side by side: the ranks' widths and the gaps between them, as tall as the fullest rank
+    let mut across = 0;
+    let mut tallest = 0;
+    let mut widest = 0;
+    let mut r = 0;
+    while r < ranks {
+        let cw = card_width(g, r);
+        let size = core::rank_size(g, r);
+        across = across + cw + (if r > 0 { GAP } else { 0 });
+        if size * CARD_ROWS > tallest {
+            tallest = size * CARD_ROWS;
+        }
+        let row = size * cw + (size - 1) * BESIDE;
+        if row > widest {
+            widest = row;
+        }
+        r = r + 1;
+    }
+    if across <= w && tallest <= h {
+        draw_across(s, x, y, g, pal);
+        return tallest;
+    }
+    if widest > w || h < CARD_ROWS {
+        return 0;
+    }
+    return draw_down(s, x, y, h, g, pal);
+}
+
+/// The width of a rank's cards: wide enough for its longest label and
+/// line, within the narrowest and the widest a card may be.
+fn card_width(g: core::Graph, rank: Int) -> Int {
+    let mut wide = CARD_MIN;
+    for n in g.nodes {
+        if n.rank != rank {
+            continue;
+        }
+        let label = tui::str_width(n.label) + (if len(n.badge) > 0 { 2 } else { 0 }) + 4;
+        let sub = tui::str_width(n.sub) + 4;
+        if label > wide {
+            wide = label;
+        }
+        if sub > wide {
+            wide = sub;
+        }
+    }
+    return if wide > CARD_MAX { CARD_MAX } else { wide };
+}
+
+/// The ranks side by side, left to right, each rank's cards stacked.
+fn draw_across(s: tui::Screen, x: Int, y: Int, g: core::Graph, pal: core::Palette) {
+    let ranks = core::rank_count(g);
+    let mut left = x;
+    let mut r = 0;
+    while r < ranks {
+        let cw = card_width(g, r);
+        let mut k = 0;
+        for n in g.nodes {
+            if n.rank == r {
+                draw_card(s, left, y + k * CARD_ROWS, cw, n, pal);
+                k = k + 1;
+            }
+        }
+        if r + 1 < ranks {
+            // every card of this rank leads, by one rail, to every card of the next
+            let from = core::rank_size(g, r);
+            let to = core::rank_size(g, r + 1);
+            let rows = (if from > to { from } else { to }) * CARD_ROWS;
+            let gx = left + cw;
+            let mut row = 0;
+            while row < rows {
+                let out = row - (row / CARD_ROWS) * CARD_ROWS == 1 && row / CARD_ROWS < from;
+                let into = row - (row / CARD_ROWS) * CARD_ROWS == 1 && row / CARD_ROWS < to;
+                let last = (if from > to { from } else { to }) * CARD_ROWS - CARD_ROWS + 1;
+                let on_rail = row >= 1 && row <= last;
+                if out {
+                    s.put(gx, y + row, "──", pal.quiet, -1, 0);
+                }
+                if into {
+                    s.put(gx + 3, y + row, "─▸", pal.quiet, -1, 0);
+                }
+                if on_rail {
+                    s.put(gx + 2, y + row, rail(out, into, row > 1, row < last), pal.quiet, -1, 0);
+                }
+                row = row + 1;
+            }
+        }
+        left = left + cw + GAP;
+        r = r + 1;
+    }
+}
+
+/// The ranks one under another, each rank's cards in a row; ranks that do
+/// not fit in `h` rows are counted in a last line. How many rows it took.
+fn draw_down(s: tui::Screen, x: Int, y: Int, h: Int, g: core::Graph, pal: core::Palette) -> Int {
+    let ranks = core::rank_count(g);
+    let mut top = y;
+    let mut r = 0;
+    while r < ranks {
+        // a rank is drawn whole, with the line that says what is left out below it when it is not the last
+        let room = h - (top - y);
+        let needs = CARD_ROWS + (if r + 1 < ranks { 1 } else { 0 });
+        if room < needs {
+            let left_out = ranks - r;
+            s.put(
+                x,
+                top,
+                f"… {left_out} more " + (if left_out == 1 { "stage" } else { "stages" }),
+                pal.quiet,
+                    -1,
+                DIM,
+            );
+            return top - y + 1;
+        }
+        let cw = card_width(g, r);
+        let mut k = 0;
+        for n in g.nodes {
+            if n.rank == r {
+                draw_card(s, x + k * (cw + BESIDE), top, cw, n, pal);
+                k = k + 1;
+            }
+        }
+        top = top + CARD_ROWS;
+        if r + 1 < ranks && h - (top - y) >= GAP_ROWS + CARD_ROWS {
+            // the rail under this rank: down from each card's middle, along, and down into each of the next
+            let from = core::rank_size(g, r);
+            let to = core::rank_size(g, r + 1);
+            let nw = card_width(g, r + 1);
+            let first_out = x + cw / 2;
+            let first_in = x + nw / 2;
+            let last_out = first_out + (from - 1) * (cw + BESIDE);
+            let last_in = first_in + (to - 1) * (nw + BESIDE);
+            let lo = if first_out < first_in { first_out } else { first_in };
+            let hi = if last_out > last_in { last_out } else { last_in };
+            let mut col = lo;
+            while col <= hi {
+                let out = col >= first_out && col <= last_out
+                    && (col - first_out) - ((col - first_out) / (cw + BESIDE)) * (cw + BESIDE) == 0;
+                let into = col >= first_in && col <= last_in
+                    && (col - first_in) - ((col - first_in) / (nw + BESIDE)) * (nw + BESIDE) == 0;
+                s.put(col, top, rail(col > lo, col < hi, out, into), pal.quiet, -1, 0);
+                if into {
+                    s.put(col, top + 1, "▾", pal.quiet, -1, 0);
+                }
+                col = col + 1;
+            }
+            top = top + GAP_ROWS;
+        }
+        r = r + 1;
+    }
+    return top - y;
+}
+
+/// One card at (`x`, `y`), `w` wide.
+fn draw_card(s: tui::Screen, x: Int, y: Int, w: Int, n: core::GraphNode, pal: core::Palette) {
+    let fg = tone_color(n.tone, pal);
+    let quiet = n.tone == core::Tone::Neutral || n.tone == core::Tone::Quiet;
+    let edge = if quiet { DIM } else { 0 };
+    // what a colour says, a word on the border says too: a theme with one colour loses nothing
+    let word = match n.tone {
+        .Added -> " new ",
+        .Removed -> " gone ",
+        .Active -> " now ",
+        _ -> "",
+    };
+    let inner = w - 2;
+    s.put(x, y, "╭─" + word + line(inner - 1 - tui::str_width(word)) + "╮", fg, -1, edge);
+    let mark = if len(n.badge) > 0 { n.badge + " " } else { "" };
+    s.put(x, y + 1, "│", fg, -1, edge);
+    s.put(x + 2, y + 1, mark, fg, -1, 0);
+    s.put(
+        x + 2 + tui::str_width(mark),
+        y + 1,
+        clip(n.label, inner - 2 - tui::str_width(mark)),
+            -1,
+            -1,
+        BOLD,
+    );
+    s.put(x + w - 1, y + 1, "│", fg, -1, edge);
+    s.put(x, y + 2, "│", fg, -1, edge);
+    s.put(x + 2, y + 2, clip(n.sub, inner - 2), pal.quiet, -1, DIM);
+    s.put(x + w - 1, y + 2, "│", fg, -1, edge);
+    s.put(x, y + 3, "╰" + line(inner) + "╯", fg, -1, edge);
+}
+
+/// The colour a tone is drawn in; -1 is the terminal's own.
+fn tone_color(tone: core::Tone, pal: core::Palette) -> Int {
+    return match tone {
+        .Active -> pal.prompt,
+        .Ok -> pal.ok,
+        .Added -> pal.ok,
+        .Bad -> pal.bad,
+        .Removed -> pal.bad,
+        .Quiet -> pal.quiet,
+        .Neutral -> -1,
+    };
+}
+
+/// The piece of a rail that joins what meets at one cell: the line to its
+/// left, to its right, above and below.
+fn rail(left: Bool, right: Bool, up: Bool, down: Bool) -> String {
+    if left && right {
+        return if up && down { "┼" } else if down { "┬" } else if up { "┴" } else { "─" };
+    }
+    if left {
+        return if up && down { "┤" } else if down { "┐" } else if up { "┘" } else { "─" };
+    }
+    if right {
+        return if up && down { "├" } else if down { "┌" } else if up { "└" } else { "─" };
+    }
+    return if up || down { "│" } else { " " };
+}
+
+/// `n` cells of a horizontal line.
+fn line(n: Int) -> String {
+    let mut out = std::str::builder_new();
+    let mut i = 0;
+    while i < n {
+        out = std::str::builder_append(out, "─");
+        i = i + 1;
+    }
+    return std::str::builder_finish(out);
+}
+
+/// `text` cut to `w` cells, an ellipsis where it was cut.
+fn clip(text: String, w: Int) -> String {
+    if tui::str_width(text) <= w {
+        return text;
+    }
+    if w <= 1 {
+        return "…";
+    }
+    // shorter by the byte until it fits: the cut never splits a character
+    let mut bytes = len(text);
+    let mut out = text;
+    while bytes > 0 && tui::str_width(out) > w - 1 {
+        bytes = bytes - 1;
+        out = hands::cut_utf8(text, bytes);
+    }
+    return out + "…";
+}
+
+/// What a screen holds, as text: one line a row, trailing blanks dropped.
+/// For a test to look at what was drawn.
+fn screen_text(s: tui::Screen) -> String {
+    let b = std::bytes::BytesBuilder { initial_cap: 4096 };
+    let mut row = 0;
+    while row < s.h {
+        // the row up to its last cell that is not blank
+        let mut last = -1;
+        let mut col = 0;
+        while col < s.w {
+            let cell = s.cells.get(row * s.w + col) or tui::Cell { };
+            if cell.ch != 32 && cell.ch != 0 {
+                last = col;
+            }
+            col = col + 1;
+        }
+        col = 0;
+        while col <= last {
+            let cell = s.cells.get(row * s.w + col) or tui::Cell { };
+            if cell.ch != 0 {
+                tui::append_codepoint(b, cell.ch);
+            }
+            col = col + 1;
+        }
+        b.append_u8(10);
+        row = row + 1;
+    }
+    return std::str::from_bytes(b.finish() or std::bytes::from_string(""));
+}

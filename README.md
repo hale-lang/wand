@@ -299,7 +299,11 @@ returns to the main thread.
 team, the plan or a flow, and waits. The session's title says how many
 wait, and `/review` lists them. A proposal's page shows what is there now
 beside what is proposed: the plan as stages and their members, the team as
-its roster and the changes to it, a flow as its stages. `a` approves, `x`
+its roster and the changes to it, a flow as its stages. A plan or a flow is
+drawn first as a small graph, a card a step, the stages side by side with
+a rail fanning out to the members of a stage and back in (one stage under
+another when the screen is narrow), and a step the plan did not have
+before says `new` on its border. `a` approves, `x`
 rejects, `e` rewrites it on one line first. A proposal is checked before
 you ever see it (a role that is no role, a hat that does not exist, a
 participant never added, a built-in one dropped are refused, and the
@@ -733,6 +737,8 @@ loop/         the loop: the session, the streamer and the sidecar, the admin
               position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration
 legs/         wand-legs: a host's claims against an organism's head, one agent per claim
+ui/           drawing that needs no screen of its own to be tested: pure
+              functions over a cell grid, checked against what they draw
 tui/          wand: the screen
 link/         the link to an agent: the hub ear and caller, and the ear on the nerves
 fleet/        the three programs named together, for `hale fleet check`
