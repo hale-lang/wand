@@ -302,6 +302,33 @@ fn with_role(s: Settings, role: String, model: String) -> Settings {
 
 const ROLES: String = "do.standard think.deep think.quick decision";
 
+/// Whether a word names a role: `<mode>.<size>`, or the decision role.
+fn role_known(role: String) -> Bool {
+    return role == "decision" || role_shaped(role);
+}
+
+/// Every role the settings bind, as `role model`, a clause each.
+fn roles_line(s: Settings) -> String {
+    let mut out = "";
+    for r in s.roles {
+        out = out + (if len(out) > 0 { "  ·  " } else { "" }) + r.role + " " + r.model;
+    }
+    return if len(out) > 0 { out } else { "no role is bound: each takes the gateway's default" };
+}
+
+/// Why a role cannot be bound to `model` (written `model` or `model@gateway`), or "".
+fn role_refusal(s: Settings, role: String, model: String) -> String {
+    if !role_known(role) {
+        return "`" + role
+            + "` is not a role: a role is <mode>.<size> (think, tools or do; quick, standard or deep), or decision";
+    }
+    let (_, at) = model.cut("@") or(model, "");
+    if len(at) > 0 && !has_endpoint(s, at) {
+        return "no gateway named " + at + " (:gateways lists them)";
+    }
+    return "";
+}
+
 /// The model a backend answers with when none is named.
 fn default_model(s: Settings) -> String {
     if len(s.model) > 0 {
