@@ -45,6 +45,8 @@ type Said {
     state: String = "";
     reason: String = "";
     json: String = "";
+    /// Everything the verb printed, for one that prints words and no object.
+    text: String = "";
 }
 
 locus Legs {
@@ -134,7 +136,7 @@ locus Legs {
             let why = if len(reason) > 0 { reason } else { std::str::trim(out.stderr) };
             return Said { state: state, reason: why, json: line };
         }
-        return Said { ok: true, state: state, reason: reason, json: line };
+        return Said { ok: true, state: state, reason: reason, json: line, text: text };
     }
 
     fn say(text: String) {
@@ -217,7 +219,10 @@ locus Legs {
         // the agent works in the organism's tree; a kept worktree, when the hat makes one, is under it
         c.workdir = self.spawn.legs.tree;
         c.agent = "leg-" + short(c.attempt);
-        let why = self.start_agent(c, text);
+        // the hat as the record has it, for the sections; without it the flat brief still serves
+        let h = self.verb("brief\n--attempt\n" + c.attempt);
+        let hat = if h.ok { std::json::find_field_raw(h.json, "hat") } else { "" };
+        let why = self.start_agent(c, text, hat);
         if len(why) > 0 {
             self.say(c.attempt + ": " + why + "; released");
             let _ = self.verb(
@@ -231,11 +236,26 @@ locus Legs {
 
     /// One wand-agent on the brief: the spawn record is this host's settings and
     /// launch, the brief and the rails pinned as flags.
-    fn start_agent(c: Claim, brief: String) -> String {
+    fn start_agent(c: Claim, brief: String, hat: String) -> String {
         let mut sp = self.spawn;
         sp.launch.id = c.agent;
         sp.launch.workspace = c.workdir;
         sp.launch.brief = brief;
+        let objective = std::json::find_string_field(hat, "objective");
+        if len(objective) > 0 {
+            // the agent wears the Work's hat, in the record's own parts, each read from
+            // the head when the agent first turns; the goal is the Work's objective
+            let record = core::agent_dir(self.agents_root, c.agent) + "/spawn.json";
+            sp.settings.sources.push(core::SourceScheme {
+                name: "dna",
+                command: std::env::arg(0) + "\nsection\n{arg}\n--config\n" + record,
+            }) or discard;
+            sp.settings.hats.push(
+                core::Hat { name: DNA_HAT, text: dna_hat_text(c.attempt) },
+            ) or discard;
+            sp.launch.hat = DNA_HAT;
+            sp.launch.brief = objective;
+        }
         sp.launch.mode = "goal";
         sp.launch.identity = c.position;
         sp.launch.backend = "habitat";
@@ -509,6 +529,154 @@ fn last_json_line(text: String) -> String {
     return found;
 }
 
+/// The hat a leg's agent wears: the Work's hat as the record holds it.
+const DNA_HAT: String = "dna";
+
+/// The parts of a Work's hat, in the order DNA renders them for an agent.
+const DNA_SECTIONS: String = "position,practices,work,history,hands";
+
+/// The leg's hat for one attempt: a section per part of the record's hat,
+/// each sourced from the head by the `dna` scheme (`dna:<attempt>/<part>`).
+fn dna_hat_text(attempt: String) -> String {
+    let mut out = std::str::builder_new();
+    for part in std::str::split(DNA_SECTIONS, ",") {
+        out = std::str::builder_append(
+            out,
+            "# " + part + "\n<!-- source: dna:" + attempt + "/" + part + " -->\n\n",
+        );
+    }
+    return std::str::trim(std::str::builder_finish(out));
+}
+
+/// One part of a Work's hat as words, in the wording DNA's own renderer
+/// sends an agent (`legs-render`), so a hat read in parts says what the
+/// whole brief said. "" when the hat has nothing for the part.
+// @unbounded: one line per hand the Work grants
+@unbounded
+fn dna_section(hat: String, part: String) -> String {
+    let position = std::json::find_field_raw(hat, "position");
+    if part == "position" {
+        let charter = std::json::find_string_field(position, "charter");
+        return "You are " + std::json::find_string_field(position, "id") + " of this organization."
+            + (if len(charter) > 0 { "\nYour charter: " + charter } else { "" });
+    }
+    if part == "practices" {
+        let lines = dna_lines(hat, "practices", "text", "id", true);
+        return if len(lines) > 0 {
+            "The practices the organization ratified for this work:\n" + lines
+        } else {
+            ""
+        };
+    }
+    if part == "work" {
+        let target = std::json::find_string_field(hat, "target");
+        let requires = std::json::find_string_field(hat, "requires");
+        let bindings = std::json::find_string_field(hat, "knowledge_bindings");
+        let contract = std::json::find_string_field(hat, "output_contract");
+        return "The work: " + std::json::find_string_field(hat, "objective")
+            + (if len(target) > 0 { "\nIts target: " + target } else { "" })
+            + (if len(requires) > 0 { "\nIt requires: " + requires } else { "" })
+            + (if len(bindings) > 0 { "\nKnowledge bound to it: " + bindings } else { "" })
+            + "\nIts data class is " + std::json::find_string_field(hat, "data_class")
+            + ": nothing of that class leaves it."
+            + (if len(contract) > 0 {
+                "\nIts result is in the form the output contract names, `" + contract + "`."
+            } else {
+                ""
+            });
+    }
+    if part == "history" {
+        let lines = dna_lines(hat, "history", "kind", "id", false);
+        return if len(lines) > 0 { "What happened to this work so far:\n" + lines } else { "" };
+    }
+    if part == "hands" {
+        let validators = std::json::find_string_field(hat, "validators");
+        let mut out = std::str::builder_new();
+        let mut it = std::json::array_first(std::json::find_field_raw(hat, "hands"));
+        while !it.done {
+            let name = std::json::find_string_field(it.element, "name");
+            out = std::str::builder_append(
+                out,
+                "\n- " + name + ": " + std::json::find_string_field(it.element, "description")
+                    + (if word_in(name, validators) { " (validates the outcome)" } else { "" }),
+            );
+            it = std::json::array_next(it);
+        }
+        let hands = std::str::builder_finish(out);
+        return "Hands the work's contract gives:"
+            + (if len(hands) > 0 { hands } else { " none; answer from the brief alone." })
+            + (if len(validators) > 0 {
+                "\nRun " + validators
+                    + " before you hand the outcome back: the owner runs them again, and refuses what fails."
+            } else {
+                ""
+            })
+            + "\nEvery command you run and every change you make is evidence on this attempt.";
+    }
+    return "";
+}
+
+/// The rows of one array of the hat, a line each: `- <a> [<b>]` or `- <a> <b>`.
+// @unbounded: one line per row of the hat
+@unbounded
+fn dna_lines(hat: String, field: String, a: String, b: String, bracket: Bool) -> String {
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    let mut it = std::json::array_first(std::json::find_field_raw(hat, field));
+    while !it.done {
+        let second = std::json::find_string_field(it.element, b);
+        out = std::str::builder_append(
+            out,
+            (if first { "" } else { "\n" }) + "- " + std::json::find_string_field(it.element, a)
+                + (if bracket { " [" + second + "]" } else { " " + second }),
+        );
+        first = false;
+        it = std::json::array_next(it);
+    }
+    return std::str::builder_finish(out);
+}
+
+/// Whether a space- or comma-separated list names a word.
+fn word_in(word: String, list: String) -> Bool {
+    for part in std::str::split(std::str::replace(list, ",", " "), " ") {
+        if std::str::trim(part) == word && len(word) > 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// `wand-legs section <attempt>/<part> --config <record>`: one part of a
+/// Work's hat, read from the head now and printed. What the `dna` source
+/// scheme runs for a leg's agent.
+fn print_section(sp: core::Spawn, arg: String) -> Int {
+    let (attempt, part) = std::str::cut_last(arg, "/") or { (arg, "") };
+    let g = sp.legs;
+    let argv = g.hale + "\ndna\nwork\nbrief\n--attempt\n" + attempt
+        + (if len(g.api) > 0 { "\n--api\n" + g.api } else { "" })
+        + (if len(g.key_slot) > 0 { "\n--key-slot\n" + g.key_slot } else { "" });
+    let out = std::process::run_with(
+        argv,
+        std::process::SpawnOptions { cwd: g.tree, timeout: 30s },
+    ) or {
+        println("cannot run " + g.hale + ": " + err.kind);
+        return 1;
+    };
+    let line = last_json_line(std::str::trim(out.stdout));
+    let hat = std::json::find_field_raw(line, "hat");
+    if out.code != 0 || len(std::json::find_string_field(hat, "work_id")) == 0 {
+        let said = std::json::find_string_field(line, "reason");
+        println((if len(said) > 0 { said } else { "the head gave no hat for " + attempt }));
+        return 1;
+    }
+    if !word_in(part, DNA_SECTIONS) {
+        println("no part named " + part + "; " + DNA_SECTIONS);
+        return 1;
+    }
+    println(dna_section(hat, part));
+    return 0;
+}
+
 /// The brief as text: the verb prints the rendering, or a JSON object with it.
 fn brief_text(b: Said) -> String {
     if len(b.json) > 0 {
@@ -521,7 +689,8 @@ fn brief_text(b: Said) -> String {
             return rendered;
         }
     }
-    return b.reason;
+    // `--plain` prints the rendering alone, with no object around it
+    return if len(b.json) == 0 { b.text } else { b.reason };
 }
 
 fn short(id: String) -> String {
@@ -598,6 +767,9 @@ main locus Host {
 
 fn main() {
     let sp = core::load_layers();
+    if std::env::arg(1) == "section" {
+        std::process::exit(print_section(sp, std::env::arg(2)));
+    }
     let root = core::agents_dir(sp.launch.agents_dir);
     let agent = if std::env::var_exists("WAND_AGENT") {
         std::env::var("WAND_AGENT")

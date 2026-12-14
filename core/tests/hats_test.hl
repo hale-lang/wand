@@ -49,6 +49,30 @@ fn main() {
         "sections write back as sections",
     );
 
+    std::test::assert_eq_str(
+        core::section_line(c),
+        "open work :: source: cmd:echo three issues | every turn",
+        "a sourced section on one line",
+    );
+    let back = core::section_from_line(core::section_line(c));
+    std::test::assert_eq_str(
+        back.heading + "|" + back.source,
+        "open work|cmd:echo three issues",
+        "and read back",
+    );
+    std::test::assert(back.every_turn, "with its load time");
+    let two = core::section_from_line("tone :: Be brief.\\nNo filler.");
+    std::test::assert_eq_str(
+        two.heading + "|" + two.body,
+        "tone|Be brief.\nNo filler.",
+        "words on one line keep their breaks",
+    );
+    std::test::assert_eq_str(
+        core::section_line(two),
+        "tone :: Be brief.\\nNo filler.",
+        "and write back the same",
+    );
+
     let s = core::Settings { };
     std::test::assert(core::source_ok(s, "file:README.md"), "a file needs no approval");
     std::test::assert(

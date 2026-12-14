@@ -69,13 +69,16 @@ locus Desk {
 
     /// The brief the spawn carried: a session, and the work in it. An agent
     /// born without one opens nothing; the screen that attaches decides.
-    fn start(brief: String, mode: String, session: String) {
+    fn start(brief: String, mode: String, session: String, hat: String) {
         if len(std::str::trim(brief)) == 0 {
             return;
         }
         core::Command <- core::Ask {
             text: if len(session) > 0 { "newas " + session } else { "new" },
         };
+        if len(std::str::trim(hat)) > 0 {
+            core::Command <- core::Ask { text: "hat " + std::str::trim(hat) };
+        }
         core::Command <- core::Ask {
             text: (if mode == "goal" { "goal " } else { "prompt " }) + std::str::trim(brief),
         };
@@ -214,6 +217,7 @@ main locus Agent {
         mcp_control_addr: String = "";
         token: String = "";
         brief: String = "";
+        hat: String = "";
         mode: String = "chat";
         session_id: String = "";
         allowed: String = "";
@@ -302,7 +306,7 @@ main locus Agent {
     }
 
     run() {
-        self.desk.start(self.brief, self.mode, self.session_id);
+        self.desk.start(self.brief, self.mode, self.session_id, self.hat);
         let mut beats = 0;
         let mut i = 0;
         while !self.draining && !self.desk.quit {
@@ -389,6 +393,7 @@ fn main() {
         },
         token: token,
         brief: l.brief,
+        hat: l.hat,
         session_id: l.session,
         mode: l.mode,
         allowed: l.allowed,

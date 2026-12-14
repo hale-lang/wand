@@ -38,7 +38,7 @@ const SESSION_COMMANDS: String = """
     amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
     review	amendments awaiting you
     step	settle the active step: `step done` or `step fail`
-    hat	the main thread's hat: `hat <name>` wears one kept in the settings, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; alone it lists them
+    hat	the main thread's hat: `hat <name>` wears one, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; a hat is a file of sections (:hats), and a section may load from a source: `hat allow <name>` lets its commands run, `hat refresh [who]` loads again, `hat loads` lists what is loaded; alone it lists the hats
     watch	`watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's answer fresh for a `watch[name]` pane of a layout; `watch drop <name>`; alone it lists them
     attach	where this session stands with the organization its tree is grafted into: alone it says; `attach on`, `attach off`, `attach as person:<name>`
     help	keys and commands
@@ -3392,7 +3392,8 @@ locus Wand {
             return 4;
         }
         if self.view == "hat" {
-            return 4;
+            // name, role, wear; a row per section; add one, allow its sources, its file
+            return 3 + self.hat_secs().count() + 3;
         }
         if self.view == "rostered" {
             return 8;
@@ -3479,8 +3480,21 @@ locus Wand {
             return false;
         }
         if self.view == "hat" {
-            if e.key == "enter" && self.config_field == 3 {
+            let n = self.hat_secs().count();
+            if e.key == "enter" && self.config_field == 2 {
                 self.wear_hat(self.open_hat);
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 3 + n + 1 {
+                if len(core::sources_waiting(self.settings, self.hat_edit())) == 0 {
+                    self.say_flash("nothing waits for you");
+                } else {
+                    self.send(self.target_id(), "hat allow " + self.open_hat);
+                }
+                return false;
+            }
+            if e.key == "enter" && self.config_field == 3 + n + 2 {
+                self.say_flash(core::hat_path(self.open_hat));
                 return false;
             }
             if e.key == "char" && e.ch == 100 {
@@ -3653,11 +3667,19 @@ locus Wand {
             };
         }
         if self.view == "hat" {
-            return match i {
+            let secs = self.hat_secs();
+            let n = secs.count();
+            if i >= 3 && i < 3 + n {
+                let sec = secs.at(i - 3) or core::Section { };
+                return if len(sec.heading) > 0 { "# " + sec.heading } else { "(words)" };
+            }
+            return match i - (if i >= 3 { n } else { 0 }) {
                 0 -> "name",
                 1 -> "role",
-                2 -> "text",
-                3 -> "wear it",
+                2 -> "wear it",
+                3 -> "+ section",
+                4 -> "sources",
+                5 -> "file",
                 _ -> "",
             };
         }
@@ -3767,25 +3789,44 @@ locus Wand {
         }
         if self.view == "hat" {
             let h = self.hat_edit();
-            return match i {
+            let secs = self.hat_secs();
+            let n = secs.count();
+            if i >= 3 && i < 3 + n {
+                let sec = secs.at(i - 3) or core::Section { };
+                if len(sec.source) > 0 {
+                    return sec.source
+                        + (if sec.every_turn { "   every turn" } else { "   at the first turn" })
+                        + (if core::source_ok(self.settings, sec.source) {
+                            ""
+                        } else {
+                            "   waits for you"
+                        })
+                        + self.loaded_note(h.name, sec);
+                }
+                return std::str::replace(sec.body, "\n", " ⏎ ");
+            }
+            let waiting = core::sources_waiting(self.settings, h);
+            return match i - (if i >= 3 { n } else { 0 }) {
                 0 -> if len(h.name) > 0 { h.name } else { "(enter to name it)" },
                 1 -> if len(h.role) > 0 {
                     h.role
                 } else {
                     "(the wearer's own; enter sets one, like think.deep)"
                 },
-                2 -> if len(h.text) > 0 {
-                    h.text
-                } else {
-                    "(enter to write it: who the wearer is, its standing instructions)"
-                },
-                3 -> if len(h.name) == 0 {
+                2 -> if len(h.name) == 0 {
                     "name it first"
                 } else if self.main_hat() == h.name {
-                    "the main thread of this session wears it  (enter takes it off)"
+                    "enter takes it off the main thread"
                 } else {
                     "enter puts it on the main thread of this session"
                 },
+                3 -> "enter adds one:  heading :: words   or   heading :: source: file:docs/x.md | every turn",
+                4 -> if len(waiting) > 0 {
+                    "enter allows: " + std::str::replace(waiting, "\n", "; ")
+                } else {
+                    "nothing waits for you  (a cmd: or url: source runs once you allow it)"
+                },
+                5 -> core::hat_path(h.name) + "   any editor; read again at the wearer's next turn",
                 _ -> "",
             };
         }
@@ -4661,7 +4702,7 @@ locus Wand {
         } else if self.view == "mcp" {
             "enter edit (or act)  ·  d removes this server  ·  esc back"
         } else if self.view == "hat" {
-            "enter edit (or act)  ·  d drops this hat  ·  esc back"
+            "enter edit (or act)  ·  a section saved empty goes  ·  d drops this hat  ·  esc back"
         } else if self.view == "rostered" {
             "enter edit (or act)  ·  space cycles the hat  ·  d removes from the roster  ·  esc back"
         } else if self.view == "person" {
@@ -4681,8 +4722,14 @@ locus Wand {
                 2,
                 y + 5 + fields,
                 fit(
-                    "a hat is one layer of its wearer's system prompt, under wand's own and before the task; "
-                        + "the empty hat adds nothing. /hat <name> and /meta hat <who> <name> do the same from the prompt",
+                    if self.view == "hat" {
+                        "a hat is a file of sections; a section is its words, or a source they come from "
+                            + "(file:, cmd:, url:, hat:), loaded when its wearer first turns or every turn. "
+                            + "/hat refresh loads again"
+                    } else {
+                        "a hat is one layer of its wearer's system prompt, under wand's own and before the task; "
+                            + "the empty hat adds nothing. /hat <name> and /meta hat <who> <name> do the same from the prompt"
+                    },
                     w - 3,
                 ),
                     -1,
@@ -5902,12 +5949,43 @@ locus Wand {
 
     fn hat_raw(i: Int) -> String {
         let h = self.hat_edit();
+        let secs = self.hat_secs();
+        if i >= 3 && i < 3 + secs.count() {
+            return core::section_line(secs.at(i - 3) or core::Section { });
+        }
         return match i {
             0 -> h.name,
             1 -> h.role,
-            2 -> h.text,
             _ -> "",
         };
+    }
+
+    /// The sections of the hat open on its page.
+    fn hat_secs() -> bounded[core::Section; 32] {
+        return core::parse_sections(self.hat_edit().text);
+    }
+
+    /// What a wearer of this session has loaded for a section, in a few words.
+    fn loaded_note(hat: String, sec: core::Section) -> String {
+        let tail = "|" + hat + "|" + sec.heading + "|" + sec.source;
+        let n = self.record.loads.len();
+        let now = core::clock();
+        let mut i = 0;
+        while i < n {
+            let l = self.record.loads.get(i) or core::HatLoad { };
+            i = i + 1;
+            if l.conv == self.current && !l.dropped && std::str::ends_with(l.key, tail) {
+                let (who, _) = std::str::cut(l.key, "|") or { (l.key, "") };
+                return "   · " + who
+                    + (if len(l.why) > 0 {
+                        ": failed"
+                    } else {
+                        " loaded " + core::size_text(len(l.text)) + " " + core::ago_text(l.at, now)
+                            + " ago"
+                    });
+            }
+        }
+        return "";
     }
 
     fn hat_row_of(name: String) -> Int {
@@ -5925,7 +6003,7 @@ locus Wand {
     fn open_hat_page(name: String) {
         self.open_hat = name;
         self.view = "hat";
-        self.config_field = if len(name) > 0 { 2 } else { 0 };
+        self.config_field = if len(name) > 0 { 3 } else { 0 };
     }
 
     /// A field of the hat page saved: the name first, then the role and the text.
@@ -5948,9 +6026,12 @@ locus Wand {
             } else {
                 next = core::with_hat(self.settings, core::Hat { name: name });
             }
+            if len(self.open_hat) > 0 {
+                core::drop_hat_file(self.open_hat);
+            }
             self.open_hat = name;
             self.save_and_adopt(next);
-            self.config_field = 2;
+            self.config_field = 3;
             return;
         }
         if len(self.open_hat) == 0 {
@@ -5959,10 +6040,29 @@ locus Wand {
             return;
         }
         let mut m = h;
+        let secs = self.hat_secs();
+        let n = secs.count();
+        let at = self.config_field - 3;
         if self.config_field == 1 {
             m.role = v;
-        } else if self.config_field == 2 {
-            m.text = v;
+        } else if at >= 0 && at <= n {
+            // a section's row, or the row that adds one; saved empty, a section goes
+            let mut next: bounded[core::Section; 32] = [];
+            let mut k = 0;
+            for sec in secs {
+                if k == at {
+                    if len(v) > 0 {
+                        next.push(core::section_from_line(v)) or discard;
+                    }
+                } else {
+                    next.push(sec) or discard;
+                }
+                k = k + 1;
+            }
+            if at == n && len(v) > 0 {
+                next.push(core::section_from_line(v)) or discard;
+            }
+            m.text = core::sections_text(next);
         } else {
             return;
         }
@@ -5988,6 +6088,7 @@ locus Wand {
         if len(name) == 0 {
             return;
         }
+        core::drop_hat_file(name);
         self.save_and_adopt(core::without_hat(self.settings, name));
         if self.main_hat() == name {
             self.send(self.target_id(), "hat off");
@@ -6004,7 +6105,7 @@ locus Wand {
     /// The hats kept, one row each, and a row to add one; enter opens a hat's page.
     fn draw_hats(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.settings.hats.count();
-        draw_title(s, 0, y, w, "Hats[" + to_string(n) + "]   kept in " + core::settings_path());
+        draw_title(s, 0, y, w, "Hats[" + to_string(n) + "]   a file each, in " + core::hats_dir());
         let mut widths: bounded[Int; 8] = [];
         widths.push(18) or discard;
         widths.push(14) or discard;

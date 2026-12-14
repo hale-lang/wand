@@ -319,7 +319,7 @@ const DESIGN: String = """
     **Hats.** A hat is the context a speaker wears: who it is speaking as and
     its standing instructions, and, when the hat names one, the role it speaks
     in. Every speaker wears one, the main thread included, and the default hat
-    is empty. `/hat define <name>: <text>` keeps a hat in the settings, `/hat
+    is empty. `/hat define <name>: <text>` keeps a hat, `/hat
     <name>` puts it on the main thread of the session, `/hat off` takes it off,
     `/hat role <name> think.deep` binds its role, `/hat drop <name>` forgets it.
     Hats stack: `/hat backend+hale` wears both, in that order, and the first
@@ -336,6 +336,59 @@ const DESIGN: String = """
     brief and cadence, with space cycling the hats kept; `:hats` and
     `:participants` are the catalogs, each with a page per item and two rows of
     `:settings`.
+
+    **A hat is a file.** Each hat is `~/.config/wand/hats/<name>.md`: optional
+    front matter naming its role, then sections. A hat with no heading is one
+    section of plain words, a prompt, and that is the default. A section may
+    take its words from a source instead, written as one comment line under
+    its heading:
+
+    ```markdown
+    ---
+    role: do.standard
+    ---
+    # who you are
+    You own the service layer. Prefer small changes.
+
+    # conventions
+    <!-- source: file:docs/CONVENTIONS.md -->
+
+    # open work
+    <!-- source: cmd:gh issue list --limit 10 | every turn -->
+    ```
+
+    The sources are `file:` (in the working tree, or `~/` or absolute), `cmd:`
+    (a shell command, in the working tree, ten seconds at most), `url:`,
+    `hat:` (another hat's own words) and any scheme the settings name under
+    `sources` (`{"dna": {"command": "prog section {arg}"}}`: the program is run
+    with the source's argument as one argument, never through a shell). wand
+    reads nothing into a heading; what a section is for is the hat's business.
+
+    A sourced section loads when its wearer first takes a turn, and is kept in
+    the session's record from then on, so a session reads the same when it is
+    reopened. `| every turn` loads it at each turn instead, placed last in the
+    prompt so what does not change stays cached. `/hat refresh [who]` forgets
+    what was loaded, for one wearer or all, and the next turn loads it again;
+    `Admin::hat_refresh` is the same over MCP. `/hat loads` lists what each
+    wearer holds. Words written in the file itself are read at every turn.
+
+    A `cmd:` or `url:` source runs only once you allow it: `/hat allow <name>`
+    approves the sources that hat has now, and a source that is rewritten
+    waits again. A source that fails, or waits, leaves its section out of the
+    prompt and says why in the events, once.
+
+    On screen a hat's page lists its sections with their sources and when they
+    load; enter edits one on a line (`heading :: words`, or `heading ::
+    source: file:x.md | every turn`), a section saved empty goes, and any
+    editor may change the file. A hat kept in `settings.json` by an earlier
+    wand is given a file the first time the settings are read.
+
+    **The legs' hats.** `wand-legs` gives each agent it starts the hat of the
+    Work it claimed, in the parts the organization's record holds: `position`,
+    `practices`, `work`, `history` and `hands`, each a section sourced from the
+    head (`dna:<attempt>/<part>`, served by `wand-legs section`), and the
+    goal is the Work's objective. Nothing of that structure is wand's: it is
+    the legs' own scheme and hat, and any other backend may bring its own.
 
     ![A tour: a session attached to an organization wearing a hat, the hats pane, a participant's page, a goal as a card on the board, then the usage, gateways, hats, participants and MCP pages](docs/gifs/tour.gif)
 

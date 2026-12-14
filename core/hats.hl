@@ -50,7 +50,8 @@ locus HatLoads {
 /// through a shell. A plugin (the legs, for one) names its own.
 type SourceScheme {
     name: String = "";
-    /// The program and its arguments, separated by spaces; `{arg}` is the source's argument.
+    /// The program and its arguments, separated by spaces (or one a line, when
+    /// a word holds a space); `{arg}` is the source's argument.
     command: String = "";
 }
 
@@ -245,6 +246,33 @@ fn sections_text(secs: bounded[Section; 32]) -> String {
     return std::str::builder_finish(out);
 }
 
+/// A section on one line, for a one-line editor: `heading :: words`, a line
+/// break written `\\n`, or `heading :: source: kind:arg | every turn`.
+fn section_line(sec: Section) -> String {
+    return sec.heading + " :: "
+        + (if len(sec.source) > 0 {
+            "source: " + sec.source + (if sec.every_turn { " | every turn" } else { "" })
+        } else {
+            std::str::replace(sec.body, "\n", "\\n")
+        });
+}
+
+/// The section a one-line edit writes.
+fn section_from_line(line: String) -> Section {
+    let (h, c) = std::str::cut(line, " :: ") or { ("", line) };
+    let content = std::str::trim(c);
+    let mut sec = Section { heading: std::str::trim(h) };
+    if std::str::starts_with(content, "source:") {
+        let spec = std::str::trim_prefix(content, "source:");
+        let (src, when) = std::str::cut(spec, " | ") or { (spec, "") };
+        sec.source = std::str::trim(src);
+        sec.every_turn = std::str::contains(std::str::lower(when), "turn");
+    } else {
+        sec.body = std::str::replace(content, "\\n", "\n");
+    }
+    return sec;
+}
+
 /// The kind of a source: what stands before its first colon.
 fn source_kind(source: String) -> String {
     let (kind, _) = std::str::cut(source, ":") or { ("", "") };
@@ -317,7 +345,14 @@ fn ran(argv: String, root: String) -> Loaded {
     }
     if out.code != 0 {
         return Loaded {
-            why: "exit " + to_string(out.code) + ": " + head_text(std::str::trim(out.stderr), 200),
+            // why it failed: what it wrote to stderr, else what it printed
+            why: "exit " + to_string(out.code) + ": "
+                + head_text(
+                    std::str::trim(
+                        if len(std::str::trim(out.stderr)) > 0 { out.stderr } else { out.stdout },
+                    ),
+                    200,
+                ),
         };
     }
     return Loaded { text: std::str::trim(hands::clipped(out.stdout)) };
@@ -374,7 +409,11 @@ fn load_source(s: Settings, source: String, root: String) -> Loaded {
     }
     let mut argv = std::str::builder_new();
     let mut first = true;
-    for word in std::str::split(g.command, " ") {
+    // a command whose words hold spaces (a path) is written one word a line
+    for word in std::str::split(
+        g.command,
+        if std::str::contains(g.command, "\n") { "\n" } else { " " },
+    ) {
         if len(word) == 0 {
             continue;
         }

@@ -15,6 +15,8 @@ type Launch {
     workspace: String = "";
     /// A brief to start on: a prompt in chat mode, the objective in goal mode; "" waits for a screen.
     brief: String = "";
+    /// The hat the main thread wears from its first turn; "" is none.
+    hat: String = "";
     /// chat | goal
     mode: String = "chat";
     /// Who the agent works as, for the record and the backend.
