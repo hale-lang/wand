@@ -1,0 +1,187 @@
+// The participants and toolset panes: what a row reads, and how it is drawn.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn main() {
+    let now = `2026-12-14T12:00:00Z`;
+    let pal = core::Palette { };
+
+    // a participant's row
+    let critic = core::Participant {
+        name: "critic",
+        role: "think.deep",
+        on: true,
+        every_turns: 4,
+        every_min: 20,
+        last_turn: 6,
+    };
+    let line = ui::PersonLine {
+        who: critic,
+        worn: "auditor",
+        spoke: 3,
+        last: `2026-12-14T11:58:00Z`,
+    };
+    std::test::assert_eq_str(
+        ui::person_text(line),
+        "● critic  think.deep  ⌂ auditor  every 4 turns or 20 min  · last turn 6",
+        "an added participant: on, its role, its hat, its cadence, its last turn",
+    );
+    std::test::assert_eq_str(
+        ui::person_score(line, now),
+        "3  2m",
+        "its score: how often it spoke and how long ago",
+    );
+    let off = ui::PersonLine {
+        who: core::Participant { name: "critic", role: "think.deep", on: false },
+    };
+    std::test::assert(ui::person_text(off).starts_with("○ critic"), "one that is off is marked so");
+    std::test::assert_eq_str(
+        ui::person_score(off, now).trim(),
+        "",
+        "and one that never spoke has no score",
+    );
+    let main = ui::PersonLine {
+        who: core::Participant { name: "main", role: "do.standard", builtin: true },
+        busy: true,
+    };
+    std::test::assert_eq_str(
+        ui::person_text(main),
+        "◐ main  do.standard",
+        "a builtin has no cadence, and is lit while it works",
+    );
+
+    let mut people: bounded[ui::PersonLine; 16] = [];
+    people.push(main) or discard;
+    people.push(line) or discard;
+    let screen = tui::Screen { };
+    screen.resize(80, 6);
+    screen.clear();
+    ui::draw_people(screen, 0, 0, 80, 6, people, 1, now, pal);
+    let text = ui::screen_text(screen);
+    std::test::assert(
+        text.contains("◐ main") && text.contains("● critic"),
+        "each participant is drawn",
+    );
+    std::test::assert(text.contains("3  2m"), "with its score at the end of its row");
+    std::test::assert_eq_int(
+        (screen.cells.get(1 * screen.w) or tui::Cell { }).bg,
+        pal.selected_bg,
+        "the row under the cursor is lit",
+    );
+    screen.resize(12, 6);
+    screen.clear();
+    ui::draw_people(screen, 0, 0, 12, 6, people, -1, now, pal);
+    std::test::assert(
+        !ui::screen_text(screen).contains("2m"),
+        "a pane too narrow for the score leaves it out",
+    );
+
+    // the policy a hand's row shows
+    let nobody = core::Participant { };
+    let write = core::Tool { name: "Files::write", family: "files", policy: "ask" };
+    std::test::assert_eq_str(
+        ui::shown_policy(write, "denied", false, core::Approve::Ask, nobody),
+        "denied",
+        "a wired hand shows its own policy",
+    );
+    let reader = core::Participant { name: "critic", tools: "Files::read" };
+    std::test::assert_eq_str(
+        ui::shown_policy(write, "ask", false, core::Approve::Ask, reader),
+        "—",
+        "a hand a participant does not hold is not its to use",
+    );
+    let all = core::Participant { name: "critic", tools: "" };
+    std::test::assert_eq_str(
+        ui::shown_policy(write, "ask", false, core::Approve::Ask, all),
+        "ask",
+        "a participant with the session's toolset holds it",
+    );
+    let admin = core::Tool { name: "Admin::role_bind", family: "admin", policy: "ask" };
+    std::test::assert_eq_str(
+        ui::shown_policy(admin, "", true, core::Approve::Auto, nobody),
+        "auto",
+        "an admin write runs unasked unless approve asks",
+    );
+    std::test::assert_eq_str(
+        ui::shown_policy(admin, "", true, core::Approve::Ask, nobody),
+        "ask",
+        "and asks when it does",
+    );
+    let mcp = core::Tool { name: "notes::search", family: "mcp" };
+    std::test::assert_eq_str(
+        ui::shown_policy(mcp, "ask", false, core::Approve::Ask, nobody),
+        "ask",
+        "a server's tool counts as wired",
+    );
+
+    // the pane's title
+    std::test::assert_eq_str(
+        ui::tools_title(12, 0, false, core::Approve::Ask, nobody, false),
+        "Toolset[12]",
+        "the session's toolset, counted",
+    );
+    std::test::assert(
+        ui::tools_title(12, 0, false, core::Approve::Ask, nobody, true).contains("␣ mark"),
+        "with its keys while it has them",
+    );
+    std::test::assert(
+        ui::tools_title(12, 3, false, core::Approve::Ask, nobody, true).contains("3 marked"),
+        "or how many are marked",
+    );
+    std::test::assert_eq_str(
+        ui::tools_title(12, 0, false, core::Approve::Ask, reader, false),
+        "Toolset · critic  its own",
+        "a participant's own toolset says whose",
+    );
+    std::test::assert_eq_str(
+        ui::tools_title(12, 0, false, core::Approve::Ask, all, false),
+        "Toolset · critic  the session's",
+        "or that it is the session's",
+    );
+    std::test::assert_eq_str(
+        ui::tools_title(5, 0, true, core::Approve::Auto, nobody, false),
+        "Admin hands[5]  writes follow approve:auto",
+        "the admin session's hands name the approve mode by its word",
+    );
+
+    // drawn: a hand in flight spins, one called before shows its count
+    let mut hands: bounded[ui::ToolLine; 128] = [];
+    hands.push(
+        ui::ToolLine {
+            tool: core::Tool { name: "Files::read", policy: "declared" },
+            calls: 7,
+            last: `2026-12-14T11:59:30Z`,
+        },
+    ) or discard;
+    hands.push(
+        ui::ToolLine {
+            tool: core::Tool { name: "Shell::run", policy: "ask" },
+            busy: true,
+            calls: 1,
+        },
+    ) or discard;
+    hands.push(
+        ui::ToolLine { tool: core::Tool { name: "Web::fetch", policy: "denied" } },
+    ) or discard;
+    screen.resize(60, 6);
+    screen.clear();
+    ui::draw_tools(screen, 0, 0, 60, 6, hands, 0, 2, 0, now, pal);
+    let drawn = ui::screen_text(screen);
+    std::test::assert(
+        drawn.contains("✓ Files::read") && drawn.contains("7") && drawn.contains("30s"),
+        "a hand called before shows how often and how long ago",
+    );
+    std::test::assert(
+        drawn.contains(ui::spinner(0) + " Shell::run") && drawn.contains("now"),
+        "one in flight spins and says now",
+    );
+    std::test::assert(drawn.contains("✗ Web::fetch"), "a denied one is crossed");
+    std::test::assert_eq_int(
+        (screen.cells.get(2 * screen.w) or tui::Cell { }).bg,
+        pal.selected_bg,
+        "the hand under the cursor is lit",
+    );
+    std::test::assert(ui::spinner(0) != ui::spinner(4), "the spinner turns every four ticks");
+    std::test::assert_eq_str(ui::spinner(0), ui::spinner(16), "and comes round");
+}

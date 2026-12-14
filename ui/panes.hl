@@ -1,0 +1,243 @@
+// The panes beside a conversation that keep score: who is in the session
+// and when each last spoke, which hands it holds and when each last ran.
+// The screen counts; these say what a row reads and draw it.
+
+/// A pane's title: lit when the pane has the keys, with a faint rule after
+/// it so that stacked panes read apart at no cost in rows.
+fn draw_pane_title(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    title: String,
+    focused: Bool,
+    pal: core::Palette
+) {
+    s.put(
+        x,
+        y,
+        fit(title, w),
+        if focused { pal.prompt } else { -1 },
+            -1,
+        if focused { BOLD } else { DIM },
+    );
+    let used = tui::str_width(title) + 1;
+    if w - used > 2 {
+        s.put(x + used, y, std::str::repeat("─", w - used), RULE_FG, -1, DIM);
+    }
+}
+
+/// The colour of the rule after a pane's title.
+const RULE_FG: Int = 238;
+
+/// The colour of a hand with a call in flight.
+const BUSY_FG: Int = 226;
+
+/// The spinner's frames, a quarter turn each.
+const SPINNER: [String; 4] = ["◐", "◓", "◑", "◒"];
+
+/// The spinner's frame at a tick of the screen's clock.
+fn spinner(ticks: Int) -> String {
+    let step = ticks / 4;
+    return SPINNER[step - (step / 4) * 4];
+}
+
+// ---- participants ------------------------------------------------------------
+
+/// A participant's row in the pane, with its score.
+type PersonLine {
+    who: core::Participant = core::Participant { };
+    /// The hat it wears now: for main, the session's.
+    worn: String = "";
+    /// Its thread has work in flight.
+    busy: Bool = false;
+    /// How many times it has spoken in this session, and when it last did.
+    spoke: Int = 0;
+    last: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// What a participant's row says: a mark for whether it is on, its name,
+/// its role, its hat, and for one that was added how often it checks in.
+fn person_text(l: PersonLine) -> String {
+    let p = l.who;
+    let mark = if l.busy { "◐ " } else if p.builtin { "  " } else if p.on { "● " } else { "○ " };
+    let hat = if len(l.worn) > 0 { "  ⌂ " + l.worn } else { "" };
+    if p.builtin {
+        return mark + p.name + "  " + p.role + hat;
+    }
+    let last = if p.last_turn > 0 { f"  · last turn {p.last_turn}" } else { "" };
+    return mark + p.name + "  " + p.role + hat + "  " + core::cadence_text(p) + last;
+}
+
+/// The score at the end of a participant's row: how often it spoke and how
+/// long ago, either left out when there is nothing to say.
+fn person_score(l: PersonLine, now: Time) -> String {
+    let spoke = if l.spoke > 0 { to_string(l.spoke) } else { "" };
+    let ago = if core::is_set(l.last) { core::ago_text(l.last, now) } else { "" };
+    return spoke + "  " + ago;
+}
+
+/// Draw the participants in the `h` rows from `y`, one a row. `selected` is
+/// the row under the cursor, -1 when the pane does not have the keys.
+fn draw_people(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    lines: bounded[PersonLine; 16],
+    selected: Int,
+    now: Time,
+    pal: core::Palette
+) {
+    let mut at = 0;
+    for l in lines {
+        if at >= h {
+            break;
+        }
+        let here = at == selected;
+        let heat = core::heat_color(l.last, now, pal);
+        let score = person_score(l, now);
+        // the score is drawn only where it leaves the row room to be read
+        let room = w - len(score) - 1;
+        let scored = room > 8 && len(score.trim()) > 0;
+        s.put(
+            x,
+            y + at,
+            fit(person_text(l), if room > 8 { room } else { w }),
+            if l.busy { pal.model } else { heat },
+            if here { pal.selected_bg } else { -1 },
+            if here || l.busy { BOLD } else if l.who.builtin || !l.who.on { DIM } else { 0 },
+        );
+        if scored {
+            s.put(x + w - len(score), y + at, score, heat, -1, DIM);
+        }
+        at = at + 1;
+    }
+}
+
+// ---- the toolset -------------------------------------------------------------
+
+/// A hand's row in the toolset, with its score. Its `tool.policy` is the
+/// policy to show, as `shown_policy` gives it.
+type ToolLine {
+    tool: core::Tool = core::Tool { };
+    marked: Bool = false;
+    /// A call of it is in flight, or waits for the person.
+    busy: Bool = false;
+    /// How many times this session called it, and when it last did.
+    calls: Int = 0;
+    last: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// The policy a hand's row shows. An admin hand under `ask` runs without
+/// asking unless the session's approve mode asks; a hand a participant does
+/// not hold is `—`; one that is not wired yet is `later`; otherwise its own
+/// (`own`, from the settings or its default).
+fn shown_policy(
+    tool: core::Tool,
+    own: String,
+    admin: Bool,
+    approve: core::Approve,
+    holder: core::Participant
+) -> String {
+    if admin {
+        return if tool.policy == "ask" && approve != core::Approve::Ask {
+            "auto"
+        } else {
+            tool.policy
+        };
+    }
+    if len(holder.name) > 0 && len(holder.tools) > 0 && !core::holds(holder.tools, tool.name) {
+        return "—";
+    }
+    return if hands::wired(tool.name) || tool.family == "mcp" { own } else { "later" };
+}
+
+/// The toolset pane's title: what is listed, and the keys while it has them.
+/// `holder` is the participant whose toolset is shown, unnamed for the session's.
+fn tools_title(
+    count: Int,
+    marked: Int,
+    admin: Bool,
+    approve: core::Approve,
+    holder: core::Participant,
+    focused: Bool
+) -> String {
+    if admin {
+        return f"Admin hands[{count}]  writes follow approve:" + core::Approve::name(approve);
+    }
+    if len(holder.name) > 0 {
+        return "Toolset · " + holder.name + "  "
+            + (if len(holder.tools) == 0 { "the session's" } else { "its own" })
+            + (if focused { " · x takes · ⌫ gives back" } else { "" });
+    }
+    if marked > 0 {
+        return f"Toolset[{count}]  {marked} marked · a/d/x policy · ⌫ default · u";
+    }
+    return f"Toolset[{count}]"
+        + (if focused { "  ␣ mark · ⇧↕ range · a/d/x policy · ⏎" } else { "" });
+}
+
+/// Draw hands in the `h` rows from `y`, one a row; `lines` are the rows in
+/// view and `first` is which hand of the whole the first of them is.
+/// `selected` is the hand under the cursor, -1 when the pane does not have
+/// the keys.
+fn draw_tools(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    lines: bounded[ToolLine; 128],
+    first: Int,
+    selected: Int,
+    ticks: Int,
+    now: Time,
+    pal: core::Palette
+) {
+    let mut widths: bounded[Int; 8] = [];
+    for width in [2, w - 2 - 5 - 5 - 9, 5, 5, 0] {
+        widths.push(width) or discard;
+    }
+    let mut at = 0;
+    for l in lines {
+        if at >= h {
+            break;
+        }
+        let policy = l.tool.policy;
+        let fg = if l.marked {
+            pal.prompt
+        } else if l.busy {
+            BUSY_FG
+        } else {
+            core::heat_color(l.last, now, pal)
+        };
+        let attrs = if l.marked || l.busy {
+            BOLD
+        } else if policy == "denied" || policy == "later" || policy == "—" {
+            DIM
+        } else {
+            0
+        };
+        let cells = core::tool_cells(
+            l.tool,
+            l.marked,
+            l.calls,
+            if l.busy { spinner(ticks) } else { "" },
+            if l.busy { "now" } else { core::ago_text(l.last, now) },
+        );
+        draw_cells(
+            s,
+            x,
+            y + at,
+            w,
+            cells,
+            widths,
+            fg,
+            if first + at == selected { pal.selected_bg } else { -1 },
+            attrs,
+        );
+        at = at + 1;
+    }
+}

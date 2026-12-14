@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, DONE_FG, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, last_line_width, Seg, kind_mark, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, DONE_FG, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, Wand, glint, spark, last_line_width, Seg, kind_mark, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
      },
      {
       "topic": "module/tui/program.hl",
@@ -433,6 +433,11 @@ const KB_JSON: String = """
       "topic": "module/ui/mcp_page.hl",
       "title": "module ui/mcp_page.hl",
       "text": "An MCP server's page: its rows and what an edit does to the settings. A\nserver is named before anything else about it is set.\n\nDeclares: McpRow, mcp_row, mcp_open, mcp_raw, mcp_form, mcp_edited"
+     },
+     {
+      "topic": "module/ui/panes.hl",
+      "title": "module ui/panes.hl",
+      "text": "The panes beside a conversation that keep score: who is in the session\nand when each last spoke, which hands it holds and when each last ran.\nThe screen counts; these say what a row reads and draw it.\n\nDeclares: draw_pane_title, RULE_FG, BUSY_FG, SPINNER, spinner, PersonLine, person_text, person_score, draw_people, ToolLine, shown_policy, tools_title, draw_tools"
      },
      {
       "topic": "module/ui/person_page.hl",
