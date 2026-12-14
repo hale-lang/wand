@@ -73,6 +73,9 @@ const HEAD_MAX: Int = 2048;
 /// Above this probability the guard calls a result suspect and says so to
 /// the model before the result.
 const SUSPECT: Float = 0.5;
+/// How often a work step that stopped with no words and no call is asked again.
+const EMPTY_ASKS: Int = 2;
+
 /// The same bar for what the tree and its own tools say: a compiler's hint is
 /// an imperative and is not an injection.
 const SUSPECT_LOCAL: Float = 0.9;
@@ -250,6 +253,7 @@ locus Worker {
         let mut waits = 0;
         let mut drops = 0;
         let mut nudged = false;
+        let mut empties = 0;
         let budget = if a.max_rounds < 1 { 1 } else { a.max_rounds };
         while round < budget {
             // the screen sees each call to the model as a row of its own
@@ -341,6 +345,48 @@ locus Worker {
                     slept = slept + 1;
                 }
                 continue; // the same round, asked again
+            }
+            if end.held && len(std::str::trim(end.text)) == 0 {
+                // nothing said and nothing called: the answer ended inside its reasoning.
+                // That is never a step's result. Asked again, twice; then the step fails.
+                if empties < EMPTY_ASKS && !std::io::fs::file_exists(cancel) && round + 1 < budget {
+                    empties = empties + 1;
+                    model::DeltaArrived <- model::StreamDelta {
+                        tag: a.conv, turn: a.turn, thread: a.thread, purpose: "round",
+                        round: round + 1, finish: "tool_calls", text: "0",
+                        input_tokens: end.input_tokens, output_tokens: end.output_tokens,
+                        gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    };
+                    round = round + 1;
+                    messages = model::messages_plus(
+                        messages,
+                        "[" + model::tool_message_user(
+                            "Your last answer ended inside your reasoning"
+                                + (
+                                    if end.finish == "length" {
+                                        ", out of output tokens"
+                                    } else {
+                                        ""
+                                    }
+                                )
+                                + ": no text and no tool call arrived. Keep the reasoning short and act now: "
+                                + "make the next tool call, or call Work::done if the step is complete, "
+                                + "or Work::fail with the reason if it cannot be."
+                        ) + "]",
+                    );
+                    continue;
+                }
+                model::DeltaArrived <- model::StreamDelta {
+                    tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
+                    finish: end.finish,
+                    input_tokens: end.input_tokens, output_tokens: end.output_tokens,
+                    gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    error: "the model stopped " + to_string(empties + 1)
+                        + " times with no answer and no tool call (finish: "
+                        + (if len(end.finish) > 0 { end.finish } else { "none" })
+                        + "); the step is not done",
+                };
+                return;
             }
             if end.held {
                 if !nudged && !std::io::fs::file_exists(cancel) && round + 1 < budget {
