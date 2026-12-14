@@ -106,3 +106,16 @@ fn draw_form(
         at = at + 1;
     }
 }
+
+/// What an edit on a page makes of the settings: the settings after it, the
+/// name of what the page is open on after it (an edit may name or rename
+/// it), or why it was refused.
+type Edited {
+    settings: core::Settings = core::Settings { };
+    name: String = "";
+    why: String = "";
+}
+
+fn refused(why: String) -> Edited {
+    return Edited { why: why };
+}

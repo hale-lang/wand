@@ -1,0 +1,128 @@
+// An MCP server's page: its rows and what an edit does to the settings. A
+// server is named before anything else about it is set.
+
+/// The rows of an MCP server's page, in the order they are shown.
+type McpRow = enum {
+    Name,
+    Url,
+    TokenFile,
+    /// How many of its tools the agent offers; enter asks the agent again.
+    Tools,
+};
+
+fn mcp_row(at: Int) -> McpRow {
+    for row in McpRow::variants {
+        if McpRow::index(row) == at {
+            return row;
+        }
+    }
+    return McpRow::Name;
+}
+
+/// The server a page is open on: the one named, or a new one not yet named.
+fn mcp_open(s: core::Settings, name: String) -> core::McpServer {
+    for m in s.mcp {
+        if len(name) > 0 && m.name == name {
+            return core::McpServer { name: m.name, url: m.url, token_file: m.token_file };
+        }
+    }
+    return core::McpServer { };
+}
+
+/// A row's value alone, as it is typed.
+fn mcp_raw(m: core::McpServer, row: McpRow) -> String {
+    return match row {
+        .Name -> m.name,
+        .Url -> m.url,
+        .TokenFile -> m.token_file,
+        .Tools -> "",
+    };
+}
+
+/// An MCP server's page as a form. `offered` is how many of its tools the
+/// agent offers now.
+fn mcp_form(s: core::Settings, name: String, offered: Int) -> Form {
+    let m = mcp_open(s, name);
+    let mut form = Form {
+        title: "MCP server(" + (if len(name) > 0 { name } else { "new" })
+            + ")   its address and the file holding its bearer, kept in " + core::settings_path(),
+    };
+    for row in McpRow::variants {
+        let label = match row {
+            .Name -> "name",
+            .Url -> "url",
+            .TokenFile -> "token file",
+            .Tools -> "tools",
+        };
+        let shown = match row {
+            .Name -> if len(m.name) > 0 { m.name } else { "(enter to name it)" },
+            .Url -> if len(m.url) > 0 { m.url } else { "(enter to set it: http://host:port/mcp)" },
+            .TokenFile -> if len(m.token_file) > 0 {
+                m.token_file
+            } else {
+                "(none: the server wants no bearer)"
+            },
+            .Tools -> if len(m.name) == 0 {
+                "name it first"
+            } else {
+                f"{offered} offered to the main thread  (enter asks the agent again)"
+            },
+        };
+        form.rows.push(FormRow {
+            label: label,
+            shown: shown,
+            raw: mcp_raw(m, row),
+            press: if row == McpRow::Tools { Press::Act } else { Press::Edit },
+        }) or { break; };
+    }
+    form.notes.push(
+        "the server's tools are offered to the main thread as hands, listed in the toolset as `"
+            + (if len(m.name) > 0 { m.name } else { "name" })
+            + "::<tool>` under the ask policy unless the toolset says otherwise; another wand agent's admin server is one such server",
+    ) or discard;
+    return form;
+}
+
+/// The settings with one row of the server `name` set to what was typed.
+fn mcp_edited(s: core::Settings, name: String, row: McpRow, typed: String) -> Edited {
+    let value = typed.trim();
+    let mut m = mcp_open(s, name);
+    if row == McpRow::Name {
+        if len(value) == 0 || value.contains(" ") || value.contains("_") {
+            return refused(
+                "a server's name is one word, without `_`: its tools are named `<name>__<tool>`",
+            );
+        }
+        if value == name {
+            return Edited { settings: core::copy_settings(s), name: name };
+        }
+        // renamed, it is the same server under its new name
+        let without = if len(name) > 0 {
+            core::without_mcp(s, name)
+        } else {
+            core::copy_settings(s)
+        };
+        return Edited {
+            settings: core::with_mcp(
+                without,
+                core::McpServer { name: value, url: m.url, token_file: m.token_file },
+            ),
+            name: value,
+        };
+    }
+    if len(name) == 0 {
+        return refused("name the server first");
+    }
+    match row {
+        .Url -> {
+            m.url = value;
+        },
+        .TokenFile -> {
+            m.token_file = value;
+        },
+        _ -> {
+            return refused("that row is not typed into");
+        },
+    }
+    return Edited { settings: core::with_mcp(s, m), name: name };
+}

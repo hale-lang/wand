@@ -160,16 +160,6 @@ fn settings_form(s: core::Settings, worn: String) -> Form {
     return form;
 }
 
-/// What an edit would make of the settings, or why it would not.
-type SettingEdit {
-    settings: core::Settings = core::Settings { };
-    why: String = "";
-}
-
-fn refused(why: String) -> SettingEdit {
-    return SettingEdit { why: why };
-}
-
 /// A row's value typed as a number: -1 when it is not one.
 fn typed_number(value: String) -> Int {
     let n = value.trim().parse_int() or - 1;
@@ -177,7 +167,7 @@ fn typed_number(value: String) -> Int {
 }
 
 /// The settings with one row set to what was typed.
-fn setting_edited(s: core::Settings, row: SettingRow, typed: String) -> SettingEdit {
+fn setting_edited(s: core::Settings, row: SettingRow, typed: String) -> Edited {
     let value = typed.trim();
     let mut next = core::copy_settings(s);
     let n = typed_number(value);
@@ -273,7 +263,7 @@ fn setting_edited(s: core::Settings, row: SettingRow, typed: String) -> SettingE
             return refused("that row opens a page of its own");
         },
     }
-    return SettingEdit { settings: next };
+    return Edited { settings: next };
 }
 
 /// The settings with a row that holds one of a few words moved to the next.

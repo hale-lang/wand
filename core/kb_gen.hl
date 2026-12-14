@@ -402,12 +402,12 @@ const KB_JSON: String = """
      {
       "topic": "module/ui/form.hl",
       "title": "module ui/form.hl",
-      "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form"
+      "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form, Edited, refused"
      },
      {
       "topic": "module/ui/gateway_page.hl",
       "title": "module ui/gateway_page.hl",
-      "text": "A gateway's page: its rows, what each shows, and what an edit does to the\nsettings. A gateway is named before anything else about it is set, and\nthe one bare roles answer from cannot be removed.\n\nDeclares: GatewayRow, gateway_row, gateway_press, gateway_open, gateway_raw, gateway_form, CLI_NOTE, GatewayEdit, gateway_refused, gateway_edited, gateway_backend_cycled, gateway_for_roles, gateway_removed"
+      "text": "A gateway's page: its rows, what each shows, and what an edit does to the\nsettings. A gateway is named before anything else about it is set, and\nthe one bare roles answer from cannot be removed.\n\nDeclares: GatewayRow, gateway_row, gateway_press, gateway_open, gateway_raw, gateway_form, CLI_NOTE, gateway_edited, gateway_backend_cycled, gateway_for_roles, gateway_removed"
      },
      {
       "topic": "module/ui/graph.hl",
@@ -415,14 +415,24 @@ const KB_JSON: String = """
       "text": "A graph, drawn: each node a small card, the ranks side by side with\narrows between them when the width allows, one under another when it\ndoes not. Pure drawing over a screen: it keeps nothing, and what it\ndraws for a given graph and size is always the same.\n\nDeclares: CARD_ROWS, CARD_MIN, CARD_MAX, GAP, GAP_ROWS, BESIDE, draw_graph, card_width, draw_across, draw_down, draw_card, tone_color, rail, line, clip, screen_text"
      },
      {
+      "topic": "module/ui/mcp_page.hl",
+      "title": "module ui/mcp_page.hl",
+      "text": "An MCP server's page: its rows and what an edit does to the settings. A\nserver is named before anything else about it is set.\n\nDeclares: McpRow, mcp_row, mcp_open, mcp_raw, mcp_form, mcp_edited"
+     },
+     {
       "topic": "module/ui/settings_page.hl",
       "title": "module ui/settings_page.hl",
-      "text": "The settings page: its rows, what each shows, and what an edit does to\nthe settings. Nothing here saves anything or draws anything: the rows are\na form for `draw_form`, and an edit gives back the settings it would\nmake, or why it would not.\n\nDeclares: SettingRow, setting_row, setting_label, setting_press, setting_role, setting_raw, counted, setting_shown, settings_form, SettingEdit, refused, typed_number, setting_edited, setting_cycled"
+      "text": "The settings page: its rows, what each shows, and what an edit does to\nthe settings. Nothing here saves anything or draws anything: the rows are\na form for `draw_form`, and an edit gives back the settings it would\nmake, or why it would not.\n\nDeclares: SettingRow, setting_row, setting_label, setting_press, setting_role, setting_raw, counted, setting_shown, settings_form, typed_number, setting_edited, setting_cycled"
      },
      {
       "topic": "module/ui/table.hl",
       "title": "module ui/table.hl",
       "text": "Table drawing over tab-separated cells, k9s-shaped: a title line with\nthe count, a bold header row, one row per item, the selected row\nreversed. Widths are fixed per column; the last column takes the rest.\n\nDeclares: BOLD, DIM, REVERSE, fit, draw_cells, draw_title, wrapped_count, draw_wrapped, draw_wrapped_bg, draw_event_row"
+     },
+     {
+      "topic": "module/ui/tool_page.hl",
+      "title": "module ui/tool_page.hl",
+      "text": "A hand's page: its policy and its own options.\n\nDeclares: ToolRow, tool_row, tool_form, tool_edited"
      }
     ]
     """;

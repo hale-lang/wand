@@ -1,0 +1,80 @@
+// The pages of an MCP server and of a hand: what an edit makes, and refuses.
+import ".." as ui;
+import "../../core" as core;
+
+fn main() {
+    let s = core::Settings { };
+
+    // an MCP server is named first, and renamed whole
+    std::test::assert(
+        len(ui::mcp_edited(s, "", ui::McpRow::Url, "http://x/mcp").why) > 0,
+        "a server is named before it is set",
+    );
+    std::test::assert(
+        len(ui::mcp_edited(s, "", ui::McpRow::Name, "my_notes").why) > 0,
+        "its name has no underscore: its tools are named after it",
+    );
+    let named = ui::mcp_edited(s, "", ui::McpRow::Name, "notes");
+    let with_url = ui::mcp_edited(
+        named.settings,
+        "notes",
+        ui::McpRow::Url,
+        " http://127.0.0.1:9/mcp ",
+    );
+    std::test::assert_eq_str(
+        ui::mcp_open(with_url.settings, "notes").url,
+        "http://127.0.0.1:9/mcp",
+        "its address, as typed and trimmed",
+    );
+    let renamed = ui::mcp_edited(with_url.settings, "notes", ui::McpRow::Name, "wiki");
+    std::test::assert_eq_str(renamed.name, "wiki", "renamed, the page follows it");
+    std::test::assert_eq_str(
+        ui::mcp_open(renamed.settings, "wiki").url,
+        "http://127.0.0.1:9/mcp",
+        "and it keeps its address",
+    );
+    std::test::assert_eq_str(
+        ui::mcp_open(renamed.settings, "notes").name,
+        "",
+        "under its new name only",
+    );
+    let page = ui::mcp_form(renamed.settings, "wiki", 3);
+    std::test::assert(
+        (page.rows.at(3) or ui::FormRow { }).shown.starts_with("3 offered"),
+        "the page says how many tools it offers",
+    );
+    std::test::assert(
+        (page.rows.at(2) or ui::FormRow { }).shown.contains("no bearer"),
+        "and that it needs no bearer when none is named",
+    );
+
+    // a hand: a policy of its own, or its default back
+    let asked = ui::tool_edited(s, "Files::write", ui::ToolRow::Policy, "denied");
+    std::test::assert_eq_str(
+        core::tool_setting(asked.settings, "Files::write").policy,
+        "denied",
+        "a policy is set by its word",
+    );
+    std::test::assert(
+        len(ui::tool_edited(s, "Files::write", ui::ToolRow::Policy, "sometimes").why) > 0,
+        "a word that is no policy is refused",
+    );
+    let back = ui::tool_edited(asked.settings, "Files::write", ui::ToolRow::Policy, "default");
+    std::test::assert_eq_str(
+        core::tool_setting(back.settings, "Files::write").policy,
+        "",
+        "`default` gives the hand its own back",
+    );
+    let form = ui::tool_form(back.settings, "Files::write", "ask");
+    std::test::assert_eq_str(
+        (form.rows.at(0) or ui::FormRow { }).shown,
+        "ask  (default)",
+        "and the page says which that is",
+    );
+    let opts = ui::tool_edited(s, "Web::fetch", ui::ToolRow::Options, "deny = *.internal");
+    std::test::assert_eq_str(
+        core::tool_option(opts.settings, "Web::fetch", "deny"),
+        "*.internal",
+        "a hand's options are its own to read",
+    );
+}
