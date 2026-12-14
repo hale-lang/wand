@@ -222,7 +222,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/setup.hl",
       "title": "module core/setup.hl",
-      "text": "First run, and reconfiguration: `/setup` walks the settings that must\nexist before any model can be asked (the backend, its address, the key\nslot, a listing that proves the gateway answers), binds the roles from\nwhat the gateway lists, then the choices that are taste (approve mode,\ntheme, layout). It needs no model itself; the admin position, which\ndoes, takes over from there.\n\nDeclares: Setup, SETUP_STEPS, setup_step_name, SETUP_BACKENDS, backend_blurb, word_at, word_count, word_index, listed_ids, listed_with, listed_has, bind_roles, vault_slot_path, vault_slot_present, local_backend"
+      "text": "First run, and reconfiguration: `/setup` walks the settings that must\nexist before any model can be asked (the backend, its address, the key\nslot, a listing that proves the gateway answers), binds the roles from\nwhat the gateway lists, then the choices that are taste (approve mode,\ntheme, layout). It needs no model itself; the admin position, which\ndoes, takes over from there.\n\nDeclares: Setup, SetupStep, setup_step_at, setup_after, setup_before, setup_options, setup_pick, SETUP_BACKENDS, backend_blurb, word_at, word_count, word_index, listed_ids, listed_with, listed_has, bind_roles, vault_slot_path, vault_slot_present, local_backend"
      },
      {
       "topic": "module/core/spawn.hl",
@@ -468,6 +468,11 @@ const KB_JSON: String = """
       "topic": "module/ui/settings_page.hl",
       "title": "module ui/settings_page.hl",
       "text": "The settings page: its rows, what each shows, and what an edit does to\nthe settings. Nothing here saves anything or draws anything: the rows are\na form for `draw_form`, and an edit gives back the settings it would\nmake, or why it would not.\n\nDeclares: SettingRow, setting_row, setting_label, setting_press, setting_role, setting_raw, counted, setting_shown, settings_form, typed_number, setting_edited, setting_cycled"
+     },
+     {
+      "topic": "module/ui/setup_page.hl",
+      "title": "module ui/setup_page.hl",
+      "text": "The setup walk: a step a page, each with what it settles said in a few\nlines, its choices or its one field, and the keys.\n\nDeclares: setup_text, setup_option, setup_keys, slot_howto, draw_setup_page"
      },
      {
       "topic": "module/ui/splash.hl",

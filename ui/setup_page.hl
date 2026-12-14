@@ -1,0 +1,172 @@
+// The setup walk: a step a page, each with what it settles said in a few
+// lines, its choices or its one field, and the keys.
+
+/// What a step settles, for the person.
+fn setup_text(step: core::SetupStep) -> String {
+    return match step {
+        .Backend -> "Which gateway should wand talk to? Every one of these speaks the same wire; voice also offers a decision model for the guard and the ops position.",
+        .Address -> "The address of the gateway: its base URL, up to and including /v1 where the API wants it.",
+        .Key -> "The key lives in a Hale vault slot, a file wand never reads as text. Name the slot; then put the raw key in it, with no trailing newline, mode 600.",
+        .Test -> "wand asks the gateway for its models. The listing proves the address and the key, and the roles bind from it.",
+        .Roles -> "The roles, bound from the listing. Space or the arrows change the selected role's model; the decision role may be none.",
+        .Approve -> "How asks are answered: ask (always you), auto (policy asks answer themselves; the ops position's own asks still reach you), all (everything short of a refusal runs).",
+        .Theme -> "The colors. More can be defined on the fly later, by the admin position.",
+        .Layout -> "Where the events and toolset panes sit: beside the transcript, or under it.",
+        .Done -> "That is everything a model needs. Press enter to start; ctrl-a in any session switches it to the admin position, which can tune the rest in conversation.",
+    };
+}
+
+/// One choice of a step's list as it is shown: a backend with what it is,
+/// a role with the model bound to it, a theme the person defined marked.
+fn setup_option(step: core::SetupStep, name: String, s: core::Settings) -> String {
+    return match step {
+        .Backend -> name + "   " + core::backend_blurb(name),
+        .Roles -> {
+            let bound = core::model_for(s, name);
+            name + "   " + (if len(bound) > 0 { bound } else { "(none)" })
+        },
+        .Theme -> name
+            + (
+                if len(core::shipped_theme(name)) == 0 && name != "dark" {
+                    "   (defined)"
+                } else {
+                    ""
+                }
+            ),
+        _ -> name,
+    };
+}
+
+/// The keys of a step.
+fn setup_keys(step: core::SetupStep, editing: Bool) -> String {
+    return match step {
+        .Backend -> "up/down pick   enter next",
+        .Address | .Key -> if editing {
+            "enter keep   esc cancel"
+        } else {
+            "e edit   enter next   esc back"
+        },
+        .Test -> "r test again   enter next when ok   esc back",
+        .Roles -> "up/down select a role   space/arrows change its model   enter next   esc back",
+        .Done -> "enter start",
+        _ -> "up/down pick   enter next   esc back",
+    };
+}
+
+/// How to put a key in its vault slot, for a slot that is empty. A local
+/// server ignores the key, but the slot must exist.
+fn slot_howto(s: core::Settings) -> String {
+    let path = core::vault_slot_path(s.key_slot);
+    if core::local_backend(s.backend) {
+        return "a local server ignores the key, but the slot must exist: printf local > " + path
+            + " && chmod 600 " + path;
+    }
+    return "write the key there: printf '%s' '<the key>' > " + path + " && chmod 600 " + path;
+}
+
+/// Draw the walk's step in the `h` rows from `y`. `options` are the step's
+/// choices, "" when it has none; `edit` is drawn where the step's field is
+/// while it is being typed.
+fn draw_setup_page(
+    s: tui::Screen,
+    y: Int,
+    w: Int,
+    h: Int,
+    setup: core::Setup,
+    settings: core::Settings,
+    options: String,
+    editing: Bool,
+    edit: tui::TextInput,
+    pal: core::Palette
+) {
+    let step = setup.step;
+    let at = core::SetupStep::index(step) + 1;
+    let of = len(core::SetupStep::variants);
+    draw_title(
+        s,
+        0,
+        y,
+        w,
+        f"Setup   step {at} of {of}: " + core::SetupStep::name(step) + "   (" + settings.backend
+            + ")",
+    );
+    let mut row = y + 2;
+    row = row + draw_wrapped(s, 2, row, w - 4, setup_text(step), 0, 6, -1, 0) + 1;
+    if len(options) > 0 {
+        for i in 0..core::word_count(options) {
+            let here = i == setup.pick;
+            let bg = if here { pal.selected_bg } else { -1 };
+            if here {
+                s.fill(1, row, w - 2, 1, bg);
+            }
+            s.put(
+                3,
+                row,
+                fit(setup_option(step, core::word_at(options, i), settings), w - 5),
+                    -1,
+                bg,
+                if here { BOLD } else { 0 },
+            );
+            row = row + 1;
+        }
+        row = row + 1;
+    }
+    match step {
+        .Address | .Key -> {
+            let address = step == core::SetupStep::Address;
+            s.put(3, row, if address { "address  " } else { "key slot " }, -1, -1, DIM);
+            if editing {
+                edit.draw(s, 13, row, w - 15);
+            } else {
+                let value = if address { settings.base } else { settings.key_slot };
+                s.put(13, row, if len(value) > 0 { value } else { "(empty)" }, -1, -1, 0);
+            }
+            row = row + 2;
+            if !address && len(settings.key_slot) > 0 {
+                let present = core::vault_slot_present(settings.key_slot);
+                s.put(
+                    3,
+                    row,
+                    if present { "present: " } else { "missing: " },
+                    if present { pal.ok } else { pal.bad },
+                        -1,
+                    BOLD,
+                );
+                s.put(12, row, fit(core::vault_slot_path(settings.key_slot), w - 14), -1, -1, 0);
+                if !present {
+                    let _ = draw_wrapped(s, 3, row + 1, w - 5, slot_howto(settings), 0, 4, -1, DIM);
+                }
+            }
+        },
+        .Test -> {
+            if setup.test == "ok" {
+                s.put(3, row, "ok: the gateway answered", pal.ok, -1, BOLD);
+                row = row + 1;
+                for line in setup.models.lines() {
+                    if row >= y + h - 3 {
+                        break;
+                    }
+                    s.put(5, row, fit(line.replace("\t", "   "), w - 7), -1, -1, 0);
+                    row = row + 1;
+                }
+            } else if setup.test == "asking…" {
+                s.put(3, row, "asking " + settings.base + " …", -1, -1, DIM);
+            } else if len(setup.test) > 0 {
+                s.put(3, row, "failed: ", pal.bad, -1, BOLD);
+                row = row + draw_wrapped(s, 11, row, w - 13, setup.test, 0, 4, -1, 0) + 1;
+                s.put(
+                    3,
+                    row,
+                    "check the address and the key, esc to go back, r to try again",
+                        -1,
+                        -1,
+                    DIM,
+                );
+            }
+        },
+        _ -> {
+            // a step that is only a choice has nothing under its list
+        },
+    }
+    s.put(2, y + h - 2, setup_keys(step, editing), -1, -1, DIM);
+}
