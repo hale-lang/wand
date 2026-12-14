@@ -27,7 +27,7 @@ fn main() {
     );
     std::test::assert_eq_str(w.exit_of(first).detail, "I am scout.", "and its answer");
     std::test::assert(
-        w.request_with("who are you?").contains("Files__write"),
+        w.asked("who are you?").contains("Files__write"),
         "it holds the hands main holds",
     );
 
@@ -40,7 +40,7 @@ fn main() {
     );
     w.script(e2e::say("", "Looked."));
     let _ = w.prompt("@scout look around");
-    let narrowed = w.request_with("look around");
+    let narrowed = w.asked("look around");
     std::test::assert(narrowed.contains("Files__read"), "a narrowed participant keeps its reads");
     std::test::assert(!narrowed.contains("Files__write"), "and is not offered a write");
     std::test::assert(!narrowed.contains("Ops__exec"), "nor the shell");
@@ -54,11 +54,11 @@ fn main() {
     let mine = w.prompt("hello main");
     std::test::assert_eq_str(w.exit_of(mine).thread, "main", "a plain prompt is main's");
     std::test::assert(
-        w.request_with("hello main").contains("Files__write"),
+        w.asked("hello main").contains("Files__write"),
         "main holds the session's toolset",
     );
     std::test::assert(
-        !w.request_with("hello main").contains("I am scout."),
+        !w.asked("hello main").contains("I am scout."),
         "and its history is its own",
     );
 

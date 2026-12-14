@@ -30,7 +30,7 @@ fn main() {
     let again = w.prompt("and now?");
     std::test::assert_eq_int(again, turn + 1, "the next turn follows");
     std::test::assert(
-        w.request_with("and now?").contains("It holds three lines."),
+        w.asked("and now?").contains("It holds three lines."),
         "the conversation so far goes with the next prompt",
     );
 }

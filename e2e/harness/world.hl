@@ -71,7 +71,8 @@ locus World {
         let pid = std::process::pid();
         self.root = f"/tmp/wand-e2e-{pid}-{self.name}";
         self.tree = self.root + "/tree";
-        self.port = 20000 + pid - (pid / 20000) * 20000;
+        // the gateway's port, by pid, below the range the agents take theirs from
+        self.port = 10000 + pid - (pid / 15000) * 15000;
         std::process::run("rm\n-rf\n" + self.root) or discard;
         for dir in "/ /tree /config /config/wand /vault /agents /gateway".split(" ") {
             std::io::fs::mkdir(self.root + dir.trim_suffix("/")) or discard;
@@ -129,6 +130,23 @@ locus World {
             }
         }
         std::test::assert(len(self.admin_url) > 0, "the agent did not register within 20 seconds");
+        // registered is not yet listening: it is ready when its desk answers
+        let mut answered = false;
+        tries = 0;
+        while tries < 200 && !answered {
+            answered = len(
+                self.rpc(
+                    self.control_url,
+                    "Desk__command",
+                    r#"{"conv":"","scope":":","text":"nudge"}"#,
+                ),
+            ) > 0;
+            if !answered {
+                std::time::sleep(50ms);
+            }
+            tries = tries + 1;
+        }
+        std::test::assert(answered, "the agent registered but its desk never answered");
     }
 
     /// The same world, a new agent: what a session reopened later sees.
@@ -185,8 +203,19 @@ locus World {
         return std::io::fs::list_dir_count(self.root + "/gateway/requests") or 0;
     }
 
+    /// The request a thread that holds hands made for a prompt: the newest one
+    /// that contains `text` and offers tools. The planner's own calls about
+    /// the same conversation (a title, a guess at the next prompt) offer none.
+    fn asked(text: String) -> String {
+        return self.request_having(text, "\"tools\"");
+    }
+
     /// The body of the newest request that contains `text`; "" when none does.
     fn request_with(text: String) -> String {
+        return self.request_having(text, "");
+    }
+
+    fn request_having(text: String, also: String) -> String {
         let dir = self.root + "/gateway/requests";
         let n = std::io::fs::list_dir_count(dir) or 0;
         let mut newest = 0;
@@ -200,7 +229,7 @@ locus World {
                 continue;
             }
             let body = std::io::fs::read_file(dir + "/" + name) or "";
-            if body.contains(text) {
+            if body.contains(text) && body.contains(also) {
                 newest = number;
                 found = body;
             }
