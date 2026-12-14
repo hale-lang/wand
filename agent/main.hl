@@ -109,7 +109,7 @@ locus Registrar {
     // @unbounded: one per session the agent has
     @unbounded
     fn on_row(r: core::Row) {
-        if r.kind != "conversation" || !r.has_conversation {
+        if r.kind != core::RowKind::Conversation || !r.has_conversation {
             return;
         }
         let c = r.conversation;

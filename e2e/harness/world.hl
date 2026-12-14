@@ -411,7 +411,7 @@ locus World {
         while i < n {
             let e = self.record.events.get(i) or core::TurnEvent { };
             i = i + 1;
-            if e.conv == self.conv && e.turn == turn && e.kind == "call" {
+            if e.conv == self.conv && e.turn == turn && e.kind == core::EventKind::Call {
                 out = out + (if len(out) > 0 { " " } else { "" }) + e.purpose + ":" + e.status;
             }
         }

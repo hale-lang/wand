@@ -200,9 +200,9 @@ fn draw_event_row(
     }
     s.put(x, y, core::time_hms(e.at), -1, bg, ATTR_DIM);
     let fg = core::event_color(e, pal);
-    let attrs = if e.kind == "entry" {
+    let attrs = if e.kind == core::EventKind::Entry {
         ATTR_BOLD
-    } else if e.kind == "reasoning" {
+    } else if e.kind == core::EventKind::Reasoning {
         ATTR_DIM
     } else {
         0

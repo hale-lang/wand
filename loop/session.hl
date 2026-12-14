@@ -321,7 +321,9 @@ locus Session {
 
     fn save_participant(p: core::Participant) {
         self.record.put_participant(p);
-        self.save_row(core::Row { kind: "participant", at: core::clock(), participant: p });
+        self.save_row(
+            core::Row { kind: core::RowKind::Participant, at: core::clock(), participant: p },
+        );
     }
 
     /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
@@ -612,7 +614,7 @@ locus Session {
         if !sec.every_turn {
             let l = core::HatLoad { conv: conv, key: key, text: got.text, at: core::clock() };
             self.record.put_load(l);
-            self.save_row(core::Row { kind: "load", at: l.at, load: l });
+            self.save_row(core::Row { kind: core::RowKind::Load, at: l.at, load: l });
             self.plan_event(
                 conv,
                 "hat",
@@ -652,7 +654,7 @@ locus Session {
                 l.dropped = true;
                 l.text = "";
                 self.record.loads.set(i, l) or discard;
-                self.save_row(core::Row { kind: "load", at: core::clock(), load: l });
+                self.save_row(core::Row { kind: core::RowKind::Load, at: core::clock(), load: l });
                 count = count + 1;
             }
             i = i + 1;
@@ -1355,11 +1357,11 @@ locus Session {
                 if e.conv != conv || e.turn >= n || e.turn <= c.compacted {
                     continue;
                 }
-                if e.kind == "entry" && e.thread == "you" && e.purpose == "meta" {
+                if e.kind == core::EventKind::Entry && e.thread == "you" && e.purpose == "meta" {
                     asked_turn = e.turn;
                     asked = e.detail;
                 }
-                if e.kind == "exit" && e.thread == p.name && e.status == "done"
+                if e.kind == core::EventKind::Exit && e.thread == p.name && e.status == "done"
                     && e.turn == asked_turn
                 {
                     history.push(model::Turn { role: "user", content: asked }) or { break; };
@@ -1384,7 +1386,7 @@ locus Session {
             conv: conv,
             turn: n,
             seq: 3,
-            kind: "model",
+            kind: core::EventKind::Model,
             label: p.role + " → " + self.target(p.role),
             thread: p.name,
             purpose: "meta",
@@ -1398,7 +1400,7 @@ locus Session {
             conv: conv,
             turn: n,
             seq: 4,
-            kind: "exit",
+            kind: core::EventKind::Exit,
             label: p.name,
             thread: p.name,
             purpose: "meta",
@@ -1490,7 +1492,11 @@ locus Session {
     // ---- the record, written and told ---------------------------------------
 
     fn save_conversation(c: core::Conversation) {
-        let row = core::Row { kind: "conversation", at: core::clock(), conversation: c };
+        let row = core::Row {
+            kind: core::RowKind::Conversation,
+            at: core::clock(),
+            conversation: c,
+        };
         let why = core::append_row(c.id, row);
         if len(why) > 0 {
             self.say(why);
@@ -1499,7 +1505,7 @@ locus Session {
     }
 
     fn save_turn(t: core::Turn) {
-        let row = core::Row { kind: "turn", at: core::clock(), turn: t };
+        let row = core::Row { kind: core::RowKind::Turn, at: core::clock(), turn: t };
         let why = core::append_row(t.conv, row);
         if len(why) > 0 {
             self.say(why);
@@ -1508,7 +1514,7 @@ locus Session {
     }
 
     fn save_event(e: core::TurnEvent) {
-        let row = core::Row { kind: "event", at: core::clock(), event: e };
+        let row = core::Row { kind: core::RowKind::Event, at: core::clock(), event: e };
         let why = core::append_row(e.conv, row);
         if len(why) > 0 {
             self.say(why);
@@ -1581,14 +1587,14 @@ locus Session {
         };
         w.steps = parsed.steps;
         self.record.put_workflow(w);
-        self.save_row(core::Row { kind: "workflow", at: core::clock(), workflow: w });
+        self.save_row(core::Row { kind: core::RowKind::Workflow, at: core::clock(), workflow: w });
         let r = if self.record.run_index(conv) < 0 {
             core::fresh_run(conv, w)
         } else {
             core::reconcile_run(self.record.run_of(conv), prior, w)
         };
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
         self.plan_event(
             conv,
             "workflow",
@@ -1607,7 +1613,7 @@ locus Session {
             conv: conv,
             turn: 0,
             seq: seq,
-            kind: "plan",
+            kind: core::EventKind::Plan,
             label: label,
             status: "",
             detail: detail,
@@ -1643,7 +1649,9 @@ locus Session {
             at: core::clock(),
         };
         self.record.amendments.push(a);
-        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        self.save_row(
+            core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+        );
         self.plan_event(
             conv,
             "amendment",
@@ -1677,7 +1685,13 @@ locus Session {
                 {
                     p.summary = summary;
                     self.record.amendments.set(last - 1, p) or discard;
-                    self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: p });
+                    self.save_row(
+                        core::Row {
+                            kind: core::RowKind::Amendment,
+                            at: core::clock(),
+                            amendment: p,
+                        },
+                    );
                 }
             }
             self.apply_if_set(conv);
@@ -1698,7 +1712,9 @@ locus Session {
             at: core::clock(),
         };
         self.record.amendments.push(a);
-        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        self.save_row(
+            core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+        );
         self.plan_event(
             conv,
             "proposal",
@@ -1746,7 +1762,9 @@ locus Session {
         }
         a.from = a.from + ", revised by you";
         self.record.amendments.set(i, a) or discard;
-        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        self.save_row(
+            core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+        );
         self.say("proposal #" + to_string(id) + " revised; approve it when it reads right");
     }
 
@@ -1766,7 +1784,9 @@ locus Session {
             core::ProposalState::Rejected
         };
         self.record.amendments.set(i, a) or discard;
-        self.save_row(core::Row { kind: "amendment", at: core::clock(), amendment: a });
+        self.save_row(
+            core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+        );
         if approve && a.kind != core::ProposalKind::Plan {
             // the team's or a flow's: each line is the verb the person would have typed
             self.plan_event(
@@ -1848,7 +1868,7 @@ locus Session {
             return;
         }
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
     }
 
     // ---- workflow and review views -------------------------------------------
@@ -1875,7 +1895,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 1,
-            kind: "entry",
+            kind: core::EventKind::Entry,
             label: "you",
             thread: "you",
             purpose: if c.admin { "admin" } else if c.plan { "planning" } else { "ask" },
@@ -1902,7 +1922,7 @@ locus Session {
                 conv: id,
                 turn: n,
                 seq: 3,
-                kind: "model",
+                kind: core::EventKind::Model,
                 label: c.role + " → none",
                 thread: "main",
                 purpose: "answer",
@@ -2052,7 +2072,7 @@ locus Session {
             if e.conv != id || e.turn > n || e.turn <= c.compacted {
                 continue;
             }
-            if e.kind == "entry" && e.purpose == "planning" {
+            if e.kind == core::EventKind::Entry && e.purpose == "planning" {
                 if e.turn == n {
                     history.push(model::Turn { role: "user", content: e.detail }) or discard;
                 } else {
@@ -2060,7 +2080,7 @@ locus Session {
                     asked = e.detail;
                 }
             }
-            if e.kind == "exit"
+            if e.kind == core::EventKind::Exit
                 && e.thread == "planner"
                 && e.status == "done"
                 && e.turn == asked_turn
@@ -2073,7 +2093,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 3,
-            kind: "model",
+            kind: core::EventKind::Model,
             label: role + " → " + self.target(role),
             thread: "planner",
             purpose: "planning",
@@ -2087,7 +2107,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 4,
-            kind: "exit",
+            kind: core::EventKind::Exit,
             label: "planner",
             thread: "planner",
             purpose: "reply",
@@ -2176,7 +2196,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 3,
-            kind: "model",
+            kind: core::EventKind::Model,
             label: self.thread_role(id, "admin", "think.deep") + " → "
                 + self.target(self.thread_role(id, "admin", "think.deep")),
             thread: "admin",
@@ -2191,7 +2211,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 4,
-            kind: "exit",
+            kind: core::EventKind::Exit,
             label: "admin",
             thread: "admin",
             purpose: "reply",
@@ -2263,7 +2283,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 6,
-            kind: "planner",
+            kind: core::EventKind::Planner,
             label: self.target("think.quick"),
             thread: "planner",
             purpose: "title", status: "naming", detail: "", at: core::clock(),
@@ -2389,7 +2409,7 @@ locus Session {
             // a flow was chosen (/flow use): it runs from its first step
             let r = core::fresh_run(conv, w);
             self.record.put_run(r);
-            self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+            self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
             self.plan_event(conv, "goal", "runs the flow " + w.id + "@" + to_string(w.revision));
             self.end_turn(
                 self.record.turn_index(conv, n),
@@ -2449,7 +2469,7 @@ locus Session {
                 r.turns.set(k, 0) or discard;
                 r.states.set(k, core::StepState::Pending) or discard;
                 self.record.put_run(r);
-                self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+                self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
             }
             self.start_step(id);
             return;
@@ -2507,7 +2527,7 @@ locus Session {
             j = j + 1;
         }
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
     }
 
     fn cancel_turn(id: String) {
@@ -2582,7 +2602,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 1,
-            kind: "entry",
+            kind: core::EventKind::Entry,
             label: label,
             thread: thread,
             purpose: purpose,
@@ -2615,7 +2635,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 2,
-            kind: "planner",
+            kind: core::EventKind::Planner,
             label: self.target("think.deep"),
             thread: "planner",
             purpose: "plan", status: "planning", detail: "", at: core::clock(),
@@ -2658,7 +2678,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 2,
-            kind: "planner",
+            kind: core::EventKind::Planner,
             label: self.target("think.deep"),
             thread: "planner",
             purpose: "replan", status: if why == "note" {
@@ -2743,10 +2763,10 @@ locus Session {
             if self.turn_is_admin(id, e.turn) {
                 continue;
             }
-            if e.kind == "entry" {
+            if e.kind == core::EventKind::Entry {
                 out.push(model::Turn { role: "user", content: e.detail }) or { break; };
             }
-            if e.kind == "exit" && e.status == "done" {
+            if e.kind == core::EventKind::Exit && e.status == "done" {
                 out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
             }
         }
@@ -2807,7 +2827,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 12,
-            kind: "compact",
+            kind: core::EventKind::Compact,
             label: self.target("think.quick"),
             thread: "planner",
             purpose: "compact", status: "summarizing", detail: "", at: core::clock(),
@@ -2935,7 +2955,7 @@ locus Session {
         while k < total {
             let e = self.record.events.get(k) or core::TurnEvent { };
             if e.conv == id
-                && e.kind == "plan"
+                && e.kind == core::EventKind::Plan
                 && e.label == "step"
                 && std::str::starts_with(e.detail, to_string(index + 1) + ". ")
             {
@@ -3262,7 +3282,7 @@ locus Session {
         r.states.set(k, core::StepState::Active) or discard;
         r.turns.set(k, turn) or discard;
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
         let i = self.record.index_of(id);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         c.step_turn = turn;
@@ -3295,7 +3315,7 @@ locus Session {
             conv: id,
             turn: turn,
             seq: 3,
-            kind: "model",
+            kind: core::EventKind::Model,
             label: actor.role + " → " + self.target(actor.role),
             thread: actor.thread,
             purpose: "work",
@@ -3310,7 +3330,7 @@ locus Session {
             conv: id,
             turn: turn,
             seq: 4,
-            kind: "exit",
+            kind: core::EventKind::Exit,
             label: if actor.thread == "main" { "wand" } else { actor.thread },
             thread: actor.thread,
             purpose: "reply",
@@ -3367,7 +3387,7 @@ locus Session {
         r.states.set(k, core::StepState::Active) or discard;
         r.children.set(k, child) or discard;
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
         self.plan_event(id, "step", to_string(k + 1) + ". " + st.name + " delegated to " + child);
     }
 
@@ -3515,7 +3535,7 @@ locus Session {
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
         if !failed && core::members_in(w, r, stage, core::StepState::Pending) > 0 {
             self.start_step(id); // the next members of the stage take the places freed
             return;
@@ -3556,7 +3576,7 @@ locus Session {
             r.step = core::next_stage_start(w, stage);
         }
         self.record.put_run(r);
-        self.save_row(core::Row { kind: "run", at: core::clock(), run: r });
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
         let m = self.begin_turn(
             id,
             "plan",
@@ -3601,7 +3621,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 2,
-            kind: "planner",
+            kind: core::EventKind::Planner,
             label: self.analyze_label(),
             thread: "planner",
             purpose: "analyze", status: "asking", detail: "", at: core::clock(),
@@ -3666,7 +3686,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 3,
-            kind: "model",
+            kind: core::EventKind::Model,
             label: role + " → " + self.target(role),
             thread: "main",
             purpose: "answer", status: "streaming",
@@ -3679,7 +3699,7 @@ locus Session {
             conv: id,
             turn: n,
             seq: 4,
-            kind: "exit",
+            kind: core::EventKind::Exit,
             label: "wand",
             thread: "main",
             purpose: "reply",
@@ -3825,7 +3845,7 @@ locus Session {
                 conv: t.conv,
                 turn: t.turn,
                 seq: seq,
-                kind: "call",
+                kind: core::EventKind::Call,
                 // filed under whoever performs the turn: main, or the participant
                 thread: self.turn_thread(t.conv, t.turn),
                 purpose: t.name,
@@ -3847,7 +3867,7 @@ locus Session {
                 conv: t.conv,
                 turn: t.turn,
                 seq: seq + 1,
-                kind: "result",
+                kind: core::EventKind::Result,
                 thread: "main",
                 purpose: t.name,
                 label: t.name,
@@ -3884,7 +3904,7 @@ locus Session {
                     conv: t.conv,
                     turn: t.turn,
                     seq: seq + 2,
-                    kind: "ops",
+                    kind: core::EventKind::Ops,
                     thread: "ops",
                     purpose: "verdict",
                     label: t.command,
@@ -3905,7 +3925,7 @@ locus Session {
                     conv: t.conv,
                     turn: t.turn,
                     seq: seq + 4,
-                    kind: "ask",
+                    kind: core::EventKind::Ask,
                     thread: "you",
                     purpose: "approve",
                     label: t.name + " "
@@ -3932,7 +3952,7 @@ locus Session {
                     conv: t.conv,
                     turn: t.turn,
                     seq: seq + 2,
-                    kind: "guard",
+                    kind: core::EventKind::Guard,
                     thread: "guard",
                     purpose: "precheck",
                     label: t.name, status: t.allow + "  p(safe) " + core::pct(t.safe),
@@ -3975,7 +3995,7 @@ locus Session {
                 conv: t.conv,
                 turn: t.turn,
                 seq: seq + 3,
-                kind: "guard",
+                kind: core::EventKind::Guard,
                 thread: "guard",
                 purpose: "inspect",
                 label: t.name, status: t.guard + "  p(injection) " + core::pct(t.injection),
@@ -4081,7 +4101,7 @@ locus Session {
                     conv: d.tag,
                     turn: d.turn,
                     seq: seq,
-                    kind: "model",
+                    kind: core::EventKind::Model,
                     thread: d.thread, // the admin's rounds are the admin's, not main's
                     purpose: "round " + to_string(d.round) + self.step_tag(d.tag, d.turn),
                     label: self.call_label(d.tag, d.turn, c.role), status: "calling…",
@@ -4132,7 +4152,7 @@ locus Session {
             let e = self.record.events.get(k) or core::TurnEvent { };
             if e.conv == id
                 && e.turn == n
-                && e.kind == "model"
+                && e.kind == core::EventKind::Model
                 && std::str::starts_with(e.purpose, "round ")
                 && e.status == "calling…"
             {
@@ -4454,7 +4474,7 @@ locus Session {
             conv: id,
             turn: turn,
             seq: 5,
-            kind: "planner",
+            kind: core::EventKind::Planner,
             label: "think.quick → " + target,
             thread: "planner",
             purpose: "suggest",
@@ -4552,7 +4572,7 @@ locus Session {
                 conv: id,
                 turn: turn,
                 seq: seq,
-                kind: "reasoning",
+                kind: core::EventKind::Reasoning,
                 thread: thread,
                 purpose: "reasoning",
                 label: thread + " thinks",
@@ -4608,7 +4628,7 @@ locus Session {
             conv: t.conv,
             turn: n,
             seq: 4,
-            kind: "exit",
+            kind: core::EventKind::Exit,
             label: "wand",
             thread: "main",
             purpose: "reply",
@@ -4650,10 +4670,10 @@ locus Session {
             if e.conv != id || e.turn > upto || e.turn <= c.compacted {
                 continue;
             }
-            if e.kind == "entry" {
+            if e.kind == core::EventKind::Entry {
                 out.push(model::Turn { role: "user", content: e.detail }) or { break; };
             }
-            if e.kind == "exit" && e.status == "done" {
+            if e.kind == core::EventKind::Exit && e.status == "done" {
                 out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
             }
         }

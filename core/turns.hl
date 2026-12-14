@@ -41,12 +41,42 @@ type Turn {
     ended: Time = `1970-01-01T00:00:00Z`; // the epoch while the turn runs
 }
 
+/// What an event of a turn is.
+@wire_case(snake)
+type EventKind = enum {
+    /// What opened the turn: the person's prompt, a step's brief, a check-in.
+    Entry,
+    /// What the turn answered, and how it stands.
+    Exit,
+    /// A model call.
+    Model,
+    /// Something the planner did beside the turn: a title, a guess, a pick.
+    Planner,
+    /// A tool call.
+    Call,
+    Result,
+    /// A note of the session's own: the plan, the team, a hat, a proposal.
+    Plan,
+    /// The guard's reading of a call or of what it returned.
+    Guard,
+    /// The ops position's ruling on a command.
+    Ops,
+    /// What a thread thought before it answered.
+    Reasoning,
+    /// A hand waiting for the person.
+    Ask,
+    /// The history summarized to save context.
+    Compact,
+    /// Unset, or a word a later wand wrote: kept as it is.
+    Other(String) `json:",other"`,
+};
+
 /// One event inside a turn, in order.
 type TurnEvent {
     conv: String = "";
     turn: Int = 0;
     seq: Int = 0;
-    kind: String = ""; // entry | model | planner | call | result | exit | plan
+    kind: EventKind = EventKind::Other("");
     label: String = "";
     /// Which thread acted (you, main, planner, guard) and what it was doing.
     thread: String = "";
@@ -245,7 +275,10 @@ fn run_cells(e: TurnEvent) -> String {
 /// Whether an event is a run: a thread's model call, as opposed to the
 /// person's entry or the reply.
 fn is_run(e: TurnEvent) -> Bool {
-    return e.kind == "model" || e.kind == "planner" || e.kind == "guard" || e.kind == "call";
+    return e.kind == EventKind::Model
+        || e.kind == EventKind::Planner
+        || e.kind == EventKind::Guard
+        || e.kind == EventKind::Call;
 }
 
 /// A tool as a table row: a sigil for its policy, then its name.
@@ -493,16 +526,15 @@ fn event_color(e: TurnEvent, pal: Palette) -> Int {
         return pal.bad;
     }
     return match e.kind {
-        "entry" -> pal.prompt,
-        "model" -> pal.model,
-        "planner" | "plan" -> pal.planner,
-        "call" | "result" -> pal.tool,
-        "guard" -> pal.ok,
-        "ops" -> pal.ops,
-        "ask" -> pal.prompt,
-        "compact" -> pal.planner,
-        "admin" -> pal.ops,
-        "reasoning" -> pal.quiet,
+        EventKind::Entry -> pal.prompt,
+        EventKind::Model -> pal.model,
+        EventKind::Planner | EventKind::Plan -> pal.planner,
+        EventKind::Call | EventKind::Result -> pal.tool,
+        EventKind::Guard -> pal.ok,
+        EventKind::Ops -> pal.ops,
+        EventKind::Ask -> pal.prompt,
+        EventKind::Compact -> pal.planner,
+        EventKind::Reasoning -> pal.quiet,
         _ -> -1,
     };
 }
@@ -510,8 +542,8 @@ fn event_color(e: TurnEvent, pal: Palette) -> Int {
 /// One line that says what the event was.
 fn event_summary(e: TurnEvent) -> String {
     return match e.kind {
-        "entry" -> "you  " + head_text(e.detail, 200),
-        "exit" -> (if len(e.label) > 0 { e.label } else { "wand" }) + "  "
+        EventKind::Entry -> "you  " + head_text(e.detail, 200),
+        EventKind::Exit -> (if len(e.label) > 0 { e.label } else { "wand" }) + "  "
             + (if std::str::starts_with(e.status, "thinking") {
                 "thinking…"
             } else if e.status == "streaming" {
@@ -521,7 +553,7 @@ fn event_summary(e: TurnEvent) -> String {
             } else {
                 head_text(e.detail, 200)
             }),
-        "model" -> if std::str::starts_with(e.purpose, "round ") {
+        EventKind::Model -> if std::str::starts_with(e.purpose, "round ") {
             e.thread + " " + e.purpose + "  " + e.status
                 + (
                     if e.status == "calling…" {
@@ -533,13 +565,13 @@ fn event_summary(e: TurnEvent) -> String {
         } else {
             e.thread + " " + e.purpose + "  " + e.label + "  " + e.status
         },
-        "planner" -> "planner " + e.purpose + "  " + e.status
+        EventKind::Planner -> "planner " + e.purpose + "  " + e.status
             + (if len(e.detail) > 0 { "  " + head_text(e.detail, 120) } else { "" }),
-        "call" -> "⚙ " + e.label,
-        "result" -> "↳ " + e.purpose + "  " + e.status,
-        "guard" -> "guard " + e.purpose + "  " + e.status + "  " + e.label,
-        "ops" -> "ops " + e.status + "  " + head_text(e.label, 120),
-        "compact" -> "compact  " + e.status
+        EventKind::Call -> "⚙ " + e.label,
+        EventKind::Result -> "↳ " + e.purpose + "  " + e.status,
+        EventKind::Guard -> "guard " + e.purpose + "  " + e.status + "  " + e.label,
+        EventKind::Ops -> "ops " + e.status + "  " + head_text(e.label, 120),
+        EventKind::Compact -> "compact  " + e.status
             + (
                 if e.status == "done" {
                     "  " + size_text(len(e.detail)) + " of summary"
@@ -547,10 +579,10 @@ fn event_summary(e: TurnEvent) -> String {
                     ""
                 }
             ),
-        "ask" -> "you  " + e.status + "  " + e.label,
-        "reasoning" -> e.thread + " reasoning  " + e.status,
-        "plan" -> "plan " + e.label + "  " + head_text(e.detail, 160),
-        _ -> e.kind + "  " + e.label + "  " + e.status,
+        EventKind::Ask -> "you  " + e.status + "  " + e.label,
+        EventKind::Reasoning -> e.thread + " reasoning  " + e.status,
+        EventKind::Plan -> "plan " + e.label + "  " + head_text(e.detail, 160),
+        _ -> EventKind::name(e.kind) + "  " + e.label + "  " + e.status,
     };
 }
 
@@ -689,10 +721,10 @@ fn canon_verb(verb: String) -> String {
 
 /// The label of the exchange file behind an event, "" when none backs it.
 fn exchange_label(e: TurnEvent) -> String {
-    if e.kind == "model" && std::str::starts_with(e.purpose, "round ") {
+    if e.kind == EventKind::Model && std::str::starts_with(e.purpose, "round ") {
         return "r" + std::str::trim_prefix(e.purpose, "round ");
     }
-    if e.kind == "planner" || e.kind == "compact" {
+    if e.kind == EventKind::Planner || e.kind == EventKind::Compact {
         return e.purpose;
     }
     return "";
@@ -784,7 +816,11 @@ fn waiting_ask(events: Events, turns: Turns, conv: String) -> ToolCalled {
         k = k - 1;
         looked = looked + 1;
         let e = events.get(k) or TurnEvent { };
-        if e.conv != conv || e.kind != "ask" || e.status != "waiting…" || len(e.path) == 0 {
+        if e.conv != conv
+            || e.kind != EventKind::Ask
+            || e.status != "waiting…"
+            || len(e.path) == 0
+        {
             continue;
         }
         let tn = turns.len();

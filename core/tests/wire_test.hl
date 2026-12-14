@@ -55,6 +55,26 @@ fn main() {
         "and writes it back as it was",
     );
 
+    // an event and the row it travels in
+    let ev = core::TurnEvent { conv: "c1", turn: 1, seq: 3, kind: core::EventKind::Model };
+    let row = core::Row::api_encode(core::Row { kind: core::RowKind::Event, event: ev });
+    std::test::assert(
+        row.starts_with("{\"kind\":\"event\""),
+        "a row's kind by its word, first as it always was",
+    );
+    std::test::assert(row.contains("\"kind\":\"model\""), "an event's kind by its word");
+    std::test::assert(
+        core::TurnEvent::api_encode(core::TurnEvent { }).contains("\"kind\":\"\""),
+        "an event with no kind writes none, as before",
+    );
+    let odd_row = core::Row::api_decode(
+        "{\"kind\":\"heartbeat\",\"at\":\"2026-12-14T00:00:00Z\"}",
+    ) or core::Row { kind: core::RowKind::Load };
+    std::test::assert(
+        odd_row.kind != core::RowKind::Load,
+        "a row of a kind a later wand wrote reads, and is none of ours",
+    );
+
     // a plan's steps and how they stand
     let step = core::Step::api_encode(core::Step { name: "Check", kind: core::StepKind::Verdict });
     std::test::assert(step.contains("\"kind\":\"verdict\""), "a step's kind by its word");
