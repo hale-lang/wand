@@ -1190,11 +1190,11 @@ locus Session {
     /// thread hold the session's. An added participant holds the session's
     /// narrowed by its own: all of that when it performs a step or the person
     /// speaks to it, and only the reads of it when it checks in by itself.
-    fn hands_for(id: String, n: Int, thread: String, purpose: String) -> String {
+    fn hands_for(id: String, n: Int, thread: String, purpose: model::Purpose) -> String {
         let i = self.record.participant_index(id, thread);
         let p = self.record.participants.get(i) or core::Participant { };
         let own = i >= 0 && !p.builtin;
-        if purpose == "work" && own && len(p.tools) > 0 {
+        if purpose == model::Purpose::Work && own && len(p.tools) > 0 {
             // a step's verdict is not a hand on the machine: narrowing never takes it
             return core::narrowed(
                 self.allowed,
@@ -1202,7 +1202,7 @@ locus Session {
             );
         }
         let held = if own { self.held_by(p) } else { self.allowed };
-        if purpose != "meta" {
+        if purpose != model::Purpose::Meta {
             return held;
         }
         let entry = self.record.events.get(self.record.event_index(id, n, 1)) or core::TurnEvent {
@@ -1300,7 +1300,7 @@ locus Session {
         } else {
             self.begin_turn(conv, p.name, p.name, "meta", p.name + " checks in")
         };
-        let held = self.hands_for(conv, n, p.name, "meta");
+        let held = self.hands_for(conv, n, p.name, model::Purpose::Meta);
         let c = self.record.conversations.get(self.record.index_of(conv)) or core::Conversation { };
         let now = core::clock();
         // the conversation goes in quoted, person and main by name, so the participant
@@ -1414,7 +1414,14 @@ locus Session {
             p.last_at = now;
             self.save_participant(p);
         }
-        self.ask_thread(conv, n, p.name, "meta", self.role_under(p.hat, p.role), history);
+        self.ask_thread(
+            conv,
+            n,
+            p.name,
+            model::Purpose::Meta,
+            self.role_under(p.hat, p.role),
+            history,
+        );
     }
 
     /// The plan rows the main thread may hold: all of them, or the ones the whitelist names.
@@ -2116,7 +2123,7 @@ locus Session {
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        self.ask_thread(id, n, "planner", "planning", role, history);
+        self.ask_thread(id, n, "planner", model::Purpose::Planning, role, history);
     }
 
     fn admin_command(conv: String, text: String) {
@@ -2224,7 +2231,7 @@ locus Session {
             id,
             n,
             "admin",
-            "admin",
+            model::Purpose::Admin,
             self.thread_role(id, "admin", "think.deep"),
             history,
         );
@@ -2298,7 +2305,7 @@ locus Session {
                 + "Name the session: a title of two to five words that says what it is about. "
                 + "Answer with only a JSON object: {\"title\": \"<the title>\"}. No prose, no code fence.",
         }) or discard;
-        self.ask_thread(id, n, "planner", "title", "think.quick", history);
+        self.ask_thread(id, n, "planner", model::Purpose::Title, "think.quick", history);
     }
 
     fn on_title_delta(d: model::StreamDelta) {
@@ -2659,7 +2666,7 @@ locus Session {
             id,
             n,
             "planner",
-            "plan",
+            model::Purpose::Plan,
             self.thread_role(id, "planner", "think.deep"),
             history,
         );
@@ -2730,7 +2737,7 @@ locus Session {
             id,
             n,
             "planner",
-            "replan",
+            model::Purpose::Replan,
             self.thread_role(id, "planner", "think.deep"),
             history,
         );
@@ -2841,7 +2848,7 @@ locus Session {
                 + "the decisions made, the facts learned, the files touched and what changed in them, what remains open, and the "
                 + "person's preferences as they showed them. Plain prose, under 500 words, nothing addressed to the person.",
         }) or discard;
-        self.ask_thread(id, n, "planner", "compact", "think.quick", history);
+        self.ask_thread(id, n, "planner", model::Purpose::Compact, "think.quick", history);
         self.say("compacting the history (" + by + ")");
     }
 
@@ -3006,7 +3013,7 @@ locus Session {
             return;
         }
         let json = core::json_object_in(ev.detail);
-        if d.purpose == "plan" {
+        if d.purpose == model::Purpose::Plan {
             let steps = core::steps_from_json(std::json::find_field_raw(json, "steps"));
             let title = std::json::find_string_field(json, "title");
             let parsed = core::parse_steps(steps);
@@ -3305,7 +3312,7 @@ locus Session {
                 + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
                 + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
                 + "The turn ends with that call; do not stop without one."
-                + self.held_note(self.hands_for(id, turn, actor.thread, "work"))
+                + self.held_note(self.hands_for(id, turn, actor.thread, model::Purpose::Work))
                 + actor.layer,
         }) or discard;
         for t in self.history_main(id, turn) {
@@ -3339,7 +3346,7 @@ locus Session {
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        self.ask_thread(id, turn, actor.thread, "work", actor.role, history);
+        self.ask_thread(id, turn, actor.thread, model::Purpose::Work, actor.role, history);
     }
 
     /// A member at `@agent`: a child agent started on the step's brief in this
@@ -3643,7 +3650,7 @@ locus Session {
             id,
             n,
             "planner",
-            "analyze",
+            model::Purpose::Analyze,
             self.thread_role(id, "planner", "think.deep"),
             history,
         );
@@ -3708,7 +3715,7 @@ locus Session {
         };
         self.record.events.push(exit);
         self.save_event(exit);
-        self.ask_thread(id, n, "main", "answer", role, history);
+        self.ask_thread(id, n, "main", model::Purpose::Answer, role, history);
     }
 
     /// One streamed call by a thread in a role, through the streamer's pool.
@@ -3717,7 +3724,7 @@ locus Session {
         id: String,
         n: Int,
         thread: String,
-        purpose: String,
+        purpose: model::Purpose,
         role: String,
         history: bounded[model::Turn; 256]
     ) {
@@ -3745,8 +3752,10 @@ locus Session {
             ops_gateway: op.name,
             // a thread that holds the hands reads the tree's language under its hat
             messages: model::messages_json(
-                if purpose != "meta" && purpose != "admin" && purpose != "planning"
-                    && (std::str::starts_with(role, "do.") || purpose == "work")
+                if purpose != model::Purpose::Meta
+                    && purpose != model::Purpose::Admin
+                    && purpose != model::Purpose::Planning
+                    && (std::str::starts_with(role, "do.") || purpose == model::Purpose::Work)
                 {
                     with_language(history, core::language_layer(self.settings, self.root))
                 } else {
@@ -3756,20 +3765,20 @@ locus Session {
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
             mcp: servers_json(self.settings.mcp),
-            tools: if purpose == "meta" {
+            tools: if purpose == model::Purpose::Meta {
                 // a participant: its reads when it checks in, its toolset when spoken to
                 if held == "none" {
                     ""
                 } else {
                     core::allowed_tools(held, core::denied_tools(self.settings))
                 }
-            } else if purpose == "planning" {
+            } else if purpose == model::Purpose::Planning {
                 // the planner in plan mode: it reads, and it proposes
                 hands::tools_json_merge(
                     core::admin_tools_only(core::PROPOSE_ROWS),
                     hands::tools_json_only(core::ADMIN_READS),
                 )
-            } else if purpose == "admin" {
+            } else if purpose == model::Purpose::Admin {
                 if self.admin_allowed {
                     hands::tools_json_merge(
                         core::ADMIN_TOOLS_JSON,
@@ -3778,7 +3787,7 @@ locus Session {
                 } else {
                     hands::tools_json_only(core::ADMIN_READS)
                 }
-            } else if std::str::starts_with(role, "do.") || purpose == "work" {
+            } else if std::str::starts_with(role, "do.") || purpose == model::Purpose::Work {
                 // a step's worker holds the hands whatever role it speaks in
                 hands::tools_json_merge(
                     hands::tools_json_merge(
@@ -3815,8 +3824,11 @@ locus Session {
             thread: thread,
             purpose: purpose,
         };
-        if purpose == "suggest" || purpose == "plan" || purpose == "replan" || purpose == "compact"
-            || purpose == "title"
+        if purpose == model::Purpose::Suggest
+            || purpose == model::Purpose::Plan
+            || purpose == model::Purpose::Replan
+            || purpose == model::Purpose::Compact
+            || purpose == model::Purpose::Title
         {
             SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
         } else {
@@ -4234,7 +4246,7 @@ locus Session {
             backend: core::endpoint_named(self.settings, d.gateway).backend,
             model: d.model,
             thread: d.thread,
-            purpose: d.purpose,
+            purpose: model::Purpose::name(d.purpose),
             conv: d.tag,
             turn: d.turn,
             tokens_in: d.input_tokens,
@@ -4273,27 +4285,27 @@ locus Session {
     /// A piece of a streamed answer, or its end, from the streamer's pool.
 
     fn on_delta(d: model::StreamDelta) {
-        if d.purpose == "round" {
+        if d.purpose == model::Purpose::Round {
             self.on_round(d);
             return;
         }
-        if d.purpose == "suggest" {
+        if d.purpose == model::Purpose::Suggest {
             self.on_planner_delta(d);
             return;
         }
-        if d.purpose == "analyze" {
+        if d.purpose == model::Purpose::Analyze {
             self.on_analyze_delta(d);
             return;
         }
-        if d.purpose == "plan" || d.purpose == "replan" {
+        if d.purpose == model::Purpose::Plan || d.purpose == model::Purpose::Replan {
             self.on_plan_delta(d);
             return;
         }
-        if d.purpose == "compact" {
+        if d.purpose == model::Purpose::Compact {
             self.on_compact_delta(d);
             return;
         }
-        if d.purpose == "title" {
+        if d.purpose == model::Purpose::Title {
             self.on_title_delta(d);
             return;
         }
@@ -4427,13 +4439,13 @@ locus Session {
         self.note_context(d.tag, d.turn, d.input_tokens);
         if cancelled {
             self.settle_rounds(d.tag, d.turn, "cancelled");
-            if d.purpose == "work" && c.mode == core::Mode::Goal {
+            if d.purpose == model::Purpose::Work && c.mode == core::Mode::Goal {
                 self.after_work(d.tag, d.turn, "work_failed", "cancelled by you");
             }
             self.send_queued();
             return;
         }
-        if d.purpose == "work" && c.mode == core::Mode::Goal {
+        if d.purpose == model::Purpose::Work && c.mode == core::Mode::Goal {
             self.after_work(
                 d.tag,
                 d.turn,
@@ -4450,14 +4462,14 @@ locus Session {
         }
         if !failed
             && !cut_off
-            && d.purpose != "meta"
-            && d.purpose != "planning"
+            && d.purpose != model::Purpose::Meta
+            && d.purpose != model::Purpose::Planning
             && !self.bare(d.tag)
         {
             self.ask_planner_for_next(d.tag, d.turn);
         }
         self.send_queued();
-        if d.purpose != "meta" {
+        if d.purpose != model::Purpose::Meta {
             self.check_in_if_due(d.tag);
         }
     }
@@ -4492,7 +4504,7 @@ locus Session {
                 + "Answer with only a JSON object: {\"suggestion\": \"<the prompt>\", "
                 + "\"confidence\": <0.0 to 1.0>, \"title\": \"<the title>\"}. No prose, no code fence.",
         }) or discard;
-        self.ask_thread(id, turn, "planner", "suggest", "think.quick", history);
+        self.ask_thread(id, turn, "planner", model::Purpose::Suggest, "think.quick", history);
     }
 
     fn on_planner_delta(d: model::StreamDelta) {

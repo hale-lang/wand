@@ -54,7 +54,7 @@ type StreamAsk {
     /// Which thread asks: main | planner | guard
     thread: String = "main";
     /// What for: answer | analyze | suggest
-    purpose: String = "answer";
+    purpose: model::Purpose = model::Purpose::Answer;
     /// Whether the session may steer other sessions and agents (the manage ring).
     manage: Bool = false;
 }

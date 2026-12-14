@@ -1082,13 +1082,16 @@ locus Wand {
     /// Streaming text lands on the mirrored reply as it arrives; the rows
     /// that settle a turn come from the session.
     fn on_delta(d: model::StreamDelta) {
-        if d.purpose == "round"
-            || d.purpose == "suggest"
-            || d.purpose == "analyze"
-            || d.purpose == "plan"
-            || d.purpose == "replan" || d.purpose == "compact" || d.purpose == "title" {
-                return;
-            }
+        if d.purpose == model::Purpose::Round
+            || d.purpose == model::Purpose::Suggest
+            || d.purpose == model::Purpose::Analyze
+            || d.purpose == model::Purpose::Plan
+            || d.purpose == model::Purpose::Replan
+            || d.purpose == model::Purpose::Compact
+            || d.purpose == model::Purpose::Title
+        {
+            return;
+        }
         let exit_at = self.record.event_index(d.tag, d.turn, 4);
         if exit_at < 0 {
             return;
