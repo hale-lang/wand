@@ -3844,9 +3844,14 @@ locus Wand {
         self.editing = false;
     }
 
-    /// The gateway rows of the settings page: one per gateway, by name.
+    /// How many gateways the settings hold: one per gateway, by name.
     fn gateway_rows() -> Int {
         return self.settings.endpoints.count();
+    }
+
+    /// The settings page, as it stands now.
+    fn settings_form() -> ui::Form {
+        return ui::settings_form(self.settings, self.main_hat());
     }
 
     fn form_fields() -> Int {
@@ -3867,8 +3872,7 @@ locus Wand {
             return if self.person().builtin { 1 } else { 9 };
         }
         if self.view == View::Settings {
-            // the four pages' rows, then the fixed rows
-            return 4 + 17;
+            return self.settings_form().rows.count();
         }
         if self.view == View::Tool {
             return 2;
@@ -3931,47 +3935,36 @@ locus Wand {
             self.back = View::Conversations;
             return false;
         }
-        if self.view == View::Settings
-            && (e.key == "enter" || (e.key == "char" && e.ch == 32))
-            && (self.config_field == 4 + 10 || self.config_field == 4 + 15
-                    || self.config_field == 4 + 16)
-        {
-            // a setting with a few words cycles through them: no typing
-            let mut next = self.settings;
-            if self.config_field == 4 + 10 {
-                next.approve = core::approve_next(self.settings.approve);
-            } else if self.config_field == 4 + 15 {
-                next.admin_hello = if self.settings.admin_hello == core::Switch::Off {
-                    core::Switch::On
-                } else {
-                    core::Switch::Off
-                };
-            } else {
-                next.proposals = if self.settings.proposals == core::Proposals::Apply {
-                    core::Proposals::Review
-                } else {
-                    core::Proposals::Apply
-                };
+        if self.view == View::Settings {
+            let row = ui::setting_row(self.config_field);
+            let press = ui::setting_press(row);
+            let space = e.key == "char" && e.ch == 32;
+            if press == ui::Press::Cycle && (e.key == "enter" || space) {
+                self.save_and_adopt(ui::setting_cycled(self.settings, row));
+                return false;
             }
-            self.save_and_adopt(next);
-            return false;
-        }
-        if self.view == View::Settings && e.key == "enter" && self.config_field < 4 {
-            // the four rows open their pages: gateways, MCP servers, hats, participants
-            if self.config_field == 0 {
-                self.view = View::Gateways;
-                self.gw_sel = 0;
-            } else if self.config_field == 1 {
-                self.view = View::Mcps;
-                self.mcp_sel = 0;
-            } else if self.config_field == 2 {
-                self.view = View::Hats;
-                self.hat_sel = 0;
-            } else {
-                self.view = View::Roster;
-                self.roster_sel = 0;
+            if press == ui::Press::Open && e.key == "enter" {
+                // a row that stands for a page of its own: its list opens
+                match row {
+                    .Gateways -> {
+                        self.view = View::Gateways;
+                        self.gw_sel = 0;
+                    },
+                    .Mcps -> {
+                        self.view = View::Mcps;
+                        self.mcp_sel = 0;
+                    },
+                    .Hats -> {
+                        self.view = View::Hats;
+                        self.hat_sel = 0;
+                    },
+                    _ -> {
+                        self.view = View::Roster;
+                        self.roster_sel = 0;
+                    },
+                }
+                return false;
             }
-            return false;
         }
         if self.view == View::Hat {
             let n = self.hat_secs().count();
@@ -4108,6 +4101,8 @@ locus Wand {
                     self.rostered_raw(self.config_field)
                 } else if self.view == View::Person {
                     self.person_raw(self.config_field)
+                } else if self.view == View::Settings {
+                    ui::setting_raw(self.settings, ui::setting_row(self.config_field))
                 } else {
                     self.field_value(self.config_field)
                 },
@@ -4205,38 +4200,7 @@ locus Wand {
             };
         }
         if self.view == View::Settings {
-            if i == 0 {
-                return "gateways";
-            }
-            if i == 1 {
-                return "mcp servers";
-            }
-            if i == 2 {
-                return "hats";
-            }
-            if i == 3 {
-                return "participants";
-            }
-            return match i - 4 {
-                0 -> "roles' gateway",
-                1 -> "model (fallback)",
-                2 -> "default workflow",
-                3 -> "max tokens",
-                4 -> "role do.standard",
-                5 -> "role think.deep",
-                6 -> "role think.quick",
-                7 -> "role decision",
-                8 -> "max rounds per turn",
-                9 -> "suggest strength %",
-                10 -> "approve mode",
-                11 -> "read roots",
-                12 -> "compact at %",
-                13 -> "resume within min",
-                14 -> "parallel members",
-                15 -> "admin says hello",
-                16 -> "proposals",
-                _ -> "",
-            };
+            return (self.settings_form().rows.at(i) or ui::FormRow { }).label;
         }
         return match i {
             0 -> "title",
@@ -4400,69 +4364,7 @@ locus Wand {
             };
         }
         if self.view == View::Settings {
-            if i == 0 {
-                let n = self.settings.endpoints.count();
-                return to_string(n) + (if n == 1 { " gateway" } else { " gateways" })
-                    + (
-                        if len(self.settings.gateway) > 0 {
-                            ", bare roles on " + self.settings.gateway
-                        } else {
-                            ""
-                        }
-                    )
-                    + "   (enter opens the page)";
-            }
-            if i == 1 {
-                let n = self.settings.mcp.count();
-                return to_string(n) + (if n == 1 { " server" } else { " servers" })
-                    + "   (enter opens the page)";
-            }
-            if i == 2 {
-                let n = self.settings.hats.count();
-                return to_string(n) + (if n == 1 { " hat" } else { " hats" })
-                    + (
-                        if len(self.main_hat()) > 0 {
-                            ", this session wears " + self.main_hat()
-                        } else {
-                            ""
-                        }
-                    )
-                    + "   (enter opens the page)";
-            }
-            if i == 3 {
-                let n = self.settings.participants.count();
-                return to_string(n)
-                    + (if n == 1 { " participant kept" } else { " participants kept" })
-                    + "   (enter opens the page)";
-            }
-            return match i - 4 {
-                0 -> if len(self.settings.gateway) > 0 {
-                    self.settings.gateway
-                } else {
-                    "(none yet: add a gateway below, or :setup)"
-                },
-                1 -> core::default_model(self.settings),
-                2 -> self.settings.default_workflow,
-                3 -> if self.settings.max_tokens > 0 {
-                    to_string(self.settings.max_tokens)
-                } else {
-                    "0  (the model's own maximum)"
-                },
-                4 -> core::role_text(self.settings, "do.standard"),
-                5 -> core::role_text(self.settings, "think.deep"),
-                6 -> core::role_text(self.settings, "think.quick"),
-                7 -> core::role_text(self.settings, "decision"),
-                8 -> to_string(self.settings.max_rounds),
-                9 -> to_string(self.settings.suggest_strength),
-                10 -> core::Approve::name(self.settings.approve),
-                11 -> self.settings.read_roots,
-                12 -> to_string(self.settings.compact_at),
-                13 -> to_string(self.settings.resume_within),
-                14 -> to_string(self.settings.parallel),
-                15 -> core::Switch::name(self.settings.admin_hello),
-                16 -> core::Proposals::name(self.settings.proposals),
-                _ -> "",
-            };
+            return (self.settings_form().rows.at(i) or ui::FormRow { }).shown;
         }
         let c = self.record.conversations.get(
             self.record.index_of(self.current),
@@ -4557,25 +4459,6 @@ locus Wand {
         }
         self.adopt(next);
         self.say_flash("saved " + self.open_tool);
-    }
-
-    /// The gateway rows of the settings page: one per gateway, the same words
-    /// each (`backend base key slot`), the roles' one marked; then one row to
-    /// add a gateway.
-    fn endpoint_field_name(k: Int) -> String {
-        if k < self.gateway_rows() {
-            let e = self.settings.endpoints.at(k) or core::Endpoint { };
-            return "gateway " + e.name
-                + (if e.name == self.settings.gateway { " ◂ roles" } else { "" });
-        }
-        return "gateway (add: name backend base [key slot])";
-    }
-
-    fn endpoint_field_value(k: Int) -> String {
-        if k < self.gateway_rows() {
-            return core::endpoint_words(self.settings.endpoints.at(k) or core::Endpoint { });
-        }
-        return "";
     }
 
     // ---- the gateway page ---------------------------------------------------------
@@ -5018,117 +4901,36 @@ locus Wand {
     }
 
     fn save_setting(value: String) {
-        if self.config_field < 4 {
-            return; // the four pages' rows open their pages instead
+        let edit = ui::setting_edited(self.settings, ui::setting_row(self.config_field), value);
+        if len(edit.why) > 0 {
+            self.say_flash(edit.why);
+            return;
         }
-        let k = self.config_field - 4;
-        let mut next = self.settings;
-        if k == 0 {
-            let name = std::str::trim(value);
-            if !core::has_endpoint(self.settings, name) {
-                self.say_flash("the roles' gateway is one of the gateways above, by name");
-                return;
-            }
-            next = core::with_gateway(self.settings, name);
-        }
-        if k == 1 {
-            next.model = value;
-        }
-        if k == 2 {
-            if len(core::catalog_steps(self.settings, value)) == 0 {
-                self.say_flash("workflows: " + core::WORKFLOWS);
-                return;
-            }
-            next.default_workflow = value;
-        }
-        if k == 3 {
-            next.max_tokens = std::str::parse_int(std::str::trim(value)) or {
-                self.say_flash("max tokens is a number; 0 for the model's own maximum");
-                return;
-            };
-        }
-        if k == 8 {
-            next.max_rounds = std::str::parse_int(std::str::trim(value)) or {
-                self.say_flash("max rounds is a number of tool rounds per turn");
-                return;
-            };
-        }
-        if k == 9 {
-            next.suggest_strength = std::str::parse_int(std::str::trim(value)) or {
-                self.say_flash("suggest strength is a percentage, 0 to 100");
-                return;
-            };
-        }
-        if k == 10 {
-            next.approve = core::Approve::parse(std::str::trim(value));
-            if !core::approve_known(next.approve) {
-                self.say_flash("approve is one of: ask, auto, all");
-                return;
-            }
-        }
-        if k == 11 {
-            next.read_roots = std::str::trim(value);
-        }
-        if k == 12 {
-            next.compact_at = std::str::parse_int(std::str::trim(value)) or {
-                self.say_flash(
-                    "compact at is a percent of the model's context, 0 to 100 (0 is off)",
-                );
-                return;
-            };
-        }
-        if k == 13 {
-            next.resume_within = std::str::parse_int(std::str::trim(value)) or {
-                self.say_flash("resume within is a number of minutes (0 never resumes by itself)");
-                return;
-            };
-        }
-        if k == 16 {
-            next.proposals = core::Proposals::parse(std::str::lower(std::str::trim(value)));
-            if !core::proposals_known(next.proposals) {
-                self.say_flash(
-                    "review: a proposal waits for you in /review; apply: it takes effect as it arrives",
-                );
-                return;
-            }
-        }
-        if k == 15 {
-            next.admin_hello = core::Switch::parse(std::str::lower(std::str::trim(value)));
-            if !core::switch_known(next.admin_hello) {
-                self.say_flash(
-                    "on: the admin introduces itself when switched to; off: it waits for your prompt",
-                );
-                return;
-            }
-        }
-        if k == 14 {
-            next.parallel = std::str::parse_int(std::str::trim(value)) or {
-                self.say_flash("parallel is how many members of a stage run at once, 1 to 32");
-                return;
-            };
-        }
-        if k >= 4 && k <= 7 {
-            let role = match k {
-                4 -> "do.standard",
-                5 -> "think.deep",
-                6 -> "think.quick",
-                _ -> "decision",
-            };
-            next = core::with_role(next, role, std::str::trim(value));
-        }
-        let why = core::save_settings(next);
+        let why = core::save_settings(edit.settings);
         if len(why) > 0 {
             self.say_flash(why);
             return;
         }
-        self.adopt(next);
+        self.adopt(edit.settings);
         self.say_flash("saved to " + core::settings_path());
     }
 
     fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
         if self.view == View::Settings {
-            ui::draw_title(s, 0, y, w, "Settings  " + core::settings_path());
-        } else if self.view == View::Gateway {
+            ui::draw_form(
+                s,
+                y,
+                w,
+                self.settings_form(),
+                self.config_field,
+                self.editing,
+                self.edit,
+                "",
+                self.pal,
+            );
+            return;
+        }
+        if self.view == View::Gateway {
             ui::draw_title(
                 s,
                 0,
@@ -5216,8 +5018,6 @@ locus Wand {
             "enter save  ·  esc cancel"
         } else if self.view == View::Config && self.back == View::Conversation {
             "enter edit  ·  esc start the session"
-        } else if self.view == View::Settings && self.config_field <= self.gateway_rows() {
-            "enter opens the gateway  ·  d removes it  ·  esc back"
         } else if self.view == View::Gateway {
             "enter edit (or act)  ·  space cycles the backend  ·  d removes this gateway  ·  esc back"
         } else if self.view == View::Mcp {
@@ -5232,8 +5032,6 @@ locus Wand {
             } else {
                 "enter edit (or act)  ·  space cycles the hat  ·  d drops it from this session  ·  esc back"
             }
-        } else if self.view == View::Settings && self.config_field < 4 {
-            "enter opens the page  ·  esc back"
         } else {
             "enter edit  ·  esc back"
         };
