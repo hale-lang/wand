@@ -1,0 +1,104 @@
+// The splash: a wand raised, sparks off its tip, and the name drawn in a
+// letter at a time. It is a function of the frame and of how long the
+// screen has been up, so the same frame draws the same picture.
+
+/// The splash's colours.
+const SPLASH_GOLD: Int = 220;
+const SPLASH_ROSE: Int = 213;
+const SPLASH_SKY: Int = 75;
+
+/// How long the sparks fly off the tip before they draw in, and when the
+/// line under the name appears.
+const SPLASH_SPARKS: Duration = 700ms;
+const SPLASH_TAGLINE: Duration = 1100ms;
+
+/// A number in 0..m that looks random and is the same for the same seed
+/// and index: where a spark is on a frame.
+fn glint(seed: Int, i: Int, m: Int) -> Int {
+    let x = (seed + 1) * 7919 + (i + 1) * 104729 + 17;
+    let y = (x / 64) + (x / 4096) * 31;
+    return y - (y / m) * m;
+}
+
+/// A spark's glyph, by turn.
+fn spark(n: Int) -> String {
+    return match n - (n / 4) * 4 {
+        0 -> "✦",
+        1 -> "✧",
+        2 -> "·",
+        _ -> "*",
+    };
+}
+
+/// Whether the splash is past its first part, the sparks off the tip: from
+/// then the frame it turned on is kept, and the rest counts from it.
+fn splash_turned(since: Duration) -> Bool {
+    return since >= SPLASH_SPARKS;
+}
+
+/// Draw the splash on a screen `w` by `h` at `frame`, `since` the screen
+/// came up. `turned` is the frame the sparks began to draw in, read only
+/// once `splash_turned(since)`.
+fn draw_splash(s: tui::Screen, w: Int, h: Int, frame: Int, since: Duration, turned: Int) {
+    let cx = w / 2;
+    let cy = h / 2;
+    // the wand, raised over the first frames
+    let hx = cx - 19;
+    let hy = cy + 4;
+    let reach = if frame < 7 { frame } else { 7 };
+    for i in 0..reach {
+        s.put(hx + i, hy - i, "╱", -1, -1, if i == 0 { BOLD } else { 0 });
+    }
+    s.put(hx - 1, hy + 1, "●", SPLASH_ROSE, -1, 0);
+    let tx = hx + reach;
+    let ty = hy - reach;
+    s.put(tx, ty, "✦", SPLASH_GOLD, -1, BOLD);
+    if !splash_turned(since) {
+        // sparks off the tip
+        for k in 0..12 {
+            let x = tx + 1 + glint(frame, k, 19) - 9;
+            let y = ty - 1 + glint(frame + 3, k, 7) - 3;
+            if x > 0 && x < w - 1 && y > 0 && y < h - 1 {
+                s.put(
+                    x,
+                    y,
+                    spark(frame + k),
+                    if glint(k, frame, 2) == 0 { SPLASH_GOLD } else { SPLASH_ROSE },
+                        -1,
+                    0,
+                );
+            }
+        }
+        return;
+    }
+    // the sparks draw in to the middle, and the name comes a letter at a time
+    let gone = frame - turned;
+    let close = if gone > 10 { 10 } else { gone };
+    for k in 0..12 {
+        let dx = (glint(frame / 2, k, 25) - 12) * (10 - close) / 10;
+        let dy = (glint(frame / 2 + 3, k, 9) - 4) * (10 - close) / 10;
+        let x = cx + dx;
+        let y = cy + dy;
+        let on_name = y == cy && dx > -4 && dx < 4;
+        if close < 10 && x > 0 && x < w - 1 && y > 0 && y < h - 1 && !on_name {
+            s.put(
+                x,
+                y,
+                spark(frame + k),
+                if glint(k, frame, 3) == 0 { SPLASH_SKY } else { SPLASH_GOLD },
+                    -1,
+                0,
+            );
+        }
+    }
+    let name = "wand";
+    let shown = if gone / 2 > 4 { 4 } else { gone / 2 };
+    for j in 0..shown {
+        s.put(cx - 2 + j, cy, name[j..(j + 1)], SPLASH_ROSE, -1, BOLD);
+    }
+    if since > SPLASH_TAGLINE {
+        s.put(cx - 4, cy, "✧", SPLASH_GOLD, -1, 0);
+        s.put(cx + 3, cy, "✧", SPLASH_GOLD, -1, 0);
+        s.put(cx - 12, cy + 2, "a coding harness, in Hale", -1, -1, DIM);
+    }
+}

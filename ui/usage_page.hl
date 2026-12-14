@@ -1,0 +1,101 @@
+// The usage page: what each gateway was sent over the last seven days, a
+// column a day, with the week's tokens, calls and cost at the end of its row.
+
+/// The width of the gateway's name and of a day's column.
+const USAGE_NAME_WIDTH: Int = 14;
+const USAGE_DAY_WIDTH: Int = 11;
+
+/// The keys at the foot of the usage page. A count that was guessed, for a
+/// gateway that states none, is marked with `~` and explained here.
+fn usage_keys(estimated: Bool) -> String {
+    return "r reload  ·  esc back"
+        + (
+            if estimated {
+                "  ·  ~ counts guessed from the text's size: the command states none"
+            } else {
+                ""
+            }
+        );
+}
+
+/// Draw one gateway's week on row `y`: a bar and a count for each day,
+/// each bar against the gateway's own busiest day, then its totals.
+/// `priced` is whether any gateway states what its calls cost.
+fn draw_usage_row(
+    s: tui::Screen,
+    y: Int,
+    g: core::GatewayUsage,
+    fg: Int,
+    attrs: Int,
+    priced: Bool
+) {
+    let mut top = 0;
+    for t in g.tokens {
+        if t > top {
+            top = t;
+        }
+    }
+    s.put(1, y, fit(g.name, USAGE_NAME_WIDTH), fg, -1, attrs);
+    let mut x = 1 + USAGE_NAME_WIDTH;
+    for t in g.tokens {
+        s.put(x, y, core::bar_glyph(t, top), fg, -1, 0);
+        s.put(
+            x + 2,
+            y,
+            fit(if t > 0 { core::count_text(t) } else { "" }, USAGE_DAY_WIDTH - 3),
+                -1,
+                -1,
+            if t > 0 { 0 } else { DIM },
+        );
+        x = x + USAGE_DAY_WIDTH;
+    }
+    s.put(
+        x,
+        y,
+        fit((if g.estimated { "~" } else { "" }) + core::count_text(g.total_tokens), 9),
+        fg,
+            -1,
+        attrs,
+    );
+    s.put(x + 10, y, fit(to_string(g.calls), 7), -1, -1, attrs);
+    if priced {
+        s.put(x + 18, y, core::money_text(g.total_cost), -1, -1, attrs);
+    } else {
+        s.put(x + 18, y, "n/a  (the gateway states none)", -1, -1, DIM);
+    }
+}
+
+/// Draw the week in the `h` rows from `y`: the days as headings, a row for
+/// all gateways together, then a row a gateway, each in a colour of its own.
+fn draw_usage_page(s: tui::Screen, y: Int, w: Int, h: Int, u: core::WeekUsage, pal: core::Palette) {
+    draw_title(s, 0, y, w, "Usage(last 7 days)  " + core::usage_dir());
+    s.put(1, y + 2, fit("GATEWAY", USAGE_NAME_WIDTH), -1, -1, BOLD);
+    let mut x = 1 + USAGE_NAME_WIDTH;
+    for day in u.days {
+        s.put(x, y + 2, fit(day, USAGE_DAY_WIDTH), -1, -1, BOLD);
+        x = x + USAGE_DAY_WIDTH;
+    }
+    s.put(x, y + 2, "TOKENS", -1, -1, BOLD);
+    s.put(x + 10, y + 2, "CALLS", -1, -1, BOLD);
+    s.put(x + 18, y + 2, "COST", -1, -1, BOLD);
+    if u.gateways.count() == 0 {
+        s.put(1, y + 4, "no calls in the last seven days (" + core::usage_dir() + ")", -1, -1, DIM);
+        return;
+    }
+    let all = core::all_usage(u);
+    draw_usage_row(s, y + 4, all, -1, BOLD, u.priced);
+    let mut row = 0;
+    for g in u.gateways {
+        let fg = match row - (row / 4) * 4 {
+            0 -> pal.model,
+            1 -> pal.planner,
+            2 -> pal.tool,
+            _ -> pal.ops,
+        };
+        if y + 6 + row < y + h - 1 {
+            draw_usage_row(s, y + 6 + row, core::copy_gateway_usage(g), fg, 0, u.priced);
+        }
+        row = row + 1;
+    }
+    s.put(1, y + h - 1, usage_keys(all.estimated), -1, -1, DIM);
+}
