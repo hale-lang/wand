@@ -466,7 +466,7 @@ locus Wand {
 
     fn draw_everywhere(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.host_order.len();
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -482,7 +482,7 @@ locus Wand {
         widths.push(6) or discard;
         widths.push(7) or discard;
         widths.push(0) or discard;
-        draw_cells(
+        ui::draw_cells(
             s,
             1,
             y + 1,
@@ -509,7 +509,7 @@ locus Wand {
                 + "\t"
                 + core::Mode::name(c.mode) + "\t" + to_string(c.turns) + "\t"
                 + core::ago_text(c.at, now);
-            draw_cells(
+            ui::draw_cells(
                 s,
                 1,
                 y + 2 + (row - first),
@@ -523,11 +523,11 @@ locus Wand {
             row = row + 1;
         }
         let sel = self.host_row(self.host_sel);
-        s.put(1, y + h - 2, fit(sel.tree, w - 2), -1, -1, DIM);
+        s.put(1, y + h - 2, ui::fit(sel.tree, w - 2), -1, -1, DIM);
         s.put(
             1,
             y + h - 1,
-            fit(
+            ui::fit(
                 "enter opens: here, in an agent live in that tree, or read-only  ·  r reads again  ·  esc back",
                 w - 2,
             ),
@@ -587,7 +587,7 @@ locus Wand {
 
     fn draw_agents(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.agents.len();
-        draw_title(s, 0, y, w, "Agents(" + self.agents_root + ")[" + to_string(n) + "]");
+        ui::draw_title(s, 0, y, w, "Agents(" + self.agents_root + ")[" + to_string(n) + "]");
         let mut widths: bounded[Int; 8] = [];
         widths.push(26) or discard;
         widths.push(6) or discard;
@@ -596,7 +596,7 @@ locus Wand {
         widths.push(10) or discard;
         widths.push(30) or discard;
         widths.push(0) or discard;
-        draw_cells(
+        ui::draw_cells(
             s,
             1,
             y + 1,
@@ -632,9 +632,9 @@ locus Wand {
                     now,
                 );
             if i == self.agent_sel {
-                draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
+                ui::draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
             } else {
-                draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, live_fg(live), -1, 0);
+                ui::draw_cells(s, 1, y + 2 + i, w - 1, cells, widths, live_fg(live), -1, 0);
             }
             i = i + 1;
         }
@@ -727,14 +727,14 @@ locus Wand {
     /// the tokens under it, then the totals; `all` first.
     fn draw_usage(s: tui::Screen, y: Int, w: Int, h: Int) {
         let u = self.usage;
-        draw_title(s, 0, y, w, "Usage(last 7 days)  " + core::usage_dir());
+        ui::draw_title(s, 0, y, w, "Usage(last 7 days)  " + core::usage_dir());
         let name_w = 14;
         let cell_w = 11;
         let mut x = 1;
-        s.put(x, y + 2, fit("GATEWAY", name_w), -1, -1, BOLD);
+        s.put(x, y + 2, ui::fit("GATEWAY", name_w), -1, -1, BOLD);
         x = x + name_w;
         for d in u.days {
-            s.put(x, y + 2, fit(d, cell_w), -1, -1, BOLD);
+            s.put(x, y + 2, ui::fit(d, cell_w), -1, -1, BOLD);
             x = x + cell_w;
         }
         s.put(x, y + 2, "TOKENS", -1, -1, BOLD);
@@ -807,14 +807,14 @@ locus Wand {
             }
         }
         let mut x = 1;
-        s.put(x, y, fit(g.name, name_w), fg, -1, attrs);
+        s.put(x, y, ui::fit(g.name, name_w), fg, -1, attrs);
         x = x + name_w;
         for t in g.tokens {
             s.put(x, y, core::bar_glyph(t, top), fg, -1, 0);
             s.put(
                 x + 2,
                 y,
-                fit(if t > 0 { core::count_text(t) } else { "" }, cell_w - 3),
+                ui::fit(if t > 0 { core::count_text(t) } else { "" }, cell_w - 3),
                     -1,
                     -1,
                 if t > 0 { 0 } else { DIM },
@@ -824,12 +824,12 @@ locus Wand {
         s.put(
             x,
             y,
-            fit((if g.estimated { "~" } else { "" }) + core::count_text(g.total_tokens), 9),
+            ui::fit((if g.estimated { "~" } else { "" }) + core::count_text(g.total_tokens), 9),
             fg,
                 -1,
             attrs,
         );
-        s.put(x + 10, y, fit(to_string(g.calls), 7), -1, -1, attrs);
+        s.put(x + 10, y, ui::fit(to_string(g.calls), 7), -1, -1, attrs);
         s.put(
             x + 18,
             y,
@@ -2146,19 +2146,19 @@ locus Wand {
     }
 
     fn draw_help(s: tui::Screen, y: Int, w: Int, h: Int) {
-        draw_title(s, 0, y, w, "Help   esc to go back");
+        ui::draw_title(s, 0, y, w, "Help   esc to go back");
         let mut row = y + 2;
         s.put(2, row, "In a session", -1, -1, BOLD);
         row = row + 1;
         for line in std::str::lines(SESSION_KEYS) {
-            s.put(4, row, fit(line, w - 5), -1, -1, 0);
+            s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
             row = row + 1;
         }
         row = row + 1;
         s.put(2, row, "In the list of sessions", -1, -1, BOLD);
         row = row + 1;
         for line in std::str::lines(LIST_KEYS) {
-            s.put(4, row, fit(line, w - 5), -1, -1, 0);
+            s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
             row = row + 1;
         }
         row = row + 1;
@@ -2166,8 +2166,8 @@ locus Wand {
         row = row + 1;
         for line in std::str::lines(SESSION_COMMANDS) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
-            s.put(4, row, fit("/" + name, 22), self.pal.prompt, -1, 0);
-            s.put(26, row, fit(about, w - 27), -1, -1, 0);
+            s.put(4, row, ui::fit("/" + name, 22), self.pal.prompt, -1, 0);
+            s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
             row = row + 1;
             if row >= y + h - 1 {
                 break;
@@ -2178,8 +2178,8 @@ locus Wand {
         row = row + 1;
         for line in std::str::lines(WAND_COMMANDS) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
-            s.put(4, row, fit(":" + name, 22), self.pal.prompt, -1, 0);
-            s.put(26, row, fit(about, w - 27), -1, -1, 0);
+            s.put(4, row, ui::fit(":" + name, 22), self.pal.prompt, -1, 0);
+            s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
             row = row + 1;
             if row >= y + h - 1 {
                 break;
@@ -2268,7 +2268,7 @@ locus Wand {
     fn draw_event_view(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.conv_event_count(self.current);
         let e = self.conv_event_at(self.current, self.open_event);
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -2278,7 +2278,7 @@ locus Wand {
                 + (if e.turn > 0 { "   turn #" + to_string(e.turn) } else { "   the plan" }));
         let mut row = y + 2;
         let fg = core::event_color(e, self.pal);
-        s.put(2, row, fit(core::event_summary(e), w - 3), fg, -1, BOLD);
+        s.put(2, row, ui::fit(core::event_summary(e), w - 3), fg, -1, BOLD);
         row = row + 2;
         s.put(2, row, "at", -1, -1, DIM);
         s.put(12, row, std::time::iso8601(e.at), -1, -1, 0);
@@ -2287,10 +2287,10 @@ locus Wand {
         s.put(12, row, e.thread + "  ·  " + e.purpose, -1, -1, 0);
         row = row + 1;
         s.put(2, row, "label", -1, -1, DIM);
-        s.put(12, row, fit(e.label, w - 13), -1, -1, 0);
+        s.put(12, row, ui::fit(e.label, w - 13), -1, -1, 0);
         row = row + 1;
         s.put(2, row, "status", -1, -1, DIM);
-        s.put(12, row, fit(e.status, w - 13), fg, -1, 0);
+        s.put(12, row, ui::fit(e.status, w - 13), fg, -1, 0);
         row = row + 2;
         s.put(
             2,
@@ -2325,7 +2325,7 @@ locus Wand {
         } else {
             e.detail
         };
-        let _ = draw_wrapped(s, 2, row, w - 3, text, self.event_scroll, rows, -1, 0);
+        let _ = ui::draw_wrapped(s, 2, row, w - 3, text, self.event_scroll, rows, -1, 0);
         s.put(
             2,
             y + h - 1,
@@ -2670,7 +2670,7 @@ locus Wand {
         let wf = self.record.workflow_of(self.current);
         let r = self.record.run_of(self.current);
         let n = wf.steps.count();
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -2688,14 +2688,15 @@ locus Wand {
             s.put(
                 2,
                 row,
-                core::state_sigil(state) + " " + fit(st.name, 14)
-                    + fit("@" + core::at_text(st.at), 14)
-                    + fit(core::StepKind::name(st.kind), 9) + fit(core::StepState::name(state), 9),
+                core::state_sigil(state) + " " + ui::fit(st.name, 14)
+                    + ui::fit("@" + core::at_text(st.at), 14)
+                    + ui::fit(core::StepKind::name(st.kind), 9)
+                    + ui::fit(core::StepState::name(state), 9),
                     -1,
                 bg,
                 0,
             );
-            s.put(2, row + 1, fit("    " + st.brief, w - 3), -1, bg, DIM);
+            s.put(2, row + 1, ui::fit("    " + st.brief, w - 3), -1, bg, DIM);
             row = row + 2;
             k = k + 1;
         }
@@ -2784,14 +2785,14 @@ locus Wand {
                 self.record.amendment_index(self.open_amendment),
             ) or core::Amendment { };
             let wf = self.record.workflow_of(a.conv);
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
                 w,
                 f"Proposal #{a.id} for the {core::ProposalKind::name(a.kind)} ({a.conv})  {core::ProposalState::name(a.state)}  from {a.from}",
             );
-            s.put(1, y + 1, fit(a.summary, w - 2), -1, -1, 0);
+            s.put(1, y + 1, ui::fit(a.summary, w - 2), -1, -1, 0);
             let mut row = y + 3;
             // a plan or a flow is drawn as its stages first, where there is room; its briefs follow
             let proposed = proposed_steps(a);
@@ -2819,7 +2820,7 @@ locus Wand {
                 row = row + 1;
                 for st in wf.steps {
                     row = row
-                        + draw_wrapped_bg(
+                        + ui::draw_wrapped_bg(
                             s,
                             3,
                             row,
@@ -2842,7 +2843,7 @@ locus Wand {
                     let mut first = true;
                     for member in std::str::split(part, "|") {
                         row = row
-                            + draw_wrapped_bg(
+                            + ui::draw_wrapped_bg(
                                 s,
                                 3,
                                 row,
@@ -2857,7 +2858,7 @@ locus Wand {
                 s.put(1, row, "now", -1, -1, BOLD);
                 row = row + 1;
                 for q in self.people(a.conv) {
-                    row = row + draw_wrapped_bg(s, 3, row, w - 4, q.name + "  " + q.role
+                    row = row + ui::draw_wrapped_bg(s, 3, row, w - 4, q.name + "  " + q.role
                             + (if len(q.hat) > 0 { "  hat " + q.hat } else { "" })
                             + (
                                 if q.builtin {
@@ -2878,7 +2879,7 @@ locus Wand {
                 row = row + 1;
                 for line in std::str::lines(a.body) {
                     let (verb, _) = std::str::cut(std::str::trim(line), " ") or { (line, "") };
-                    row = row + draw_wrapped_bg(s, 3, row, w - 4, (
+                    row = row + ui::draw_wrapped_bg(s, 3, row, w - 4, (
                         if verb == "add" {
                             "+ "
                         } else if verb == "drop" {
@@ -2908,7 +2909,7 @@ locus Wand {
                             (t, "")
                         };
                         row = row
-                            + draw_wrapped_bg(
+                            + ui::draw_wrapped_bg(
                                 s,
                                 3,
                                 row,
@@ -2923,7 +2924,7 @@ locus Wand {
                         let mut stage = 1;
                         for part in std::str::split(steps, ";") {
                             row = row
-                                + draw_wrapped_bg(
+                                + ui::draw_wrapped_bg(
                                     s,
                                     5,
                                     row,
@@ -2938,7 +2939,7 @@ locus Wand {
                             stage = stage + 1;
                         }
                     } else {
-                        s.put(3, row, fit("then: /flow " + t, w - 4), -1, -1, 0);
+                        s.put(3, row, ui::fit("then: /flow " + t, w - 4), -1, -1, 0);
                         row = row + 1;
                     }
                 }
@@ -2958,7 +2959,7 @@ locus Wand {
             );
             return;
         }
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -2972,7 +2973,7 @@ locus Wand {
         widths.push(9) or discard;
         widths.push(10) or discard;
         widths.push(0) or discard;
-        draw_cells(s, 1, y + 1, w - 1, "ID\tCONV\tFOR\tSTATE\tSUMMARY", widths, -1, -1, BOLD);
+        ui::draw_cells(s, 1, y + 1, w - 1, "ID\tCONV\tFOR\tSTATE\tSUMMARY", widths, -1, -1, BOLD);
         if n == 0 {
             s.put(1, y + 3, "nothing to review", -1, -1, DIM);
             return;
@@ -2984,7 +2985,7 @@ locus Wand {
                 + core::ProposalKind::name(a.kind) + "\t" + core::ProposalState::name(a.state)
                 + "\t" + a.summary + "   (" + a.from + ")";
             let bg = if i == self.amend_sel { self.pal.selected_bg } else { -1 };
-            draw_cells(
+            ui::draw_cells(
                 s,
                 1,
                 y + 2 + i,
@@ -3030,7 +3031,7 @@ locus Wand {
 
     fn draw_events(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.record.events.len();
-        draw_title(s, 0, y, w, "Events(all)[" + to_string(n) + "]   every session, in order");
+        ui::draw_title(s, 0, y, w, "Events(all)[" + to_string(n) + "]   every session, in order");
         if n == 0 {
             s.put(1, y + 2, "no events yet", -1, -1, DIM);
             return;
@@ -3043,8 +3044,8 @@ locus Wand {
         let mut i = first;
         while i < n && i - first < rows {
             let e = self.record.events.get(i) or core::TurnEvent { };
-            s.put(1, y + 1 + (i - first), fit(e.conv, 4), -1, -1, DIM);
-            draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row, self.pal);
+            s.put(1, y + 1 + (i - first), ui::fit(e.conv, 4), -1, -1, DIM);
+            ui::draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row, self.pal);
             i = i + 1;
         }
     }
@@ -3541,7 +3542,7 @@ locus Wand {
 
     fn draw_setup(s: tui::Screen, y: Int, w: Int, h: Int) {
         let st = self.setup.step;
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -3561,7 +3562,7 @@ locus Wand {
             7 -> "Where the events and toolset panes sit: beside the transcript, or under it.",
             _ -> "That is everything a model needs. Press enter to start; ctrl-a in any session switches it to the admin position, which can tune the rest in conversation.",
         };
-        row = row + draw_wrapped(s, 2, row, w - 4, text, 0, 6, -1, 0) + 1;
+        row = row + ui::draw_wrapped(s, 2, row, w - 4, text, 0, 6, -1, 0) + 1;
         let options = self.setup_options();
         if len(options) > 0 {
             let n = core::word_count(options);
@@ -3593,7 +3594,7 @@ locus Wand {
                         ),
                     _ -> name,
                 };
-                s.put(3, row, fit(line, w - 5), -1, bg, if selected { BOLD } else { 0 });
+                s.put(3, row, ui::fit(line, w - 5), -1, bg, if selected { BOLD } else { 0 });
                 row = row + 1;
                 i = i + 1;
             }
@@ -3622,14 +3623,14 @@ locus Wand {
                 s.put(
                     12,
                     row,
-                    fit(core::vault_slot_path(self.settings.key_slot), w - 14),
+                    ui::fit(core::vault_slot_path(self.settings.key_slot), w - 14),
                         -1,
                         -1,
                     0,
                 );
                 row = row + 1;
                 if !present {
-                    row = row + draw_wrapped(s, 3, row, w - 5,
+                    row = row + ui::draw_wrapped(s, 3, row, w - 5,
                         if core::local_backend(self.settings.backend) {
                             "a local server ignores the key, but the slot must exist: printf local > "
                                 + core::vault_slot_path(self.settings.key_slot) + " && chmod 600 "
@@ -3651,14 +3652,14 @@ locus Wand {
                     if row >= y + h - 3 {
                         break;
                     }
-                    s.put(5, row, fit(std::str::replace(line, "\t", "   "), w - 7), -1, -1, 0);
+                    s.put(5, row, ui::fit(std::str::replace(line, "\t", "   "), w - 7), -1, -1, 0);
                     row = row + 1;
                 }
             } else if t == "asking…" {
                 s.put(3, row, "asking " + self.settings.base + " …", -1, -1, DIM);
             } else if len(t) > 0 {
                 s.put(3, row, "failed: ", self.pal.bad, -1, BOLD);
-                row = row + draw_wrapped(s, 11, row, w - 13, t, 0, 4, -1, 0);
+                row = row + ui::draw_wrapped(s, 11, row, w - 13, t, 0, 4, -1, 0);
                 row = row + 1;
                 s.put(
                     3,
@@ -4763,13 +4764,19 @@ locus Wand {
     /// and a row to add one; enter opens a gateway's page.
     fn draw_gateways(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.gateway_rows();
-        draw_title(s, 0, y, w, "Gateways[" + to_string(n) + "]   kept in " + core::settings_path());
+        ui::draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Gateways[" + to_string(n) + "]   kept in " + core::settings_path(),
+        );
         let mut widths: bounded[Int; 8] = [];
         widths.push(18) or discard;
         widths.push(12) or discard;
         widths.push(w - 18 - 12 - 22 - 2) or discard;
         widths.push(0) or discard;
-        draw_cells(
+        ui::draw_cells(
             s,
             1,
             y + 1,
@@ -4793,7 +4800,7 @@ locus Wand {
                 let cells = g.name + (if g.name == self.settings.gateway { " ◂ roles" } else { "" })
                     + "\t"
                     + g.backend + "\t" + g.base + "\t" + g.key_slot;
-                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
             } else {
                 s.put(2, row_y, "+ add a gateway", -1, bg, DIM);
             }
@@ -4835,7 +4842,7 @@ locus Wand {
     /// The MCP servers, one row each, and a row to add one; enter opens a server's page.
     fn draw_mcps(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.settings.mcp.count();
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -4847,7 +4854,7 @@ locus Wand {
         widths.push(w - 18 - 40 - 10 - 2) or discard;
         widths.push(40) or discard;
         widths.push(0) or discard;
-        draw_cells(s, 1, y + 1, w - 1, "NAME\tURL\tTOKEN FILE\tTOOLS", widths, -1, -1, BOLD);
+        ui::draw_cells(s, 1, y + 1, w - 1, "NAME\tURL\tTOKEN FILE\tTOOLS", widths, -1, -1, BOLD);
         let mut i = 0;
         while i <= n && i < h - 4 {
             let row_y = y + 3 + i;
@@ -4860,7 +4867,7 @@ locus Wand {
                 let m = self.settings.mcp.at(i) or core::McpServer { };
                 let cells = m.name + "\t" + m.url + "\t" + m.token_file + "\t"
                     + to_string(self.mcp_tool_count(m.name));
-                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
             } else {
                 s.put(2, row_y, "+ add a server", -1, bg, DIM);
             }
@@ -5120,9 +5127,9 @@ locus Wand {
 
     fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
         if self.view == View::Settings {
-            draw_title(s, 0, y, w, "Settings  " + core::settings_path());
+            ui::draw_title(s, 0, y, w, "Settings  " + core::settings_path());
         } else if self.view == View::Gateway {
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
@@ -5132,7 +5139,7 @@ locus Wand {
                     + core::settings_path(),
             );
         } else if self.view == View::Hat {
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
@@ -5142,7 +5149,7 @@ locus Wand {
                     + core::settings_path(),
             );
         } else if self.view == View::Rostered {
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
@@ -5153,7 +5160,7 @@ locus Wand {
             );
         } else if self.view == View::Person {
             let q = self.person();
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
@@ -5162,7 +5169,7 @@ locus Wand {
                     + (if q.builtin { "   built in: " + q.brief } else { "" }),
             );
         } else if self.view == View::Mcp {
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
@@ -5172,7 +5179,7 @@ locus Wand {
                     + core::settings_path(),
             );
         } else if self.view == View::Tool {
-            draw_title(
+            ui::draw_title(
                 s,
                 0,
                 y,
@@ -5184,7 +5191,7 @@ locus Wand {
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
-            draw_title(s, 0, y, w, "Config(" + c.id + ") " + c.title);
+            ui::draw_title(s, 0, y, w, "Config(" + c.id + ") " + c.title);
         }
         let fields = self.form_fields();
         let mut i = 0;
@@ -5193,14 +5200,14 @@ locus Wand {
             let selected = i == self.config_field;
             if selected && !self.editing {
                 s.fill(1, row_y, w - 1, 1, self.pal.selected_bg);
-                s.put(2, row_y, fit(self.field_name(i), 22), -1, self.pal.selected_bg, 0);
-                s.put(25, row_y, fit(self.field_value(i), w - 26), -1, self.pal.selected_bg, 0);
+                s.put(2, row_y, ui::fit(self.field_name(i), 22), -1, self.pal.selected_bg, 0);
+                s.put(25, row_y, ui::fit(self.field_value(i), w - 26), -1, self.pal.selected_bg, 0);
             } else {
-                s.put(2, row_y, fit(self.field_name(i), 22), -1, -1, DIM);
+                s.put(2, row_y, ui::fit(self.field_name(i), 22), -1, -1, DIM);
                 if selected && self.editing {
                     self.edit.draw(s, 15, row_y, w - 16);
                 } else {
-                    s.put(25, row_y, fit(self.field_value(i), w - 26), -1, -1, 0);
+                    s.put(25, row_y, ui::fit(self.field_value(i), w - 26), -1, -1, 0);
                 }
             }
             i = i + 1;
@@ -5235,7 +5242,7 @@ locus Wand {
             s.put(
                 2,
                 y + 5 + fields,
-                fit(
+                ui::fit(
                     if self.view == View::Hat {
                         "a hat is a file of sections; a section is its words, or a source they come from "
                             + "(file:, cmd:, url:, hat:), loaded when its wearer first turns or every turn. "
@@ -5257,7 +5264,7 @@ locus Wand {
                 s.put(
                     2,
                     y + 4 + fields,
-                    fit(
+                    ui::fit(
                         if std::io::fs::file_exists(m.token_file) {
                             "bearer: the file is there; its contents go to the server, never to the model"
                         } else {
@@ -5273,7 +5280,7 @@ locus Wand {
             s.put(
                 2,
                 y + 6 + fields,
-                fit(
+                ui::fit(
                     "the server's tools are offered to the main thread as hands, listed in the toolset as `"
                         + (if len(m.name) > 0 { m.name } else { "name" })
                         + "::<tool>` under the ask policy unless the toolset says otherwise; another wand agent's admin server is one such server",
@@ -5291,7 +5298,7 @@ locus Wand {
                 s.put(
                     2,
                     y + 5 + fields,
-                    fit(
+                    ui::fit(
                         "cli: the command runs once per call in the session's tree, the conversation on its stdin; its stdout is the answer. `{model}` takes the role's model (`claude -p --model {model}`); a role written `@name` leaves the command's own default",
                         w - 3,
                     ),
@@ -5305,7 +5312,7 @@ locus Wand {
                 s.put(
                     2,
                     y + 5 + fields,
-                    fit(
+                    ui::fit(
                         if core::vault_slot_present(g.key_slot) {
                             "key: the vault holds " + path
                         } else {
@@ -5322,7 +5329,7 @@ locus Wand {
             s.put(
                 2,
                 y + 7 + fields,
-                fit("roles: a row `model@" + (if len(g.name) > 0 { g.name } else { "name" })
+                ui::fit("roles: a row `model@" + (if len(g.name) > 0 { g.name } else { "name" })
                         + "` sends that role here; bare rows go to the roles' gateway, "
                         + (
                             if len(self.settings.gateway) > 0 {
@@ -5351,7 +5358,7 @@ locus Wand {
             s.put(
                 2,
                 y + 6 + fields,
-                fit(t.name + "   " + t.family + "   " + t.about, w - 3),
+                ui::fit(t.name + "   " + t.family + "   " + t.about, w - 3),
                     -1,
                     -1,
                 0,
@@ -5494,7 +5501,7 @@ locus Wand {
             let px = 2 + tui::str_width(self.prompt);
             let avail = w - px - 1;
             let text = self.prompt_input.value;
-            let lines = if len(text) == 0 { 1 } else { wrapped_count(text, avail) };
+            let lines = if len(text) == 0 { 1 } else { ui::wrapped_count(text, avail) };
             // a proposal being rewritten is long: it gets the room to be read whole
             let most = if self.prompt == "revise:" { 12 } else { 3 };
             let rows = if lines > most { most } else { lines };
@@ -5503,7 +5510,7 @@ locus Wand {
             if len(text) == 0 {
                 self.prompt_input.draw(s, px, HEADER_ROWS, avail);
             } else {
-                let _ = draw_wrapped_bg(
+                let _ = ui::draw_wrapped_bg(
                     s,
                     px,
                     HEADER_ROWS,
@@ -5645,7 +5652,7 @@ locus Wand {
         let hints = hints_x > 40;
         let avail = (if hints { hints_x } else { w - 6 }) - 11;
         s.put(1, 0, "Context:", -1, -1, DIM);
-        s.put(10, 0, fit(cwd, avail), self.pal.prompt, -1, 0);
+        s.put(10, 0, ui::fit(cwd, avail), self.pal.prompt, -1, 0);
         s.put(1, 1, "Backend:", -1, -1, DIM);
         let backend = if self.settings.backend == "none" {
             "none  (:settings)"
@@ -5659,7 +5666,7 @@ locus Wand {
         s.put(
             10,
             1,
-            fit(backend + self.position_note(), avail),
+            ui::fit(backend + self.position_note(), avail),
                 -1,
                 -1,
             if self.settings.backend == "none" { DIM } else { 0 },
@@ -5673,7 +5680,7 @@ locus Wand {
             s.put(
                 1,
                 1,
-                fit(
+                ui::fit(
                     "AGENT GONE: its connection closed and it does not answer. Turns in flight are interrupted; "
                         + "quit (ctrl-c ctrl-c) and open the session again to carry on.",
                     if hints { hints_x - 2 } else { w - 8 },
@@ -5689,7 +5696,7 @@ locus Wand {
     fn draw_conversations(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.visible_count();
         let scope = if len(self.filter) > 0 { "/" + self.filter } else { "all" };
-        draw_title(s, 0, y, w, "Conversations(" + scope + ")[" + to_string(n) + "]");
+        ui::draw_title(s, 0, y, w, "Conversations(" + scope + ")[" + to_string(n) + "]");
         let mut widths: bounded[Int; 8] = [];
         widths.push(6) or discard;
         widths.push(w - 6 - 13 - 13 - 7 - 6) or discard;
@@ -5697,7 +5704,17 @@ locus Wand {
         widths.push(13) or discard;
         widths.push(7) or discard;
         widths.push(0) or discard;
-        draw_cells(s, 1, y + 1, w - 1, "ID\tTITLE\tSTATE\tROLE\tTURNS\tAGE", widths, -1, -1, BOLD);
+        ui::draw_cells(
+            s,
+            1,
+            y + 1,
+            w - 1,
+            "ID\tTITLE\tSTATE\tROLE\tTURNS\tAGE",
+            widths,
+                -1,
+                -1,
+            BOLD,
+        );
         if n == 0 {
             s.put(1, y + 3, "no conversations yet — press n, or :new <title>", -1, -1, DIM);
             return;
@@ -5718,9 +5735,19 @@ locus Wand {
                 + c.role + "\t"
                 + to_string(c.turns) + "\t" + core::age_text(c.born, now);
             if row == self.selected {
-                draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, self.pal.selected_bg, 0);
+                ui::draw_cells(
+                    s,
+                    1,
+                    y + 2 + shown,
+                    w - 1,
+                    cells,
+                    widths,
+                        -1,
+                    self.pal.selected_bg,
+                    0,
+                );
             } else {
-                draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, -1, 0);
+                ui::draw_cells(s, 1, y + 2 + shown, w - 1, cells, widths, -1, -1, 0);
             }
             row = row + 1;
             shown = shown + 1;
@@ -5743,7 +5770,12 @@ locus Wand {
         };
         let nturns = self.record.turn_count(c.id);
         let pending = self.record.pending_amendments(c.id);
-        draw_title(s, 0, y, w, "Conversation(" + c.id + ") " + c.title + "   " + to_string(nturns)
+        ui::draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Conversation(" + c.id + ") " + c.title + "   " + to_string(nturns)
                 + " turns"
                 + (
                     if pending > 0 {
@@ -5809,7 +5841,7 @@ locus Wand {
         let ask_lines = if len(self.ask.value) == 0 {
             1
         } else {
-            wrapped_count(self.ask.value, avail)
+            ui::wrapped_count(self.ask.value, avail)
         };
         let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
         let ask_y = y + h - ask_rows;
@@ -5863,7 +5895,18 @@ locus Wand {
             let skip = ask_lines - ask_rows;
             let fg = if c.admin { 231 } else { -1 };
             let bg = if c.admin { self.pal.bad } else { -1 };
-            let _ = draw_wrapped_bg(s, px, ask_y, avail, self.ask.value, skip, ask_rows, fg, bg, 0);
+            let _ = ui::draw_wrapped_bg(
+                s,
+                px,
+                ask_y,
+                avail,
+                self.ask.value,
+                skip,
+                ask_rows,
+                fg,
+                bg,
+                0,
+            );
             if self.ask.focus {
                 s.set_cursor(px + last_line_width(self.ask.value, avail), ask_y + ask_rows - 1);
             }
@@ -5924,13 +5967,13 @@ locus Wand {
         s.put(
             2,
             y,
-            fit(head, if room > 10 { room } else { 10 }),
+            ui::fit(head, if room > 10 { room } else { 10 }),
                 -1,
                 -1,
             if c.mode == core::Mode::Goal { BOLD } else { DIM },
         );
         s.put(
-            2 + tui::str_width(fit(head, if room > 10 { room } else { 10 })),
+            2 + tui::str_width(ui::fit(head, if room > 10 { room } else { 10 })),
             y,
             tail,
             self.pal_of("strip").prompt,
@@ -6062,12 +6105,12 @@ locus Wand {
             let line = joint + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + "  "
                 + core::at_text(st.at);
             if state == core::StepState::Active {
-                s.put(x, row, fit(line, w), -1, pal.selected_bg, BOLD);
+                s.put(x, row, ui::fit(line, w), -1, pal.selected_bg, BOLD);
             } else {
                 s.put(
                     x,
                     row,
-                    fit(line, w),
+                    ui::fit(line, w),
                     fg,
                         -1,
                     if state == core::StepState::Pending || state == core::StepState::Skipped {
@@ -6080,7 +6123,7 @@ locus Wand {
             if len(tail) > 0 {
                 let used = tui::str_width(line);
                 if used + 4 < w {
-                    s.put(x + used, row, fit(tail, w - used), -1, -1, DIM);
+                    s.put(x + used, row, ui::fit(tail, w - used), -1, -1, DIM);
                 }
             }
             row = row + 1;
@@ -6137,7 +6180,7 @@ locus Wand {
         let words = self.main_hat_words();
         if len(words) > 0 {
             // the hat's words wrap, up to three rows
-            let lines = wrapped_count(words, if w > 6 { w - 2 } else { 4 });
+            let lines = ui::wrapped_count(words, if w > 6 { w - 2 } else { 4 });
             n = n + (if lines > 3 { 3 } else { lines });
         }
         for p in self.people(self.current) {
@@ -6175,7 +6218,7 @@ locus Wand {
             s.put(
                 x,
                 row,
-                fit("main  bare: no hat on  (space puts one on; :hats keeps them)", w),
+                ui::fit("main  bare: no hat on  (space puts one on; :hats keeps them)", w),
                     -1,
                 if focused { pal.selected_bg } else { -1 },
                 DIM,
@@ -6184,7 +6227,7 @@ locus Wand {
             s.put(
                 x,
                 row,
-                fit("⌂ main  " + worn, w),
+                ui::fit("⌂ main  " + worn, w),
                 pal.prompt,
                 if focused { pal.selected_bg } else { -1 },
                 BOLD,
@@ -6193,10 +6236,10 @@ locus Wand {
         row = row + 1;
         let words = if len(worn) > 0 { self.main_hat_words() } else { "" };
         if row < y + h && len(words) > 0 {
-            let lines = wrapped_count(words, w - 2);
+            let lines = ui::wrapped_count(words, w - 2);
             let show = if lines > 3 { 3 } else { lines };
             let room = if row + show > y + h { y + h - row } else { show };
-            let _ = draw_wrapped_bg(s, x + 2, row, w - 2, words, 0, room, -1, -1, DIM);
+            let _ = ui::draw_wrapped_bg(s, x + 2, row, w - 2, words, 0, room, -1, -1, DIM);
             row = row + room;
         }
         for p in self.people(self.current) {
@@ -6204,7 +6247,7 @@ locus Wand {
                 break;
             }
             if p.name != "main" && len(p.hat) > 0 {
-                s.put(x, row, fit("⌂ " + p.name + "  " + p.hat, w), -1, -1, 0);
+                s.put(x, row, ui::fit("⌂ " + p.name + "  " + p.hat, w), -1, -1, 0);
                 row = row + 1;
             }
         }
@@ -6368,7 +6411,7 @@ locus Wand {
             s.put(
                 x,
                 row,
-                fit(line, if room > 8 { room } else { w }),
+                ui::fit(line, if room > 8 { room } else { w }),
                 if lit { pal.model } else if heat >= 0 { heat } else { -1 },
                 if focused { pal.selected_bg } else { -1 },
                 if focused || lit { BOLD } else if p.builtin || !p.on { DIM } else { 0 },
@@ -6657,12 +6700,18 @@ locus Wand {
     /// The hats kept, one row each, and a row to add one; enter opens a hat's page.
     fn draw_hats(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.settings.hats.count();
-        draw_title(s, 0, y, w, "Hats[" + to_string(n) + "]   a file each, in " + core::hats_dir());
+        ui::draw_title(
+            s,
+            0,
+            y,
+            w,
+            "Hats[" + to_string(n) + "]   a file each, in " + core::hats_dir(),
+        );
         let mut widths: bounded[Int; 8] = [];
         widths.push(18) or discard;
         widths.push(14) or discard;
         widths.push(0) or discard;
-        draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tTEXT", widths, -1, -1, BOLD);
+        ui::draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tTEXT", widths, -1, -1, BOLD);
         let worn = self.main_hat();
         let mut i = 0;
         while i <= n && i < h - 4 {
@@ -6676,7 +6725,7 @@ locus Wand {
                 let g = self.settings.hats.at(i) or core::Hat { };
                 let cells = g.name + (if g.name == worn { " ◂ worn" } else { "" }) + "\t"
                     + (if len(g.role) > 0 { g.role } else { "-" }) + "\t" + g.text;
-                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
             } else {
                 s.put(2, row_y, "+ add a hat", -1, bg, DIM);
             }
@@ -6841,7 +6890,7 @@ locus Wand {
     /// The participants kept, one row each, and a row to add one; enter opens a page.
     fn draw_roster(s: tui::Screen, y: Int, w: Int, h: Int) {
         let n = self.settings.participants.count();
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -6855,7 +6904,7 @@ locus Wand {
         widths.push(16) or discard;
         widths.push(14) or discard;
         widths.push(0) or discard;
-        draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tEVERY\tHAT\tBRIEF", widths, -1, -1, BOLD);
+        ui::draw_cells(s, 1, y + 1, w - 1, "NAME\tROLE\tEVERY\tHAT\tBRIEF", widths, -1, -1, BOLD);
         let mut i = 0;
         while i <= n && i < h - 4 {
             let row_y = y + 3 + i;
@@ -6870,7 +6919,7 @@ locus Wand {
                     + to_string(r.every_min) + " min\t" + (if len(r.hat) > 0 { r.hat } else { "-" })
                     + "\t"
                     + r.brief;
-                draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
+                ui::draw_cells(s, 1, row_y, w - 1, cells, widths, -1, bg, 0);
             } else {
                 s.put(2, row_y, "+ add a participant", -1, bg, DIM);
             }
@@ -7343,14 +7392,14 @@ locus Wand {
             }
         }
         if picked.count() == 0 {
-            s.put(x, y + 1, fit("nothing matches yet", w), -1, -1, DIM);
+            s.put(x, y + 1, ui::fit("nothing matches yet", w), -1, -1, DIM);
             return;
         }
         let mut row = 0;
         let mut k = picked.count();
         while k > 0 {
             k = k - 1;
-            draw_event_row(
+            ui::draw_event_row(
                 s,
                 x,
                 y + 1 + row,
@@ -7426,12 +7475,12 @@ locus Wand {
             here,
         );
         if std::str::starts_with(path, "/") || std::str::contains(path, "..") {
-            s.put(x, y + 1, fit("a path inside the tree, without `..`", w), -1, -1, DIM);
+            s.put(x, y + 1, ui::fit("a path inside the tree, without `..`", w), -1, -1, DIM);
             return;
         }
         let text = self.file_text_of(path);
         if len(text) == 0 {
-            s.put(x, y + 1, fit("empty, or not there yet", w), -1, -1, DIM);
+            s.put(x, y + 1, ui::fit("empty, or not there yet", w), -1, -1, DIM);
             return;
         }
         let rows = h - 1;
@@ -7450,7 +7499,7 @@ locus Wand {
         let first = if last > rows { last - rows } else { 0 };
         let mut r = first;
         while r < last {
-            s.put(x, y + 1 + (r - first), fit(lines.at(r) or "", w), -1, -1, 0);
+            s.put(x, y + 1 + (r - first), ui::fit(lines.at(r) or "", w), -1, -1, 0);
             r = r + 1;
         }
     }
@@ -7475,7 +7524,7 @@ locus Wand {
         s.put(
             x,
             y,
-            fit(title, w),
+            ui::fit(title, w),
             if focused { self.pal.prompt } else { -1 },
                 -1,
             if focused { BOLD } else { DIM },
@@ -7528,7 +7577,7 @@ locus Wand {
                 s.put(
                     self.log_x,
                     y + drawn,
-                    fit(
+                    ui::fit(
                         if e.kind == core::EventKind::Reasoning {
                             "thinks"
                         } else if e.kind != core::EventKind::Entry
@@ -7562,7 +7611,7 @@ locus Wand {
                     s.put(
                         self.log_x + GUTTER,
                         y + drawn,
-                        fit(e.label + "   " + e.status, width),
+                        ui::fit(e.label + "   " + e.status, width),
                             -1,
                             -1,
                         DIM,
@@ -7574,7 +7623,7 @@ locus Wand {
                     s.put(
                         self.log_x + GUTTER,
                         y + drawn,
-                        fit(self.waiting_text(e), width),
+                        ui::fit(self.waiting_text(e), width),
                             -1,
                             -1,
                         DIM,
@@ -7582,7 +7631,7 @@ locus Wand {
                     drawn = drawn + 1;
                 }
             } else {
-                let d = draw_wrapped_bg(
+                let d = ui::draw_wrapped_bg(
                     s,
                     self.log_x + GUTTER,
                     y + drawn,
@@ -7707,7 +7756,7 @@ locus Wand {
         while i < n && i - first < rows {
             let e = self.conv_event_at(self.current, i);
             let selected = self.focus == "events" && self.ev_sel == i;
-            draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
+            ui::draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
             i = i + 1;
         }
     }
@@ -7815,7 +7864,7 @@ locus Wand {
             } else {
                 0
             };
-            draw_cells(
+            ui::draw_cells(
                 s,
                 x,
                 y + 1 + (i - first),
@@ -7881,7 +7930,7 @@ locus Wand {
 
     fn draw_turn(s: tui::Screen, y: Int, w: Int, h: Int) {
         let t = self.record.turn_of(self.current, self.open_turn);
-        draw_title(
+        ui::draw_title(
             s,
             0,
             y,
@@ -7895,7 +7944,7 @@ locus Wand {
         widths.push(10) or discard;
         widths.push(w / 2) or discard;
         widths.push(0) or discard;
-        draw_cells(
+        ui::draw_cells(
             s,
             1,
             y + 1,
@@ -7913,7 +7962,7 @@ locus Wand {
         while i < n && i < table_h {
             let e = self.record.event_at(t.conv, t.n, i);
             let bg = if i == self.event_sel { self.pal.selected_bg } else { -1 };
-            draw_cells(
+            ui::draw_cells(
                 s,
                 1,
                 y + 2 + i,
@@ -7937,7 +7986,7 @@ locus Wand {
             true,
         );
         let rows = h - (detail_y - y) - 2;
-        let _ = draw_wrapped(s, 1, detail_y + 1, w - 2, e.detail, 0, rows, -1, 0);
+        let _ = ui::draw_wrapped(s, 1, detail_y + 1, w - 2, e.detail, 0, rows, -1, 0);
         if n == 0 {
             s.put(1, y + 2, "no events", -1, -1, DIM);
         }
@@ -7961,12 +8010,12 @@ locus Wand {
             s.put(
                 3,
                 y + row,
-                fit(self.prompt + name, 20),
+                ui::fit(self.prompt + name, 20),
                 if row == 0 && len(word) > 0 { self.pal.prompt } else { -1 },
                     -1,
                 0,
             );
-            s.put(24, y + row, fit(about, w - 25), -1, -1, DIM);
+            s.put(24, y + row, ui::fit(about, w - 25), -1, -1, DIM);
             row = row + 1;
         }
     }
@@ -7995,7 +8044,7 @@ locus Wand {
             s.put(
                 1,
                 y,
-                fit(
+                ui::fit(
                     "? " + self.pending.name + "  " + what + why + keys,
                     w - 2,
                 ),
@@ -8186,7 +8235,7 @@ locus Wand {
         {
             return 1;
         }
-        return wrapped_count(e.detail, width);
+        return ui::wrapped_count(e.detail, width);
     }
 
     /// Rebuild the two indexes when the log grew or the session changed.

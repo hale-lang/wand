@@ -743,8 +743,9 @@ const DESIGN: String = """
                   position's receiver (loop/admin.hl); linked by the agent alone
     agent/        wand-agent: one session, its hub, its registration
     legs/         wand-legs: a host's claims against an organism's head, one agent per claim
-    ui/           drawing that needs no screen of its own to be tested: pure
-                  functions over a cell grid, checked against what they draw
+    ui/           drawing that needs no screen of its own to be tested: rows of
+                  cells, wrapped text, the graph, the alert; pure functions over
+                  a cell grid, each checked against what it draws
     tui/          wand: the screen
     link/         the link to an agent: the hub ear and caller, and the ear on the nerves
     fleet/        the three programs named together, for `hale fleet check`

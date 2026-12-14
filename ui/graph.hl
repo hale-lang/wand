@@ -7,9 +7,6 @@ import "vendor/pond/tui" as tui;
 import "../core" as core;
 import "../hands" as hands;
 
-const BOLD: Int = 1;
-const DIM: Int = 2;
-
 /// A card is this many rows: its top, its label, the line under it, its bottom.
 const CARD_ROWS: Int = 4;
 /// The narrowest and the widest a card is drawn.

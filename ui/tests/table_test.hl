@@ -1,0 +1,67 @@
+// Rows of cells, titles and wrapped text, as they are drawn.
+import ".." as ui;
+import "vendor/pond/tui" as tui;
+
+fn screen(w: Int, h: Int) -> tui::Screen {
+    let s = tui::Screen { };
+    s.resize(w, h);
+    s.clear();
+    return s;
+}
+
+fn main() {
+    // fit: a text made exactly as wide as its column
+    std::test::assert_eq_str(ui::fit("abc", 5), "abc  ", "a short text is padded");
+    std::test::assert_eq_str(
+        ui::fit("abcdef", 4),
+        "abc…",
+        "a long one is cut, with a mark that it was",
+    );
+    std::test::assert_eq_str(ui::fit("abc", 3), "abc", "one that fits is left alone");
+
+    // a row of tab-separated cells, each in its column; the last takes what is left
+    let s = screen(30, 2);
+    let mut widths: bounded[Int; 8] = [];
+    widths.push(6) or discard;
+    widths.push(10) or discard;
+    widths.push(0) or discard;
+    ui::draw_cells(s, 0, 0, 30, "ID\tTITLE\tSTATE", widths, -1, -1, 0);
+    ui::draw_cells(s, 0, 1, 30, "c1\ta title that is long\tidle", widths, -1, -1, 0);
+    std::test::assert_eq_str(
+        ui::screen_text(s),
+        "ID    TITLE     STATE\n" + "c1    a title … idle\n",
+        "cells keep to their columns, and a long one is cut to its own",
+    );
+
+    // wrapping: counting and drawing walk the text the same way
+    let text = "one two three four five six\n\nseven";
+    std::test::assert_eq_int(
+        ui::wrapped_count(text, 10),
+        5,
+        "words wrap at the width, and a blank line is a line",
+    );
+    let t = screen(12, 6);
+    let drawn = ui::draw_wrapped(t, 0, 0, 10, text, 0, 6, -1, 0);
+    std::test::assert_eq_int(drawn, 5, "as many lines are drawn as were counted");
+    std::test::assert_eq_str(
+        ui::screen_text(t).trim_end() + "\n",
+        "one two\n" + "three four\n" + "five six\n" + "\n" + "seven\n",
+        "and they read as the text does",
+    );
+
+    // skipping lines scrolls; a row limit cuts
+    let u = screen(12, 2);
+    let part = ui::draw_wrapped(u, 0, 0, 10, text, 1, 2, -1, 0);
+    std::test::assert_eq_int(part, 2, "no more rows than were given");
+    std::test::assert_eq_str(
+        ui::screen_text(u),
+        "three four\n" + "five six\n",
+        "starting after the lines skipped",
+    );
+
+    // a title is its text between two blanks, reversed
+    let v = screen(20, 1);
+    ui::draw_title(v, 0, 0, 20, "Hats[2]");
+    std::test::assert(ui::screen_text(v).contains("Hats[2]"), "a title says what the page is");
+    std::test::assert((v.cells.get(3) or tui::Cell { }).attrs >= 16, "in reverse");
+}
