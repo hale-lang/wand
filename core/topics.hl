@@ -63,6 +63,8 @@ fn asks_without(list: bounded[ToolCalled; 8], path: String) -> bounded[ToolCalle
 /// An admin hand changed something: the screen reloads and records it.
 type AdminAction {
     conv: String = "";
+    /// The thread that called the row; "" for a caller over MCP, which has none.
+    thread: String = "";
     name: String = "";
     changed: String = "";
     /// For Admin::goal: the session driven, the action, the objective.

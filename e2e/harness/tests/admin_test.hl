@@ -14,6 +14,25 @@ fn main() {
         len(w.request_with("You were just switched on")) > 0,
         "asked by the session, not the person",
     );
+    // what the admin does is the admin's: its results, and a proposal it files
+    w.script(
+        e2e::call(
+            "add a helper",
+            1,
+            "Admin__propose_team",
+            f"{{\"conv\":\"{w.conv}\",\"summary\":\"a helper\",\"changes\":\"add helper: helps\"}}",
+        )
+            + e2e::say("", "Filed."),
+    );
+    let filing = w.prompt("add a helper to the team");
+    std::test::assert_eq_str(w.exit_of(filing).thread, "admin", "in admin mode the admin answers");
+    std::test::assert_eq_str(w.calls(filing), "Admin::propose_team:ok", "it may propose");
+    std::test::assert_eq_str(
+        w.result_threads(filing),
+        "admin",
+        "and what came back is recorded as the admin's",
+    );
+    std::test::assert_eq_str(w.proposal_line(1), "team pending admin", "as is the proposal");
     w.tell("admin off");
 
     let mut s = w.settings();
@@ -29,5 +48,27 @@ fn main() {
         0,
         "with the hello off, switching to admin asks no model",
     );
-    std::test::assert_eq_int(w.record.turn_count(w.conv), hello, "and starts no turn");
+    std::test::assert_eq_int(w.record.turn_count(w.conv), filing, "and starts no turn");
+
+    // roles: any well-formed one binds, over the surface another harness would use
+    std::test::assert(
+        w.admin("role_bind", r#"{"role":"do.deep","model":"m2"}"#).contains("changed"),
+        "a role beyond the usual four binds",
+    );
+    std::test::assert(
+        w.admin("role_bind", r#"{"role":"do.huge","model":"m2"}"#).contains("not a role"),
+        "a role is mode.size",
+    );
+    std::test::assert(
+        w.admin(
+            "role_bind",
+            r#"{"role":"do.deep","model":"m2@nowhere"}"#,
+        ).contains("no gateway named"),
+        "and its gateway must exist",
+    );
+    std::test::assert_eq_str(
+        core::model_for(w.settings(), "do.deep"),
+        "m2",
+        "the binding is in the settings",
+    );
 }

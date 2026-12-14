@@ -418,6 +418,21 @@ locus World {
         return out;
     }
 
+    /// Whose the tool results of a turn are recorded as, in order: `admin admin`.
+    fn result_threads(turn: Int) -> String {
+        let mut out = "";
+        let n = self.record.events.len();
+        let mut i = 0;
+        while i < n {
+            let e = self.record.events.get(i) or core::TurnEvent { };
+            i = i + 1;
+            if e.conv == self.conv && e.turn == turn && e.kind == core::EventKind::Result {
+                out = out + (if len(out) > 0 { " " } else { "" }) + e.thread;
+            }
+        }
+        return out;
+    }
+
     /// The session's own notes in its event log under one label (`plan`,
     /// `meta`, `hat`, `proposal`, …), a line each.
     fn notes(label: String) -> String {
@@ -493,6 +508,18 @@ fn call(when: String, times: Int, name: String, arguments: String) -> String {
     b.end_object();
     b.end_array();
     return rule(when, times, "", "", b.result());
+}
+
+/// A rule: requests containing `when` are answered with these words, after
+/// the model has taken `delay_ms` to begin.
+fn say_slowly(when: String, text: String, delay_ms: Int) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("when", when);
+    b.string_field("say", text);
+    b.int_field("delay_ms", delay_ms);
+    b.end_object();
+    return b.result() + "\n";
 }
 
 /// A rule: the next `times` requests containing `when` get an answer that

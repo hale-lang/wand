@@ -1,0 +1,51 @@
+// One turn of the person's at a time: a prompt sent while a turn runs waits
+// for it, and the session does not rest while a turn is still running.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "queue" };
+    let _ = w.new_session();
+    // the second prompt's request holds the first question too: its rule comes first
+    w.script(
+        e2e::say("second question", "Second answer.")
+            + e2e::say_slowly("first question", "First answer.", 1200),
+    );
+
+    // two prompts, the second while the first is still being answered
+    w.command("prompt first question");
+    std::time::sleep(300ms);
+    w.command("prompt second question");
+    std::time::sleep(300ms);
+    let _ = w.load();
+    std::test::assert_eq_int(
+        w.record.turn_count(w.conv),
+        1,
+        "the second prompt starts no turn while the first runs",
+    );
+    std::test::assert(
+        w.conversation().state == core::SessionState::Thinking,
+        "and the session is still thinking",
+    );
+
+    let last = w.settle();
+    std::test::assert_eq_int(last, 2, "it runs once the first has settled");
+    std::test::assert_eq_str(
+        w.exit_of(1).detail,
+        "First answer.",
+        "the first turn's answer is its own",
+    );
+    std::test::assert_eq_str(w.exit_of(2).detail, "Second answer.", "and the second's");
+    std::test::assert(
+        w.record.turn_of(w.conv, 2).started >= w.record.turn_of(w.conv, 1).ended,
+        "the second began after the first ended",
+    );
+    std::test::assert(
+        w.asked("second question").contains("First answer."),
+        "so it was asked with the first exchange behind it",
+    );
+    std::test::assert(
+        w.conversation().state == core::SessionState::Idle,
+        "and then the session rests",
+    );
+}

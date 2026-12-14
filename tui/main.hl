@@ -91,6 +91,7 @@ const WAND_COMMANDS: String = """
     pov	read the session as one participant: `pov backend` shows its briefs, its thinking, its calls and its answers, only its events and its own toolset, and what you type goes to it; `pov off` is everyone. `v` in the participants pane does the same
     events	the event log, every session
     agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
+    role	which model answers for a role: `role do.deep sonnet@claude` binds one (`model`, or `model@gateway`), `role do.deep default` unbinds it; alone it lists them. A participant takes a role with `/meta role <name> <role>`
     usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
     gateways	the gateways, each with a page of its own: backend, address or command, key slot, a test; also a row of :settings
     mcp	the MCP servers whose tools the main thread is offered, each with a page: url, token file, the tools listed; also a row of :settings
@@ -1059,6 +1060,14 @@ locus Wand {
     }
 
     fn on_opened(w: core::Where) {
+        if w.conv != self.current {
+            // a point of view belongs to the session it was taken in: another session
+            // opens as itself, or as the planner's when it was left in plan mode
+            let next = self.record.conversations.get(
+                self.record.index_of(w.conv),
+            ) or core::Conversation { };
+            self.pov = if next.plan { "planner" } else { "" };
+        }
         self.current = w.conv;
         self.view = View::Conversation;
         self.offset = -1;
@@ -1618,6 +1627,10 @@ locus Wand {
                 self.view = View::Agents;
                 false
             },
+            "role" | "roles" -> {
+                self.bind_role(rest);
+                false
+            },
             "usage" -> {
                 self.usage = core::week_usage(core::clock());
                 self.back = self.view;
@@ -1711,6 +1724,9 @@ locus Wand {
             },
             "admin" -> {
                 self.send(self.target_id(), "admin " + rest);
+                if self.pov == "planner" {
+                    self.set_pov("");
+                }
                 false
             },
             "plan" -> {
@@ -1914,6 +1930,9 @@ locus Wand {
                 self.record.index_of(self.current),
             ) or core::Conversation { };
             self.send(self.current, if c.admin { "admin off" } else { "admin on" });
+            if self.pov == "planner" {
+                self.set_pov(""); // admin's words are not the planner's to show
+            }
             return false;
         }
         if e.key == "tab" && self.focus == "ask" && len(self.ask.value) == 0 {
@@ -3721,6 +3740,30 @@ locus Wand {
                 "read roots: " + s.read_roots
             },
         );
+    }
+
+    /// `:role`: the roles bound, or one bound to a model (`default` unbinds it).
+    fn bind_role(rest: String) {
+        let (role, model0) = rest.trim().cut(" ") or(rest.trim(), "");
+        if len(role) == 0 {
+            self.say_flash("roles: " + core::roles_line(self.settings));
+            return;
+        }
+        let model = if model0.trim() == "default" { "" } else { model0.trim() };
+        if len(model0.trim()) == 0 {
+            self.say_flash(
+                f"{role}: {core::role_text(self.settings, role)}  (:role {role} <model@gateway> binds it)",
+            );
+            return;
+        }
+        let why = core::role_refusal(self.settings, role, model);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.save_and_adopt(core::with_role(self.settings, role, model));
+        self.reload_session();
+        self.say_flash(f"{role} → {core::role_text(self.settings, role)}");
     }
 
     /// The approve mode: a word, or the next one in the cycle ask → auto → all.
