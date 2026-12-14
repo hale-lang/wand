@@ -1,0 +1,191 @@
+// A hat's page. A hat is a file of sections, so its page has as many rows
+// as the hat has sections, between the rows every hat has: a section's row
+// is edited as one line, and saved empty the section goes.
+
+/// A row of a hat's page. The sections sit between `Wear` and `AddSection`,
+/// each carrying which section it is.
+type HatRow = enum {
+    Name,
+    Role,
+    /// Enter puts the hat on the main thread, or takes it off.
+    Wear,
+    Section(Int),
+    /// Typed into, it adds a section after the last.
+    AddSection,
+    /// Enter allows the sources that wait for the person.
+    Sources,
+    /// Where the hat's file is, for any editor.
+    File,
+};
+
+/// How many rows come before a hat's sections.
+const HAT_ROWS_ABOVE: Int = 3;
+
+/// The row at `at` on the page of a hat with `sections` sections.
+fn hat_row(at: Int, sections: Int) -> HatRow {
+    if at >= HAT_ROWS_ABOVE && at < HAT_ROWS_ABOVE + sections {
+        return HatRow::Section(at - HAT_ROWS_ABOVE);
+    }
+    return match at - (if at >= HAT_ROWS_ABOVE { sections } else { 0 }) {
+        0 -> HatRow::Name,
+        1 -> HatRow::Role,
+        2 -> HatRow::Wear,
+        3 -> HatRow::AddSection,
+        4 -> HatRow::Sources,
+        _ -> HatRow::File,
+    };
+}
+
+/// Where the row that adds a section is: the first row after the sections.
+fn hat_add_row(sections: Int) -> Int {
+    return HAT_ROWS_ABOVE + sections;
+}
+
+fn hat_press(row: HatRow) -> Press {
+    return match row {
+        .Wear | .Sources | .File -> Press::Act,
+        _ -> Press::Edit,
+    };
+}
+
+/// A section's row: its source and when it loads, or its words on one line.
+/// `loaded` is what a wearer in this session has loaded for it, "" for nothing.
+fn section_shown(s: core::Settings, sec: core::Section, loaded: String) -> String {
+    if len(sec.source) == 0 {
+        return sec.body.replace("\n", " ⏎ ");
+    }
+    return sec.source + (if sec.every_turn { "   every turn" } else { "   at the first turn" })
+        + (if core::source_ok(s, sec.source) { "" } else { "   waits for you" }) + loaded;
+}
+
+/// A hat's page as a form. `worn` is the hat the main thread wears now;
+/// `loaded` has a note per section, in order, of what a wearer has loaded.
+fn hat_form(s: core::Settings, name: String, worn: String, loaded: bounded[String; 32]) -> Form {
+    let hat = core::hat_named(s, name);
+    let sections = core::parse_sections(hat.text);
+    let waiting = core::sources_waiting(s, hat);
+    let mut form = Form {
+        keys: "a section saved empty goes  ·  d drops this hat",
+        title: "Hat(" + (if len(name) > 0 { name } else { "new" })
+            + ")   the context a speaker wears: who it is, its standing instructions, kept in "
+            + core::settings_path(),
+    };
+    for at in 0..(HAT_ROWS_ABOVE + sections.count() + 3) {
+        let row = hat_row(at, sections.count());
+        let section = match row {
+            .Section(k) -> sections.at(k) or core::Section { },
+            _ -> core::Section { },
+        };
+        let label = match row {
+            .Name -> "name",
+            .Role -> "role",
+            .Wear -> "wear it",
+            .Section(_) -> if len(section.heading) > 0 {
+                "# " + section.heading
+            } else {
+                "(words)"
+            },
+            .AddSection -> "+ section",
+            .Sources -> "sources",
+            .File -> "file",
+        };
+        let shown = match row {
+            .Name -> if len(hat.name) > 0 { hat.name } else { "(enter to name it)" },
+            .Role -> if len(hat.role) > 0 {
+                hat.role
+            } else {
+                "(the wearer's own; enter sets one, like think.deep)"
+            },
+            .Wear -> if len(hat.name) == 0 {
+                "name it first"
+            } else if worn == hat.name {
+                "enter takes it off the main thread"
+            } else {
+                "enter puts it on the main thread of this session"
+            },
+            .Section(k) -> section_shown(s, section, loaded.at(k) or ""),
+            .AddSection -> "enter adds one:  heading :: words   or   heading :: source: file:docs/x.md | every turn",
+            .Sources -> if len(waiting) > 0 {
+                "enter allows: " + waiting.replace("\n", "; ")
+            } else {
+                "nothing waits for you  (a cmd: or url: source runs once you allow it)"
+            },
+            .File -> core::hat_path(hat.name)
+                + "   any editor; read again at the wearer's next turn",
+        };
+        let raw = match row {
+            .Name -> hat.name,
+            .Role -> hat.role,
+            .Section(_) -> core::section_line(section),
+            _ -> "",
+        };
+        form.rows.push(FormRow { label: label, shown: shown, raw: raw, press: hat_press(row) }) or {
+            break;
+        };
+    }
+    form.notes.push(
+        "a hat is a file of sections; a section is its words, or a source they come from (file:, cmd:, url:, hat:), loaded when its wearer first turns or every turn. /hat refresh loads again",
+    ) or discard;
+    return form;
+}
+
+/// The settings with one row of the hat `name` set to what was typed. A
+/// section's row typed empty takes the section out.
+fn hat_edited(s: core::Settings, name: String, row: HatRow, typed: String) -> Edited {
+    let value = typed.trim();
+    let mut hat = core::hat_named(s, name);
+    if row == HatRow::Name {
+        let word = value.lower();
+        if len(word) == 0 || word.contains(" ") {
+            return refused("a hat's name is one word");
+        }
+        if word == name {
+            return Edited { settings: core::copy_settings(s), name: name };
+        }
+        if len(name) == 0 {
+            return Edited { settings: core::with_hat(s, core::Hat { name: word }), name: word };
+        }
+        // renamed, it is the same hat under its new name
+        return Edited {
+            settings: core::with_hat(
+                core::without_hat(s, name),
+                core::Hat { name: word, text: hat.text, role: hat.role },
+            ),
+            name: word,
+        };
+    }
+    if len(name) == 0 {
+        return refused("name the hat first");
+    }
+    let sections = core::parse_sections(hat.text);
+    match row {
+        .Role -> {
+            hat.role = value;
+        },
+        .Section(at) -> {
+            let mut next: bounded[core::Section; 32] = [];
+            for k in 0..sections.count() {
+                if k != at {
+                    next.push(sections.at(k) or core::Section { }) or discard;
+                } else if len(value) > 0 {
+                    next.push(core::section_from_line(value)) or discard;
+                }
+            }
+            hat.text = core::sections_text(next);
+        },
+        .AddSection -> {
+            if len(value) == 0 {
+                return Edited { settings: core::copy_settings(s), name: name };
+            }
+            let mut next = sections;
+            next.push(core::section_from_line(value)) or {
+                return refused("a hat holds 32 sections; this one is full");
+            };
+            hat.text = core::sections_text(next);
+        },
+        _ -> {
+            return refused("that row is not typed into");
+        },
+    }
+    return Edited { settings: core::with_hat(s, hat), name: name };
+}

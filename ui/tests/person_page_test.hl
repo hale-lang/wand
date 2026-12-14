@@ -13,43 +13,42 @@ fn main() {
 
     // an edit is the line a person could have typed
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::Role, " think.quick "),
+        ui::person_typed(critic, ui::PersonRow::Role, " think.quick ").line,
         "meta role critic think.quick",
         "its role",
     );
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::Brief, "watch the tests"),
+        ui::person_typed(critic, ui::PersonRow::Brief, "watch the tests").line,
         "meta brief critic: watch the tests",
         "its brief",
     );
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::EveryTurns, "2"),
+        ui::person_typed(critic, ui::PersonRow::EveryTurns, "2").line,
         "meta every critic 2 20",
         "how often by turns keeps the minutes",
     );
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::EveryMinutes, "5"),
+        ui::person_typed(critic, ui::PersonRow::EveryMinutes, "5").line,
         "meta every critic 4 5",
         "and by minutes keeps the turns",
     );
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::Tools, ""),
+        ui::person_typed(critic, ui::PersonRow::Tools, "").line,
         "meta tools critic all",
         "tools typed empty are the session's again",
     );
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::Hat, "auditor"),
+        ui::person_typed(critic, ui::PersonRow::Hat, "auditor").line,
         "meta hat critic auditor",
         "a hat by name",
     );
     std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::Hat, ""),
+        ui::person_typed(critic, ui::PersonRow::Hat, "").line,
         "meta hat critic off",
         "and no hat is `off`",
     );
-    std::test::assert_eq_str(
-        ui::person_typed(critic, ui::PersonRow::Save, "x"),
-        "",
+    std::test::assert(
+        len(ui::person_typed(critic, ui::PersonRow::Save, "x").why) > 0,
         "a row that acts is not typed into",
     );
 
@@ -83,13 +82,12 @@ fn main() {
     // main is built in: its hat is the session's, and nothing else is its page's to change
     let main = core::Participant { name: "main", builtin: true, brief: "does the work" };
     std::test::assert_eq_str(
-        ui::person_typed(main, ui::PersonRow::Hat, "auditor"),
+        ui::person_typed(main, ui::PersonRow::Hat, "auditor").line,
         "hat auditor",
         "main wears the session's hat",
     );
-    std::test::assert_eq_str(
-        ui::person_typed(main, ui::PersonRow::Role, "think.quick"),
-        "",
+    std::test::assert(
+        len(ui::person_typed(main, ui::PersonRow::Role, "think.quick").why) > 0,
         "a builtin's role is not its page's",
     );
     let page = ui::person_form(main, "c1");

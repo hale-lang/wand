@@ -32,6 +32,10 @@ type Form {
     rows: bounded[FormRow; 48];
     /// Lines under the rows, about the page as a whole.
     notes: bounded[String; 4];
+    /// What other keys do on this page, for the line under its rows.
+    keys: String = "";
+    /// What esc does, said the same way.
+    back: String = "esc back";
 }
 
 /// What the keys do on a row, for the line under the form.
@@ -59,7 +63,6 @@ fn draw_form(
     selected: Int,
     editing: Bool,
     edit: tui::TextInput,
-    keys: String,
     pal: core::Palette
 ) {
     draw_title(s, 0, y, w, form.title);
@@ -95,11 +98,15 @@ fn draw_form(
     let hint = if editing {
         "enter save  ·  ctrl-u clears  ·  esc cancel"
     } else {
-        press_hint(press) + (if len(press_hint(press)) > 0 && len(keys) > 0 { "  ·  " } else { "" })
-            + keys
-            + "  ·  esc back"
+        let mut said = "";
+        for part in [press_hint(press), form.keys, form.back] {
+            if len(part) > 0 {
+                said = said + (if len(said) > 0 { "  ·  " } else { "" }) + part;
+            }
+        }
+        said
     };
-    s.put(2, y + 3 + i, fit(hint.trim_prefix("  ·  "), w - 3), -1, -1, DIM);
+    s.put(2, y + 3 + i, fit(hint, w - 3), -1, -1, DIM);
     let mut at = y + 5 + i;
     for note in form.notes {
         s.put(2, at, fit(note, w - 3), -1, -1, DIM);
@@ -118,4 +125,12 @@ type Edited {
 
 fn refused(why: String) -> Edited {
     return Edited { why: why };
+}
+
+/// What an edit on a page says to the agent, for a page whose subject is
+/// the agent's to change: the line, as a person could have typed it, or
+/// why nothing is said.
+type Said {
+    line: String = "";
+    why: String = "";
 }

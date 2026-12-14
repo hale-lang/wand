@@ -382,7 +382,7 @@ const KB_JSON: String = """
      {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
-      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, CONFIG_FIELDS, DONE_FG, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, last_line_width, Seg, live_fg, kind_mark, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
+      "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: GUTTER, HEADER_ROWS, DIM, BOLD, REVERSE, DONE_FG, SESSION_COMMANDS, View, WAND_COMMANDS, SESSION_KEYS, LIST_KEYS, SPINNER, Wand, glint, spark, last_line_width, Seg, live_fg, kind_mark, dir_of, agent_binary, spawn_agent, main, clears, proposed_steps"
      },
      {
       "topic": "module/tui/program.hl",
@@ -400,9 +400,14 @@ const KB_JSON: String = """
       "text": "The alert: one line that says something waits for the person, and\nblinks so it is seen from across the room.\n\nDeclares: alert_text, draw_alert"
      },
      {
+      "topic": "module/ui/config_page.hl",
+      "title": "module ui/config_page.hl",
+      "text": "A session's own page: its title, the workflow it follows and that\nworkflow's steps. The session is the agent's to change, so an edit is a\nline said to it.\n\nDeclares: ConfigRow, config_row, config_form, config_typed"
+     },
+     {
       "topic": "module/ui/form.hl",
       "title": "module ui/form.hl",
-      "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form, Edited, refused"
+      "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form, Edited, refused, Said"
      },
      {
       "topic": "module/ui/gateway_page.hl",
@@ -413,6 +418,11 @@ const KB_JSON: String = """
       "topic": "module/ui/graph.hl",
       "title": "module ui/graph.hl",
       "text": "A graph, drawn: each node a small card, the ranks side by side with\narrows between them when the width allows, one under another when it\ndoes not. Pure drawing over a screen: it keeps nothing, and what it\ndraws for a given graph and size is always the same.\n\nDeclares: CARD_ROWS, CARD_MIN, CARD_MAX, GAP, GAP_ROWS, BESIDE, draw_graph, card_width, draw_across, draw_down, draw_card, tone_color, rail, line, clip, screen_text"
+     },
+     {
+      "topic": "module/ui/hat_page.hl",
+      "title": "module ui/hat_page.hl",
+      "text": "A hat's page. A hat is a file of sections, so its page has as many rows\nas the hat has sections, between the rows every hat has: a section's row\nis edited as one line, and saved empty the section goes.\n\nDeclares: HatRow, HAT_ROWS_ABOVE, hat_row, hat_add_row, hat_press, section_shown, hat_form, hat_edited"
      },
      {
       "topic": "module/ui/mcp_page.hl",

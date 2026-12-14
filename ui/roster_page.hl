@@ -69,6 +69,7 @@ fn roster_raw(p: core::SavedParticipant, row: RosterRow) -> String {
 fn roster_form(s: core::Settings, name: String) -> Form {
     let p = core::participant_named(s, name);
     let mut form = Form {
+        keys: "space cycles the hat  ·  d removes from the roster",
         title: "Participant(" + (if len(name) > 0 { name } else { "new" })
             + ")   kept to add to any session, in " + core::settings_path(),
     };

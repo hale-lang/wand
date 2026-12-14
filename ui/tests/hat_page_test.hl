@@ -1,0 +1,151 @@
+// A hat's page: a row per section, and what an edit makes of the hat.
+import ".." as ui;
+import "../../core" as core;
+
+fn sections_of(s: core::Settings, name: String) -> bounded[core::Section; 32] {
+    return core::parse_sections(core::hat_named(s, name).text);
+}
+
+fn main() {
+    let s = core::Settings { };
+    let none: bounded[String; 32] = [];
+
+    // the rows: three above the sections, three below, however many between
+    std::test::assert(ui::hat_row(2, 0) == ui::HatRow::Wear, "the third row wears the hat");
+    std::test::assert(
+        ui::hat_row(3, 0) == ui::HatRow::AddSection,
+        "a hat with no sections has the adding row next",
+    );
+    std::test::assert(
+        ui::hat_row(3, 2) == ui::HatRow::Section(0),
+        "a hat with sections has its first there",
+    );
+    std::test::assert(ui::hat_row(4, 2) == ui::HatRow::Section(1), "and its second after");
+    std::test::assert(ui::hat_row(5, 2) == ui::HatRow::AddSection, "then the adding row");
+    std::test::assert(ui::hat_row(7, 2) == ui::HatRow::File, "and its file last");
+
+    // named first, in lower case
+    std::test::assert(
+        len(ui::hat_edited(s, "", ui::HatRow::Role, "think.deep").why) > 0,
+        "a hat is named before it is set",
+    );
+    std::test::assert(
+        len(ui::hat_edited(s, "", ui::HatRow::Name, "two words").why) > 0,
+        "its name is one word",
+    );
+    let named = ui::hat_edited(s, "", ui::HatRow::Name, "Auditor");
+    std::test::assert_eq_str(named.name, "auditor", "and is kept in lower case");
+
+    // sections: added at the end, rewritten in place, and gone when saved empty
+    let one = ui::hat_edited(
+        named.settings,
+        "auditor",
+        ui::HatRow::AddSection,
+        "Stance :: Doubt every claim.",
+    );
+    let two = ui::hat_edited(
+        one.settings,
+        "auditor",
+        ui::HatRow::AddSection,
+        "Rules :: source: file:docs/rules.md | every turn",
+    );
+    let secs = sections_of(two.settings, "auditor");
+    std::test::assert_eq_int(secs.count(), 2, "two sections added");
+    std::test::assert_eq_str(
+        (secs.at(0) or core::Section { }).heading,
+        "Stance",
+        "the first keeps its heading",
+    );
+    std::test::assert_eq_str(
+        (secs.at(1) or core::Section { }).source,
+        "file:docs/rules.md",
+        "the second names its source",
+    );
+    std::test::assert((secs.at(1) or core::Section { }).every_turn, "and loads every turn");
+
+    let page = ui::hat_form(two.settings, "auditor", "", none);
+    std::test::assert_eq_int(page.rows.count(), 8, "the page has a row for each");
+    std::test::assert_eq_str(
+        (page.rows.at(3) or ui::FormRow { }).label,
+        "# Stance",
+        "a section's row is labelled by its heading",
+    );
+    std::test::assert_eq_str(
+        (page.rows.at(3) or ui::FormRow { }).shown,
+        "Doubt every claim.",
+        "and shows its words",
+    );
+    std::test::assert(
+        (page.rows.at(4) or ui::FormRow { }).shown.starts_with("file:docs/rules.md   every turn"),
+        "or its source and when it loads",
+    );
+    std::test::assert_eq_str(
+        (page.rows.at(4) or ui::FormRow { }).raw,
+        "Rules :: source: file:docs/rules.md | every turn",
+        "a section is edited as the line that made it",
+    );
+
+    let rewritten = ui::hat_edited(
+        two.settings,
+        "auditor",
+        ui::HatRow::Section(0),
+        "Stance :: Trust, then verify.",
+    );
+    std::test::assert_eq_str(
+        (sections_of(rewritten.settings, "auditor").at(0) or core::Section { }).body,
+        "Trust, then verify.",
+        "a section is rewritten in place",
+    );
+    std::test::assert_eq_int(
+        sections_of(rewritten.settings, "auditor").count(),
+        2,
+        "beside the others",
+    );
+    let dropped = ui::hat_edited(two.settings, "auditor", ui::HatRow::Section(0), "");
+    std::test::assert_eq_int(
+        sections_of(dropped.settings, "auditor").count(),
+        1,
+        "saved empty, a section goes",
+    );
+    std::test::assert_eq_str(
+        (sections_of(dropped.settings, "auditor").at(0) or core::Section { }).heading,
+        "Rules",
+        "and the rest stay",
+    );
+    let unchanged = ui::hat_edited(two.settings, "auditor", ui::HatRow::AddSection, "  ");
+    std::test::assert_eq_int(
+        sections_of(unchanged.settings, "auditor").count(),
+        2,
+        "nothing typed adds nothing",
+    );
+
+    // worn, the page offers to take it off; renamed, it keeps its sections
+    std::test::assert(
+        (
+            ui::hat_form(two.settings, "auditor", "auditor", none).rows.at(2) or ui::FormRow { }
+        ).shown.contains("takes it off"),
+        "a hat that is worn can be taken off",
+    );
+    let renamed = ui::hat_edited(two.settings, "auditor", ui::HatRow::Name, "skeptic");
+    std::test::assert_eq_int(
+        sections_of(renamed.settings, "skeptic").count(),
+        2,
+        "renamed, a hat keeps its sections",
+    );
+    std::test::assert_eq_int(
+        sections_of(renamed.settings, "auditor").count(),
+        0,
+        "under its new name only",
+    );
+
+    // what a wearer has loaded is shown on the section's row
+    let mut loaded: bounded[String; 32] = [];
+    loaded.push("") or discard;
+    loaded.push("   · main loaded 2.1k 3m ago") or discard;
+    std::test::assert(
+        (
+            ui::hat_form(two.settings, "auditor", "", loaded).rows.at(4) or ui::FormRow { }
+        ).shown.ends_with("3m ago"),
+        "with what a wearer loaded for it",
+    );
+}
