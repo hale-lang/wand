@@ -1,0 +1,41 @@
+// The alert: one line that says something waits for the person, and
+// blinks so it is seen from across the room.
+
+const REVERSE: Int = 16;
+
+/// What waits for the person, in one line; "" when nothing does. `hand` is
+/// the hand waiting for a yes or a no ("" for none), `proposals` how many
+/// proposals wait for review.
+fn alert_text(hand: String, proposals: Int) -> String {
+    let asks = if len(hand) > 0 { hand + " waits for your answer: y / n" } else { "" };
+    let reviews = if proposals == 1 {
+        "1 proposal to review: /review"
+    } else if proposals > 1 {
+        f"{proposals} proposals to review: /review"
+    } else {
+        ""
+    };
+    if len(asks) > 0 && len(reviews) > 0 {
+        return "⚑ " + asks + "  ·  " + reviews;
+    }
+    return if len(asks) + len(reviews) > 0 { "⚑ " + asks + reviews } else { "" };
+}
+
+/// Draw the alert at the right end of `row`, lit or unlit: a caller that
+/// alternates the two as time passes makes it blink. It is bold and in the
+/// theme's colour for trouble either way, so it reads in both phases, and
+/// its mark says what it is where a theme has one colour.
+fn draw_alert(s: tui::Screen, w: Int, row: Int, text: String, lit: Bool, pal: core::Palette) {
+    if len(text) == 0 {
+        return;
+    }
+    let label = " " + clip(text, w - 4) + " ";
+    s.put(
+        w - tui::str_width(label) - 1,
+        row,
+        label,
+        pal.bad,
+            -1,
+        if lit { BOLD + REVERSE } else { BOLD },
+    );
+}

@@ -1,0 +1,43 @@
+// The alert: what it says for what waits, and where it is drawn.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn main() {
+    std::test::assert_eq_str(ui::alert_text("", 0), "", "nothing waits: no alert");
+    std::test::assert_eq_str(
+        ui::alert_text("", 1),
+        "⚑ 1 proposal to review: /review",
+        "one proposal",
+    );
+    std::test::assert_eq_str(ui::alert_text("", 3), "⚑ 3 proposals to review: /review", "several");
+    std::test::assert_eq_str(
+        ui::alert_text("Ops::exec", 0),
+        "⚑ Ops::exec waits for your answer: y / n",
+        "a hand waiting",
+    );
+    std::test::assert_eq_str(
+        ui::alert_text("Files::write", 2),
+        "⚑ Files::write waits for your answer: y / n  ·  2 proposals to review: /review",
+        "both, the hand first",
+    );
+
+    let s = tui::Screen { };
+    s.resize(50, 3);
+    s.clear();
+    ui::draw_alert(s, 50, 1, ui::alert_text("", 1), true, core::Palette { });
+    let drawn = ui::screen_text(s);
+    std::test::assert(drawn.contains("⚑ 1 proposal to review: /review"), "the alert is on its row");
+    let lit = s.cells.get(1 * 50 + 48) or tui::Cell { };
+    std::test::assert(lit.attrs >= 16, "lit, it is in reverse");
+    ui::draw_alert(s, 50, 1, ui::alert_text("", 1), false, core::Palette { });
+    let unlit = s.cells.get(1 * 50 + 48) or tui::Cell { };
+    std::test::assert(
+        unlit.attrs < 16 && unlit.attrs > 0,
+        "unlit, it is still bold: it reads in both phases",
+    );
+
+    s.clear();
+    ui::draw_alert(s, 50, 1, "", true, core::Palette { });
+    std::test::assert_eq_str(ui::screen_text(s).trim(), "", "with nothing to say it draws nothing");
+}
