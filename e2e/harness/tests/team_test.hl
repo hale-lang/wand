@@ -1,0 +1,96 @@
+// Participants: one a person adds holds the session's hands, narrowed and
+// never widened; it answers when spoken to, performs a step with what it
+// holds, and only reads when it checks in by itself.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "team" };
+    let mut s = w.settings();
+    s.flows.push(
+        core::Flow { name: "note", text: "Note @{scout} work: write the note" },
+    ) or discard;
+    w.use_settings(s);
+    let _ = w.new_session();
+
+    w.tell("meta add scout: reads the tree and reports");
+    std::test::assert_eq_str(w.participant("scout").name, "scout", "a participant joins");
+    std::test::assert_eq_str(w.participant("scout").tools, "", "holding the session's toolset");
+
+    // spoken to, it answers as itself with the session's hands
+    w.script(e2e::say("", "I am scout."));
+    let first = w.prompt("@scout who are you?");
+    std::test::assert_eq_str(
+        w.exit_of(first).thread,
+        "scout",
+        "a prompt that starts @scout is scout's turn",
+    );
+    std::test::assert_eq_str(w.exit_of(first).detail, "I am scout.", "and its answer");
+    std::test::assert(
+        w.request_with("who are you?").contains("Files__write"),
+        "it holds the hands main holds",
+    );
+
+    // narrowed, it is offered only what it holds
+    w.tell("meta tools scout reads");
+    std::test::assert_eq_str(
+        w.participant("scout").tools,
+        core::READ_HANDS,
+        "reads is the hands that change nothing",
+    );
+    w.script(e2e::say("", "Looked."));
+    let _ = w.prompt("@scout look around");
+    let narrowed = w.request_with("look around");
+    std::test::assert(narrowed.contains("Files__read"), "a narrowed participant keeps its reads");
+    std::test::assert(!narrowed.contains("Files__write"), "and is not offered a write");
+    std::test::assert(!narrowed.contains("Ops__exec"), "nor the shell");
+    std::test::assert(
+        narrowed.contains("who are you?"),
+        "and remembers what was said to it before",
+    );
+
+    // main is untouched by a participant's toolset
+    w.script(e2e::say("", "I am main."));
+    let mine = w.prompt("hello main");
+    std::test::assert_eq_str(w.exit_of(mine).thread, "main", "a plain prompt is main's");
+    std::test::assert(
+        w.request_with("hello main").contains("Files__write"),
+        "main holds the session's toolset",
+    );
+    std::test::assert(
+        !w.request_with("hello main").contains("I am scout."),
+        "and its history is its own",
+    );
+
+    // a step it performs: its narrowed hands, and always the verdict
+    w.script(
+        e2e::call(
+            "performing one step",
+            1,
+            "Work__fail",
+            r#"{"reason":"I hold no hand that writes"}"#,
+        )
+            + e2e::say("", "{}"),
+    );
+    w.tell("flow use note");
+    w.command("goal write the note");
+    let _ = w.settle();
+    let step = w.request_with("performing one step");
+    std::test::assert(step.contains("You are scout"), "the step is scout's to perform");
+    std::test::assert(!step.contains("Files__write"), "with the hands it holds, no more");
+    std::test::assert(
+        step.contains("Work__done") && step.contains("Work__fail"),
+        "and the verdict, which narrowing never takes",
+    );
+    w.command("goal stop");
+    let _ = w.settle();
+
+    // checking in by itself it only reads, whatever it holds
+    w.tell("meta tools scout all");
+    w.script(e2e::say("", "All quiet."));
+    w.command("meta now scout");
+    let _ = w.settle();
+    let check_in = w.request_with("Check in now, scout");
+    std::test::assert(check_in.contains("Files__read"), "a check-in may read the tree");
+    std::test::assert(!check_in.contains("Files__write"), "and changes nothing");
+}

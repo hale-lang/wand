@@ -23,7 +23,7 @@ jobs:
         run: hale fmt --check .
       - name: Check and verify every seed
         run: |
-          for s in core loop link agent tui legs model hands; do
+          for s in core loop link agent tui legs model hands e2e/gateway e2e/harness; do
             hale check "./$s" && hale verify "./$s"
           done
           # what the Hale primer shows is real code: the tower and the fleet compile and verify
@@ -44,6 +44,17 @@ jobs:
           hale fmt ./core ./hands >/dev/null
           git diff --exit-code -- hands/tools_gen.hl hands/primer_gen.hl core/admin_tools_gen.hl core/design_gen.hl core/kb_gen.hl \
             || { echo "a generated file is stale: rerun hands/tools.sh, hands/primer.sh, core/admin.sh or core/design.sh and commit"; exit 1; }
+
+  e2e:
+    name: end to end
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/hale
+      - name: Build the agent and the scripted gateway
+        run: hale build ./agent && hale build ./e2e/gateway
+      - name: Drive the agent through its scenarios
+        run: hale test ./e2e/harness
 
   agent:
     name: agent

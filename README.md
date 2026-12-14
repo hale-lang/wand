@@ -736,6 +736,10 @@ legs/         wand-legs: a host's claims against an organism's head, one agent p
 tui/          wand: the screen
 link/         the link to an agent: the hub ear and caller, and the ear on the nerves
 fleet/        the three programs named together, for `hale fleet check`
+e2e/          the end-to-end tests: a scripted model gateway (e2e/gateway), the
+              harness that gives an agent a world of its own and drives it
+              over MCP (e2e/harness), its scenarios (e2e/harness/tests), and
+              session records earlier releases wrote (e2e/fixtures)
 .github/      the install action, ci, build-binaries, release and nightly
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
@@ -764,8 +768,19 @@ hale fmt --check .
 Every push and pull request runs `ci.yml`: the tree formatted, every seed
 checked and verified, the fleet's claims, the hands' and the model client's
 tests, the generated files equal to what their generators write, the three
-programs built on Linux and on macOS, and the agent started headless to see
-it register. A `v*` tag runs `release.yml`, which builds the three programs
+programs built on Linux and on macOS, the agent started headless to see
+it register, and the end-to-end scenarios.
+
+The end-to-end tests are Hale like the rest: `hale build ./agent && hale
+build ./e2e/gateway && hale test ./e2e/harness`. Each scenario starts a
+real agent in a temporary tree with its own configuration, vault and
+registry, beside a gateway that answers from a script, drives the agent
+over its MCP surfaces as a screen or another harness would, and asserts on
+the session's record and on what was sent to the model. One of them opens
+a session recorded by an earlier release (`e2e/fixtures/`), reads it whole
+and takes another turn in it: the test that a change to the record's shape
+has to keep passing. `WAND_E2E_KEEP=1` leaves a scenario's world under
+`/tmp` to look at. A `v*` tag runs `release.yml`, which builds the three programs
 for every target and attaches the tarballs to the release; a `v0.*` tag is a
 pre-release. `nightly.yml` publishes main's newest green commit daily as a
 `nightly-YYYY-MM-DD` pre-release, keeping fourteen, and once a day builds

@@ -1,0 +1,154 @@
+// Proposals: a change to the team, the plan or the flows is checked when it
+// is made, waits for the person, and takes effect when approved; plan mode
+// turns the prompt to the planner, which proposes and changes nothing.
+import ".." as e2e;
+
+fn team(conv: String, changes: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("conv", conv);
+    b.string_field("summary", "a change to the team");
+    b.string_field("changes", changes);
+    b.end_object();
+    return b.result();
+}
+
+fn main() {
+    let w = e2e::World { name: "proposals" };
+    let conv = w.new_session();
+
+    // checked when it is made
+    std::io::fs::write_file(
+        "/tmp/wand-e2e-debug.txt",
+        w.rpc(w.admin_url, "Admin__propose_team", team(conv, "drop main")),
+    ) or discard;
+    std::test::assert(
+        w.admin("propose_team", team(conv, "drop main")).contains("built in"),
+        "a built-in participant stays",
+    );
+    std::test::assert(
+        w.admin("propose_team", team(conv, "add b: builds\nrole b do.hale")).contains("not a role"),
+        "a role is mode.size",
+    );
+    std::test::assert(
+        w.admin(
+            "propose_team",
+            team(conv, "tools ghost reads"),
+        ).contains("no participant named ghost"),
+        "a change names someone the session has",
+    );
+    let _ = w.load();
+    std::test::assert_eq_int(w.record.amendments.len(), 0, "a refused proposal is never filed");
+
+    // it waits, then takes effect as written
+    let filed = w.admin(
+        "propose_team",
+        team(
+            conv,
+            "add builder: writes the library\nrole builder do.standard\nadd watcher: watches\nevery watcher 6 30",
+        ),
+    );
+    std::test::assert(filed.contains("changed"), "a sound proposal is filed");
+    std::time::sleep(300ms);
+    let _ = w.load();
+    std::test::assert_eq_str(
+        w.proposal(1).state + " " + w.proposal(1).kind + " " + w.proposal(1).from,
+        "pending team mcp",
+        "and waits for the person",
+    );
+    std::test::assert_eq_str(w.participant("builder").name, "", "nothing has changed yet");
+
+    w.tell(
+        "revise 1 add builder: writes the library\nrole builder do.deep\nadd watcher: watches\nevery watcher 6 30",
+    );
+    w.tell("decide 1 approve");
+    std::time::sleep(300ms);
+    let _ = w.load();
+    std::test::assert_eq_str(w.proposal(1).state, "approved", "approved by the person");
+    std::test::assert_eq_str(
+        w.participant("builder").role,
+        "do.deep",
+        "what was approved is what the person rewrote",
+    );
+    std::test::assert_eq_int(
+        w.participant("builder").every_turns,
+        0,
+        "one added by a proposal does not check in by itself",
+    );
+    std::test::assert_eq_int(
+        w.participant("watcher").every_turns,
+        6,
+        "unless the proposal gives it a cadence",
+    );
+
+    // a rejected one changes nothing
+    let _ = w.admin("propose_team", team(conv, "add ghost: haunts"));
+    std::time::sleep(300ms);
+    w.tell("decide 2 reject");
+    std::test::assert_eq_str(w.proposal(2).state, "rejected", "rejected by the person");
+    std::test::assert_eq_str(w.participant("ghost").name, "", "and nobody joined");
+
+    // a plan
+    let plan = w.admin(
+        "propose_plan",
+        f"{{\"conv\":\"{conv}\",\"summary\":\"build then check\",\"steps\":\"Build @builder work: build it; Check @main verdict: check it\"}}",
+    );
+    std::test::assert(plan.contains("changed"), "a plan is proposed in the grammar");
+    std::test::assert(
+        w.admin(
+            "propose_plan",
+            f"{{\"conv\":\"{conv}\",\"summary\":\"bad\",\"steps\":\"no grammar here\"}}",
+        ).contains("refused"),
+        "and refused when it does not read",
+    );
+
+    // plan mode: the planner proposes, and is asked once when it only says so
+    w.tell("plan on");
+    std::test::assert(w.conversation().plan, "plan mode is on");
+    w.script(
+        e2e::rule("switched to plan mode", 1, "", "I propose adding a reviewer.", "")
+            + e2e::call(
+                "switched to plan mode",
+                1,
+                "Admin__propose_team",
+                team(conv, "add reviewer: reads the build\ntools reviewer reads"),
+            )
+            + e2e::say("", "Filed: a read-only reviewer."),
+    );
+    let planning = w.prompt("add someone to review the build");
+    std::test::assert_eq_str(
+        w.exit_of(planning).thread,
+        "planner",
+        "in plan mode the planner answers",
+    );
+    let asked = w.request_with("switched to plan mode");
+    std::test::assert(
+        asked.contains("Admin__propose_team") && !asked.contains("Files__write"),
+        "it holds the proposals and the reads, no more",
+    );
+    std::test::assert(
+        len(w.request_with("You described a proposal but filed none")) > 0,
+        "words about a proposal are not one: it is asked to file it",
+    );
+    let last = w.record.amendments.len();
+    std::test::assert_eq_str(
+        w.proposal(last).from + " " + w.proposal(last).state,
+        "planner pending",
+        "the planner's proposal waits like any other",
+    );
+    w.tell("plan off");
+
+    // proposals: apply
+    let mut s = w.settings();
+    s.proposals = "apply";
+    w.use_settings(s);
+    std::time::sleep(300ms);
+    let _ = w.admin("propose_team", team(conv, "add extra: an extra hand"));
+    std::time::sleep(500ms);
+    let _ = w.load();
+    std::test::assert_eq_str(
+        w.participant("extra").name,
+        "extra",
+        "under apply a proposal takes effect as it arrives",
+    );
+}

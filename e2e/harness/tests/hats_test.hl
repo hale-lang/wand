@@ -1,0 +1,78 @@
+// Hats as files: a section's words come from the file or from a source;
+// a source loads when its wearer first turns and is kept, or loads every
+// turn; a command runs only once the person allows it.
+import ".." as e2e;
+
+const HAT: String = "---\nrole: do.standard\n---\n# who you are\nYou own the service layer.\n\n# conventions\n<!-- source: file:docs/rules.md -->\n\n# now\n<!-- source: cmd:cat now.txt | every turn -->\n";
+
+fn main() {
+    let w = e2e::World { name: "hats" };
+    w.write_at(w.root + "/config/wand/hats/backend.md", HAT);
+    w.write("docs/rules.md", "Tabs, never spaces.");
+    w.write("now.txt", "first-moment");
+    let _ = w.new_session();
+    w.tell("hat backend");
+    std::test::assert_eq_str(w.conversation().hat, "backend", "the main thread wears the hat");
+
+    w.script(e2e::say("", "ok"));
+    let _ = w.prompt("turn one");
+    let one = w.request_with("turn one");
+    std::test::assert(
+        one.contains("You own the service layer."),
+        "the hat's own words are in the prompt",
+    );
+    std::test::assert(
+        one.contains("Tabs, never spaces."),
+        "a file section loads at the first turn",
+    );
+    std::test::assert(!one.contains("first-moment"), "a command does not run before it is allowed");
+    std::test::assert(
+        w.notes("hat").contains("runs only once you allow it"),
+        "and the events say it waits",
+    );
+
+    w.tell("hat allow backend");
+    w.write("docs/rules.md", "Spaces, never tabs.");
+    let _ = w.prompt("turn two");
+    let two = w.request_with("turn two");
+    std::test::assert(
+        two.contains("first-moment"),
+        "allowed, the command's output is in the prompt",
+    );
+    std::test::assert(two.contains("Tabs, never spaces."), "what loaded at the first turn is kept");
+    std::test::assert(!two.contains("Spaces, never tabs."), "though its file has changed since");
+
+    w.write("now.txt", "second-moment");
+    let _ = w.prompt("turn three");
+    std::test::assert(
+        w.request_with("turn three").contains("second-moment"),
+        "an every-turn section loads again each turn",
+    );
+
+    // kept across a reopened session
+    w.restart();
+    w.wand("open " + w.conv);
+    let _ = w.prompt("turn four");
+    std::test::assert(
+        w.request_with("turn four").contains("Tabs, never spaces."),
+        "a new agent reads the load from the record",
+    );
+
+    w.tell("hat refresh");
+    let _ = w.prompt("turn five");
+    std::test::assert(
+        w.request_with("turn five").contains("Spaces, never tabs."),
+        "a refresh loads it again",
+    );
+
+    // the same hook over MCP
+    w.write("docs/rules.md", "No rules.");
+    let answer = w.admin("hat_refresh", f"{{\"conv\":\"{w.conv}\",\"who\":\"main\"}}");
+    std::test::assert(answer.contains("changed"), "the admin row answers");
+    std::time::sleep(300ms);
+    let _ = w.prompt("turn six");
+    std::test::assert(
+        w.request_with("turn six").contains("No rules."),
+        "and the next turn loads again",
+    );
+}

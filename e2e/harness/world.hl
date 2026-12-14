@@ -1,0 +1,481 @@
+// A wand agent in a world of its own, for the end-to-end tests: a throwaway
+// tree, configuration, vault and registry, the scripted gateway beside it,
+// and the agent driven the way a screen or another harness drives it, over
+// its MCP surfaces. What happened is read back from the session's record
+// with the same loader the screen uses.
+//
+// Nothing here touches the configuration, usage ledger, registry or vault
+// of whoever runs the tests: every path the agent reads or writes is under
+// one temporary directory, removed when the world dissolves.
+
+import "../../core" as core;
+
+/// The settings every world starts from: one gateway (the scripted one), a
+/// bare workflow, every ask answered for the person.
+fn base_settings(gateway: String) -> core::Settings {
+    let mut s = core::Settings {
+        gateway: "test",
+        backend: "openai",
+        base: gateway,
+        key_slot: "test-key",
+        model: "m1",
+        default_workflow: "bare",
+        approve: "all",
+    };
+    s.endpoints.push(core::Endpoint {
+        name: "test", backend: "openai", base: gateway, key_slot: "test-key",
+    }) or discard;
+    for role in "do.standard think.deep think.quick".split(" ") {
+        s.roles.push(core::RoleModel { role: role, model: "m1" }) or discard;
+    }
+    return s;
+}
+
+locus World {
+    params {
+        /// What the world is for: part of its directory's name.
+        name: String = "world";
+        /// A stored `.wand` directory the tree starts with, a path under the
+        /// repository; "" starts with none.
+        fixture: String = "";
+        root: String = "";
+        tree: String = "";
+        port: Int = 0;
+        /// The session the commands go to.
+        conv: String = "";
+        /// The agent's two MCP surfaces and the bearer both take.
+        admin_url: String = "";
+        control_url: String = "";
+        token: String = "";
+        gateway: std::process::Child = std::process::Child { };
+        agent: std::process::Child = std::process::Child { };
+        record: core::Record = core::Record { };
+    }
+
+    birth() {
+        self.build();
+    }
+
+    dissolve() {
+        std::process::kill(self.agent) or discard;
+        std::process::kill(self.gateway) or discard;
+        // WAND_E2E_KEEP=1 leaves the world behind, to look at what a failing test saw
+        if !std::env::var_exists("WAND_E2E_KEEP") {
+            std::process::run("rm\n-rf\n" + self.root) or discard;
+        }
+    }
+
+    // ---- making the world ------------------------------------------------------
+
+    fn build() {
+        let pid = std::process::pid();
+        self.root = f"/tmp/wand-e2e-{pid}-{self.name}";
+        self.tree = self.root + "/tree";
+        self.port = 20000 + pid - (pid / 20000) * 20000;
+        std::process::run("rm\n-rf\n" + self.root) or discard;
+        for dir in "/ /tree /config /config/wand /vault /agents /gateway".split(" ") {
+            std::io::fs::mkdir(self.root + dir.trim_suffix("/")) or discard;
+        }
+        self.write_at(self.root + "/vault/test-key", "not-a-real-key");
+        std::process::run("chmod\n600\n" + self.root + "/vault/test-key") or discard;
+        self.write("main.txt", "one\ntwo\nthree\n");
+        std::process::run_with(
+            "git\ninit\n-q\n.",
+            std::process::SpawnOptions { cwd: self.tree },
+        ) or discard;
+        if len(self.fixture) > 0 {
+            std::process::run(f"cp\n-R\n{repository()}/{self.fixture}\n{self.tree}/.wand") or {
+                std::test::assert(false, "cannot copy the fixture " + self.fixture);
+            };
+        }
+        self.use_settings(self.settings());
+        self.script("");
+        let gateway = std::process::spawn(
+            f"{binary("WAND_E2E_GATEWAY", "e2e/gateway/gateway")}\n{self.port}\n{self.root}/gateway",
+        ) or {
+            std::test::assert(false, "the scripted gateway did not start: " + err.kind);
+            return;
+        };
+        std::process::adopt(self.gateway, gateway);
+        self.start_agent();
+    }
+
+    /// The agent, started in the tree with every path it knows pointed into this world.
+    fn start_agent() {
+        let agent = std::process::spawn_with(
+            "sh\n-c\nexec \"$0\" --manage >/dev/null 2>&1\n" + binary("WAND_AGENT", "agent/agent"),
+            std::process::SpawnOptions {
+                cwd: self.tree,
+                env: f"XDG_CONFIG_HOME={self.root}/config\nXDG_DATA_HOME={self.root}/data\nWAND_USAGE_DIR={self.root}/usage\nWAND_AGENTS_DIR={self.root}/agents\nHALE_VAULT_DIR={self.root}/vault",
+            },
+        ) or {
+            std::test::assert(false, "the agent did not start: " + err.kind);
+            return;
+        };
+        std::process::adopt(self.agent, agent);
+        // it is up when its record names its surfaces
+        self.admin_url = "";
+        let mut tries = 0;
+        while tries < 400 && len(self.admin_url) == 0 {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+            for id in core::registered(self.root + "/agents") {
+                let r = core::read_record(self.root + "/agents", id);
+                if r.pid == self.agent.pid && len(r.mcp_control) > 0 {
+                    self.admin_url = r.mcp;
+                    self.control_url = r.mcp_control;
+                    self.token = (std::io::fs::read_file(r.token_file) or "").trim();
+                }
+            }
+        }
+        std::test::assert(len(self.admin_url) > 0, "the agent did not register within 20 seconds");
+    }
+
+    /// The same world, a new agent: what a session reopened later sees.
+    fn restart() {
+        std::process::kill(self.agent) or discard;
+        self.start_agent();
+    }
+
+    /// The settings this world's agent reads.
+    fn settings() -> core::Settings {
+        let path = self.root + "/config/wand/settings.json";
+        if !std::io::fs::file_exists(path) {
+            return base_settings(f"http://127.0.0.1:{self.port}");
+        }
+        return core::Settings::api_decode(std::io::fs::read_file(path) or "") or core::Settings { };
+    }
+
+    /// Write the settings, and have a running agent read them again.
+    fn use_settings(s: core::Settings) {
+        self.write_at(self.root + "/config/wand/settings.json", core::Settings::api_encode(s));
+        if len(self.control_url) > 0 {
+            self.wand("settings reload");
+        }
+    }
+
+    /// A file of the tree.
+    fn write(path: String, text: String) {
+        self.write_at(self.tree + "/" + path, text);
+    }
+
+    fn read(path: String) -> String {
+        return std::io::fs::read_file(self.tree + "/" + path) or "";
+    }
+
+    fn write_at(path: String, text: String) {
+        let (dir, _) = path.cut_last("/") or(".", path);
+        std::process::run("mkdir\n-p\n" + dir) or discard;
+        std::io::fs::write_file(path, text) or {
+            std::test::assert(false, "cannot write " + path + ": " + err.kind);
+        };
+    }
+
+    // ---- the model's side ------------------------------------------------------
+
+    /// What the model says from now on: rules, one a line (see `say`, `call`,
+    /// `think_only`). The requests seen so far are forgotten.
+    fn script(rules: String) {
+        std::process::run(f"sh\n-c\nrm -f {self.root}/gateway/requests/*.json") or discard;
+        self.write_at(self.root + "/gateway/script.jsonl", rules);
+    }
+
+    /// How many requests the gateway has answered since the last script.
+    fn requests() -> Int {
+        return std::io::fs::list_dir_count(self.root + "/gateway/requests") or 0;
+    }
+
+    /// The body of the newest request that contains `text`; "" when none does.
+    fn request_with(text: String) -> String {
+        let dir = self.root + "/gateway/requests";
+        let n = std::io::fs::list_dir_count(dir) or 0;
+        let mut newest = 0;
+        let mut found = "";
+        let mut i = 0;
+        while i < n {
+            let name = std::io::fs::list_dir_at(dir, i) or "";
+            i = i + 1;
+            let number = name.trim_suffix(".json").parse_int() or 0;
+            if number <= newest {
+                continue;
+            }
+            let body = std::io::fs::read_file(dir + "/" + name) or "";
+            if body.contains(text) {
+                newest = number;
+                found = body;
+            }
+        }
+        return found;
+    }
+
+    // ---- driving the agent -----------------------------------------------------
+
+    /// One tool call to one of the agent's MCP surfaces: the JSON-RPC reply,
+    /// with its `result` or its `error`; "" when nothing came back.
+    fn rpc(url: String, tool: String, arguments: String) -> String {
+        let target = std::http::parse_url(url) or { return ""; };
+        let rsp = std::http::request(std::http::ClientRequest {
+            method: "POST",
+            url: target,
+            headers: f"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nAuthorization: Bearer {self.token}",
+            body: std::bytes::from_string(
+                f"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"{tool}\",\"arguments\":{arguments}}}}}",
+            ),
+        }) or { return ""; };
+        // answered plain, or as one server-sent event
+        let text = std::str::from_bytes(rsp.body);
+        let (_, framed) = text.cut_last("data:") or("", text);
+        return framed.trim();
+    }
+
+    /// A command for the session in hand, as a screen's `/` sends it.
+    fn command(text: String) {
+        self.desk("/", text);
+    }
+
+    /// A command for wand as a whole, as a screen's `:` sends it.
+    fn wand(text: String) {
+        self.desk(":", text);
+    }
+
+    fn desk(scope: String, text: String) {
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("conv", self.conv);
+        b.string_field("scope", scope);
+        b.string_field("text", text);
+        b.end_object();
+        let _ = self.rpc(self.control_url, "Desk__command", b.result());
+    }
+
+    /// A command that starts no turn, sent and waited for: the session has
+    /// written what it did to its record when this returns.
+    fn tell(text: String) {
+        let path = f"{self.tree}/.wand/conversations/{self.conv}.jsonl";
+        let before = std::io::fs::file_size(path) or 0;
+        self.command(text);
+        let mut tries = 0;
+        while tries < 60 && (std::io::fs::file_size(path) or 0) == before {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        std::time::sleep(50ms);
+        let _ = self.load();
+    }
+
+    /// A row of the Admin surface: what it answered, as JSON. A refusal comes
+    /// back as `{"refused": "<why>"}`.
+    fn admin(row: String, arguments: String) -> String {
+        let reply = self.rpc(self.admin_url, "Admin__" + row, arguments);
+        let result = std::json::find_field_raw(reply, "result");
+        // a refusal is an error of the call, or a result marked as one
+        let failure = std::json::find_field_raw(reply, "error");
+        let why = if len(failure.trim()) > 0 && failure.trim() != "null" {
+            // the handler's own words when it gave any, else the protocol's
+            let said = std::json::find_string_field(
+                std::json::find_field_raw(failure, "data"),
+                "reason",
+            );
+            if len(said) > 0 { said } else { std::json::find_string_field(failure, "message") }
+        } else if std::json::find_field_raw(result, "isError").trim() == "true" {
+            let first = std::json::array_first(std::json::find_field_raw(result, "content"));
+            std::json::find_string_field(first.element, "text")
+        } else {
+            ""
+        };
+        if len(why) > 0 {
+            let b = std::json::Builder { };
+            b.begin_object();
+            b.string_field("refused", why);
+            b.end_object();
+            return b.result();
+        }
+        return std::json::find_field_raw(result, "structuredContent");
+    }
+
+    /// A new session, and the one commands go to from here on.
+    fn new_session() -> String {
+        let before = self.load();
+        self.conv = "";
+        self.wand("new");
+        let mut tries = 0;
+        while tries < 200 && self.load() == before {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        self.conv = self.record.most_recent();
+        std::test::assert(self.load() > before, "no session opened");
+        return self.conv;
+    }
+
+    /// Send a prompt and wait for what it starts to settle: the turn's number.
+    fn prompt(text: String) -> Int {
+        let _ = self.load();
+        let before = self.record.turn_count(self.conv);
+        self.command("prompt " + text);
+        let mut tries = 0;
+        while tries < 200 && self.record.turn_count(self.conv) == before {
+            std::time::sleep(50ms);
+            let _ = self.load();
+            tries = tries + 1;
+        }
+        std::test::assert(
+            self.record.turn_count(self.conv) > before,
+            "no turn started for: " + text,
+        );
+        return self.settle();
+    }
+
+    /// Wait until no turn of the session is running: the last turn's number.
+    fn settle() -> Int {
+        let mut tries = 0;
+        let mut quiet = 0;
+        // quiet twice in a row: a goal's next step starts a moment after the last one ends
+        while tries < 600 && quiet < 4 {
+            std::time::sleep(50ms);
+            let _ = self.load();
+            quiet = if self.running() { 0 } else { quiet + 1 };
+            tries = tries + 1;
+        }
+        std::test::assert(quiet >= 4, "the session did not settle within 30 seconds");
+        return self.record.turn_count(self.conv);
+    }
+
+    // ---- reading what happened -------------------------------------------------
+
+    /// Read the tree's record again, as a screen would: how many sessions it holds.
+    fn load() -> Int {
+        self.record.clear();
+        self.record.load_at(self.tree + "/.wand", false);
+        return self.record.conversations.len();
+    }
+
+    fn running() -> Bool {
+        let n = self.record.turns.len();
+        let mut i = 0;
+        while i < n {
+            let t = self.record.turns.get(i) or core::Turn { };
+            if t.conv == self.conv && t.state == "running" {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    /// How a turn ended: done, failed, cancelled, …
+    fn turn_state(turn: Int) -> String {
+        return self.record.turn_of(self.conv, turn).state;
+    }
+
+    /// A turn's exit: what was said, by whom, and how it stands.
+    fn exit_of(turn: Int) -> core::TurnEvent {
+        let at = self.record.event_index(self.conv, turn, 4);
+        return self.record.events.get(at) or core::TurnEvent { };
+    }
+
+    /// The tool calls of a turn in order, as `Files::read:ok Work::done:ok`.
+    fn calls(turn: Int) -> String {
+        let mut out = "";
+        let n = self.record.events.len();
+        let mut i = 0;
+        while i < n {
+            let e = self.record.events.get(i) or core::TurnEvent { };
+            i = i + 1;
+            if e.conv == self.conv && e.turn == turn && e.kind == "call" {
+                out = out + (if len(out) > 0 { " " } else { "" }) + e.purpose + ":" + e.status;
+            }
+        }
+        return out;
+    }
+
+    /// The session's own notes in its event log under one label (`plan`,
+    /// `meta`, `hat`, `proposal`, …), a line each.
+    fn notes(label: String) -> String {
+        let mut out = "";
+        let n = self.record.events.len();
+        let mut i = 0;
+        while i < n {
+            let e = self.record.events.get(i) or core::TurnEvent { };
+            i = i + 1;
+            if e.conv == self.conv && e.turn == 0 && e.label == label {
+                out = out + e.detail + "\n";
+            }
+        }
+        return out;
+    }
+
+    fn participant(name: String) -> core::Participant {
+        return self.record.participant(self.conv, name);
+    }
+
+    fn proposal(id: Int) -> core::Amendment {
+        return self.record.amendments.get(self.record.amendment_index(id)) or core::Amendment { };
+    }
+
+    fn conversation() -> core::Conversation {
+        return self.record.conversation(self.conv);
+    }
+
+    /// The states of the plan's steps, as `done active pending`.
+    fn steps() -> String {
+        let mut out = "";
+        for state in self.record.run_of(self.conv).states {
+            out = out + (if len(out) > 0 { " " } else { "" }) + state;
+        }
+        return out;
+    }
+}
+
+/// A program of this repository: where the environment says, else as built in place.
+fn binary(variable: String, built: String) -> String {
+    if std::env::var_exists(variable) {
+        return std::env::var(variable);
+    }
+    return repository() + "/" + built;
+}
+
+/// The repository the tests run in.
+fn repository() -> String {
+    let out = std::process::run("git\nrev-parse\n--show-toplevel") or { return "."; };
+    return out.stdout.trim();
+}
+
+// ---- the script's rules --------------------------------------------------------
+
+/// A rule: requests containing `when` are answered with these words.
+fn say(when: String, text: String) -> String {
+    return rule(when, -1, "", text, "");
+}
+
+/// A rule: the next `times` requests containing `when` get this tool call.
+fn call(when: String, times: Int, name: String, arguments: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    b.begin_object();
+    b.string_field("name", name);
+    b.string_field("arguments", arguments);
+    b.end_object();
+    b.end_array();
+    return rule(when, times, "", "", b.result());
+}
+
+/// A rule: the next `times` requests containing `when` get an answer that
+/// ends inside its reasoning, with no words and no call.
+fn think_only(when: String, times: Int) -> String {
+    return rule(when, times, "still thinking it through", "", "");
+}
+
+fn rule(when: String, times: Int, reasoning: String, text: String, calls: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("when", when);
+    b.int_field("times", times);
+    b.string_field("reasoning", reasoning);
+    b.string_field("say", text);
+    if len(calls) > 0 {
+        b.raw_field("calls", calls);
+    }
+    b.end_object();
+    return b.result() + "\n";
+}

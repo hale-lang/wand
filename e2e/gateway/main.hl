@@ -1,0 +1,165 @@
+// The scripted model gateway of wand's end-to-end tests.
+//
+// It speaks the one wire wand's model client speaks (chat completions,
+// streamed as server-sent events) and answers from a script, so a test
+// decides exactly what "the model" says. The script is a file of rules, one
+// JSON object a line, read again at every request; every request wand makes
+// is kept as a file, so a test can assert on what was sent: the system
+// prompt, the tools offered, the history.
+//
+//     gateway <port> <dir>
+//
+// reads `<dir>/script.jsonl` and writes `<dir>/requests/<n>.json`.
+
+/// One tool call a rule answers with.
+type Call {
+    /// The wire name, `Files__read`.
+    name: String = "";
+    /// Its arguments, as the JSON object the model would write.
+    arguments: String = "{}";
+}
+
+/// One scripted answer. The first rule whose `when` is found in a request's
+/// body, and that has not run out, answers it.
+type Rule {
+    /// Text the request must contain; "" matches every request.
+    when: String = "";
+    /// How many requests it answers; -1 is every one.
+    times: Int = -1;
+    /// What the model thinks before it answers.
+    reasoning: String = "";
+    /// What it says. With no calls and nothing said, the answer ends inside
+    /// its reasoning, as a model cut off mid-thought does.
+    say: String = "";
+    /// The tool calls it makes instead of saying anything.
+    calls: bounded[Call; 8];
+}
+
+/// What a request gets when no rule answers it.
+const FALLBACK: String = "ok";
+
+locus Gateway {
+    params {
+        dir: String = ".";
+        /// The script as last read, and how often each of its rules has answered.
+        script: String = "";
+        used: bounded[Int; 64];
+        served: Int = 0;
+    }
+
+    fn handle(req: std::http::Request) -> std::http::Response {
+        if req.method != "POST" {
+            // the model listing a setup asks for
+            return std::http::Response {
+                status: 200,
+                content_type: "application/json",
+                body: r#"{"data":[{"id":"m1"}]}"#,
+            };
+        }
+        self.served = self.served + 1;
+        std::io::fs::write_file(f"{self.dir}/requests/{self.served}.json", req.body) or discard;
+        let rule = self.answer(req.body);
+        let out = std::http::SseWriter { conn_fd: req.conn_fd };
+        for chunk in chunks(rule) {
+            out.event(std::http::SseEvent { data: chunk }) or { return out.end(); };
+        }
+        return out.end();
+    }
+
+    /// The rule that answers a request, counted as used; the fallback when none does.
+    fn answer(body: String) -> Rule {
+        let text = std::io::fs::read_file(self.dir + "/script.jsonl") or "";
+        if text != self.script {
+            // a new script: every rule is fresh
+            self.script = text;
+            self.used.clear();
+        }
+        let mut at = 0;
+        for line in text.lines() {
+            if len(line.trim()) == 0 {
+                continue;
+            }
+            let rule = Rule::api_decode(line) or Rule {
+                say: "the script's rule does not read: " + line,
+            };
+            while self.used.count() <= at {
+                self.used.push(0) or { break; };
+            }
+            let spent = self.used.at(at) or 0;
+            if (rule.times < 0 || spent < rule.times) && body.contains(rule.when) {
+                self.used.set(at, spent + 1) or discard;
+                return rule;
+            }
+            at = at + 1;
+        }
+        return Rule { say: FALLBACK };
+    }
+}
+
+/// A rule's answer as the chunks a gateway streams: the reasoning, then the
+/// calls or the words, then the finish with its usage, then the end mark.
+fn chunks(rule: Rule) -> bounded[String; 16] {
+    let mut out: bounded[String; 16] = [];
+    if len(rule.reasoning) > 0 {
+        out.push(delta("reasoning_content", rule.reasoning)) or discard;
+    }
+    let mut index = 0;
+    for call in rule.calls {
+        out.push(call_chunk(index, call)) or discard;
+        index = index + 1;
+    }
+    if index == 0 && len(rule.say) > 0 {
+        out.push(delta("content", rule.say)) or discard;
+    }
+    out.push(finish_chunk(if index > 0 { "tool_calls" } else { "stop" })) or discard;
+    out.push("[DONE]") or discard;
+    return out;
+}
+
+fn delta(field: String, text: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.begin_array_field("choices");
+    b.begin_object();
+    b.begin_object_field("delta");
+    b.string_field(field, text);
+    b.end_object();
+    b.end_object();
+    b.end_array();
+    b.end_object();
+    return b.result();
+}
+
+fn call_chunk(index: Int, call: Call) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.begin_array_field("choices");
+    b.begin_object();
+    b.begin_object_field("delta");
+    b.begin_array_field("tool_calls");
+    b.begin_object();
+    b.int_field("index", index);
+    b.string_field("id", f"call-{index}");
+    b.begin_object_field("function");
+    b.string_field("name", call.name);
+    b.string_field("arguments", call.arguments);
+    b.end_object();
+    b.end_object();
+    b.end_array();
+    b.end_object();
+    b.end_object();
+    b.end_array();
+    b.end_object();
+    return b.result();
+}
+
+fn finish_chunk(reason: String) -> String {
+    return f"{{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{reason}\"}}],\"usage\":{{\"prompt_tokens\":5,\"completion_tokens\":1}}}}";
+}
+
+fn main() {
+    let port = std::env::arg(1).parse_int() or 18190;
+    let dir = std::env::arg_or(2, ".");
+    std::io::fs::mkdir(dir + "/requests") or discard;
+    std::http::Server { port: port, handler: Gateway { dir: dir } };
+}
