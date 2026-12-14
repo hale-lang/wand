@@ -1,0 +1,57 @@
+// The words a record writes are the words it has always written: a type
+// that names its values still writes the spelling earlier wands read, and
+// reads what they wrote, an unknown word included.
+import ".." as core;
+
+fn main() {
+    let c = core::Conversation {
+        id: "c1",
+        state: core::SessionState::Thinking,
+        mode: core::Mode::Goal,
+    };
+    let line = core::Conversation::api_encode(c);
+    std::test::assert(line.contains("\"state\":\"thinking\""), "a session's state by its word");
+    std::test::assert(line.contains("\"mode\":\"goal\""), "a session's mode by its word");
+
+    let t = core::Turn::api_encode(
+        core::Turn { conv: "c1", n: 1, state: core::TurnState::Cancelled },
+    );
+    std::test::assert(t.contains("\"state\":\"cancelled\""), "a turn's state by its word");
+
+    let a = core::Amendment::api_encode(
+        core::Amendment {
+            id: 1,
+            kind: core::ProposalKind::Team,
+            state: core::ProposalState::Approved,
+        },
+    );
+    std::test::assert(
+        a.contains("\"kind\":\"team\"") && a.contains("\"state\":\"approved\""),
+        "a proposal's kind and state by their words",
+    );
+
+    // what an earlier wand wrote, before a proposal had a kind
+    let old = core::Amendment::api_decode(
+        "{\"id\":3,\"conv\":\"c1\",\"state\":\"pending\",\"steps_text\":\"A @main work: a\"}",
+    ) or core::Amendment { };
+    std::test::assert_eq_int(old.id, 3, "an old proposal reads");
+    std::test::assert(
+        old.kind == core::ProposalKind::Plan,
+        "and is for the plan, as every proposal then was",
+    );
+
+    // a word a later wand may write is kept, not refused
+    let later = core::Conversation::api_decode(
+        "{\"id\":\"c9\",\"state\":\"hibernating\",\"mode\":\"chat\"}",
+    ) or core::Conversation { };
+    std::test::assert_eq_str(later.id, "c9", "a session with an unknown state still reads");
+    std::test::assert_eq_str(
+        core::SessionState::name(later.state),
+        "hibernating",
+        "and keeps the word",
+    );
+    std::test::assert(
+        core::Conversation::api_encode(later).contains("\"state\":\"hibernating\""),
+        "and writes it back as it was",
+    );
+}

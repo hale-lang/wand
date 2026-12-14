@@ -103,15 +103,15 @@ locus Record {
     fn apply(r: Row, settle: Bool) {
         if r.kind == "conversation" && r.has_conversation {
             let mut c = r.conversation;
-            if settle && c.state == "thinking" {
-                c.state = "interrupted";
+            if settle && c.state == SessionState::Thinking {
+                c.state = SessionState::Interrupted;
             }
             self.put_conversation(c);
         }
         if r.kind == "turn" && r.has_turn {
             let mut t = r.turn;
-            if settle && t.state == "running" {
-                t.state = "interrupted";
+            if settle && t.state == TurnState::Running {
+                t.state = TurnState::Interrupted;
             }
             self.put_turn(t);
         }
@@ -560,7 +560,7 @@ locus Record {
                 continue;
             }
             let t = self.turns.get(self.turn_index(id, e.turn)) or Turn { };
-            if e.turn > 0 && t.state != "running" {
+            if e.turn > 0 && t.state != TurnState::Running {
                 continue;
             }
             if !std::str::contains("," + out + ",", "," + e.thread + ",") {

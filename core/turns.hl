@@ -9,10 +9,28 @@ import "../hands" as hands;
 // use, with the policy that governs each.
 
 /// One turn of a conversation.
+/// How a turn stands, or ended.
+@wire_case(snake)
+type TurnState = enum {
+    Running,
+    Done,
+    Failed,
+    /// Stopped by the person.
+    Cancelled,
+    /// Never asked of a model: no backend was set.
+    Skipped,
+    /// Running when its agent stopped.
+    Interrupted,
+    /// Interrupted, and run again when the session was reopened.
+    Resumed,
+    /// A word a later wand wrote, kept as it is.
+    Other(String) `json:",other"`,
+};
+
 type Turn {
     conv: String = "";
     n: Int = 0;
-    state: String = "running"; // running | done | failed | skipped
+    state: TurnState = TurnState::Running;
     role: String = "do.standard";
     model: String = "";
     calls: Int = 0; // model calls
@@ -209,7 +227,7 @@ fn pad2(n: Int) -> String {
 /// A turn as a table row.
 fn turn_cells(t: Turn, now: Time) -> String {
     let end = if is_set(t.ended) { t.ended } else { now };
-    return "#" + to_string(t.n) + "\t" + t.state + "\t" + to_string(t.calls) + "\t"
+    return "#" + to_string(t.n) + "\t" + TurnState::name(t.state) + "\t" + to_string(t.calls) + "\t"
         + to_string(t.tokens_in + t.tokens_out) + "\t" + dur_text(t.started, end);
 }
 
@@ -774,7 +792,7 @@ fn waiting_ask(events: Events, turns: Turns, conv: String) -> ToolCalled {
         while j < tn {
             let t = turns.get(j) or Turn { };
             if t.conv == conv && t.n == e.turn {
-                if t.state != "running" {
+                if t.state != TurnState::Running {
                     return ToolCalled { };
                 }
                 let (name, _) = std::str::cut(e.label, " ") or { (e.label, "") };

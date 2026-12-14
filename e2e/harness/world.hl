@@ -384,7 +384,7 @@ locus World {
         let mut i = 0;
         while i < n {
             let t = self.record.turns.get(i) or core::Turn { };
-            if t.conv == self.conv && t.state == "running" {
+            if t.conv == self.conv && t.state == core::TurnState::Running {
                 return true;
             }
             i = i + 1;
@@ -394,7 +394,7 @@ locus World {
 
     /// How a turn ended: done, failed, cancelled, …
     fn turn_state(turn: Int) -> String {
-        return self.record.turn_of(self.conv, turn).state;
+        return core::TurnState::name(self.record.turn_of(self.conv, turn).state);
     }
 
     /// A turn's exit: what was said, by whom, and how it stands.

@@ -147,15 +147,18 @@ locus Registrar {
 
     /// The record follows the session's title, state and mode; a change is written.
     fn take(c: core::Conversation) {
+        // the registry speaks in the words the record writes
+        let state = core::SessionState::name(c.state);
+        let mode = core::Mode::name(c.mode);
         if c.title == self.record.title
-            && c.state == self.record.state
-            && c.mode == self.record.mode
+            && state == self.record.state
+            && mode == self.record.mode
             && self.record.session == self.written_for {
                 return;
             }
         self.record.title = c.title;
-        self.record.state = c.state;
-        self.record.mode = c.mode;
+        self.record.state = state;
+        self.record.mode = mode;
         self.write();
     }
 
