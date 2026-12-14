@@ -1,0 +1,136 @@
+// A session participant's page. A participant belongs to its session, so
+// nothing here edits the settings: an edit is a line said to the agent, the
+// same `/hat` or `/meta` line a person could type at the prompt.
+
+/// The rows of a session participant's page, in the order they are shown.
+/// A builtin participant (main, the planner) has the first alone.
+type PersonRow = enum {
+    Hat,
+    Role,
+    Brief,
+    EveryTurns,
+    EveryMinutes,
+    /// Whether it checks in at all; enter turns it off or on.
+    On,
+    /// Enter asks it to check in now.
+    CheckIn,
+    /// Enter keeps it on the roster, for any session.
+    Save,
+    Tools,
+};
+
+fn person_row(at: Int) -> PersonRow {
+    for row in PersonRow::variants {
+        if PersonRow::index(row) == at {
+            return row;
+        }
+    }
+    return PersonRow::Hat;
+}
+
+fn person_press(row: PersonRow) -> Press {
+    return match row {
+        .On | .CheckIn | .Save -> Press::Act,
+        _ -> Press::Edit,
+    };
+}
+
+/// A row's value alone, as it is typed.
+fn person_raw(p: core::Participant, row: PersonRow) -> String {
+    return match row {
+        .Hat -> p.hat,
+        .Role -> p.role,
+        .Brief -> p.brief,
+        .EveryTurns -> to_string(p.every_turns),
+        .EveryMinutes -> to_string(p.every_min),
+        .Tools -> p.tools,
+        _ -> "",
+    };
+}
+
+/// A session participant's page as a form. The participant's `hat` is the
+/// one it wears now: for main that is the session's own.
+fn person_form(p: core::Participant, session: String) -> Form {
+    let mut form = Form {
+        title: "Participant(" + p.name + ")   in session " + session
+            + (if p.builtin { "   built in: " + p.brief } else { "" }),
+    };
+    for row in PersonRow::variants {
+        if p.builtin && row != PersonRow::Hat {
+            break;
+        }
+        let label = match row {
+            .Hat -> "hat",
+            .Role -> "role",
+            .Brief -> "brief",
+            .EveryTurns -> "every (turns)",
+            .EveryMinutes -> "every (minutes)",
+            .On -> "on",
+            .CheckIn -> "check in now",
+            .Save -> "save to the roster",
+            .Tools -> "tools",
+        };
+        let shown = match row {
+            .Hat -> if len(p.hat) > 0 {
+                p.hat
+            } else {
+                "none  (space cycles the hats kept; :hats defines them)"
+            },
+            .Role -> p.role,
+            .Brief -> p.brief,
+            .EveryTurns -> to_string(p.every_turns)
+                + (if p.every_turns == 0 { "  (never by turns)" } else { "" }),
+            .EveryMinutes -> to_string(p.every_min)
+                + (if p.every_min == 0 { "  (never by the clock)" } else { "" }),
+            .On -> if p.on { "yes  (enter turns it off)" } else { "no  (enter turns it on)" },
+            .CheckIn -> "enter asks " + p.name + " to check in now",
+            .Save -> "enter keeps " + p.name + " for any session (:participants)",
+            .Tools -> if len(p.tools) == 0 {
+                "the session's  (enter narrows: reads, none, files git, -Ops::exec)"
+            } else {
+                p.tools + "  (all gives the session's back)"
+            },
+        };
+        form.rows.push(FormRow {
+            label: label, shown: shown, raw: person_raw(p, row), press: person_press(row),
+        }) or { break; };
+    }
+    form.notes.push(HAT_NOTE) or discard;
+    return form;
+}
+
+/// The line that puts a hat on a participant: main wears the session's.
+fn person_hat_line(p: core::Participant, hat: String) -> String {
+    let word = if len(hat) > 0 { hat } else { "off" };
+    return if p.name == "main" { "hat " + word } else { "meta hat " + p.name + " " + word };
+}
+
+/// The line to say to the agent for a row set to what was typed, "" when
+/// the row is not one that is typed into or the participant is built in
+/// and the row is not its hat.
+fn person_typed(p: core::Participant, row: PersonRow, typed: String) -> String {
+    let value = typed.trim();
+    if p.builtin && row != PersonRow::Hat {
+        return "";
+    }
+    return match row {
+        .Hat -> person_hat_line(p, value),
+        .Role -> "meta role " + p.name + " " + value,
+        .Brief -> "meta brief " + p.name + ": " + value,
+        .EveryTurns -> f"meta every {p.name} {value} {p.every_min}",
+        .EveryMinutes -> f"meta every {p.name} {p.every_turns} {value}",
+        .Tools -> "meta tools " + p.name + " " + (if len(value) > 0 { value } else { "all" }),
+        _ -> "",
+    };
+}
+
+/// The line to say to the agent for enter on a row that acts, "" for a
+/// row that does not.
+fn person_pressed(p: core::Participant, row: PersonRow) -> String {
+    return match row {
+        .On -> "meta " + (if p.on { "off " } else { "on " }) + p.name,
+        .CheckIn -> "meta now " + p.name,
+        .Save -> "meta save " + p.name,
+        _ -> "",
+    };
+}
