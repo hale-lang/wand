@@ -21,7 +21,6 @@ const HEADER_ROWS: Int = 3; // two lines of context and hints, one blank
 const DIM: Int = 2;
 const BOLD: Int = 1;
 const REVERSE: Int = 16;
-const DONE_FG: Int = 34;
 
 /// Every command, `name<TAB>what it does`, for the palette and the help.
 /// `/` commands act on the session you are in.
@@ -5006,7 +5005,8 @@ locus Wand {
         let mut k = 0;
         for st in wf.steps {
             let state = r.states.at(k) or core::StepState::Pending;
-            let label = " " + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + " ";
+            let label = " " + core::state_sigil(state) + " " + st.name + ui::kind_mark(st.kind)
+                + " ";
             let under = core::at_text(st.at);
             let seg = tui::str_width(label);
             let seg_w = if seg > tui::str_width(under) + 2 {
@@ -5019,7 +5019,7 @@ locus Wand {
                 break;
             }
             let fg = match state {
-                core::StepState::Done -> DONE_FG,
+                core::StepState::Done -> ui::DONE_FG,
                 core::StepState::Failed -> pal.fail,
                 _ -> -1,
             };
@@ -5044,98 +5044,10 @@ locus Wand {
     /// members bracketed together, the active step lit, what a done step found
     /// in grey after it, a route's targets and a loop's turn marked.
     fn draw_flow_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let pal = self.pal_of("flow");
-        let wf = self.record.workflow_of(self.current);
+        let flow = self.record.workflow_of(self.current);
         let r = self.record.run_of(self.current);
-        let n = wf.steps.count();
-        self.draw_pane_title(
-            s,
-            x,
-            y,
-            w,
-            "Flow " + wf.id + "@" + to_string(wf.revision)
-                + (
-                    if n > 0 {
-                        "  " + to_string(if r.step < n { r.step + 1 } else { n }) + "/"
-                            + to_string(n)
-                    } else {
-                        ""
-                    }
-                ),
-            self.focus == "flow",
-        );
-        if n == 0 {
-            s.put(x, y + 1, "no plan yet", -1, -1, DIM);
-            return;
-        }
-        let mut row = y + 1;
-        let mut k = 0;
-        while k < n && row < y + h {
-            let st = wf.steps.at(k) or core::Step { };
-            let state = r.states.at(k) or core::StepState::Pending;
-            let size = core::stage_size(wf, st.stage);
-            let first = k == 0 || (wf.steps.at(k - 1) or core::Step { }).stage != st.stage;
-            let last = k + 1 >= n || (wf.steps.at(k + 1) or core::Step { }).stage != st.stage;
-            // the connector from the stage before
-            if first && k > 0 && row < y + h {
-                s.put(x + 1, row, "│", -1, -1, DIM);
-                row = row + 1;
-            }
-            if row >= y + h {
-                break;
-            }
-            let joint = if size == 1 {
-                ""
-            } else if first {
-                "┌ "
-            } else if last {
-                "└ "
-            } else {
-                "├ "
-            };
-            let fg = match state {
-                core::StepState::Done -> DONE_FG,
-                core::StepState::Failed -> pal.fail,
-                _ -> -1,
-            };
-            let child = r.children.at(k) or "";
-            let tail = if len(child) > 0 {
-                "  ⇒ " + child
-            } else if st.kind == core::StepKind::Route {
-                "  → " + core::names_after(wf, k)
-            } else if state == core::StepState::Done {
-                let found = std::str::trim(r.results.at(k) or "");
-                if len(found) > 0 { "  " + found } else { "" }
-            } else {
-                ""
-            };
-            let line = joint + core::state_sigil(state) + " " + st.name + kind_mark(st.kind) + "  "
-                + core::at_text(st.at);
-            if state == core::StepState::Active {
-                s.put(x, row, ui::fit(line, w), -1, pal.selected_bg, BOLD);
-            } else {
-                s.put(
-                    x,
-                    row,
-                    ui::fit(line, w),
-                    fg,
-                        -1,
-                    if state == core::StepState::Pending || state == core::StepState::Skipped {
-                        DIM
-                    } else {
-                        0
-                    },
-                );
-            }
-            if len(tail) > 0 {
-                let used = tui::str_width(line);
-                if used + 4 < w {
-                    s.put(x + used, row, ui::fit(tail, w - used), -1, -1, DIM);
-                }
-            }
-            row = row + 1;
-            k = k + 1;
-        }
+        self.draw_pane_title(s, x, y, w, ui::flow_title(flow, r), self.focus == "flow");
+        ui::draw_flow(s, x, y + 1, w, h - 1, flow, r, self.pal_of("flow"));
     }
 
     /// Enter on the flow pane opens the plan in full.
@@ -5213,51 +5125,24 @@ locus Wand {
 
     /// The hats worn in this session: main's, with its words, then every participant's.
     fn draw_hat_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let pal = self.pal_of("hat");
         if h <= 0 {
             return;
         }
         let focused = self.focus == "hat";
         self.draw_pane_title(s, x, y, w, "Hats", focused);
         let worn = self.main_worn();
-        let mut row = y + 1;
-        if len(worn) == 0 {
-            s.put(
-                x,
-                row,
-                ui::fit("main  bare: no hat on  (space puts one on; :hats keeps them)", w),
-                    -1,
-                if focused { pal.selected_bg } else { -1 },
-                DIM,
-            );
-        } else {
-            s.put(
-                x,
-                row,
-                ui::fit("⌂ main  " + worn, w),
-                pal.prompt,
-                if focused { pal.selected_bg } else { -1 },
-                BOLD,
-            );
-        }
-        row = row + 1;
-        let words = if len(worn) > 0 { self.main_hat_words() } else { "" };
-        if row < y + h && len(words) > 0 {
-            let lines = ui::wrapped_count(words, w - 2);
-            let show = if lines > 3 { 3 } else { lines };
-            let room = if row + show > y + h { y + h - row } else { show };
-            let _ = ui::draw_wrapped_bg(s, x + 2, row, w - 2, words, 0, room, -1, -1, DIM);
-            row = row + room;
-        }
-        for p in self.people(self.current) {
-            if row >= y + h {
-                break;
-            }
-            if p.name != "main" && len(p.hat) > 0 {
-                s.put(x, row, ui::fit("⌂ " + p.name + "  " + p.hat, w), -1, -1, 0);
-                row = row + 1;
-            }
-        }
+        ui::draw_hats(
+            s,
+            x,
+            y + 1,
+            w,
+            h - 1,
+            worn,
+            if len(worn) > 0 { self.main_hat_words() } else { "" },
+            self.people(self.current),
+            focused,
+            self.pal_of("hat"),
+        );
     }
 
     /// The participant whose point of view the screen has, when it is one the
@@ -7170,17 +7055,6 @@ type Seg {
     text: String = "";
     fg: Int = -1;
     attrs: Int = 0;
-}
-
-/// A step's kind beside its name, for the kinds that are not plain work.
-fn kind_mark(kind: core::StepKind) -> String {
-    return match kind {
-        .Verdict -> " ✔?",
-        .Route -> " ⑂",
-        .Aggregate -> " ⊕",
-        .Loop -> " ↻",
-        .Work -> "",
-    };
 }
 
 /// The directory of a path, with its slash; "" for a bare name.
