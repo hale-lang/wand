@@ -112,8 +112,12 @@ fn draw_listing(
         }
         s.put(2, y + 2 + n, list.add, -1, if here { pal.selected_bg } else { -1 }, DIM);
     }
-    s.put(1, y + h - 2, fit(list.foot, w - 2), -1, -1, DIM);
-    s.put(1, y + h - 1, fit(list.keys, w - 2), -1, -1, DIM);
+    if len(list.foot) > 0 {
+        s.put(1, y + h - 2, fit(list.foot, w - 2), -1, -1, DIM);
+    }
+    if len(list.keys) > 0 {
+        s.put(1, y + h - 1, fit(list.keys, w - 2), -1, -1, DIM);
+    }
 }
 
 /// The colour of a row whose thing has gone.

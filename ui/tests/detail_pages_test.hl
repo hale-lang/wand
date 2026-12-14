@@ -1,0 +1,175 @@
+// The pages of a workflow, a turn and an event.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn main() {
+    let pal = core::Palette { };
+    let screen = tui::Screen { };
+
+    // a workflow
+    let mut flow = core::Workflow { id: "change-request", revision: 2 };
+    flow.steps.push(core::Step { name: "Implement", brief: "write it" }) or discard;
+    flow.steps.push(
+        core::Step {
+            name: "Review",
+            kind: core::StepKind::Verdict,
+            at: "position:reviewer",
+            brief: "read it",
+        },
+    ) or discard;
+    let mut run = core::Run { step: 1 };
+    run.states.push(core::StepState::Done) or discard;
+    run.states.push(core::StepState::Active) or discard;
+    std::test::assert(
+        ui::workflow_title("c1", flow, run).starts_with("Workflow(c1) change-request@2  "),
+        "the title names the session and the workflow",
+    );
+    std::test::assert(
+        ui::workflow_title("c1", flow, run).ends_with("step 2/2"),
+        "and which step the run is on",
+    );
+    let row = ui::workflow_row(flow.steps.at(1) or core::Step { }, core::StepState::Active);
+    std::test::assert(
+        row.contains("Review") && row.contains("verdict") && row.contains("active"),
+        "a step's kind and state are their words",
+    );
+    screen.resize(120, 14);
+    screen.clear();
+    ui::draw_workflow_page(screen, 0, 120, "c1", flow, run, 1, pal);
+    let page = ui::screen_text(screen);
+    std::test::assert(
+        page.contains("Implement") && page.contains("    write it"),
+        "each step, its brief under it",
+    );
+    std::test::assert(
+        page.contains("amendments pending: 1   (/review)"),
+        "what waits, and where to see it",
+    );
+    std::test::assert(
+        page.contains("grammar: <Step> @assignee"),
+        "the grammar names a step, not a type of the program",
+    );
+    std::test::assert_eq_int(
+        (screen.cells.get(4 * screen.w + 2) or tui::Cell { }).bg,
+        pal.selected_bg,
+        "the step the run is on is lit",
+    );
+    screen.clear();
+    ui::draw_workflow_page(screen, 0, 120, "c1", flow, run, 0, pal);
+    std::test::assert(
+        !ui::screen_text(screen).contains("(/review)"),
+        "nothing waiting points nowhere",
+    );
+
+    // a turn
+    let turn = core::Turn {
+        conv: "c1",
+        n: 3,
+        state: core::TurnState::Done,
+        role: "do.standard",
+        model: "coder",
+    };
+    std::test::assert_eq_str(
+        ui::turn_listing(turn, 100).title,
+        "Turn(c1 #3)  done  ·  do.standard → coder",
+        "a turn's state is its word",
+    );
+    std::test::assert_eq_int(
+        ui::turn_table_rows(3, 30),
+        4,
+        "a short turn's table is as tall as its events",
+    );
+    std::test::assert_eq_int(ui::turn_table_rows(40, 30), 15, "a long one's is half the page");
+    let mut list = ui::turn_listing(turn, 100);
+    list.rows.push("1\tmain\tanswer\tok\t0.1s") or discard;
+    list.rows.push("2\tmain\tround 1\tanswered\t0.4s") or discard;
+    let chosen = core::TurnEvent {
+        thread: "main",
+        purpose: "round 1",
+        label: "wand",
+        detail: "the whole of what was said",
+    };
+    screen.resize(100, 20);
+    screen.clear();
+    ui::draw_turn_page(screen, 0, 100, 20, list, 2, 1, chosen, pal);
+    let turn_page = ui::screen_text(screen);
+    std::test::assert(
+        turn_page.contains("SEQ") && turn_page.contains("answered"),
+        "the table of its events",
+    );
+    std::test::assert(
+        turn_page.contains("main · round 1   wand")
+            && turn_page.contains("the whole of what was said"),
+        "and the selected one whole under it",
+    );
+    std::test::assert_eq_int(
+        (screen.cells.get(3 * screen.w + 1) or tui::Cell { }).bg,
+        pal.selected_bg,
+        "the selected event is lit",
+    );
+    screen.clear();
+    ui::draw_turn_page(
+        screen,
+        0,
+        100,
+        20,
+        ui::turn_listing(turn, 100),
+        0,
+        0,
+        core::TurnEvent { },
+        pal,
+    );
+    std::test::assert(ui::screen_text(screen).contains("no events"), "a turn with none says so");
+
+    // an event
+    let call = core::TurnEvent {
+        conv: "c1",
+        turn: 3,
+        kind: core::EventKind::Call,
+        thread: "main",
+        purpose: "Files::read",
+        label: "Files::read cards.hl",
+        status: "ok",
+    };
+    std::test::assert_eq_str(
+        ui::event_title(call, 4, 9),
+        "Event(c1) 5/9   call   turn #3",
+        "an event's title counts from one and names its kind by its word",
+    );
+    std::test::assert(
+        ui::event_title(core::TurnEvent { conv: "c1" }, 0, 1).ends_with("the plan"),
+        "an event of no turn is the plan's",
+    );
+    std::test::assert_eq_str(
+        ui::event_detail_label(core::EventKind::Call),
+        "arguments",
+        "a call's text is its arguments",
+    );
+    std::test::assert_eq_str(
+        ui::event_detail_label(core::EventKind::Result),
+        "what came back",
+        "a result's is what came back",
+    );
+    std::test::assert_eq_str(
+        ui::event_detail_label(core::EventKind::Exit),
+        "detail",
+        "any other's is its detail",
+    );
+    std::test::assert(
+        !ui::event_keys(0).contains("lines up"),
+        "text at its top says nothing of scrolling",
+    );
+    std::test::assert(ui::event_keys(12).contains("(12 lines up)"), "scrolled, how far");
+    screen.clear();
+    ui::draw_event_page(screen, 0, 100, 20, call, 4, 9, "{\"path\":\"cards.hl\"}", 0, pal);
+    let event_page = ui::screen_text(screen);
+    std::test::assert(
+        event_page.contains("thread") && event_page.contains("main  ·  Files::read"),
+        "who it is from",
+    );
+    std::test::assert(
+        event_page.contains("arguments") && event_page.contains("cards.hl"),
+        "and its text under what it is called",
+    );
+}
