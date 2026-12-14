@@ -206,7 +206,12 @@ fn count_text(n: Int) -> String {
     if n < 1000 {
         return to_string(n);
     }
-    return size_text(n);
+    if n < 1000000 {
+        let tenths = (n / 100) - (n / 1000) * 10;
+        return f"{n / 1000}.{tenths}k";
+    }
+    let tenths = (n / 100000) - (n / 1000000) * 10;
+    return f"{n / 1000000}.{tenths}M";
 }
 
 /// Micros as money: two places (`$1.23`), four under a cent (`$0.0030`) so

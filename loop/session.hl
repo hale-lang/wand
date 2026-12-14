@@ -2904,6 +2904,12 @@ locus Session {
             {
                 c.context_length = f.context_length;
                 self.record.conversations.set(i, c) or discard;
+                // the screens learn it now, not when the session is next written
+                core::RowAppended <- core::Row {
+                    kind: core::RowKind::Conversation,
+                    at: core::clock(),
+                    conversation: c,
+                };
             }
             i = i + 1;
         }
@@ -4152,6 +4158,34 @@ locus Session {
         self.save_event(e);
         self.note_usage(d);
         self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
+        self.show_progress(d.tag, d.turn, d.input_tokens);
+    }
+
+    /// Tell the screens where a turn stands after a round: what it has spent
+    /// and how full the context was on that call. Nothing is written: the
+    /// turn and the session are written when the turn settles.
+    fn show_progress(id: String, n: Int, input_tokens: Int) {
+        let turn_at = self.record.turn_index(id, n);
+        if turn_at >= 0 {
+            let t = self.record.turns.get(turn_at) or core::Turn { };
+            core::RowAppended <- core::Row {
+                kind: core::RowKind::Turn,
+                at: core::clock(),
+                turn: t,
+            };
+        }
+        let i = self.record.index_of(id);
+        if i < 0 || input_tokens <= 0 {
+            return;
+        }
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        c.context_used = input_tokens;
+        self.record.conversations.set(i, c) or discard;
+        core::RowAppended <- core::Row {
+            kind: core::RowKind::Conversation,
+            at: core::clock(),
+            conversation: c,
+        };
     }
 
     /// The last open round of a turn settles with the answer.
@@ -4440,6 +4474,9 @@ locus Session {
         } else {
             core::SessionState::Idle
         };
+        if d.input_tokens > 0 {
+            c.context_used = d.input_tokens; // how full the context was on the turn's last call
+        }
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.note_context(d.tag, d.turn, d.input_tokens);
