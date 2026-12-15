@@ -35,13 +35,13 @@ fn main() {
         "a title is asked of the first message",
     );
     std::test::assert(
-        core::plan_ask(c).contains("The person set this goal: make the parser test pass"),
+        core::plan_ask(c, "").contains("The person set this goal: make the parser test pass"),
         "a plan is asked of the goal",
     );
-    std::test::assert(core::plan_ask(c).contains("<the plan in five words>"), "as a JSON plan");
+    std::test::assert(core::plan_ask(c, "").contains("<the plan in five words>"), "as a JSON plan");
 
-    let note = core::replan_ask(c, w, r, "RUN", "note", false);
-    let boundary = core::replan_ask(c, w, r, "RUN", "boundary", false);
+    let note = core::replan_ask(c, w, r, "RUN", "note", false, "");
+    let boundary = core::replan_ask(c, w, r, "RUN", "boundary", false, "");
     std::test::assert(
         note.contains("running a plan toward this goal: make the parser test pass")
             && note.contains("goal@3"),
@@ -50,6 +50,27 @@ fn main() {
     std::test::assert(note.contains("RUN"), "and the run as it stands");
     std::test::assert(note != boundary, "and says why it was asked");
     std::test::assert(note.contains("continue|amend|finish"), "answered with an action");
+
+    // the planner's hat is read before the answer's form, in a plan and a replan alike
+    let hat = "\n\nYou wear the hat `hale-planner`: decompose by layer.";
+    let worn = core::plan_ask(c, hat);
+    std::test::assert(
+        worn.contains("Two to six steps." + hat + "\n\nAnswer with only a JSON object"),
+        "a plan's ask wears the planner's hat",
+    );
+    std::test::assert(
+        core::plan_ask(c, "").contains("Two to six steps.\n\nAnswer with only"),
+        "and without one it reads as it did",
+    );
+    let replan_worn = core::replan_ask(c, w, r, "RUN", "boundary", false, hat);
+    std::test::assert(
+        replan_worn.contains("say which)." + hat + "\n\nAnswer with only"),
+        "a replan's ask wears it too",
+    );
+    std::test::assert(
+        boundary.contains("say which). Answer with only"),
+        "and without one reads as it did",
+    );
 
     std::test::assert(
         core::compact_ask().starts_with("Summarize the conversation above"),

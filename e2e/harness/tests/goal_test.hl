@@ -87,7 +87,45 @@ fn an_answer_that_stays_empty_fails_the_step() {
     );
 }
 
+/// The planner's hat is read when it plans a goal and when it replans one.
+fn the_planner_wears_its_hat() {
+    let w = world("goal-hat");
+    let mut s = w.settings();
+    s.default_workflow = ""; // the planner writes the plan
+    w.use_settings(s);
+    w.write_at(
+        w.root + "/config/wand/hats/layers.md",
+        "# who you are\nPlan by layer, the seams first.\n",
+    );
+    let _ = w.new_session();
+    w.tell("meta hat planner layers");
+    w.script(
+        e2e::call(STEP, 1, "Work__done", r#"{"summary":"read it"}"#)
+            + e2e::say(
+                "<the plan in five words>",
+                r#"{"title":"Read it","steps":[{"name":"Read","brief":"read main.txt"}]}"#,
+            )
+            + e2e::say("continue|amend|finish", r#"{"action":"finish","reply":"done"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.command("goal read the tree");
+    let _ = w.settle();
+    std::test::assert(
+        w.request_with("<the plan in five words>").contains("Plan by layer, the seams first."),
+        "the planner plans in its hat",
+    );
+    std::test::assert(
+        w.request_with("continue|amend|finish").contains("Plan by layer, the seams first."),
+        "and replans in it",
+    );
+    std::test::assert(
+        !w.request_with(STEP).contains("Plan by layer, the seams first."),
+        "a step's worker does not wear the planner's hat",
+    );
+}
+
 fn main() {
+    the_planner_wears_its_hat();
     settles_with_its_verdict();
     words_alone_are_asked_once_to_settle();
     an_empty_answer_is_asked_again_then_rescued();

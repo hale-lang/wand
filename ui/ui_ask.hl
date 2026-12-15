@@ -19,7 +19,7 @@ type UiVerb = enum {
     Other(String) `json:",other"`,
 };
 
-const UI_USAGE: String = "ui theme <name> · ui layout side|stack · ui side left|right · ui save|load <name> · ui profiles";
+const UI_USAGE: String = "ui theme <name> · ui layout side|stack · ui side left|right · ui spec <layout> · ui here <layout> · ui save|load <name> · ui profiles";
 
 fn ui_verb(word: String) -> UiVerb {
     return if len(word) == 0 { UiVerb::Show } else { UiVerb::parse(word) };
