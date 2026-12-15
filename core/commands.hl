@@ -1,0 +1,207 @@
+// A command line: a mark that says where it acts, a verb, and the rest. `/`
+// acts on the session in view, `:` on wand itself. The verbs are one set,
+// with their short spellings; the two catalogs say which belong where and
+// what each does, for the palette, completion and the help page.
+
+/// Where a command acts.
+type Scope = enum {
+    /// The session in view: typed after `/`.
+    Session,
+    /// wand itself, its sessions, its agents, its settings: typed after `:`.
+    Wand,
+};
+
+fn scope_of(mark: String) -> Scope {
+    return if mark == ":" { Scope::Wand } else { Scope::Session };
+}
+
+fn scope_mark(scope: Scope) -> String {
+    return if scope == Scope::Wand { ":" } else { "/" };
+}
+
+/// What a command does. A word that is no verb is kept as it was typed.
+@wire_case(snake)
+type Verb = enum {
+    Quit,
+    Detach,
+    Stop,
+    Help,
+    Conversations,
+    Everywhere,
+    Agents,
+    Role,
+    Usage,
+    Gateways,
+    Mcp,
+    Hats,
+    Participants,
+    Attach,
+    Auto,
+    Goal,
+    Flow,
+    Parallel,
+    Meta,
+    Hat,
+    Watch,
+    Compact,
+    Admin,
+    Plan,
+    Ui,
+    Pov,
+    Roots,
+    New,
+    Resume,
+    Open,
+    Title,
+    Events,
+    Workflow,
+    Amend,
+    Review,
+    Step,
+    Settings,
+    Setup,
+    Prune,
+    Delete,
+    Config,
+    Other(String) `json:",other"`,
+};
+
+/// A verb's canonical spelling: its short forms folded into its name.
+fn canon_verb(word: String) -> String {
+    return match word {
+        "q" | "exit" -> "quit",
+        "h" | "?" -> "help",
+        "conv" | "c" | "list" | "ls" -> "conversations",
+        "all" -> "everywhere",
+        "ag" -> "agents",
+        "roles" -> "role",
+        "approve" -> "auto",
+        "as" -> "pov",
+        "n" -> "new",
+        "o" -> "open",
+        "ev" | "log" -> "events",
+        "wf" -> "workflow",
+        "rv" -> "review",
+        "set" | "s" -> "settings",
+        "onboard" -> "setup",
+        "rm" -> "delete",
+        "cfg" | "e" -> "config",
+        _ -> word,
+    };
+}
+
+/// The verb a typed word names, by any of its spellings.
+fn verb_of(word: String) -> Verb {
+    return Verb::parse(canon_verb(word));
+}
+
+/// A command as it was typed, taken apart.
+type CommandLine {
+    scope: Scope = Scope::Session;
+    verb: Verb = Verb::Other("");
+    /// What follows the verb, as typed.
+    rest: String = "";
+}
+
+/// A command line taken apart: `mark` is `/` or `:`, `text` what follows it.
+fn parse_command(mark: String, text: String) -> CommandLine {
+    let (word, rest) = text.cut(" ") or(text, "");
+    return CommandLine { scope: scope_of(mark), verb: verb_of(word), rest: rest };
+}
+
+/// Why a command cannot run where it was typed: a verb that belongs only to
+/// the other mark says which; "" when it may run. A verb both catalogs name
+/// (`attach`, `help`) runs under either, and means what that mark means.
+fn scope_refusal(cmd: CommandLine) -> String {
+    let name = Verb::name(cmd.verb);
+    let in_session = command_known(SESSION_COMMANDS, name);
+    let in_wand = command_known(WAND_COMMANDS, name);
+    if cmd.scope == Scope::Session && in_wand && !in_session {
+        return f":{name} is a wand command, it leaves this session or acts on all of wand: type : then {name}";
+    }
+    // `review` lists every session's proposals: it is reached from either mark
+    if cmd.scope == Scope::Wand && in_session && !in_wand && cmd.verb != Verb::Review {
+        return f"/{name} acts on the session you are in: type / then {name}";
+    }
+    return "";
+}
+
+/// Every command, `name<TAB>what it does`, for the palette and the help.
+/// `/` commands act on the session you are in.
+const SESSION_COMMANDS: String = """
+    goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
+    admin	the admin position, which stays on until `admin off` (also ctrl-a)
+    plan	plan mode: you talk to the planner, which shapes the team (participants, roles, hats, toolsets) and the workflow with you and proposes what it would change; every proposal waits in /review until you approve it. `plan off` returns to the main thread
+    compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
+    title	rename this session: `title <name>`
+    config	this session's title, workflow and steps (also ctrl-e)
+    workflow	this session's workflow, with briefs
+    flow	`flow use <name>` installs a flow (research, review, triage, …); `flow define <name>: <steps>` keeps your own, `|` between a stage's members; `flow list`
+    parallel	`parallel <n>` sets how many members of a stage this session runs at once (the settings' `parallel` is the default); alone it says what it is
+    meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta tools <name> reads|none|all|<hands>|-<hand>` narrows the session's toolset for one, `meta now [name]`, `meta off|drop <name>`; a prompt that starts `@<name>` speaks to one
+    amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
+    review	proposals awaiting you: for the plan, the team or a flow, each shown beside what is there now; approve, reject, or rewrite then approve
+    step	settle the active step: `step done` or `step fail`
+    hat	the main thread's hat: `hat <name>` wears one, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; a hat is a file of sections (:hats), and a section may load from a source: `hat allow <name>` lets its commands run, `hat refresh [who]` loads again, `hat loads` lists what is loaded; alone it lists the hats
+    watch	`watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's answer fresh for a `watch[name]` pane of a layout; `watch drop <name>`; alone it lists them
+    attach	where this session stands with the organization its tree is grafted into: alone it says; `attach on`, `attach off`, `attach as person:<name>`
+    help	keys and commands
+    """;
+
+/// `:` commands leave the session or act on wand as a whole, k9s-style.
+const WAND_COMMANDS: String = """
+    conversations	the sessions of this tree (also `ls`); `conversations all` (or `a` in the list) is every session on this host, whatever tree it lives in
+    new	start a session; `new <title>` names it, else the planner names it from the first prompt
+    open	open a session: `open c3`; alone it lists them
+    resume	reopen a session: `resume c3`; alone it lists them; an interrupted turn runs again
+    delete	delete a session: `delete c3`; alone, the one you are in
+    prune	deletes the sessions nobody used, the untitled and the empty; `prune all` deletes every session; the open one stays
+    settings	backend, models per role, default workflow, max tokens, approve mode
+    setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
+    auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
+    roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
+    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
+    pov	read the session as one participant: `pov backend` shows its briefs, its thinking, its calls and its answers, only its events and its own toolset, and what you type goes to it; `pov off` is everyone. `v` in the participants pane does the same
+    events	the event log, every session
+    agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
+    role	which model answers for a role: `role do.deep sonnet@claude` binds one (`model`, or `model@gateway`), `role do.deep default` unbinds it; alone it lists them. A participant takes a role with `/meta role <name> <role>`
+    usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
+    gateways	the gateways, each with a page of its own: backend, address or command, key slot, a test; also a row of :settings
+    mcp	the MCP servers whose tools the main thread is offered, each with a page: url, token file, the tools listed; also a row of :settings
+    hats	the hats kept: the context a speaker wears, one layer of its system prompt; a page each, and w puts one on this session's main thread
+    participants	the participants kept to bring into any session (/meta add <name>): role, brief, cadence, hat; a page each
+    attach	follow another agent: `attach <id>`; the agent this screen started keeps running
+    help	keys and commands
+    detach	leave: the screen goes, the agent it started keeps running (:agents lists it, a screen attaches again)
+    stop	end an agent: `stop <id>`; alone, the one followed
+    quit	leave wand
+    """;
+
+/// Whether a command list names a verb.
+fn command_known(commands: String, verb: String) -> Bool {
+    for line in std::str::lines(commands) {
+        let (name, _) = std::str::cut(std::str::trim(line), "\t") or { (std::str::trim(line), "") };
+        if name == verb {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The one command a typed prefix completes to; "" when none or several.
+fn command_completion(commands: String, typed: String) -> String {
+    let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
+    if len(word) == 0 {
+        return "";
+    }
+    let mut found = "";
+    let mut hits = 0;
+    for line in std::str::lines(commands) {
+        let (name, _) = std::str::cut(line, "\t") or { (line, "") };
+        if std::str::starts_with(name, word) {
+            found = name;
+            hits = hits + 1;
+        }
+    }
+    return if hits == 1 { found } else { "" };
+}

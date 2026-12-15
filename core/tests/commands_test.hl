@@ -1,0 +1,136 @@
+// A command line taken apart: its mark, its verb by any spelling, the rest.
+import ".." as core;
+
+/// The verbs a catalog names, one a line before its tab.
+fn names(catalog: String) -> bounded[String; 64] {
+    let mut out: bounded[String; 64] = [];
+    for line in catalog.lines() {
+        let (name, _) = line.trim().cut("\t") or(line.trim(), "");
+        if len(name) > 0 {
+            out.push(name) or discard;
+        }
+    }
+    return out;
+}
+
+fn known(verb: core::Verb) -> Bool {
+    return match verb {
+        .Other(_) -> false,
+        _ -> true,
+    };
+}
+
+fn main() {
+    // a line is its mark, its verb and the rest as typed
+    let goal = core::parse_command("/", "goal fix the failing test");
+    std::test::assert(goal.scope == core::Scope::Session, "`/` acts on the session");
+    std::test::assert(goal.verb == core::Verb::Goal, "the first word is the verb");
+    std::test::assert_eq_str(goal.rest, "fix the failing test", "the rest is kept as typed");
+    let bare = core::parse_command(":", "settings");
+    std::test::assert(
+        bare.scope == core::Scope::Wand && bare.verb == core::Verb::Settings,
+        "`:` acts on wand",
+    );
+    std::test::assert_eq_str(bare.rest, "", "a verb alone has no rest");
+
+    // short spellings name the same verb
+    std::test::assert(
+        core::verb_of("q") == core::Verb::Quit && core::verb_of("exit") == core::Verb::Quit,
+        "q and exit quit",
+    );
+    std::test::assert(
+        core::verb_of("ls") == core::Verb::Conversations,
+        "ls lists the conversations",
+    );
+    std::test::assert(core::verb_of("rm") == core::Verb::Delete, "rm deletes");
+    std::test::assert(core::verb_of("?") == core::Verb::Help, "? is help");
+    std::test::assert(
+        core::verb_of("rv") == core::Verb::Review && core::verb_of("as") == core::Verb::Pov,
+        "rv reviews, as takes a point of view",
+    );
+    std::test::assert_eq_str(core::canon_verb("cfg"), "config", "a short form folds into its name");
+    std::test::assert_eq_str(core::canon_verb("goal"), "goal", "a name is its own");
+
+    // a word that is no verb is kept, so that it can be said back
+    let typo = core::parse_command("/", "gaol x");
+    std::test::assert(typo.verb == core::Verb::Other("gaol"), "an unknown word is kept as typed");
+    std::test::assert(
+        core::parse_command("/", "").verb == core::Verb::Other(""),
+        "nothing typed is no verb",
+    );
+
+    // every verb a catalog names is a verb, and none is missing its help
+    for name in names(core::SESSION_COMMANDS) {
+        std::test::assert(
+            known(core::verb_of(name)),
+            "the session catalog names only verbs: " + name,
+        );
+    }
+    for name in names(core::WAND_COMMANDS) {
+        std::test::assert(known(core::verb_of(name)), "the wand catalog names only verbs: " + name);
+    }
+    for verb in core::Verb::variants {
+        let name = core::Verb::name(verb);
+        // `everywhere` is reached as `conversations all`, and has no line of its own
+        if verb != core::Verb::Everywhere {
+            std::test::assert(
+                core::command_known(core::SESSION_COMMANDS, name)
+                    || core::command_known(core::WAND_COMMANDS, name),
+                "every verb is in a catalog: " + name,
+            );
+        }
+    }
+
+    // a verb of one mark typed under the other says where it belongs
+    std::test::assert(
+        core::scope_refusal(core::parse_command("/", "settings")).contains("type : then settings"),
+        "a wand verb after `/` points at `:`",
+    );
+    std::test::assert(
+        core::scope_refusal(core::parse_command(":", "goal x")).contains("type / then goal"),
+        "a session verb after `:` points at `/`",
+    );
+    std::test::assert_eq_str(
+        core::scope_refusal(core::parse_command(":", "review")),
+        "",
+        "review is reached from either",
+    );
+    std::test::assert_eq_str(
+        core::scope_refusal(core::parse_command("/", "help")),
+        "",
+        "and so is help",
+    );
+    std::test::assert_eq_str(
+        core::scope_refusal(core::parse_command("/", "gaol")),
+        "",
+        "an unknown word is refused as unknown, not as misplaced",
+    );
+
+    // attach is two commands: which one is the mark's to say
+    std::test::assert_eq_str(
+        core::scope_refusal(core::parse_command("/", "attach")),
+        "",
+        "a session attaches to its organization",
+    );
+    std::test::assert_eq_str(
+        core::scope_refusal(core::parse_command(":", "attach a1")),
+        "",
+        "the screen attaches to an agent",
+    );
+    std::test::assert(
+        core::parse_command("/", "attach").scope != core::parse_command(":", "attach a1").scope,
+        "and the two are told apart by where they were typed",
+    );
+
+    // completion: the one verb a prefix names
+    std::test::assert_eq_str(
+        core::command_completion(core::WAND_COMMANDS, "sett"),
+        "settings",
+        "a prefix of one verb completes to it",
+    );
+    std::test::assert_eq_str(
+        core::command_completion(core::WAND_COMMANDS, "s"),
+        "",
+        "a prefix of several completes to none",
+    );
+}
