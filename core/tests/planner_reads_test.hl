@@ -82,4 +82,36 @@ fn main() {
         4,
         "settled past the end keeps them all",
     );
+
+    // the new steps stand in stages of their own, after the kept ones
+    let staged = core::amended_steps(
+        w,
+        1,
+        "E @assignee work: e | F @assignee work: f; G @assignee work: g",
+    );
+    std::test::assert_eq_int(
+        (staged.steps.at(0) or core::Step { }).stage,
+        0,
+        "the kept step keeps its stage",
+    );
+    std::test::assert_eq_int(
+        (staged.steps.at(1) or core::Step { }).stage,
+        1,
+        "the first new step does not join it",
+    );
+    std::test::assert_eq_int(
+        (staged.steps.at(2) or core::Step { }).stage,
+        1,
+        "a stage the planner wrote with two members keeps both",
+    );
+    std::test::assert_eq_int(
+        (staged.steps.at(3) or core::Step { }).stage,
+        2,
+        "and the stage after it follows",
+    );
+    std::test::assert_eq_int(
+        core::stage_size(core::Workflow { steps: staged.steps }, 0),
+        1,
+        "the kept step is alone in its stage",
+    );
 }

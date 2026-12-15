@@ -74,7 +74,8 @@ fn read_replan(said: String) -> ReplanRead {
 }
 
 /// A workflow amended: its first `settled` steps stay as they were, and the
-/// steps `text` names replace the rest. `why` says when they do not parse.
+/// steps `text` names replace the rest, in stages of their own after the
+/// kept ones. `why` says when they do not parse.
 fn amended_steps(w: Workflow, settled: Int, text: String) -> ParsedSteps {
     let parsed = parse_steps(text);
     let mut out = ParsedSteps { why: parsed.why };
@@ -92,8 +93,22 @@ fn amended_steps(w: Workflow, settled: Int, text: String) -> ParsedSteps {
             },
         ) or discard;
     }
+    // the planner numbers its stages from the first; they come after the kept ones
+    let after = if out.steps.count() > 0 {
+        (out.steps.at(out.steps.count() - 1) or Step { }).stage + 1
+    } else {
+        0
+    };
     for st in parsed.steps {
-        out.steps.push(st) or discard;
+        out.steps.push(
+            Step {
+                name: st.name,
+                at: st.at,
+                kind: st.kind,
+                brief: st.brief,
+                stage: st.stage + after,
+            },
+        ) or discard;
     }
     return out;
 }
