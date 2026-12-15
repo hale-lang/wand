@@ -7,7 +7,8 @@ import "vendor/pond/tui" as tui;
 import "../core" as core;
 import "../hands" as hands;
 
-/// A card is this many rows: its top, its label, the line under it, its bottom.
+/// A card is this many rows: its top, its label, the line under it, its
+/// bottom; a graph whose nodes have no line under them draws them a row shorter.
 const CARD_ROWS: Int = 4;
 /// The narrowest and the widest a card is drawn.
 const CARD_MIN: Int = 12;
@@ -34,32 +35,33 @@ fn draw_graph(
     if ranks == 0 {
         return 0;
     }
+    let rows = card_rows(g);
     // side by side: the ranks' widths and the gaps between them, as tall as the fullest rank
     let mut across = 0;
     let mut tallest = 0;
-    let mut widest = 0;
+    let mut fullest = 0;
     let mut r = 0;
     while r < ranks {
-        let cw = card_width(g, r);
         let size = core::rank_size(g, r);
-        across = across + cw + (if r > 0 { GAP } else { 0 });
-        if size * CARD_ROWS > tallest {
-            tallest = size * CARD_ROWS;
+        across = across + card_width(g, r) + (if r > 0 { GAP } else { 0 });
+        if size * rows > tallest {
+            tallest = size * rows;
         }
-        let row = size * cw + (size - 1) * BESIDE;
-        if row > widest {
-            widest = row;
+        if size > fullest {
+            fullest = size;
         }
         r = r + 1;
     }
     if across <= w && tallest <= h {
-        draw_across(s, x, y, g, pal);
+        draw_across(s, x, y, g, rows, pal);
         return tallest;
     }
-    if widest > w || h < CARD_ROWS {
+    // one under another, every card as wide as the widest, so a rail runs straight down
+    let cw = widest_card(g);
+    if fullest * cw + (fullest - 1) * BESIDE > w || h < rows {
         return 0;
     }
-    return draw_down(s, x, y, h, g, pal);
+    return draw_down(s, x, y, h, g, cw, rows, pal);
 }
 
 /// The width of a rank's cards: wide enough for its longest label and
@@ -82,8 +84,30 @@ fn card_width(g: core::Graph, rank: Int) -> Int {
     return if wide > CARD_MAX { CARD_MAX } else { wide };
 }
 
+/// How many rows a graph's cards take: a row less when no node has a line under its label.
+fn card_rows(g: core::Graph) -> Int {
+    for n in g.nodes {
+        if len(n.sub) > 0 {
+            return CARD_ROWS;
+        }
+    }
+    return CARD_ROWS - 1;
+}
+
+/// The width of the widest rank's cards.
+fn widest_card(g: core::Graph) -> Int {
+    let mut wide = CARD_MIN;
+    for r in 0..core::rank_count(g) {
+        let cw = card_width(g, r);
+        if cw > wide {
+            wide = cw;
+        }
+    }
+    return wide;
+}
+
 /// The ranks side by side, left to right, each rank's cards stacked.
-fn draw_across(s: tui::Screen, x: Int, y: Int, g: core::Graph, pal: core::Palette) {
+fn draw_across(s: tui::Screen, x: Int, y: Int, g: core::Graph, rows: Int, pal: core::Palette) {
     let ranks = core::rank_count(g);
     let mut left = x;
     let mut r = 0;
@@ -92,7 +116,7 @@ fn draw_across(s: tui::Screen, x: Int, y: Int, g: core::Graph, pal: core::Palett
         let mut k = 0;
         for n in g.nodes {
             if n.rank == r {
-                draw_card(s, left, y + k * CARD_ROWS, cw, n, pal);
+                draw_card(s, left, y + k * rows, cw, rows, n, pal);
                 k = k + 1;
             }
         }
@@ -100,13 +124,13 @@ fn draw_across(s: tui::Screen, x: Int, y: Int, g: core::Graph, pal: core::Palett
             // every card of this rank leads, by one rail, to every card of the next
             let from = core::rank_size(g, r);
             let to = core::rank_size(g, r + 1);
-            let rows = (if from > to { from } else { to }) * CARD_ROWS;
+            let span = (if from > to { from } else { to }) * rows;
             let gx = left + cw;
             let mut row = 0;
-            while row < rows {
-                let out = row - (row / CARD_ROWS) * CARD_ROWS == 1 && row / CARD_ROWS < from;
-                let into = row - (row / CARD_ROWS) * CARD_ROWS == 1 && row / CARD_ROWS < to;
-                let last = (if from > to { from } else { to }) * CARD_ROWS - CARD_ROWS + 1;
+            while row < span {
+                let out = row - (row / rows) * rows == 1 && row / rows < from;
+                let into = row - (row / rows) * rows == 1 && row / rows < to;
+                let last = (if from > to { from } else { to }) * rows - rows + 1;
                 let on_rail = row >= 1 && row <= last;
                 if out {
                     s.put(gx, y + row, "──", pal.quiet, -1, 0);
@@ -127,14 +151,24 @@ fn draw_across(s: tui::Screen, x: Int, y: Int, g: core::Graph, pal: core::Palett
 
 /// The ranks one under another, each rank's cards in a row; ranks that do
 /// not fit in `h` rows are counted in a last line. How many rows it took.
-fn draw_down(s: tui::Screen, x: Int, y: Int, h: Int, g: core::Graph, pal: core::Palette) -> Int {
+/// Every card is `cw` wide and `rows` tall.
+fn draw_down(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    h: Int,
+    g: core::Graph,
+    cw: Int,
+    rows: Int,
+    pal: core::Palette
+) -> Int {
     let ranks = core::rank_count(g);
     let mut top = y;
     let mut r = 0;
     while r < ranks {
         // a rank is drawn whole, with the line that says what is left out below it when it is not the last
         let room = h - (top - y);
-        let needs = CARD_ROWS + (if r + 1 < ranks { 1 } else { 0 });
+        let needs = rows + (if r + 1 < ranks { 1 } else { 0 });
         if room < needs {
             let left_out = ranks - r;
             s.put(
@@ -147,24 +181,22 @@ fn draw_down(s: tui::Screen, x: Int, y: Int, h: Int, g: core::Graph, pal: core::
             );
             return top - y + 1;
         }
-        let cw = card_width(g, r);
         let mut k = 0;
         for n in g.nodes {
             if n.rank == r {
-                draw_card(s, x + k * (cw + BESIDE), top, cw, n, pal);
+                draw_card(s, x + k * (cw + BESIDE), top, cw, rows, n, pal);
                 k = k + 1;
             }
         }
-        top = top + CARD_ROWS;
-        if r + 1 < ranks && h - (top - y) >= GAP_ROWS + CARD_ROWS {
+        top = top + rows;
+        if r + 1 < ranks && h - (top - y) >= GAP_ROWS + rows {
             // the rail under this rank: down from each card's middle, along, and down into each of the next
             let from = core::rank_size(g, r);
             let to = core::rank_size(g, r + 1);
-            let nw = card_width(g, r + 1);
             let first_out = x + cw / 2;
-            let first_in = x + nw / 2;
+            let first_in = x + cw / 2;
             let last_out = first_out + (from - 1) * (cw + BESIDE);
-            let last_in = first_in + (to - 1) * (nw + BESIDE);
+            let last_in = first_in + (to - 1) * (cw + BESIDE);
             let lo = if first_out < first_in { first_out } else { first_in };
             let hi = if last_out > last_in { last_out } else { last_in };
             let mut col = lo;
@@ -172,7 +204,7 @@ fn draw_down(s: tui::Screen, x: Int, y: Int, h: Int, g: core::Graph, pal: core::
                 let out = col >= first_out && col <= last_out
                     && (col - first_out) - ((col - first_out) / (cw + BESIDE)) * (cw + BESIDE) == 0;
                 let into = col >= first_in && col <= last_in
-                    && (col - first_in) - ((col - first_in) / (nw + BESIDE)) * (nw + BESIDE) == 0;
+                    && (col - first_in) - ((col - first_in) / (cw + BESIDE)) * (cw + BESIDE) == 0;
                 s.put(col, top, rail(col > lo, col < hi, out, into), pal.quiet, -1, 0);
                 if into {
                     s.put(col, top + 1, "▾", pal.quiet, -1, 0);
@@ -186,8 +218,16 @@ fn draw_down(s: tui::Screen, x: Int, y: Int, h: Int, g: core::Graph, pal: core::
     return top - y;
 }
 
-/// One card at (`x`, `y`), `w` wide.
-fn draw_card(s: tui::Screen, x: Int, y: Int, w: Int, n: core::GraphNode, pal: core::Palette) {
+/// One card at (`x`, `y`), `w` wide and `rows` tall: three rows leave out the line under the label.
+fn draw_card(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    rows: Int,
+    n: core::GraphNode,
+    pal: core::Palette
+) {
     let fg = tone_color(n.tone, pal);
     let quiet = n.tone == core::Tone::Neutral || n.tone == core::Tone::Quiet;
     let edge = if quiet { DIM } else { 0 };
@@ -212,10 +252,12 @@ fn draw_card(s: tui::Screen, x: Int, y: Int, w: Int, n: core::GraphNode, pal: co
         BOLD,
     );
     s.put(x + w - 1, y + 1, "│", fg, -1, edge);
-    s.put(x, y + 2, "│", fg, -1, edge);
-    s.put(x + 2, y + 2, clip(n.sub, inner - 2), pal.quiet, -1, DIM);
-    s.put(x + w - 1, y + 2, "│", fg, -1, edge);
-    s.put(x, y + 3, "╰" + line(inner) + "╯", fg, -1, edge);
+    if rows > CARD_ROWS - 1 {
+        s.put(x, y + 2, "│", fg, -1, edge);
+        s.put(x + 2, y + 2, clip(n.sub, inner - 2), pal.quiet, -1, DIM);
+        s.put(x + w - 1, y + 2, "│", fg, -1, edge);
+    }
+    s.put(x, y + rows - 1, "╰" + line(inner) + "╯", fg, -1, edge);
 }
 
 /// The colour a tone is drawn in; -1 is the terminal's own.
