@@ -167,7 +167,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/commands.hl",
       "title": "module core/commands.hl",
-      "text": "A command line: a mark that says where it acts, a verb, and the rest. `/`\nacts on the session in view, `:` on wand itself. The verbs are one set,\nwith their short spellings; the two catalogs say which belong where and\nwhat each does, for the palette, completion and the help page.\n\nDeclares: Scope, scope_of, scope_mark, Verb, canon_verb, verb_of, CommandLine, parse_command, scope_refusal, SESSION_COMMANDS, WAND_COMMANDS, command_known, command_completion"
+      "text": "A command line: a mark that says where it acts, a verb, and the rest. `/`\nacts on the session in view, `:` on wand itself. The verbs are one set,\nwith their short spellings; the two catalogs say which belong where and\nwhat each does, for the palette, completion and the help page.\n\nDeclares: Scope, scope_of, scope_mark, Verb, canon_verb, verb_of, CommandLine, parse_command, scope_refusal, SESSION_COMMANDS, WAND_COMMANDS, command_known, command_completion, DeskVerb, desk_verb"
      },
      {
       "topic": "module/core/conversations.hl",
