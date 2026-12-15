@@ -46,6 +46,10 @@ api Admin {
     rpc Admin::ui_set;
     /// Lay the screen out your own way: `spec` is a tree of splits whose leaves are panes, with sizes and conditions (ui_get shows the grammar, the panes and the spec in force); "" or `default` restores the shipped layout. Applies at once on every screen.
     rpc Admin::layout_set;
+    /// Show the person a graph: `name` and `graph` (nodes in ranks, edges between them). A layout shows it as
+    /// `graph[name]`, beside the conversation, until it is set again; a graph with no nodes removes it.
+    /// For anything with stages and arrows: a plan of your own, a pipeline, a dependency chain.
+    rpc Admin::graph_set;
     /// Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,
     /// quiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.
     rpc Admin::theme_define;
@@ -694,6 +698,38 @@ locus Admin {
         return core::TextOut { text: out };
     }
 
+    fn graph_set(req: core::GraphSetReq) -> core::ChangeOut fallible(hands::HandError) {
+        let name = req.name.trim();
+        if !hands::watch_name_ok(name) {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "a graph's name is one word of letters, digits, `-` or `_`",
+            };
+        }
+        let path = core::graph_path(self.root, name);
+        if req.graph.nodes.count() == 0 {
+            std::io::fs::unlink(path) or discard;
+            return self.acted("Admin::graph_set", "graph " + name + " removed", "", "", "");
+        }
+        let why = core::graph_refusal(req.graph);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "refused", reason: why };
+        }
+        std::io::fs::mkdir(self.root + "/.wand") or discard;
+        std::io::fs::mkdir(core::graphs_dir(self.root)) or discard;
+        std::io::fs::write_file(path + ".new", core::Graph::api_encode(req.graph)) or {
+            fail hands::HandError { kind: "failed", reason: "could not write " + path };
+        };
+        std::io::fs::rename(path + ".new", path) or discard;
+        return self.acted(
+            "Admin::graph_set",
+            f"graph {name}: {req.graph.nodes.count()} nodes; a layout shows it as graph[{name}]",
+            "",
+            "",
+            "",
+        );
+    }
+
     fn layout_set(req: core::LayoutReq) -> core::ChangeOut fallible(hands::HandError) {
         let s = core::load_settings();
         let text = std::str::trim(req.spec);
@@ -1041,6 +1077,13 @@ locus Admin {
                 };
                 let out = self.ui_get(req) or { return failed_admin(err, t0); };
                 core::TextOut::api_encode(out)
+            },
+            "Admin::graph_set" -> {
+                let req = core::GraphSetReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.graph_set(req) or { return failed_admin(err, t0); };
+                core::ChangeOut::api_encode(out)
             },
             "Admin::layout_set" -> {
                 let req = core::LayoutReq::api_decode(a) or {

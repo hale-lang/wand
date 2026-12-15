@@ -509,7 +509,11 @@ const DESIGN: String = """
     tail of a file in the tree, read again every few seconds, and
     `watch[name]`, which the agent keeps fresh: `/watch plan 5 Admin::plan_show
     {"conv":"c1"}` asks an admin read row every five seconds and the pane shows
-    the answer (`/watch` lists them, `/watch drop <name>` ends one). Focused
+    the answer (`/watch` lists them, `/watch drop <name>` ends one). `graph`
+    draws the session's workflow as it runs, a card a step in its stages, each
+    marked done, running, failed or not reached; `graph[name]` draws a graph an
+    agent posted with `Admin::graph_set` (nodes in ranks and the edges between
+    them: a plan of its own, a pipeline, a chain of dependencies). Focused
     with ctrl-w, a log, file or watch pane scrolls with the arrows and the page
     keys. After a pane or
     a `)` comes `:size` along the split (cells `12`, a share `40%`, `auto` for

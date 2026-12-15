@@ -5129,6 +5129,8 @@ locus Wand {
             self.draw_file_pane(s, x, y, w, h, n.arg, "File[" + n.arg + "]", focus);
         } else if n.name == "strip" {
             self.draw_workflow_strip(s, x - 1, y, w);
+        } else if n.name == "graph" {
+            self.draw_graph_pane(s, x, y, w, h, n.arg);
         } else if n.name == "watch" {
             self.draw_file_pane(
                 s,
@@ -5140,6 +5142,35 @@ locus Wand {
                 "Watch[" + n.arg + "]",
                 focus,
             );
+        }
+    }
+
+    /// A graph in a pane: the session's run (`graph`), or one an agent posted (`graph[name]`).
+    fn draw_graph_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int, name: String) {
+        let g = if len(name) == 0 {
+            core::run_graph(self.record.workflow_of(self.current), self.record.run_of(self.current))
+        } else {
+            core::Graph::api_decode(
+                self.file_text_of(".wand/graphs/" + name + ".json"),
+            ) or core::Graph { }
+        };
+        let title = if len(name) == 0 {
+            "Graph · " + g.title
+        } else {
+            "Graph[" + name + "]" + (if len(g.title) > 0 { " · " + g.title } else { "" })
+        };
+        self.draw_pane_title(s, x, y, w, title, false);
+        if g.nodes.count() == 0 {
+            let none = if len(name) == 0 {
+                "no steps yet"
+            } else {
+                "nothing posted as " + name + " yet (Admin::graph_set)"
+            };
+            s.put(x, y + 1, ui::fit(none, w), -1, -1, DIM);
+            return;
+        }
+        if ui::draw_graph(s, x, y + 1, w, h - 1, g, self.pal) == 0 {
+            s.put(x, y + 1, ui::fit("too small for this graph", w), -1, -1, DIM);
         }
     }
 

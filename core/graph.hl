@@ -120,3 +120,61 @@ fn rank_size(g: Graph, rank: Int) -> Int {
     }
     return count;
 }
+
+/// How a step stands in a run, as a node's tone.
+fn step_tone(state: StepState) -> Tone {
+    return match state {
+        .Active -> Tone::Active,
+        .Done -> Tone::Ok,
+        .Failed -> Tone::Bad,
+        .Pending | .Skipped -> Tone::Quiet,
+    };
+}
+
+/// A session's workflow as it runs: its steps in their stages, each toned
+/// by how it stands in the run.
+fn run_graph(w: Workflow, r: Run) -> Graph {
+    let mut g = workflow_graph(f"{w.id}@{w.revision}", w.steps, w.steps);
+    let mut toned: bounded[GraphNode; 32] = [];
+    let mut at = 0;
+    for node in g.nodes {
+        let state = r.states.at(at) or StepState::Pending;
+        toned.push(GraphNode {
+            id: node.id,
+            label: node.label,
+            sub: node.sub,
+            rank: node.rank,
+            badge: node.badge,
+            tone: step_tone(state),
+        }) or discard;
+        at = at + 1;
+    }
+    g.nodes = toned;
+    return g;
+}
+
+/// Where a tree keeps the graphs agents post, and one of them by name.
+fn graphs_dir(root: String) -> String {
+    return root + "/.wand/graphs";
+}
+
+fn graph_path(root: String, name: String) -> String {
+    return graphs_dir(root) + "/" + name + ".json";
+}
+
+/// Why a graph cannot be drawn, "" when it can: an edge must join two of its nodes.
+fn graph_refusal(g: Graph) -> String {
+    for e in g.edges {
+        let mut from = false;
+        let mut to = false;
+        for n in g.nodes {
+            from = from || n.id == e.from;
+            to = to || n.id == e.to;
+        }
+        if !from || !to {
+            return "an edge joins `" + e.from + "` to `" + e.to
+                + "`, and the graph has no node of that id";
+        }
+    }
+    return "";
+}

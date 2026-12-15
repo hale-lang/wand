@@ -12,7 +12,7 @@
 // in the settings replaces them.
 
 /// The panes a layout may place.
-const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,strip,log,file,watch";
+const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,strip,log,file,watch,graph";
 
 /// When a node shows: always, under a goal or not, on a wide screen or not.
 const LAYOUT_WHENS: String = "goal,chat,wide,narrow";
@@ -249,7 +249,7 @@ fn parse_layout(text: String) -> Layout {
 }
 
 /// The grammar in a paragraph, for a row's description and a refusal.
-const LAYOUT_HELP: String = "a tree of splits: row(a, b) side by side, col(a, b) one under another; a leaf is a pane (transcript, events, tools, flow, people, hat, log[words], file[path], watch[name]); after a leaf or a `)`: `:size` (cells 12, share 40%, auto, side; none shares what is left) and `?when` (goal, chat, wide, narrow). Example: row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)";
+const LAYOUT_HELP: String = "a tree of splits: row(a, b) side by side, col(a, b) one under another; a leaf is a pane (transcript, events, tools, flow, people, hat, log[words], file[path], watch[name], graph (the workflow as it runs), graph[name] (one posted with Admin::graph_set)); after a leaf or a `)`: `:size` (cells 12, share 40%, auto, side; none shares what is left) and `?when` (goal, chat, wide, narrow). Example: row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)";
 
 /// A layout written back in the grammar, with the sizes in `over` (cells, by
 /// node; negative for none) in place of the ones it was parsed with: what a

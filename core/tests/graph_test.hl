@@ -47,4 +47,70 @@ fn main() {
         (replaced.nodes.at(0) or core::GraphNode { }).tone == core::Tone::Neutral,
         "a plan that keeps none of the old steps is all new: nothing is marked",
     );
+
+    // a run as a graph: each step toned by how it stands
+    let run_w = core::Workflow {
+        id: "goal",
+        revision: 2,
+        steps: core::parse_steps(
+            "Read @assignee work: a; Fix @assignee work: b | Test @assignee work: c; Ship @assignee work: d",
+        ).steps,
+    };
+    let mut run = core::Run { step: 1 };
+    for state in [
+        core::StepState::Done,
+        core::StepState::Active,
+        core::StepState::Failed,
+        core::StepState::Pending
+    ] {
+        run.states.push(state) or discard;
+    }
+    let rg = core::run_graph(run_w, run);
+    std::test::assert_eq_str(rg.title, "goal@2", "titled by its workflow");
+    std::test::assert(
+        (rg.nodes.at(0) or core::GraphNode { }).tone == core::Tone::Ok,
+        "a done step is ok",
+    );
+    std::test::assert(
+        (rg.nodes.at(1) or core::GraphNode { }).tone == core::Tone::Active,
+        "the running one active",
+    );
+    std::test::assert(
+        (rg.nodes.at(2) or core::GraphNode { }).tone == core::Tone::Bad,
+        "a failed one bad",
+    );
+    std::test::assert(
+        (rg.nodes.at(3) or core::GraphNode { }).tone == core::Tone::Quiet,
+        "one not reached quiet",
+    );
+    std::test::assert_eq_int(rg.edges.count(), 4, "each step leads to each of the next stage");
+
+    // a posted graph: its edges must join its nodes, and it survives the wire
+    let mut posted = core::Graph { title: "pipeline" };
+    posted.nodes.push(core::GraphNode { id: "a", label: "fetch", rank: 0 }) or discard;
+    posted.nodes.push(
+        core::GraphNode { id: "b", label: "build", rank: 1, tone: core::Tone::Active },
+    ) or discard;
+    posted.edges.push(core::GraphEdge { from: "a", to: "b" }) or discard;
+    std::test::assert_eq_str(
+        core::graph_refusal(posted),
+        "",
+        "a graph whose edges join its nodes is drawn",
+    );
+    let back = core::Graph::api_decode(core::Graph::api_encode(posted)) or core::Graph { };
+    std::test::assert(
+        back.nodes.count() == 2
+            && (back.nodes.at(1) or core::GraphNode { }).tone == core::Tone::Active,
+        "and reads back as it was",
+    );
+    posted.edges.push(core::GraphEdge { from: "b", to: "z" }) or discard;
+    std::test::assert(
+        core::graph_refusal(posted).contains("`z`"),
+        "an edge to no node is refused, by name",
+    );
+    std::test::assert_eq_str(
+        core::graph_path("/t", "pipeline"),
+        "/t/.wand/graphs/pipeline.json",
+        "a graph is kept in the tree by name",
+    );
 }
