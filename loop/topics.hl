@@ -142,6 +142,10 @@ type Watch {
     args: String = "{}";
     /// The shell command, for a watch that is one; "" for a row.
     command: String = "";
+    /// Who set a command's watch: `you`, or the thread that called `Ops::watch`.
+    by: String = "";
+    /// A run of the command is asked for and not done: the next waits for it.
+    running: Bool = false;
     last: Time = `1970-01-01T00:00:00Z`;
 }
 
@@ -159,6 +163,12 @@ type ShellAsk {
 topic ShellAsked {
     payload: ShellAsk;
     subject: "wand.shell.ask";
+}
+
+/// A watched command's run is over, however it ended: its watch may run again.
+topic ShellDone {
+    payload: ShellAsk;
+    subject: "wand.shell.done";
 }
 
 /// Who performs a step: the thread it runs as, the role it speaks in, how its

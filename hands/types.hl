@@ -191,3 +191,43 @@ type FailReq {
 type WorkOut {
     noted: Bool = true;
 }
+
+/// A shell command kept fresh on a timer, for a `watch[name]` pane: run in
+/// the tree every so many seconds, what it printed kept under `.wand/watch/`.
+type ShellWatch {
+    name: String = "";
+    every_s: Int = 5;
+    command: String = "";
+    /// Who set it: `you`, or the thread that called `Ops::watch`.
+    by: String = "you";
+}
+
+/// The watches of a tree, as `.wand/watches.json` keeps them.
+type ShellWatches {
+    watches: bounded[ShellWatch; 8];
+}
+
+/// Put a shell command on a timer, read what one last printed, or stop one.
+type WatchReq {
+    /// Why the command should run on a timer, in one sentence: context for the ops position.
+    intent: String = "";
+    /// The watch's name: one word (letters, digits, `-`, `_`). The person sees it in a `watch[name]` pane.
+    name: String;
+    /// Seconds between runs, 1 or more. With `command`, sets the watch (or replaces the one of that name).
+    every: Int = 0;
+    /// The command, as `sh -c` runs it in the working tree. Leave out, with `every`, to read what the watch last printed.
+    command: String = "";
+    /// End the watch of that name.
+    stop: Bool = false;
+}
+
+/// What a watch said: set and run once, read, or stopped.
+type WatchOut {
+    name: String = "";
+    every: Int = 0;
+    command: String = "";
+    output: String = "";
+    code: Int = 0;
+    timed_out: Bool = false;
+    note: String = "";
+}

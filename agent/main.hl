@@ -203,6 +203,7 @@ main locus Agent {
         one_tick_voice: count publishers(topic loop::Tick) == 1;
         one_mcp_ask_voice: count publishers(topic loop::McpAsked) == 1;
         one_shell_ask_voice: count publishers(topic loop::ShellAsked) == 1;
+        one_shell_done_voice: count publishers(topic loop::ShellDone) == 1;
         one_mcp_list_voice: count publishers(topic loop::McpListed) == 1;
         one_offer_voice: count publishers(topic core::HandsOffered) == 1;
         // the desk is the one way in, and it never calls the loop or the hands itself

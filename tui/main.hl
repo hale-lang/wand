@@ -1430,6 +1430,10 @@ locus Wand {
                 self.send(self.target_id(), "watch " + rest);
                 false
             },
+            .Cancel -> {
+                self.send(self.target_id(), "cancel " + rest);
+                false
+            },
             .Compact -> {
                 self.send(self.target_id(), "compact");
                 false
@@ -1677,7 +1681,7 @@ locus Wand {
                 return false;
             }
             if len(self.ask.value) == 0 && self.turn_running(self.current) {
-                self.send(self.current, "cancel");
+                self.send(self.current, "cancel turn");
                 return false;
             }
             self.view = View::Conversations;

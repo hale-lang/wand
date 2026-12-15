@@ -201,15 +201,30 @@ locus Streamer {
 locus Shells {
     bus {
         subscribe ShellAsked as on_shell;
+        publish ShellDone;
     }
 
     fn on_shell(a: ShellAsk) {
-        let ran = hands::run_cmd("sh\n-c\n" + a.command, a.root, a.limit_s * 1s) or {
-            std::io::fs::write_file(a.out, "(" + err.reason + ")") or discard;
+        self.run_watch(a);
+        ShellDone <- a;
+    }
+
+    fn run_watch(a: ShellAsk) {
+        let stop = hands::stop_file(a.root, "watch-" + a.name);
+        if std::io::fs::file_exists(stop) {
+            // asked for before its watch was dropped: not run
+            std::io::fs::unlink(stop) or discard;
+            return;
+        }
+        let ran = hands::run_stoppable("sh\n-c\n" + a.command, a.root, a.limit_s * 1s, stop) or {
+            std::io::fs::unlink(stop) or discard;
+            if err.kind != "cancelled" {
+                std::io::fs::write_file(a.out, "(" + err.reason + ")") or discard;
+            }
             return;
         };
         let printed = hands::clipped(ran.stdout + ran.stderr);
-        let shown = core::watch_shown(printed, ran.code, ran.timed_out, a.limit_s);
+        let shown = hands::watch_shown(printed, ran.code, ran.timed_out, a.limit_s);
         // written beside and moved over, so a pane never reads half of it
         std::io::fs::write_file(a.out + ".new", shown) or { return; };
         std::io::fs::rename(a.out + ".new", a.out) or discard;
@@ -276,7 +291,15 @@ locus Worker {
             return;
         }
         self.tell_context(m, a.model);
-        let h = hands::Hands { root: a.root, web_deny: a.web_deny, read_roots: a.read_roots };
+        // a command stops when the turn is cancelled, or when it alone is asked to
+        let stop = hands::stop_file(a.root, a.conv + "-" + to_string(a.turn));
+        std::io::fs::unlink(stop) or discard;
+        let h = hands::Hands {
+            root: a.root,
+            web_deny: a.web_deny,
+            read_roots: a.read_roots,
+            cancels: cancel + "\n" + stop,
+        };
         self.open = open_array(a.messages);
         let mut round = 0;
         let mut waits = 0;
@@ -640,6 +663,7 @@ locus Worker {
             let mut judge_in = 0;
             let mut judge_out = 0;
             let mut judge_cost = 0;
+            let mut harmless = false;
             if hands::name_in(a.denied, name) {
                 allow = "denied";
             } else if a.thread == "admin"
@@ -647,9 +671,17 @@ locus Worker {
                 && !hands::name_in(core::ADMIN_READS, name)
             {
                 allow = "denied"; // the admin thread reads the tree and holds its own rows, nothing more
-            } else if name == "Ops::exec" {
-                // the ops position rules on every command; the guard's precheck is its job here
-                let v = self.ops_judge(m, a, args);
+            } else if name == "Ops::watch" && (
+                len(std::json::find_string_field(args, "command").trim()) == 0
+                    || std::json::find_field_raw(args, "stop").trim() == "true"
+            ) {
+                // reading a watch, or stopping one, runs nothing new: nothing to judge or ask
+                allow = "off";
+                harmless = true;
+            } else if name == "Ops::exec" || name == "Ops::watch" {
+                // the ops position rules on every command; the guard's precheck is its job here.
+                // A watch is ruled on once, when it is set, for every run after
+                let v = self.ops_judge(m, a, args, name == "Ops::watch");
                 verdict = v.verdict;
                 reason = v.reason;
                 command = v.command;
@@ -698,7 +730,7 @@ locus Worker {
                     ) + "; the person rules";
                 }
             }
-            let would_ask = allow != "denied" && allow != "deny"
+            let would_ask = allow != "denied" && allow != "deny" && !harmless
                 && (
                     verdict == "ask" || hands::name_in(a.asked, name) || core::admin_write(name)
                 );
@@ -1042,7 +1074,9 @@ locus Worker {
     /// and any script in the tree it would run, and rules: run, rewrite,
     /// ask the person, or refuse. Commands with effects beyond this tree go
     /// to the person whatever a model thinks.
-    fn ops_judge(m: model::Model, a: StreamAsk, args: String) -> OpsVerdict {
+    /// The ops position's ruling on a command. `timer` is a command to be run
+    /// again and again for a pane: no typed hand repeats, so none is offered instead.
+    fn ops_judge(m: model::Model, a: StreamAsk, args: String, timer: Bool) -> OpsVerdict {
         let intent = std::json::find_string_field(args, "intent");
         let command = std::str::trim(std::json::find_string_field(args, "command"));
         if len(command) == 0 {
@@ -1056,7 +1090,7 @@ locus Worker {
         // a typed hand that does the job is the rail before any judgment; a
         // hand that cannot reach the path is no redirect
         let covered = hands::covered_by_hand(command);
-        if len(covered) > 0 && len(outside) == 0 {
+        if len(covered) > 0 && len(outside) == 0 && !timer {
             return OpsVerdict {
                 verdict: "redirect",
                 reason: "use " + covered + " for this; Ops::exec is for what no typed hand does",
@@ -1077,7 +1111,16 @@ locus Worker {
         let mut turns: bounded[model::Turn; 256] = [];
         turns.push(model::Turn {
             role: "user",
-            content: "A coding assistant working in a developer's source tree wants to run this shell command:\n\n"
+            content: "A coding assistant working in a developer's source tree wants to run this shell command"
+                + (
+                    if timer {
+                        " every " + std::json::find_field_raw(args, "every").trim()
+                            + " seconds, for a pane the person watches"
+                    } else {
+                        ""
+                    }
+                )
+                + ":\n\n"
                 + command + "\n\nIts stated reason: " + intent + "\n\n" + ground + "\n\n"
                 + (
                     if len(scripts) > 0 {

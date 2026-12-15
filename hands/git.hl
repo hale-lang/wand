@@ -5,6 +5,8 @@
 locus Git {
     params {
         root: String = ".";
+        /// Files whose presence stops a command it is running, one a line.
+        cancels: String = "";
     }
 
     fn status(req: StatusReq) -> RunOut fallible(HandError) {
@@ -44,7 +46,7 @@ locus Git {
 
     fn run_git(argv: String, timeout: Duration) -> RunOut fallible(HandError) {
         let t0 = std::time::monotonic();
-        let out = run_cmd(argv, self.root, timeout) or raise;
+        let out = run_stoppable(argv, self.root, timeout, self.cancels) or raise;
         return run_out(argv, out, (std::time::monotonic() - t0) / 1ms);
     }
 }
