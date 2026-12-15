@@ -2150,16 +2150,10 @@ locus Session {
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
-            content: "You are the admin position of this coding harness, talking to the person who runs it. "
-                + self.hat_layer(id, "admin", self.record.participant(id, "admin").hat)
-                + "What follows is the harness's own design, generated from its tree.\n\n"
-                + core::DESIGN
-                + "\n\n"
-                + "## Right now\n\nYou are standing in session " + c.id + " (\"" + c.title
-                + "\", mode " + core::Mode::name(c.mode) + "), whose history follows. "
-                + "Your hands read the harness's record and write its configuration; nothing else. Read the settings, the sessions or the "
-                + "ledger through them before changing anything, and say in one line what you changed and why. A write asks the person "
-                + "unless their approve mode is auto or all. You cannot change the laws or the code; say so when asked.",
+            content: core::admin_system(
+                c,
+                self.hat_layer(id, "admin", self.record.participant(id, "admin").hat),
+            ),
         }) or discard;
         for t in self.history(id, n) {
             history.push(t) or discard;
@@ -2250,10 +2244,7 @@ locus Session {
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "user",
-            content: "A person opened a coding session with this first message:\n\n" + prompt
-                + "\n\n"
-                + "Name the session: a title of two to five words that says what it is about. "
-                + "Answer with only a JSON object: {\"title\": \"<the title>\"}. No prose, no code fence.",
+            content: core::title_ask(prompt),
         }) or discard;
         self.ask_thread(id, n, "planner", model::Purpose::Title, "think.quick", history);
     }
@@ -2587,15 +2578,7 @@ locus Session {
         let mut history = self.history(id, n);
         history.push(model::Turn {
             role: "user",
-            content: "You are the planner thread of a coding harness. The person set this goal: "
-                + c.goal + "\n\n"
-                + "Write the plan that delivers it as ordered steps. Each step is performed by one agent thread with these hands: "
-                + "read, search, list, edit and write files; run the repo's check, tests, build and formatter; git status, diff, commit; "
-                + "fetch web pages and search public sources; run a shell command through the ops position. "
-                + "A step's brief is what that thread will be told to do: concrete, self-contained, ending in something checkable. "
-                + "Two to six steps.\n\n"
-                + "Answer with only a JSON object: {\"title\": \"<the plan in five words>\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …]}. "
-                + "No prose, no code fence.",
+            content: core::plan_ask(c),
         }) or discard;
         self.ask_thread(
             id,
@@ -2635,38 +2618,7 @@ locus Session {
         let done = r.step >= w.steps.count();
         history.push(model::Turn {
             role: "user",
-            content: "You are the planner thread of a coding harness, running a plan toward this goal: "
-                + c.goal + "\n\n"
-                + "The plan (" + w.id + "@" + to_string(w.revision) + "): "
-                + core::steps_text(w.steps)
-                + "\n"
-                + "Where it is: " + self.run_text(id) + "\n\n"
-                + (if why == "note" {
-                    "The person just sent the message above as a note to you"
-                        + (
-                            if c.step_turn > 0 {
-                                " while step " + to_string(r.step + 1) + " is running"
-                            } else {
-                                ""
-                            }
-                        )
-                        + ". "
-                } else if done {
-                    "Every step has settled. "
-                } else {
-                    "The step just settled; its result is the last message above. "
-                })
-                + (if core::flow_chosen(w.id) {
-                    "The person chose this flow; its remaining steps stand. Amend only to add members to the next stage "
-                        + "(steps that run side by side), or when the flow cannot deliver the goal. "
-                } else {
-                    ""
-                })
-                + "Decide: continue (run the next step as planned), amend (replace the remaining steps with new ones, settled steps excluded; "
-                + "a step with \"with\": \"<Step>\" runs side by side with that step, as members of one stage), "
-                + "or finish (the goal is delivered, or cannot be; say which). "
-                + "Answer with only a JSON object: {\"action\": \"continue|amend|finish\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …] (only when amending), "
-                + "\"reply\": \"<one or two sentences to the person>\"}. No prose, no code fence.",
+            content: core::replan_ask(c, w, r, self.run_text(id), why, done),
         }) or discard;
         self.ask_thread(
             id,
@@ -2779,9 +2731,7 @@ locus Session {
         let mut history = self.history(id, n);
         history.push(model::Turn {
             role: "user",
-            content: "Summarize the conversation above for your own future context, as the assistant: the goal or question, "
-                + "the decisions made, the facts learned, the files touched and what changed in them, what remains open, and the "
-                + "person's preferences as they showed them. Plain prose, under 500 words, nothing addressed to the person.",
+            content: core::compact_ask(),
         }) or discard;
         self.ask_thread(id, n, "planner", model::Purpose::Compact, "think.quick", history);
         self.say("compacting the history (" + by + ")");
@@ -3501,13 +3451,7 @@ locus Session {
         let mut history = self.history(id, n);
         history.push(model::Turn {
             role: "user",
-            content: "You are the planner thread of a coding harness. The conversation above is a person's ask. "
-                + "Decide what kind of ask it is and which workflow delivers it. Workflows: "
-                + "answer (a question to answer right here in the conversation), "
-                + "one-off (one small task), change-request (a code change: implement, review, merge), "
-                + "spike (investigate and write up), bug (triage, fix, verify). "
-                + "Answer with only a JSON object: {\"kind\": \"question|task|change|spike|bug\", "
-                + "\"workflow\": \"<one of the names>\", \"why\": \"<one sentence>\"}. No prose, no code fence.",
+            content: core::analyze_system(),
         }) or discard;
         self.ask_thread(
             id,
@@ -4237,12 +4181,7 @@ locus Session {
         let mut history = self.history(id, turn);
         history.push(model::Turn {
             role: "user",
-            content: "You are the planner thread of a coding harness, watching the conversation above between "
-                + "a person and the main thread. Guess the single most likely next prompt the person will send: "
-                + "one short line in the person's voice, at most twelve words, the way they would actually type it. "
-                + "Also name the conversation: a title of two to five words that says what it is about. "
-                + "Answer with only a JSON object: {\"suggestion\": \"<the prompt>\", "
-                + "\"confidence\": <0.0 to 1.0>, \"title\": \"<the title>\"}. No prose, no code fence.",
+            content: core::suggest_system(),
         }) or discard;
         self.ask_thread(id, turn, "planner", model::Purpose::Suggest, "think.quick", history);
     }

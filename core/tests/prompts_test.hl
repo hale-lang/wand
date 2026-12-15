@@ -1,0 +1,66 @@
+// The prompts the harness writes for its own threads.
+import ".." as core;
+
+fn main() {
+    let c = core::Conversation {
+        id: "c2",
+        title: "parser",
+        mode: core::Mode::Goal,
+        goal: "make the parser test pass",
+    };
+    let w = core::Workflow {
+        id: "goal",
+        revision: 3,
+        steps: core::parse_steps("Read @assignee work: read; Fix @assignee work: fix").steps,
+    };
+    let r = core::Run { step: 1 };
+
+    let admin = core::admin_system(c, " HAT");
+    std::test::assert(
+        admin.starts_with("You are the admin position of this coding harness"),
+        "the admin is told what it is",
+    );
+    std::test::assert(
+        admin.contains(" HAT") && admin.contains(core::DESIGN),
+        "with its hat and the harness's design",
+    );
+    std::test::assert(
+        admin.contains("c2") && admin.contains("parser") && admin.contains("goal"),
+        "and where the session stands, its mode by its word",
+    );
+
+    let title = core::title_ask("what does main.hl do?");
+    std::test::assert(
+        title.contains("first message:\n\nwhat does main.hl do?\n\nName the session"),
+        "a title is asked of the first message",
+    );
+    std::test::assert(
+        core::plan_ask(c).contains("The person set this goal: make the parser test pass"),
+        "a plan is asked of the goal",
+    );
+    std::test::assert(core::plan_ask(c).contains("<the plan in five words>"), "as a JSON plan");
+
+    let note = core::replan_ask(c, w, r, "RUN", "note", false);
+    let boundary = core::replan_ask(c, w, r, "RUN", "boundary", false);
+    std::test::assert(
+        note.contains("running a plan toward this goal: make the parser test pass")
+            && note.contains("goal@3"),
+        "a replan reads the goal and the plan",
+    );
+    std::test::assert(note.contains("RUN"), "and the run as it stands");
+    std::test::assert(note != boundary, "and says why it was asked");
+    std::test::assert(note.contains("continue|amend|finish"), "answered with an action");
+
+    std::test::assert(
+        core::compact_ask().starts_with("Summarize the conversation above"),
+        "a compaction summarizes",
+    );
+    std::test::assert(
+        core::analyze_system().contains("Decide what kind of ask it is"),
+        "an analysis decides the kind of ask",
+    );
+    std::test::assert(
+        core::suggest_system().contains("Guess the single most likely next prompt"),
+        "a suggestion guesses the next prompt",
+    );
+}
