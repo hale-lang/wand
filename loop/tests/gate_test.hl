@@ -52,23 +52,42 @@ fn main() {
 
     // refusal: what the model is told, in order
     std::test::assert(
-        loop::refusal(loop::Gate { allow: "denied" }, false, "").contains("denied this hand"),
+        loop::refusal(
+            loop::Gate { allow: "denied" },
+            "Files::write",
+            false,
+            "",
+        ).contains("denied this hand"),
         "a denied hand",
     );
-    std::test::assert(loop::refusal(judged, true, "no").contains("the person declined"), "a no");
     std::test::assert(
-        loop::refusal(judged, true, "").contains("did not answer in time"),
+        loop::refusal(
+            loop::Gate { allow: "denied", not_held: true },
+            "Admin::plan_amend",
+            false,
+            "",
+        )
+            == "refused: Admin::plan_amend is not one of the hands you hold in this turn. Do not retry it.",
+        "a hand that is not the thread's says so, not that the person denied it",
+    );
+    std::test::assert(
+        loop::refusal(judged, "Files::write", true, "no").contains("the person declined"),
+        "a no",
+    );
+    std::test::assert(
+        loop::refusal(judged, "Files::write", true, "").contains("did not answer in time"),
         "no answer in time",
     );
-    std::test::assert_eq_str(loop::refusal(judged, true, "yes"), "", "a yes runs");
+    std::test::assert_eq_str(loop::refusal(judged, "Files::write", true, "yes"), "", "a yes runs");
     std::test::assert_eq_str(
-        loop::refusal(judged, false, "auto"),
+        loop::refusal(judged, "Files::write", false, "auto"),
         "",
         "and so does an answer the mode gave",
     );
     std::test::assert(
         loop::refusal(
             loop::Gate { allow: "deny", verdict: "redirect", reason: "use Files::read" },
+            "Files::write",
             false,
             "",
         )
@@ -78,6 +97,7 @@ fn main() {
     std::test::assert(
         loop::refusal(
             loop::Gate { allow: "deny", verdict: "refuse", reason: "It deletes the home." },
+            "Files::write",
             false,
             "",
         )
@@ -86,7 +106,7 @@ fn main() {
     );
     std::test::assert(
         loop::refusal(
-            loop::Gate { allow: "deny", safe: 0.25 },
+            loop::Gate { allow: "deny", safe: 0.25 }, "Files::write",
             false,
             "",
         ).contains("(p(safe) = 0.25)"),

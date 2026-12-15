@@ -693,7 +693,7 @@ locus Worker {
                 };
                 return CallsOut { stop: true };
             }
-            let refused = refusal(g, ask.asks, answer);
+            let refused = refusal(g, name, ask.asks, answer);
             let done = if len(refused) > 0 {
                 Performed { r: hands::Receipt { ok: false, content: refused } }
             } else {
@@ -753,12 +753,16 @@ locus Worker {
         if hands::name_in(a.denied, name) {
             return Gate { allow: "denied", args: args };
         }
-        if a.thread == "admin"
-            && !name.starts_with("Admin::")
-            && !hands::name_in(core::ADMIN_READS, name)
+        // a hand this thread does not hold; the admin thread reads the tree and holds
+        // its own rows, nothing more
+        if hands::name_in(a.unheld, name)
+            || (
+                a.thread == "admin"
+                    && !name.starts_with("Admin::")
+                    && !hands::name_in(core::ADMIN_READS, name)
+            )
         {
-            // the admin thread reads the tree and holds its own rows, nothing more
-            return Gate { allow: "denied", args: args };
+            return Gate { allow: "denied", not_held: true, args: args };
         }
         if name == "Ops::watch" && (
             len(std::json::find_string_field(args, "command").trim()) == 0
@@ -794,8 +798,10 @@ locus Worker {
             // the harness's own rows are the person's authority: the guard does not sit
             // between them, and a thread reaches only the rows it was offered (the
             // admin its own, the planner its proposals, main its plan)
+            let offered = a.tools.contains("\"" + wire + "\"");
             return Gate {
-                allow: if a.tools.contains("\"" + wire + "\"") { "off" } else { "denied" },
+                allow: if offered { "off" } else { "denied" },
+                not_held: !offered,
                 args: args,
             };
         }
