@@ -2909,66 +2909,77 @@ locus Session {
             return;
         }
         if d.purpose == model::Purpose::Plan {
-            let plan = core::read_plan(ev.detail);
-            ev.status = plan.status;
-            ev.detail = plan.detail;
-            self.record.events.set(at, ev) or discard;
-            self.save_event(ev);
-            if !plan.ok {
-                self.end_turn(
-                    turn_at,
-                    d.turn,
-                    core::TurnState::Failed,
-                    "no plan; try `/goal` again with more detail",
-                    0,
-                    0,
-                );
-                return;
-            }
-            let ci = self.record.index_of(d.tag);
-            let mut named = self.record.conversations.get(ci) or core::Conversation { };
-            if core::untitled(named.title) && len(plan.title.trim()) > 0 {
-                named.title = core::short_title(plan.title);
-                self.record.conversations.set(ci, named) or discard;
-                self.save_conversation(named);
-            }
+            self.took_plan(d, at, ev);
+        } else {
+            self.took_replan(d, at, ev);
+        }
+    }
+
+    /// The planner's plan for a goal: the session takes its title, and the
+    /// plan is installed and its first step started, or proposed for review
+    /// when the person approves changes.
+    fn took_plan(d: model::StreamDelta, at: Int, said: core::TurnEvent) {
+        let turn_at = self.record.turn_index(d.tag, d.turn);
+        let plan = core::read_plan(said.detail);
+        let mut ev = said;
+        ev.status = plan.status;
+        ev.detail = plan.detail;
+        self.record.events.set(at, ev) or discard;
+        self.save_event(ev);
+        if !plan.ok {
             self.end_turn(
                 turn_at,
                 d.turn,
-                core::TurnState::Done,
-                "Plan: " + plan.title + "\n" + core::numbered_steps(plan.steps.steps),
+                core::TurnState::Failed,
+                "no plan; try `/goal` again with more detail",
                 0,
                 0,
             );
-            let steps = core::steps_text(plan.steps.steps);
-            if self.settings.approve == core::Approve::Ask {
-                self.propose_amendment(d.tag, "planner", steps);
-                self.say(
-                    "the plan awaits your review (/review); the goal starts when you approve it",
-                );
-                return;
-            }
-            let _ = self.install_workflow(d.tag, "goal", steps, "planner, for the goal");
-            self.start_step(d.tag);
             return;
         }
-        // replan: after a step, or a note from the person
-        let next = core::read_replan(ev.detail);
+        let ci = self.record.index_of(d.tag);
+        let mut named = self.record.conversations.get(ci) or core::Conversation { };
+        if core::untitled(named.title) && len(plan.title.trim()) > 0 {
+            named.title = core::short_title(plan.title);
+            self.record.conversations.set(ci, named) or discard;
+            self.save_conversation(named);
+        }
+        self.end_turn(
+            turn_at,
+            d.turn,
+            core::TurnState::Done,
+            "Plan: " + plan.title + "\n" + core::numbered_steps(plan.steps.steps),
+            0,
+            0,
+        );
+        let steps = core::steps_text(plan.steps.steps);
+        if self.settings.approve == core::Approve::Ask {
+            self.propose_amendment(d.tag, "planner", steps);
+            self.say("the plan awaits your review (/review); the goal starts when you approve it");
+            return;
+        }
+        let _ = self.install_workflow(d.tag, "goal", steps, "planner, for the goal");
+        self.start_step(d.tag);
+    }
+
+    /// The planner's answer after a step, or to a note from the person: it
+    /// amends the plan, finishes the goal, or lets it go on.
+    fn took_replan(d: model::StreamDelta, at: Int, said: core::TurnEvent) {
+        let next = core::read_replan(said.detail);
+        let mut ev = said;
         ev.status = next.status;
         ev.detail = next.detail;
         self.record.events.set(at, ev) or discard;
         self.save_event(ev);
         let reply = next.reply;
         self.end_turn(
-            turn_at,
+            self.record.turn_index(d.tag, d.turn),
             d.turn,
             core::TurnState::Done,
             if len(reply) > 0 { reply } else { "(the planner gave no reply)" },
             0,
             0,
         );
-        let i = self.record.index_of(d.tag);
-        let mut c = self.record.conversations.get(i) or core::Conversation { };
         if next.action == core::ReplanAction::Amend && len(next.steps) > 0 {
             let w = self.record.workflow_of(d.tag);
             // settled steps stay; the planner's steps replace the rest
@@ -2992,27 +3003,20 @@ locus Session {
             }
         }
         if next.action == core::ReplanAction::Finish {
-            c.mode = core::Mode::Chat;
-            c.step_turn = 0;
-            self.record.conversations.set(i, c) or discard;
-            self.save_conversation(c);
-            self.plan_event(d.tag, "goal", "finished by the planner: " + reply);
+            self.end_goal(d.tag, "finished by the planner: " + reply);
             return;
         }
+        let c = self.record.conversations.get(
+            self.record.index_of(d.tag),
+        ) or core::Conversation { };
         if c.step_turn > 0 {
             return; // a step is running; the note was answered and the plan goes on
         }
-        let r1 = self.record.run_of(d.tag);
-        if r1.step >= self.record.workflow_of(d.tag).steps.count() {
+        if self.record.run_of(d.tag).step >= self.record.workflow_of(d.tag).steps.count() {
             // every step has settled and the planner added none: the goal is over.
             // Asking the planner again would ask forever when it has nothing to say
-            c.mode = core::Mode::Chat;
-            c.step_turn = 0;
-            self.record.conversations.set(i, c) or discard;
-            self.save_conversation(c);
-            self.plan_event(
+            self.end_goal(
                 d.tag,
-                "goal",
                 "every step settled"
                     + (
                         if len(reply) > 0 {
@@ -3025,6 +3029,17 @@ locus Session {
             return;
         }
         self.start_step(d.tag);
+    }
+
+    /// The goal is over: the session goes back to chat, and the plan says why.
+    fn end_goal(conv: String, why: String) {
+        let i = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(i) or core::Conversation { };
+        c.mode = core::Mode::Chat;
+        c.step_turn = 0;
+        self.record.conversations.set(i, c) or discard;
+        self.save_conversation(c);
+        self.plan_event(conv, "goal", why);
     }
 
     /// The active step runs as a turn of the main thread with the brief as its prompt.
