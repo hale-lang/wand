@@ -565,6 +565,11 @@ const KB_JSON: String = """
       "text": "The transcript: what was said in a session, an entry after another, each\nwith who said it in a gutter at its left. The screen keeps which entries\nthere are and how far it is scrolled; this says how tall an entry is and\ndraws one.\n\nDeclares: GUTTER, entry_lines, gap_after, entry_mine, entry_label, entry_label_fg, draw_entry, HEADER_KEYS_1, HEADER_KEYS_2, AGENT_GONE, backend_text, draw_header"
      },
      {
+      "topic": "module/ui/ui_ask.hl",
+      "title": "module ui/ui_ask.hl",
+      "text": "`:ui`: the screen's theme, layout and side, a layout of your own, and\nsaved profiles of all of them. What each ask changes in the settings and\nwhat it answers are worked out here; the screen saves and says them.\n\nDeclares: UiVerb, UI_USAGE, ui_verb, UiChange, theme_names, ui_summary, ui_said, ui_saved, ui_change, ui_set, ui_spec"
+     },
+     {
       "topic": "module/ui/usage_page.hl",
       "title": "module ui/usage_page.hl",
       "text": "The usage page: what each gateway was sent over the last seven days, a\ncolumn a day, with the week's tokens, calls and cost at the end of its row.\n\nDeclares: USAGE_NAME_WIDTH, USAGE_DAY_WIDTH, usage_keys, draw_usage_row, draw_usage_page"
