@@ -1,0 +1,73 @@
+// The setup walk's choices: what each step's pick, typing or turning makes of the settings.
+import ".." as core;
+
+fn main() {
+    let s = core::Settings { };
+    let models = "m1\tfirst\nm2\tsecond\nm3\tthird"; // as the gateway listed them: id, then its note
+    std::test::assert_eq_str(core::listed_ids(models), "m1 m2 m3", "the listed models");
+
+    // a role's model turns through what the gateway listed, both ways, round
+    let first = core::role_cycled(s, models, 0, false);
+    std::test::assert_eq_str(
+        core::model_for(first, "do.standard"),
+        "m1",
+        "an unset role takes the first",
+    );
+    let second = core::role_cycled(first, models, 0, false);
+    std::test::assert_eq_str(core::model_for(second, "do.standard"), "m2", "then the next");
+    let back = core::role_cycled(first, models, 0, true);
+    std::test::assert_eq_str(
+        core::model_for(back, "do.standard"),
+        "m3",
+        "and back past the first is the last",
+    );
+    // the decision role may have none
+    let decision_at = core::word_index(core::ROLES, "decision");
+    let mut d = core::role_cycled(s, models, decision_at, true);
+    std::test::assert_eq_str(core::model_for(d, "decision"), "m3", "back from none is the last");
+    d = core::role_cycled(d, models, decision_at, false);
+    std::test::assert_eq_str(
+        core::model_for(d, "decision"),
+        "",
+        "and on from the last is none again",
+    );
+    std::test::assert_eq_str(
+        core::model_for(core::role_cycled(s, "", 0, false), "do.standard"),
+        "",
+        "a gateway that listed nothing changes nothing",
+    );
+
+    // what is typed
+    let typed = core::setup_typed(s, core::SetupStep::Address, "http://127.0.0.1:8080/");
+    std::test::assert_eq_str(
+        typed.base,
+        "http://127.0.0.1:8080",
+        "an address loses its trailing slash",
+    );
+    std::test::assert_eq_str(
+        core::setup_typed(s, core::SetupStep::Key, "my-slot").key_slot,
+        "my-slot",
+        "a key slot is kept as typed",
+    );
+
+    // what is picked
+    std::test::assert(
+        core::setup_chosen(s, core::SetupStep::Approve, 1, "").approve == core::Approve::Auto,
+        "the approve mode by its place",
+    );
+    std::test::assert_eq_str(
+        core::setup_chosen(s, core::SetupStep::Layout, 1, "").ui.layout,
+        "stack",
+        "a layout by its place",
+    );
+    std::test::assert_eq_str(
+        core::setup_chosen(s, core::SetupStep::Theme, 1, "dark light mono").ui.theme,
+        "light",
+        "a theme from the list shown",
+    );
+    std::test::assert_eq_str(
+        core::setup_chosen(s, core::SetupStep::Backend, 3, "").backend,
+        "ollama",
+        "a backend, with its defaults",
+    );
+}

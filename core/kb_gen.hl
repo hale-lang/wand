@@ -267,7 +267,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/setup.hl",
       "title": "module core/setup.hl",
-      "text": "First run, and reconfiguration: `/setup` walks the settings that must\nexist before any model can be asked (the backend, its address, the key\nslot, a listing that proves the gateway answers), binds the roles from\nwhat the gateway lists, then the choices that are taste (approve mode,\ntheme, layout). It needs no model itself; the admin position, which\ndoes, takes over from there.\n\nDeclares: Setup, SetupStep, setup_step_at, setup_after, setup_before, setup_options, setup_pick, SETUP_BACKENDS, backend_blurb, word_at, word_count, word_index, listed_ids, listed_with, listed_has, bind_roles, vault_slot_path, vault_slot_present, local_backend"
+      "text": "First run, and reconfiguration: `/setup` walks the settings that must\nexist before any model can be asked (the backend, its address, the key\nslot, a listing that proves the gateway answers), binds the roles from\nwhat the gateway lists, then the choices that are taste (approve mode,\ntheme, layout). It needs no model itself; the admin position, which\ndoes, takes over from there.\n\nDeclares: Setup, SetupStep, setup_step_at, setup_after, setup_before, setup_options, setup_pick, SETUP_BACKENDS, backend_blurb, word_at, word_count, word_index, listed_ids, listed_with, listed_has, bind_roles, vault_slot_path, vault_slot_present, local_backend, role_cycled, setup_typed, setup_chosen"
      },
      {
       "topic": "module/core/spawn.hl",

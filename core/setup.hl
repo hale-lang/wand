@@ -218,3 +218,49 @@ fn vault_slot_present(slot: String) -> Bool {
 fn local_backend(name: String) -> Bool {
     return name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp";
 }
+
+/// The settings with a role's model turned to the next model the gateway
+/// listed, or the previous one; one it did not list turns to the first, or
+/// back to the last. The decision role may also have none (`-`).
+fn role_cycled(s: Settings, models: String, pick: Int, back: Bool) -> Settings {
+    let role = word_at(ROLES, pick);
+    let ids = listed_ids(models) + (if role == "decision" { " -" } else { "" });
+    let total = word_count(ids);
+    if total == 0 {
+        return copy_settings(s); // the gateway listed none
+    }
+    let cur = if len(model_for(s, role)) == 0 { "-" } else { model_for(s, role) };
+    // a model the gateway did not list turns to the first, or back to the last
+    let found = word_index(ids, cur);
+    let at = if word_at(ids, found) == cur { found } else { -1 };
+    let next_at = if back { (at + total - 1) % total } else { (at + 1) % total };
+    let chosen = word_at(ids, if at < 0 && back { total - 1 } else { next_at });
+    return with_role(s, role, if chosen == "-" { "" } else { chosen });
+}
+
+/// The settings with what was typed at a step that takes words: the
+/// gateway's address, without a trailing slash, or its key slot.
+fn setup_typed(s: Settings, step: SetupStep, typed: String) -> Settings {
+    return match step {
+        .Address -> with_gateway_base(s, std::str::trim_suffix(typed, "/")),
+        .Key -> with_gateway_key_slot(s, typed),
+        _ -> copy_settings(s),
+    };
+}
+
+/// The settings with the option picked at a step that offers a list: a
+/// backend (with its defaults), the approve mode, a theme or a layout.
+/// `options` is the list the step showed.
+fn setup_chosen(s: Settings, step: SetupStep, pick: Int, options: String) -> Settings {
+    return match step {
+        .Backend -> backend_defaults(word_at(SETUP_BACKENDS, pick), s),
+        .Approve -> {
+            let mut next = copy_settings(s);
+            next.approve = Approve::parse(word_at("ask auto all", pick));
+            next
+        },
+        .Theme -> with_ui(s, "", "", word_at(options, pick)),
+        .Layout -> with_ui(s, word_at("side stack", pick), "", ""),
+        _ -> copy_settings(s),
+    };
+}
