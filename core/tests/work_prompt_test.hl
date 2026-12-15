@@ -1,0 +1,72 @@
+// What a step's worker is told.
+import ".." as core;
+
+fn main() {
+    let w = core::Workflow {
+        steps: core::parse_steps(
+            "Read @assignee work: read it | Probe @assignee work: probe it; Sum @assignee aggregate: sum up; Pick @assignee route: choose; Fix @assignee work: fix; Polish @assignee loop: tidy; Check @{reviewer} verdict: judge",
+        ).steps,
+    };
+    let mut r = core::Run { };
+    for _ in 0..w.steps.count() {
+        r.states.push(core::StepState::Done) or discard;
+        r.results.push("found a bug") or discard;
+        r.turns.push(0) or discard;
+        r.children.push("") or discard;
+    }
+    let read = w.steps.at(0) or core::Step { };
+    let said = core::work_system(
+        "You are the main thread of a coding harness",
+        "fix the parser",
+        w,
+        r,
+        read,
+        0,
+        " NOTE",
+        " HAT",
+    );
+    std::test::assert(
+        said.starts_with(
+            "You are the main thread of a coding harness, performing one step of a plan toward a goal.\nGoal: fix the parser\nPlan: ",
+        ),
+        "who it is and the goal",
+    );
+    std::test::assert(
+        said.contains(
+            "You are performing step 1, Read (a member of a stage whose members run side by side",
+        ),
+        "which step, and that it runs beside others",
+    );
+    std::test::assert(
+        said.contains("call Work::done with a summary")
+            && said.contains("do not stop without one."),
+        "how it settles",
+    );
+    std::test::assert(said.ends_with(" NOTE HAT"), "its hands' note and its hat last");
+    let fix = w.steps.at(4) or core::Step { };
+    std::test::assert(
+        !core::work_system("x", "g", w, r, fix, 4, "", "").contains("side by side"),
+        "a step alone in its stage is not told of others",
+    );
+
+    // what a step's kind asks
+    std::test::assert(
+        core::kind_brief(w, r, w.steps.at(2) or core::Step { }, 2).starts_with(
+            "This step aggregates. What the previous stage's members found:\n",
+        ),
+        "an aggregate reads what the stage before found",
+    );
+    std::test::assert(
+        core::kind_brief(w, r, w.steps.at(3) or core::Step { }, 3).contains("naming one of: "),
+        "a route names the steps after it",
+    );
+    std::test::assert(
+        core::kind_brief(w, r, w.steps.at(5) or core::Step { }, 5).contains("`again`"),
+        "a loop is told how to run again",
+    );
+    std::test::assert(
+        core::kind_brief(w, r, w.steps.at(6) or core::Step { }, 6).contains("verdict"),
+        "a verdict is asked for one",
+    );
+    std::test::assert_eq_str(core::kind_brief(w, r, fix, 4), "", "plain work asks nothing more");
+}

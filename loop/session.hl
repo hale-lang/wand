@@ -3217,20 +3217,16 @@ locus Session {
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
-            content: actor.intro + ", performing one step of a plan toward a goal.\n"
-                + "Goal: " + c.goal + "\nPlan: " + core::steps_text(w.steps)
-                + "\nYou are performing step " + to_string(k + 1) + ", " + st.name
-                + (if core::stage_size(w, st.stage) > 1 {
-                    " (a member of a stage whose members run side by side; the stage is done when every member is)"
-                } else {
-                    ""
-                })
-                + ".\n" + kind_brief(w, r, st, k)
-                + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
-                + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
-                + "The turn ends with that call; do not stop without one."
-                + self.held_note(self.hands_for(id, turn, actor.thread, model::Purpose::Work))
-                + actor.layer,
+            content: core::work_system(
+                actor.intro,
+                c.goal,
+                w,
+                r,
+                st,
+                k,
+                self.held_note(self.hands_for(id, turn, actor.thread, model::Purpose::Work)),
+                actor.layer,
+            ),
         }) or discard;
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
@@ -4597,25 +4593,6 @@ locus Session {
         self.save_conversation(c);
     }
 
-}
-
-/// What a step's kind asks of the thread beyond its brief.
-fn kind_brief(w: core::Workflow, r: core::Run, st: core::Step, k: Int) -> String {
-    if st.kind == core::StepKind::Aggregate && st.stage > 0 {
-        return "This step aggregates. What the previous stage's members found:\n"
-            + core::stage_results(w, r, st.stage - 1) + "\n";
-    }
-    if st.kind == core::StepKind::Route {
-        return "This step routes. Begin your Work::done summary with `next: <Step>`, naming one of: "
-            + core::names_after(w, k) + ".\n";
-    }
-    if st.kind == core::StepKind::Loop {
-        return "This step loops. Begin your Work::done summary with `again` if it should run once more, else with what it finished.\n";
-    }
-    if st.kind == core::StepKind::Verdict {
-        return "This step gives a verdict: approve, or say exactly what must change.\n";
-    }
-    return "";
 }
 
 /// A history with the language layer under whatever the system turn already
