@@ -82,4 +82,104 @@ fn main() {
         "row(transcript, col(events:14, people:auto, log[ops guard]:8, tools):side?narrow)",
         "layout_text writes the spec back with a dragged size",
     );
+
+    // a split's sizes: fixed asks, sharers, the divider's column in a row
+    let mut wants: bounded[Int; 16] = [];
+    let mut autos: bounded[Bool; 16] = [];
+    for want in [30, core::SHARES, core::SHARES] {
+        wants.push(want) or discard;
+        autos.push(false) or discard;
+    }
+    let row = core::split_sizes(wants, autos, 101, true);
+    std::test::assert_eq_int(row.at(0) or 0, 30, "a fixed ask is kept");
+    std::test::assert_eq_int(
+        row.at(1) or 0,
+        34,
+        "the sharers split what is left after the dividers",
+    );
+    std::test::assert_eq_int(row.at(2) or 0, 35, "and the last sharer takes the odd cell");
+    let col = core::split_sizes(wants, autos, 100, false);
+    std::test::assert_eq_int((col.at(1) or 0) + (col.at(2) or 0), 70, "a column has no dividers");
+
+    // with no sharer the last takes what is left; nothing passes the edge
+    let mut fixed: bounded[Int; 16] = [];
+    let mut none: bounded[Bool; 16] = [];
+    for want in [40, 30] {
+        fixed.push(want) or discard;
+        none.push(false) or discard;
+    }
+    std::test::assert_eq_int(
+        core::split_sizes(fixed, none, 100, false).at(1) or 0,
+        60,
+        "the last takes the rest",
+    );
+    std::test::assert_eq_int(
+        core::split_sizes(fixed, none, 50, false).at(1) or 0,
+        10,
+        "and stops at the edge",
+    );
+
+    // a crowded column: the `auto` panes give way, last first, until each sharer has six rows
+    let mut crowded: bounded[Int; 16] = [];
+    let mut auto_ones: bounded[Bool; 16] = [];
+    for want in [core::SHARES, 5, 5, core::SHARES] {
+        crowded.push(want) or discard;
+    }
+    for a in [false, true, true, false] {
+        auto_ones.push(a) or discard;
+    }
+    let tight = core::split_sizes(crowded, auto_ones, 18, false);
+    std::test::assert_eq_int(tight.at(2) or 0, core::GONE, "the last auto pane gives way");
+    std::test::assert_eq_int(
+        tight.at(1) or 0,
+        5,
+        "the first keeps its rows while the sharers have six",
+    );
+    std::test::assert_eq_int(
+        (tight.at(0) or 0) + (tight.at(3) or 0),
+        13,
+        "the sharers split the rest",
+    );
+    let tighter = core::split_sizes(crowded, auto_ones, 16, false);
+    std::test::assert(
+        (tighter.at(1) or 0) == core::GONE && (tighter.at(2) or 0) == core::GONE,
+        "both give way when they must",
+    );
+
+    // a boundary: where a press lands, and where a drag leaves the two sizes
+    let divider = core::Boundary {
+        axis: core::Axis::Across,
+        pos: 40,
+        lo: 3,
+        hi: 30,
+        start: 0,
+        end: 100,
+    };
+    std::test::assert(core::boundary_hit(divider, 40, 10), "a press on the divider's column");
+    std::test::assert(!core::boundary_hit(divider, 40, 30), "not past its span");
+    std::test::assert(!core::boundary_hit(divider, 41, 10), "nor beside it");
+    let moved = core::boundary_moved(divider, 60, 0);
+    std::test::assert(
+        moved.before == 60 && moved.after == 39,
+        "a divider moved: its column is neither's",
+    );
+    std::test::assert_eq_int(
+        core::boundary_moved(divider, 2, 0).before,
+        12,
+        "each side keeps twelve columns",
+    );
+    let title = core::Boundary {
+        axis: core::Axis::Down,
+        pos: 20,
+        lo: 0,
+        hi: 80,
+        start: 10,
+        end: 40,
+    };
+    std::test::assert(core::boundary_hit(title, 5, 20), "a press on a title row");
+    std::test::assert_eq_int(
+        core::boundary_moved(title, 0, 39).after,
+        3,
+        "a stacked pane keeps three rows",
+    );
 }

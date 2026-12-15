@@ -277,3 +277,123 @@ fn layout_text(l: Layout, over: bounded[Int; 48], i: Int, depth: Int) -> String 
     }
     return n.kind + "(" + inner + ")" + suffix;
 }
+
+/// What one child of a split asks for along it, as `split_sizes` reads it.
+const SHARES: Int = -1;
+
+/// A child gone for this frame: an `auto` pane that gave its rows away.
+const GONE: Int = -2;
+
+/// The sizes of a split's children along it. `wants` holds what each asks:
+/// cells, or `SHARES` to share what is left with the other sharers; `autos`
+/// marks the ones laid out as `auto`. A row keeps a column for the divider
+/// between neighbours. A crowded column keeps rows for the panes that share:
+/// the `auto` ones give way, last first, until each sharer has six, and one
+/// that gave way is `GONE`. No size passes the edge, and with no sharer the
+/// last child takes what is left.
+fn split_sizes(
+    wants: bounded[Int; 16],
+    autos: bounded[Bool; 16],
+    extent: Int,
+    across: Bool
+) -> bounded[Int; 16] {
+    let n = wants.count();
+    let room = extent - (if across { n - 1 } else { 0 });
+    let mut asked: bounded[Int; 16] = [];
+    let mut fixed = 0;
+    let mut flex = 0;
+    for want in wants {
+        asked.push(want) or discard;
+        if want == SHARES {
+            flex = flex + 1;
+        } else {
+            fixed = fixed + want;
+        }
+    }
+    let mut q = n;
+    while !across && flex > 0 && room - fixed < 6 * flex && q > 0 {
+        q = q - 1;
+        let want = asked.at(q) or 0;
+        if (autos.at(q) or false) && want > 0 {
+            fixed = fixed - want;
+            asked.set(q, GONE) or discard;
+        }
+    }
+    let left_over = if room > fixed { room - fixed } else { 0 };
+    let share = if flex > 0 { left_over / flex } else { 0 };
+    let mut out: bounded[Int; 16] = [];
+    let mut at = 0;
+    let mut sharers = 0;
+    for j in 0..n {
+        let want = asked.at(j) or SHARES;
+        if want == GONE {
+            out.push(GONE) or discard;
+            continue;
+        }
+        let mut size = want;
+        if want == SHARES {
+            sharers = sharers + 1;
+            size = if sharers == flex { left_over - share * (flex - 1) } else { share };
+        }
+        if at + size > room || (j == n - 1 && flex == 0) {
+            size = room - at;
+        }
+        if size < 0 {
+            size = 0;
+        }
+        out.push(size) or discard;
+        at = at + size;
+    }
+    return out;
+}
+
+/// Which way a boundary between two neighbours runs: a divider's column
+/// between neighbours side by side, or a pane's title row between
+/// neighbours stacked.
+type Axis = enum {
+    Across,
+    Down,
+};
+
+/// A boundary between two neighbours of the layout, for the mouse to drag.
+type Boundary {
+    axis: Axis = Axis::Across;
+    /// Where it is (the column across, the row down) and the span it runs along.
+    pos: Int = 0;
+    lo: Int = 0;
+    hi: Int = 0;
+    /// The two nodes it parts, by index, where the first starts and where the second ends.
+    prev: Int = 0;
+    next: Int = 0;
+    start: Int = 0;
+    end: Int = 0;
+}
+
+/// Whether a press at `x`, `y` lands on a boundary.
+fn boundary_hit(b: Boundary, x: Int, y: Int) -> Bool {
+    return match b.axis {
+        .Across -> x == b.pos && y >= b.lo && y < b.hi,
+        .Down -> y == b.pos && x >= b.lo && x < b.hi,
+    };
+}
+
+/// A boundary moved to the pointer: the first node's size up to it and the
+/// second's from it. Each keeps twelve columns, or three rows; a divider
+/// takes its own column.
+type Moved {
+    before: Int = 0;
+    after: Int = 0;
+}
+
+fn boundary_moved(b: Boundary, x: Int, y: Int) -> Moved {
+    let least = if b.axis == Axis::Across { 12 } else { 3 };
+    let mut p = if b.axis == Axis::Across { x } else { y };
+    if p < b.start + least {
+        p = b.start + least;
+    }
+    if p > b.end - least {
+        p = b.end - least;
+    }
+    let gap = if b.axis == Axis::Across { 1 } else { 0 };
+    return Moved { before: p - b.start, after: b.end - p - gap };
+}
