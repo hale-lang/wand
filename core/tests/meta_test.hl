@@ -1,0 +1,206 @@
+// `/meta`: a line taken apart, and what each ask does to a participant.
+import ".." as core;
+
+fn main() {
+    // lines taken apart
+    std::test::assert(
+        core::parse_meta("").verb == core::MetaVerb::List,
+        "nothing asked lists them",
+    );
+    std::test::assert(core::parse_meta("list").verb == core::MetaVerb::List, "and so does list");
+    let on = core::parse_meta("on");
+    std::test::assert(on.verb == core::MetaVerb::On, "on turns one on");
+    std::test::assert_eq_str(on.name, "meta", "nobody named is meta itself");
+    std::test::assert_eq_str(
+        core::parse_meta("off Critic").name,
+        "critic",
+        "a name is taken in lower case",
+    );
+    let brief = core::parse_meta("brief critic: watch the tests: all of them");
+    std::test::assert(brief.verb == core::MetaVerb::Brief, "a brief");
+    std::test::assert_eq_str(brief.name, "critic", "is set apart from its name by the first colon");
+    std::test::assert_eq_str(
+        brief.value,
+        "watch the tests: all of them",
+        "and keeps the colons after it",
+    );
+    let add = core::parse_meta("add tester: run the tests");
+    std::test::assert(
+        add.verb == core::MetaVerb::Add && add.name == "tester" && add.value == "run the tests",
+        "add names one and may brief it",
+    );
+    std::test::assert_eq_str(
+        core::parse_meta("add tester").value,
+        "",
+        "or leave the brief to the roster",
+    );
+    let every = core::parse_meta("every critic 2 10");
+    std::test::assert(
+        every.verb == core::MetaVerb::Every && every.name == "critic",
+        "a cadence names whom",
+    );
+    std::test::assert_eq_str(every.value, "2 10", "and keeps turns and minutes");
+    let tools = core::parse_meta("tools critic reads -Git::diff");
+    std::test::assert_eq_str(
+        tools.value,
+        "reads -Git::diff",
+        "a toolset is everything after the name",
+    );
+    std::test::assert_eq_str(
+        core::parse_meta("hat critic").name,
+        "critic",
+        "a hat with no hat named still names whom",
+    );
+    std::test::assert_eq_str(
+        core::parse_meta("hat").name,
+        "",
+        "a hat with nobody named names nobody",
+    );
+    std::test::assert(
+        core::parse_meta("frobnicate x").verb == core::MetaVerb::Other("frobnicate"),
+        "a word that asks nothing is kept",
+    );
+
+    let mut settings = core::Settings { };
+    settings.hats.push(core::Hat { name: "auditor" }) or discard;
+    let critic = core::Participant {
+        conv: "c1",
+        name: "critic",
+        role: "think.deep",
+        every_turns: 4,
+        every_min: 20,
+        on: true,
+    };
+    let main = core::Participant { conv: "c1", name: "main", builtin: true };
+
+    // on and off
+    let off = core::meta_switched(critic, false);
+    std::test::assert(!off.who.on, "turned off");
+    std::test::assert_eq_str(off.said, "critic is off", "and said so");
+    std::test::assert(
+        core::meta_switched(off.who, true).said.starts_with("critic is on, every 4 turns"),
+        "turned on, with its cadence",
+    );
+    std::test::assert(len(core::meta_switched(main, false).why) > 0, "a builtin is always on");
+    let gone = core::meta_dropped(critic);
+    std::test::assert(gone.who.gone && !gone.who.on, "dropped, it is gone and off");
+    std::test::assert(
+        !core::meta_switched(gone.who, true).who.gone,
+        "and turned on again, it is back",
+    );
+    std::test::assert(len(core::meta_dropped(main).why) > 0, "a builtin stays");
+
+    // a hat: one that is kept, or none
+    let hatted = core::meta_hatted(settings, critic, "auditor");
+    std::test::assert_eq_str(hatted.who.hat, "auditor", "a kept hat is put on");
+    std::test::assert(hatted.noted, "and the plan's record says so");
+    std::test::assert(
+        core::meta_hatted(settings, critic, "wizard").why.contains("no hat named wizard"),
+        "one nobody kept is refused",
+    );
+    std::test::assert_eq_str(
+        core::meta_hatted(settings, hatted.who, "off").who.hat,
+        "",
+        "off takes it off",
+    );
+    std::test::assert_eq_str(
+        core::meta_hatted(settings, hatted.who, "").said,
+        "critic takes its hat off",
+        "and so does no hat at all",
+    );
+    std::test::assert_eq_str(
+        core::meta_hatted(settings, main, "auditor").who.hat,
+        "auditor",
+        "a builtin may wear one",
+    );
+
+    // a brief, a role, a cadence
+    std::test::assert_eq_str(
+        core::meta_briefed(critic, "watch the tests").who.brief,
+        "watch the tests",
+        "a brief is set",
+    );
+    std::test::assert(len(core::meta_briefed(critic, "").why) > 0, "an empty one is refused");
+    std::test::assert(len(core::meta_briefed(main, "x").why) > 0, "a builtin's is fixed");
+    std::test::assert_eq_str(
+        core::meta_roled(critic, "think.quick", "voice/general").said,
+        "critic speaks as think.quick (voice/general)",
+        "a role, with where it answers from",
+    );
+    std::test::assert(len(core::meta_roled(critic, "", "").why) > 0, "no role named is refused");
+    std::test::assert_eq_str(
+        core::meta_roled(main, "do.deep", "voice/coder").who.role,
+        "do.deep",
+        "a builtin's role may change",
+    );
+    let paced = core::meta_paced(critic, "2 10");
+    std::test::assert(paced.who.every_turns == 2 && paced.who.every_min == 10, "turns and minutes");
+    std::test::assert_eq_int(
+        core::meta_paced(critic, "3").who.every_min,
+        0,
+        "minutes left out are never",
+    );
+    std::test::assert(
+        len(core::meta_paced(critic, "often").why) > 0,
+        "what is no number is refused",
+    );
+    std::test::assert(
+        len(core::meta_paced(main, "2").why) > 0,
+        "a builtin has no cadence of its own",
+    );
+
+    // a toolset
+    std::test::assert(
+        len(core::meta_tooled(critic, "reads").who.tools) > 0,
+        "narrowed to the hands that read",
+    );
+    std::test::assert(
+        core::meta_tooled(critic, "telekinesis").why.contains(
+            "no hand or family named telekinesis",
+        ),
+        "a word that names no hand is refused",
+    );
+    std::test::assert(
+        len(core::meta_tooled(main, "reads").why) > 0,
+        "a builtin holds what the loop gives it",
+    );
+
+    // joining, and being kept
+    let briefed = core::meta_joining(
+        "c1",
+        "tester",
+        "run the tests",
+        core::SavedParticipant { name: "tester", brief: "kept brief", role: "think.quick" },
+    );
+    std::test::assert_eq_str(briefed.brief, "run the tests", "a brief given is the brief");
+    std::test::assert_eq_str(briefed.role, "think.deep", "and the rest is the default");
+    let kept = core::meta_joining(
+        "c1",
+        "tester",
+        "",
+        core::SavedParticipant {
+            name: "tester",
+            brief: "kept brief",
+            role: "think.quick",
+            every_turns: 2,
+            hat: "auditor",
+        },
+    );
+    std::test::assert(
+        kept.brief == "kept brief"
+            && kept.role == "think.quick"
+            && kept.every_turns == 2
+            && kept.hat == "auditor",
+        "with none given, it joins as the roster keeps it",
+    );
+    let fresh = core::meta_joining("c1", "tester", "", core::SavedParticipant { });
+    std::test::assert(
+        fresh.name == "tester" && len(fresh.brief) > 0,
+        "one the roster does not keep joins as a second perspective",
+    );
+    let saved = core::meta_kept(hatted.who);
+    std::test::assert(
+        saved.name == "critic" && saved.hat == "auditor" && saved.every_turns == 4,
+        "kept, a participant takes its hat and cadence to the roster",
+    );
+}

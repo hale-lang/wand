@@ -916,18 +916,27 @@ locus Session {
             self.say("no session selected");
             return;
         }
-        let t = std::str::trim(rest);
-        let (verb, arg0) = std::str::cut(t, " ") or { (t, "") };
-        let arg = std::str::trim(arg0);
-        if len(t) == 0 || verb == "list" {
-            self.say(self.participants_line(conv));
-            return;
-        }
-        if verb == "on" || verb == "off" {
-            let name = if len(arg) > 0 { arg } else { "meta" };
-            let i = self.record.participant_index(conv, name);
-            if i < 0 {
-                if verb == "on" && name == "meta" {
+        let ask = core::parse_meta(rest);
+        let name = ask.name;
+        let at = self.record.participant_index(conv, name);
+        let found = self.record.participants.get(at) or core::Participant { };
+        // the asks that are about nobody yet, or that say for themselves who is missing
+        match ask.verb {
+            .List -> {
+                self.say(self.participants_line(conv));
+                return;
+            },
+            .Other(_) -> {
+                self.say(core::META_USAGE);
+                return;
+            },
+            .Add -> {
+                self.meta_add(conv, name, ask.value);
+                return;
+            },
+            .On -> {
+                if at < 0 && name == "meta" {
+                    // the second perspective joins the first time it is turned on
                     let mut p = core::meta_default(conv);
                     p.last_turn = self.record.turn_count(conv);
                     p.last_at = core::clock();
@@ -939,228 +948,103 @@ locus Session {
                     );
                     return;
                 }
-                self.say("no participant named " + name + "; /meta add <name>: <brief>");
-                return;
-            }
-            let mut p = self.record.participants.get(i) or core::Participant { };
-            if p.builtin {
-                self.say(name + " is built in; it is always on");
-                return;
-            }
-            p.on = verb == "on";
-            p.gone = false;
-            self.save_participant(p);
-            self.say(name + (if p.on { " is on, " + core::cadence_text(p) } else { " is off" }));
+            },
+            _ -> {
+                // the rest are about a participant that is there
+            },
+        }
+        if at < 0 || (ask.verb == core::MetaVerb::Tools && found.gone) {
+            self.say("no participant named " + name + "; " + match ask.verb {
+                .On | .Off -> "/meta add <name>: <brief>",
+                .Every | .Role | .Drop | .Now -> "/meta lists them",
+                _ -> self.participants_line(conv),
+            });
             return;
         }
-        if verb == "hat" || verb == "brief" || verb == "save" {
-            let (name0, rest0) = std::str::cut(arg, if verb == "brief" { ":" } else { " " }) or {
-                (arg, "")
-            };
-            let name = std::str::lower(std::str::trim(name0));
-            let value = std::str::trim(rest0);
-            let i = self.record.participant_index(conv, name);
-            if i < 0 {
-                self.say("no participant named " + name + "; " + self.participants_line(conv));
-                return;
-            }
-            let mut p = self.record.participants.get(i) or core::Participant { };
-            if verb == "hat" {
-                if len(value) == 0 || value == "off" || value == "none" {
-                    p.hat = "";
-                } else if len(core::hats_unknown(self.settings, value)) > 0 {
-                    let missing = core::hats_unknown(self.settings, value);
-                    self.say("no hat named " + missing + "; /hat define " + missing + ": <text>");
-                    return;
-                } else {
-                    p.hat = value;
-                }
-                self.save_participant(p);
-                let said = name
-                    + (
-                        if len(p.hat) > 0 {
-                            " wears the hat " + p.hat
-                        } else {
-                            " takes its hat off"
-                        }
-                    );
-                self.plan_event(conv, "meta", said);
-                self.say(said);
-                return;
-            }
-            if verb == "brief" {
-                if p.builtin {
-                    self.say(name + " is built in; its brief is fixed");
+        let done = match ask.verb {
+            .On -> core::meta_switched(found, true),
+            .Off -> core::meta_switched(found, false),
+            .Hat -> core::meta_hatted(self.settings, found, ask.value),
+            .Brief -> core::meta_briefed(found, ask.value),
+            .Every -> core::meta_paced(found, ask.value),
+            .Role -> core::meta_roled(found, ask.value, self.target(ask.value)),
+            .Drop -> core::meta_dropped(found),
+            .Tools -> {
+                if len(ask.value) == 0 {
+                    self.say(name + " holds " + self.held_text(found));
                     return;
                 }
-                if len(value) == 0 {
-                    self.say("/meta brief <name>: <text>");
-                    return;
-                }
-                p.brief = value;
-                self.save_participant(p);
-                self.say(name + ": " + value);
+                core::meta_tooled(found, ask.value)
+            },
+            .Save -> {
+                self.meta_save(found);
                 return;
-            }
-            if p.builtin {
-                self.say(name + " is built in; nothing to save");
+            },
+            _ -> {
+                // now: asked to check in at once
+                self.check_in(conv, found, "");
                 return;
-            }
-            let s = core::with_participant(
-                self.settings,
-                core::SavedParticipant {
-                    name: p.name,
-                    role: p.role,
-                    brief: p.brief,
-                    every_turns: p.every_turns,
-                    every_min: p.every_min,
-                    hat: p.hat,
-                    tools: p.tools,
-                },
-            );
-            let why = core::save_settings(s);
-            if len(why) > 0 {
-                self.say(why);
-                return;
-            }
-            self.adopt(core::load_layers().settings);
-            self.say(name + " saved; /meta add " + name + " brings it into any session");
+            },
+        };
+        if len(done.why) > 0 {
+            self.say(done.why);
             return;
         }
-        if verb == "add" {
-            let (name0, brief0) = std::str::cut(arg, ":") or { (arg, "") };
-            let name = std::str::lower(std::str::trim(name0));
-            let brief = std::str::trim(brief0);
-            if len(name) == 0 || std::str::contains(name, " ") {
-                self.say("/meta add <name>: <brief>  (one word for the name)");
-                return;
-            }
-            if self.record.participant_index(conv, name) >= 0
-                && !(self.record.participant(conv, name)).gone
-            {
-                self.say(
-                    name + " is already a participant; /meta every " + name
-                        + " <turns> [<min>] shapes it",
-                );
-                return;
-            }
-            let mut p = core::meta_default(conv);
-            p.name = name;
-            let saved = core::participant_named(self.settings, name);
-            if len(brief) > 0 {
-                p.brief = brief;
-            } else if len(saved.name) > 0 {
-                // a saved participant, as kept
-                p.role = saved.role;
-                p.brief = saved.brief;
-                p.every_turns = saved.every_turns;
-                p.every_min = saved.every_min;
-                p.hat = saved.hat;
-                p.tools = saved.tools;
-            }
-            p.last_turn = self.record.turn_count(conv);
-            p.last_at = core::clock();
-            self.save_participant(p);
-            self.plan_event(
-                conv,
-                "meta",
-                name + " joins, " + core::cadence_text(p) + ": " + p.brief,
-            );
-            self.say(name + " joins, " + core::cadence_text(p));
-            return;
-        }
-        if verb == "tools" {
-            let (name0, spec0) = std::str::cut(arg, " ") or { (arg, "") };
-            let name = std::str::lower(std::str::trim(name0));
-            let spec = std::str::trim(spec0);
-            let i = self.record.participant_index(conv, name);
-            if i < 0 || (self.record.participants.get(i) or core::Participant { }).gone {
-                self.say("no participant named " + name + "; " + self.participants_line(conv));
-                return;
-            }
-            let mut p = self.record.participants.get(i) or core::Participant { };
-            if len(spec) == 0 {
-                self.say(name + " holds " + self.held_text(p));
-                return;
-            }
-            if p.builtin {
-                self.say(
-                    name
-                        + " is built in: main holds the session's toolset (the toolset pane sets it), "
-                        + "and the others hold what the loop gives them",
-                );
-                return;
-            }
-            let e = core::tools_edited(p.tools, spec);
-            if len(e.unknown) > 0 {
-                self.say(
-                    "no hand or family named " + e.unknown
-                        + "; a row (Files::edit), a family (files, git, toolchain, ops, web), reads, all or none",
-                );
-                return;
-            }
-            p.tools = e.tools;
-            self.save_participant(p);
-            let said = name + " holds " + self.held_text(p);
+        self.save_participant(done.who);
+        // what a participant holds depends on the session's own toolset: said here
+        let said = if ask.verb == core::MetaVerb::Tools {
+            name + " holds " + self.held_text(done.who)
+        } else {
+            done.said
+        };
+        if done.noted {
             self.plan_event(conv, "meta", said);
-            self.say(said);
+        }
+        self.say(said);
+    }
+
+    /// `/meta add <name>[: <brief>]`: a participant joins the session, with
+    /// the brief given, or as the roster keeps it.
+    fn meta_add(conv: String, name: String, brief: String) {
+        if len(name) == 0 || name.contains(" ") {
+            self.say("/meta add <name>: <brief>  (one word for the name)");
             return;
         }
-        if verb == "every" || verb == "role" || verb == "drop" || verb == "now" {
-            let (name0, more0) = std::str::cut(arg, " ") or { (arg, "") };
-            let name = if len(std::str::trim(name0)) > 0 { std::str::trim(name0) } else { "meta" };
-            let more = std::str::trim(more0);
-            let i = self.record.participant_index(conv, name);
-            if i < 0 {
-                self.say("no participant named " + name + "; /meta lists them");
-                return;
-            }
-            let mut p = self.record.participants.get(i) or core::Participant { };
-            if verb == "now" {
-                self.check_in(conv, p, "");
-                return;
-            }
-            if p.builtin && verb != "role" {
-                self.say(name + " is built in; it stays");
-                return;
-            }
-            if verb == "drop" {
-                p.on = false;
-                p.gone = true;
-                self.save_participant(p);
-                self.say(name + " leaves");
-                return;
-            }
-            if verb == "role" {
-                if len(more) == 0 {
-                    self.say("/meta role <name> <mode>.<size>");
-                    return;
-                }
-                p.role = more;
-                self.save_participant(p);
-                self.say(name + " speaks as " + more + " (" + self.target(more) + ")");
-                return;
-            }
-            let (turns0, min0) = std::str::cut(more, " ") or { (more, "") };
-            let turns = std::str::parse_int(std::str::trim(turns0)) or - 1;
-            let mins = if len(std::str::trim(min0)) > 0 {
-                std::str::parse_int(std::str::trim(min0)) or - 1
-            } else {
-                0
-            };
-            if turns < 0 || mins < 0 {
-                self.say("/meta every <name> <turns> [<min>]  (0 for never)");
-                return;
-            }
-            p.every_turns = turns;
-            p.every_min = mins;
-            self.save_participant(p);
-            self.say(name + " checks in " + core::cadence_text(p));
+        if self.record.participant_index(conv, name) >= 0
+            && !(self.record.participant(conv, name)).gone
+        {
+            self.say(
+                name + " is already a participant; /meta every " + name
+                    + " <turns> [<min>] shapes it",
+            );
             return;
         }
-        self.say(
-            "/meta [list | on|off [name] | add <name>[: <brief>] | every <name> <turns> [<min>] | role <name> <role> | hat <name> <hat>|off | tools <name> all|none|reads|<hands>|+<hand>|-<hand> | brief <name>: <text> | save <name> | now [name] | drop <name>]  ·  @<name> <text> speaks to one",
+        let mut p = core::meta_joining(
+            conv,
+            name,
+            brief,
+            core::participant_named(self.settings, name),
         );
+        p.last_turn = self.record.turn_count(conv);
+        p.last_at = core::clock();
+        self.save_participant(p);
+        self.plan_event(conv, "meta", name + " joins, " + core::cadence_text(p) + ": " + p.brief);
+        self.say(name + " joins, " + core::cadence_text(p));
+    }
+
+    /// `/meta save <name>`: the participant is kept on the roster, for any session.
+    fn meta_save(p: core::Participant) {
+        if p.builtin {
+            self.say(p.name + " is built in; nothing to save");
+            return;
+        }
+        let why = core::save_settings(core::with_participant(self.settings, core::meta_kept(p)));
+        if len(why) > 0 {
+            self.say(why);
+            return;
+        }
+        self.adopt(core::load_layers().settings);
+        self.say(p.name + " saved; /meta add " + p.name + " brings it into any session");
     }
 
     /// What a participant may hold in this session: the session's own
