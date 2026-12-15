@@ -4003,51 +4003,73 @@ locus Session {
     /// A piece of a streamed answer, or its end, from the streamer's pool.
 
     fn on_delta(d: model::StreamDelta) {
-        if d.purpose == model::Purpose::Round {
-            self.on_round(d);
-            return;
+        match d.purpose {
+            .Round -> {
+                self.on_round(d);
+            },
+            .Suggest -> {
+                self.on_planner_delta(d);
+            },
+            .Analyze -> {
+                self.on_analyze_delta(d);
+            },
+            .Plan | .Replan -> {
+                self.on_plan_delta(d);
+            },
+            .Compact -> {
+                self.on_compact_delta(d);
+            },
+            .Title -> {
+                self.on_title_delta(d);
+            },
+            .Answer | .Work | .Meta | .Planning | .Admin -> {
+                self.on_turn_delta(d);
+            },
         }
-        if d.purpose == model::Purpose::Suggest {
-            self.on_planner_delta(d);
-            return;
-        }
-        if d.purpose == model::Purpose::Analyze {
-            self.on_analyze_delta(d);
-            return;
-        }
-        if d.purpose == model::Purpose::Plan || d.purpose == model::Purpose::Replan {
-            self.on_plan_delta(d);
-            return;
-        }
-        if d.purpose == model::Purpose::Compact {
-            self.on_compact_delta(d);
-            return;
-        }
-        if d.purpose == model::Purpose::Title {
-            self.on_title_delta(d);
-            return;
-        }
+    }
+
+    /// A delta of a thread's turn: a streamed piece goes into the turn's exit
+    /// row; the last one closes the call and the turn, and what comes after.
+    fn on_turn_delta(d: model::StreamDelta) {
         let exit_at = self.record.event_index(d.tag, d.turn, 4);
         let call_at = self.record.event_index(d.tag, d.turn, 3);
         if exit_at < 0 || call_at < 0 {
             return;
         }
-        let mut exit = self.record.events.get(exit_at) or core::TurnEvent { };
-        let mut call = self.record.events.get(call_at) or core::TurnEvent { };
-        // only a call's end is kept: its words whole, once. A copy of the turn's
-        // text per streamed piece is what a long answer cannot afford.
-        let mut changed = false;
+        let before = self.record.events.get(exit_at) or core::TurnEvent { };
+        let exit = self.heard(d, before);
+        if !d.done {
+            // only a call's end is kept: its words whole, once. A copy of the turn's
+            // text per streamed piece is what a long answer cannot afford.
+            if exit.status != before.status || exit.detail != before.detail {
+                self.record.events.set(exit_at, exit) or discard;
+            }
+            if d.input_tokens > 0 || d.output_tokens > 0 {
+                self.note_usage(d);
+                self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
+            }
+            return;
+        }
+        let outcome = core::turn_outcome(d.error, d.finish);
+        let said = self.close_call(d, outcome, exit_at, call_at, exit);
+        self.close_turn(d, outcome);
+        self.after_turn(d, outcome, said);
+    }
+
+    /// The exit row with a streamed piece taken in: the words of a call that
+    /// closed, a wait the gateway asked for, a sign the model is thinking. A
+    /// closed call's thought goes to the reasoning row.
+    fn heard(d: model::StreamDelta, before: core::TurnEvent) -> core::TurnEvent {
+        let mut exit = before;
         if d.closes && len(d.said) > 0 {
             exit.detail = core::said_after(exit.detail, d.said);
-            if std::str::starts_with(exit.status, "thinking") {
+            if exit.status.starts_with("thinking") {
                 exit.status = "streaming";
             }
-            changed = true;
         }
         if len(d.note) > 0 {
             // a wait the gateway asked for, not an error
             exit.status = d.note + " " + to_string(d.wait_s) + "s";
-            changed = true;
         }
         if d.closes && len(d.thought) > 0 {
             let _ = self.add_reasoning(
@@ -4060,28 +4082,26 @@ locus Session {
         }
         if len(d.reasoning) > 0 && len(exit.detail) == 0 && exit.status != "thinking…" {
             exit.status = "thinking…"; // nothing to show yet
-            changed = true;
         }
-        if !d.done {
-            if changed {
-                self.record.events.set(exit_at, exit) or discard;
-                self.record.events.set(call_at, call) or discard;
-            }
-            if d.input_tokens > 0 || d.output_tokens > 0 {
-                self.note_usage(d);
-                self.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
-            }
-            return;
-        }
+        return exit;
+    }
+
+    /// The turn's model call is over: its call and exit rows say how it went,
+    /// and are kept. Answers what the thread said, as the exit row now has it.
+    fn close_call(
+        d: model::StreamDelta,
+        outcome: core::Outcome,
+        exit_at: Int,
+        call_at: Int,
+        heard: core::TurnEvent
+    ) -> String {
         self.close_reasoning(d.tag, d.turn, 7);
         let now = core::clock();
-        let turn_at = self.record.turn_index(d.tag, d.turn);
-        let mut t = self.record.turns.get(turn_at) or core::Turn { };
-        let outcome = core::turn_outcome(d.error, d.finish);
-        let failed = outcome == core::Outcome::Failed;
-        let cancelled = outcome == core::Outcome::Cancelled;
-        let cut_off = outcome == core::Outcome::CutOff;
-        call.status = core::call_status(outcome, core::dur_text(t.started, now));
+        let started = (
+            self.record.turns.get(self.record.turn_index(d.tag, d.turn)) or core::Turn { }
+        ).started;
+        let mut call = self.record.events.get(call_at) or core::TurnEvent { };
+        call.status = core::call_status(outcome, core::dur_text(started, now));
         call.detail = core::call_detail(
             outcome,
             d.error,
@@ -4094,13 +4114,24 @@ locus Session {
             d.turn,
             core::rounds_status(outcome, d.input_tokens, d.output_tokens),
         );
+        let mut exit = heard;
         exit.status = core::outcome_word(outcome);
-        exit.detail = core::outcome_detail(outcome, exit.detail, d.error, d.output_tokens);
+        exit.detail = core::outcome_detail(outcome, heard.detail, d.error, d.output_tokens);
         exit.at = now; // an exit is when the thread finished speaking, not when it began
         self.record.events.set(exit_at, exit) or discard;
         self.record.events.set(call_at, call) or discard;
         self.save_event(call);
         self.save_event(exit);
+        return exit.detail;
+    }
+
+    /// The turn and its session, once its call is over: the turn's state and
+    /// counts, and the session's, which rests only when no other turn of its
+    /// own is still running.
+    fn close_turn(d: model::StreamDelta, outcome: core::Outcome) {
+        let now = core::clock();
+        let turn_at = self.record.turn_index(d.tag, d.turn);
+        let mut t = self.record.turns.get(turn_at) or core::Turn { };
         t.state = core::outcome_state(outcome);
         self.note_usage(d); // the main thread's call, to the ledger
         t.calls = t.calls + 1;
@@ -4111,8 +4142,7 @@ locus Session {
         self.save_turn(t);
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
-        // the session rests only when no other turn of its own is still running
-        c.state = if failed {
+        c.state = if outcome == core::Outcome::Failed {
             core::SessionState::Failed
         } else if self.turn_running(d.tag) {
             core::SessionState::Thinking
@@ -4125,15 +4155,26 @@ locus Session {
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.note_context(d.tag, d.turn, d.input_tokens);
-        if cancelled {
+    }
+
+    /// What follows a turn: a goal's step settles, else the planner is asked
+    /// what comes next; then a queued prompt goes, and a check-in if one is due.
+    fn after_turn(d: model::StreamDelta, outcome: core::Outcome, said: String) {
+        let goal_work = d.purpose == model::Purpose::Work
+            && (
+                self.record.conversations.get(self.record.index_of(d.tag)) or core::Conversation { }
+            ).mode
+            == core::Mode::Goal;
+        if outcome == core::Outcome::Cancelled {
             self.settle_rounds(d.tag, d.turn, "cancelled");
-            if d.purpose == model::Purpose::Work && c.mode == core::Mode::Goal {
+            if goal_work {
                 self.after_work(d.tag, d.turn, "work_failed", "cancelled by you");
             }
             self.send_queued();
             return;
         }
-        if d.purpose == model::Purpose::Work && c.mode == core::Mode::Goal {
+        let failed = outcome == core::Outcome::Failed;
+        if goal_work {
             self.after_work(
                 d.tag,
                 d.turn,
@@ -4143,13 +4184,13 @@ locus Session {
                 } else if len(d.verdict) > 0 {
                     d.verdict
                 } else {
-                    exit.detail
+                    said
                 },
             );
             return;
         }
         if !failed
-            && !cut_off
+            && outcome != core::Outcome::CutOff
             && d.purpose != model::Purpose::Meta
             && d.purpose != model::Purpose::Planning
             && !self.bare(d.tag)
