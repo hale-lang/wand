@@ -118,4 +118,36 @@ fn main() {
         core::with_known_words(odd).approve == core::Approve::Ask,
         "and the unknown word reads as the default",
     );
+
+    // a hand's policy keeps its words in the settings file, and unset stays the empty word
+    let rows = "{\"tools\":{\"Files::write\":{\"policy\":\"denied\",\"options\":\"\"},\"Ops::exec\":{\"policy\":\"\",\"options\":\"timeout = 30\"},\"Web::fetch\":{\"options\":\"deny = *.internal\"}}}";
+    let read = core::Settings::api_decode(rows) or core::Settings { };
+    std::test::assert(
+        core::tool_setting(read, "Files::write").policy == core::Policy::Denied,
+        "a policy is read by its word",
+    );
+    std::test::assert(
+        !core::policy_set(core::tool_setting(read, "Ops::exec").policy),
+        "the empty word is no policy of its own",
+    );
+    std::test::assert(
+        !core::policy_set(core::tool_setting(read, "Web::fetch").policy),
+        "and so is a row that names none",
+    );
+    let written = core::Settings::api_encode(read);
+    std::test::assert(written.contains("\"policy\":\"denied\""), "it is written back by its word");
+    std::test::assert(
+        written.contains("\"Ops::exec\":{\"policy\":\"\""),
+        "and unset as the empty word",
+    );
+    std::test::assert_eq_str(
+        core::denied_tools(read),
+        "Files::write",
+        "the denied hands are the denied ones",
+    );
+    std::test::assert(
+        core::policy_known(core::Policy::parse("ask"))
+            && !core::policy_known(core::Policy::parse("sometimes")),
+        "a person sets one of three",
+    );
 }

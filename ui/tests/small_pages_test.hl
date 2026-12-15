@@ -51,7 +51,7 @@ fn main() {
     // a hand: a policy of its own, or its default back
     let asked = ui::tool_edited(s, "Files::write", ui::ToolRow::Policy, "denied");
     std::test::assert_eq_str(
-        core::tool_setting(asked.settings, "Files::write").policy,
+        core::Policy::name(core::tool_setting(asked.settings, "Files::write").policy),
         "denied",
         "a policy is set by its word",
     );
@@ -61,7 +61,7 @@ fn main() {
     );
     let back = ui::tool_edited(asked.settings, "Files::write", ui::ToolRow::Policy, "default");
     std::test::assert_eq_str(
-        core::tool_setting(back.settings, "Files::write").policy,
+        core::Policy::name(core::tool_setting(back.settings, "Files::write").policy),
         "",
         "`default` gives the hand its own back",
     );

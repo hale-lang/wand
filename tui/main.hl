@@ -701,7 +701,7 @@ locus Wand {
         return core::Tool { name: name };
     }
 
-    fn default_policy(name: String) -> String {
+    fn default_policy(name: String) -> core::Policy {
         return self.tool_named(name).policy;
     }
 
@@ -715,14 +715,16 @@ locus Wand {
             if len(std::str::trim(name)) == 0 || self.tool_index(name) >= 0 {
                 continue;
             }
-            self.tools.push(core::Tool { name: name, family: "mcp", policy: "ask", about: about });
+            self.tools.push(
+                core::Tool { name: name, family: "mcp", policy: core::Policy::Ask, about: about },
+            );
         }
     }
 
     /// The hand's effective policy: the person's row, else its default.
-    fn policy_of(name: String) -> String {
+    fn policy_of(name: String) -> core::Policy {
         let row = core::tool_setting(self.settings, name);
-        if len(row.policy) > 0 {
+        if core::policy_set(row.policy) {
             return row.policy;
         }
         return self.default_policy(name);
@@ -2263,7 +2265,7 @@ locus Wand {
             let t = self.tools.get(i) or core::Tool { };
             if (any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel) {
                 let mut row = core::tool_setting(next, t.name);
-                row.policy = word;
+                row.policy = core::Policy::parse(word); // "" gives the hand its default back
                 next = core::with_tool(next, row);
                 count = count + 1;
             }
@@ -3737,7 +3739,7 @@ locus Wand {
         let mut form = ui::tool_form(
             self.settings,
             self.open_tool,
-            self.default_policy(self.open_tool),
+            core::Policy::name(self.default_policy(self.open_tool)),
         );
         let t = self.tool_named(self.open_tool);
         form.notes.push(t.name + "   " + t.family + "   " + t.about) or discard;
@@ -5473,16 +5475,16 @@ locus Wand {
             if at - first >= rows {
                 break;
             }
-            let mut t = self.shown_tool(at);
-            t.policy = ui::shown_policy(
-                t,
-                self.policy_of(t.name),
-                admin,
-                self.settings.approve,
-                to,
-            );
+            let t = self.shown_tool(at);
             lines.push(ui::ToolLine {
                 tool: t,
+                shown: ui::shown_policy(
+                    t,
+                    self.policy_of(t.name),
+                    admin,
+                    self.settings.approve,
+                    to,
+                ),
                 marked: self.is_marked(t.name),
                 busy: busy.at(at) or false,
                 calls: counts.at(at) or 0,

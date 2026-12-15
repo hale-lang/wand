@@ -79,38 +79,38 @@ fn main() {
 
     // the policy a hand's row shows
     let nobody = core::Participant { };
-    let write = core::Tool { name: "Files::write", family: "files", policy: "ask" };
+    let write = core::Tool { name: "Files::write", family: "files", policy: core::Policy::Ask };
     std::test::assert_eq_str(
-        ui::shown_policy(write, "denied", false, core::Approve::Ask, nobody),
+        ui::shown_policy(write, core::Policy::Denied, false, core::Approve::Ask, nobody),
         "denied",
         "a wired hand shows its own policy",
     );
     let reader = core::Participant { name: "critic", tools: "Files::read" };
     std::test::assert_eq_str(
-        ui::shown_policy(write, "ask", false, core::Approve::Ask, reader),
+        ui::shown_policy(write, core::Policy::Ask, false, core::Approve::Ask, reader),
         "—",
         "a hand a participant does not hold is not its to use",
     );
     let all = core::Participant { name: "critic", tools: "" };
     std::test::assert_eq_str(
-        ui::shown_policy(write, "ask", false, core::Approve::Ask, all),
+        ui::shown_policy(write, core::Policy::Ask, false, core::Approve::Ask, all),
         "ask",
         "a participant with the session's toolset holds it",
     );
-    let admin = core::Tool { name: "Admin::role_bind", family: "admin", policy: "ask" };
+    let admin = core::Tool { name: "Admin::role_bind", family: "admin", policy: core::Policy::Ask };
     std::test::assert_eq_str(
-        ui::shown_policy(admin, "", true, core::Approve::Auto, nobody),
+        ui::shown_policy(admin, core::Policy::Other(""), true, core::Approve::Auto, nobody),
         "auto",
         "an admin write runs unasked unless approve asks",
     );
     std::test::assert_eq_str(
-        ui::shown_policy(admin, "", true, core::Approve::Ask, nobody),
+        ui::shown_policy(admin, core::Policy::Other(""), true, core::Approve::Ask, nobody),
         "ask",
         "and asks when it does",
     );
     let mcp = core::Tool { name: "notes::search", family: "mcp" };
     std::test::assert_eq_str(
-        ui::shown_policy(mcp, "ask", false, core::Approve::Ask, nobody),
+        ui::shown_policy(mcp, core::Policy::Ask, false, core::Approve::Ask, nobody),
         "ask",
         "a server's tool counts as wired",
     );
@@ -149,20 +149,25 @@ fn main() {
     let mut hands: bounded[ui::ToolLine; 128] = [];
     hands.push(
         ui::ToolLine {
-            tool: core::Tool { name: "Files::read", policy: "declared" },
+            tool: core::Tool { name: "Files::read", policy: core::Policy::Declared },
+            shown: "declared",
             calls: 7,
             last: `2026-12-14T11:59:30Z`,
         },
     ) or discard;
     hands.push(
         ui::ToolLine {
-            tool: core::Tool { name: "Shell::run", policy: "ask" },
+            tool: core::Tool { name: "Shell::run", policy: core::Policy::Ask },
+            shown: "ask",
             busy: true,
             calls: 1,
         },
     ) or discard;
     hands.push(
-        ui::ToolLine { tool: core::Tool { name: "Web::fetch", policy: "denied" } },
+        ui::ToolLine {
+            tool: core::Tool { name: "Web::fetch", policy: core::Policy::Denied },
+            shown: "denied",
+        },
     ) or discard;
     screen.resize(60, 6);
     screen.clear();

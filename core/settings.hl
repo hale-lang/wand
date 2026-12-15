@@ -179,10 +179,37 @@ fn with_known_words(s: Settings) -> Settings {
 }
 
 /// One hand's settings.
+/// A hand's policy: run it as declared, ask the person first, or never.
+/// An admin row that only reads is `read`. In the settings a hand with no
+/// policy of its own has the empty word, and keeps its default.
+@wire_case(snake)
+type Policy = enum {
+    Declared,
+    Ask,
+    Denied,
+    Read,
+    Other(String) `json:",other"`,
+};
+
+/// Whether a policy is set: the empty word is the hand's default.
+fn policy_set(p: Policy) -> Bool {
+    return p != Policy::Other("");
+}
+
+/// A policy as a value of its own, to store.
+fn policy_copy(p: Policy) -> Policy {
+    return Policy::parse(Policy::name(p));
+}
+
+/// Whether a word is a policy a person may set.
+fn policy_known(p: Policy) -> Bool {
+    return p == Policy::Declared || p == Policy::Ask || p == Policy::Denied;
+}
+
 type ToolSetting {
     tool: String = "";
-    /// declared | ask | denied; "" keeps the hand's default.
-    policy: String = "";
+    /// Its policy; unset keeps the hand's default.
+    policy: Policy = Policy::Other("");
     /// The hand's own options, `key = value; key = value`.
     options: String = "";
 }
@@ -193,7 +220,7 @@ const POLICIES: String = "declared ask denied";
 fn tool_setting(s: Settings, tool: String) -> ToolSetting {
     for t in s.tools {
         if t.tool == tool {
-            return ToolSetting { tool: t.tool, policy: t.policy, options: t.options };
+            return ToolSetting { tool: t.tool, policy: policy_copy(t.policy), options: t.options };
         }
     }
     return ToolSetting { tool: tool };
@@ -215,25 +242,29 @@ fn tool_option(s: Settings, tool: String, key: String) -> String {
 fn with_tool(s: Settings, row: ToolSetting) -> Settings {
     let mut out = copy_settings(s);
     out.tools.clear();
-    let keep = len(row.policy) > 0 || len(row.options) > 0;
+    let keep = policy_set(row.policy) || len(row.options) > 0;
     let mut placed = false;
     for t in s.tools {
         if t.tool == row.tool {
             if keep {
                 out.tools.push(
-                    ToolSetting { tool: row.tool, policy: row.policy, options: row.options },
+                    ToolSetting {
+                        tool: row.tool,
+                        policy: policy_copy(row.policy),
+                        options: row.options,
+                    },
                 ) or discard;
             }
             placed = true;
         } else {
             out.tools.push(
-                ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
+                ToolSetting { tool: t.tool, policy: policy_copy(t.policy), options: t.options },
             ) or discard;
         }
     }
     if !placed && keep {
         out.tools.push(
-            ToolSetting { tool: row.tool, policy: row.policy, options: row.options },
+            ToolSetting { tool: row.tool, policy: policy_copy(row.policy), options: row.options },
         ) or discard;
     }
     return out;
@@ -244,7 +275,7 @@ fn denied_tools(s: Settings) -> String {
     let mut out = std::str::builder_new();
     let mut first = true;
     for t in s.tools {
-        if t.policy == "denied" {
+        if t.policy == Policy::Denied {
             out = std::str::builder_append(out, (if first { "" } else { "," }) + t.tool);
             first = false;
         }
@@ -1018,7 +1049,7 @@ fn copy_settings(s: Settings) -> Settings {
     }
     for t in s.tools {
         out.tools.push(
-            ToolSetting { tool: t.tool, policy: t.policy, options: t.options },
+            ToolSetting { tool: t.tool, policy: policy_copy(t.policy), options: t.options },
         ) or discard;
     }
     for f in s.flows {

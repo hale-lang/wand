@@ -92,7 +92,7 @@ type TurnEvent {
 type Tool {
     name: String = "";
     family: String = "";
-    policy: String = "declared"; // declared | ask | denied
+    policy: Policy = Policy::Declared;
     about: String = "";
 }
 
@@ -128,18 +128,23 @@ fn default_tools(tools: Tools) {
         Tool {
             name: "Files::edit",
             family: "files",
-            policy: "ask",
+            policy: Policy::Ask,
             about: "replace one unique span",
         },
     );
     tools.push(
-        Tool { name: "Files::write", family: "files", policy: "ask", about: "write a whole file" },
+        Tool {
+            name: "Files::write",
+            family: "files",
+            policy: Policy::Ask,
+            about: "write a whole file",
+        },
     );
     tools.push(
         Tool {
             name: "Ops::exec",
             family: "ops",
-            policy: "ask",
+            policy: Policy::Ask,
             about: "a shell command; the ops position rules on it first",
         },
     );
@@ -147,7 +152,7 @@ fn default_tools(tools: Tools) {
         Tool {
             name: "Ops::watch",
             family: "ops",
-            policy: "ask",
+            policy: Policy::Ask,
             about: "a shell command on a timer, for a pane; the ops position rules on it when it is set",
         },
     );
@@ -159,7 +164,7 @@ fn default_tools(tools: Tools) {
         Tool {
             name: "Git::commit",
             family: "git",
-            policy: "ask",
+            policy: Policy::Ask,
             about: "git commit with a message",
         },
     );
@@ -202,13 +207,18 @@ fn default_tools(tools: Tools) {
         },
     );
     tools.push(
-        Tool { name: "Forge::open_pr", family: "forge", policy: "denied", about: "not in tty yet" },
+        Tool {
+            name: "Forge::open_pr",
+            family: "forge",
+            policy: Policy::Denied,
+            about: "not in tty yet",
+        },
     );
     tools.push(
         Tool {
             name: "Forge::merge",
             family: "forge",
-            policy: "denied",
+            policy: Policy::Denied,
             about: "the forge decides",
         },
     );
@@ -289,21 +299,31 @@ fn is_run(e: TurnEvent) -> Bool {
         || e.kind == EventKind::Call;
 }
 
-/// A tool as a table row: a sigil for its policy, then its name.
-fn tool_cells(t: Tool, marked: Bool, count: Int, spin: String, ago: String) -> String {
+/// A tool as a table row: a sigil for its policy as shown, then its name.
+/// `shown` is the word the pane shows (`declared`, `ask`, `denied`, `read`,
+/// `auto` for an admin write the approve mode answers, `later` for a hand
+/// not wired yet, `—` for one a participant does not hold).
+fn tool_cells(
+    t: Tool,
+    shown: String,
+    marked: Bool,
+    count: Int,
+    spin: String,
+    ago: String
+) -> String {
     let sigil = if len(spin) > 0 {
         spin
     } else if marked {
         "▸"
     } else {
-        match t.policy {
+        match shown {
             "declared" | "read" | "auto" -> "✓",
             "ask" -> "?",
             "later" -> "·",
             _ -> "✗",
         }
     };
-    let word = if t.policy == "later" { "not yet" } else { t.policy };
+    let word = if shown == "later" { "not yet" } else { shown };
     let uses = if count > 0 { to_string(count) } else { "" };
     return sigil + "\t" + t.name + "\t" + uses + "\t" + ago + "\t" + word;
 }
@@ -663,7 +683,7 @@ fn admin_tool_list(out: Tools, hands_list: Tools) {
         out.push(Tool {
             name: name,
             family: "admin",
-            policy: if admin_write(name) { "ask" } else { "read" },
+            policy: if admin_write(name) { Policy::Ask } else { Policy::Read },
             about: about,
         });
         it = std::json::array_next(it);
@@ -673,7 +693,7 @@ fn admin_tool_list(out: Tools, hands_list: Tools) {
     while i < n {
         let t = hands_list.get(i) or Tool { };
         if hands::name_in(ADMIN_READS, t.name) {
-            out.push(Tool { name: t.name, family: t.family, policy: "read", about: t.about });
+            out.push(Tool { name: t.name, family: t.family, policy: Policy::Read, about: t.about });
         }
         i = i + 1;
     }

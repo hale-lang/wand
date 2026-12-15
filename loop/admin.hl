@@ -356,7 +356,12 @@ locus Admin {
                 reason: "no hand named " + tool + "; the hands are " + hands::HAND_NAMES,
             };
         }
-        if word != "default" && !hands::name_in(std::str::replace(core::POLICIES, " ", ","), word) {
+        let policy = if word == "default" {
+            core::Policy::Other("")
+        } else {
+            core::Policy::parse(word)
+        };
+        if word != "default" && !core::policy_known(policy) {
             fail hands::HandError {
                 kind: "refused",
                 reason: "a policy is one of: " + core::POLICIES + ", or default",
@@ -364,8 +369,12 @@ locus Admin {
         }
         let s = core::load_settings();
         let mut row = core::tool_setting(s, tool);
-        let before = if len(row.policy) > 0 { row.policy } else { "default" };
-        row.policy = if word == "default" { "" } else { word };
+        let before = if core::policy_set(row.policy) {
+            core::Policy::name(row.policy)
+        } else {
+            "default"
+        };
+        row.policy = policy;
         let why = core::save_settings(core::with_tool(s, row));
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };

@@ -357,7 +357,12 @@ locus Session {
             let about = std::str::trim(first);
             if !self.has_tool(name) {
                 self.tools.push(
-                    core::Tool { name: name, family: "mcp", policy: "ask", about: about },
+                    core::Tool {
+                        name: name,
+                        family: "mcp",
+                        policy: core::Policy::Ask,
+                        about: about,
+                    },
                 );
             }
             rows = std::str::builder_append(rows, name + "\t" + about + "\n");
@@ -4441,7 +4446,7 @@ locus Session {
 
     /// A hand's default policy, as the toolset lists it.
 
-    fn default_policy(name: String) -> String {
+    fn default_policy(name: String) -> core::Policy {
         return self.tool_named(name).policy;
     }
 
@@ -4462,7 +4467,9 @@ locus Session {
         let mut i = 0;
         while i < n {
             let t = self.tools.get(i) or core::Tool { };
-            if (hands::wired(t.name) || t.family == "mcp") && self.policy_of(t.name) == "ask" {
+            if (hands::wired(t.name) || t.family == "mcp")
+                && self.policy_of(t.name) == core::Policy::Ask
+            {
                 out = if len(out) == 0 { t.name } else { out + "," + t.name };
             }
             i = i + 1;
@@ -4472,9 +4479,9 @@ locus Session {
 
     /// The hand's effective policy: the person's row, else its default.
 
-    fn policy_of(name: String) -> String {
+    fn policy_of(name: String) -> core::Policy {
         let row = core::tool_setting(self.settings, name);
-        if len(row.policy) > 0 {
+        if core::policy_set(row.policy) {
             return row.policy;
         }
         return self.default_policy(name);
