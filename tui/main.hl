@@ -3024,195 +3024,242 @@ locus Wand {
 
     fn config_key(e: tui::Event) -> Bool {
         if self.editing {
-            if e.key == "esc" {
-                self.editing = false;
-                self.edit.set_focus(false);
-                return false;
-            }
-            if e.key == "enter" {
-                self.save_field(std::str::trim(self.edit.value));
-                self.editing = false;
-                self.edit.set_focus(false);
-                return false;
-            }
-            if clears(e) {
-                self.edit.set_value("");
-            } else {
-                self.edit.handle(e);
-            }
+            self.edit_key(e);
             return false;
         }
         if e.key == "esc" {
-            if self.view == View::Gateway {
-                // back to the gateways list, on this gateway's row
-                self.view = View::Gateways;
-                self.gw_sel = self.gateway_row_of(self.open_gateway);
-                return false;
-            }
-            if self.view == View::Mcp {
-                self.view = View::Mcps;
-                self.mcp_sel = self.mcp_row_of(self.open_mcp);
-                return false;
-            }
-            if self.view == View::Hat {
-                self.view = View::Hats;
-                self.hat_sel = self.hat_row_of(self.open_hat);
-                return false;
-            }
-            if self.view == View::Rostered {
-                self.view = View::Roster;
-                self.roster_sel = self.roster_row_of(self.open_rostered);
-                return false;
-            }
-            if self.view == View::Person {
-                self.view = self.back;
-                self.focus = ui::Focus::People;
-                return false;
-            }
-            self.view = self.back;
-            if self.back == View::Conversation {
-                self.focus = ui::Focus::Ask;
-                self.ask.set_focus(true);
-            }
-            self.back = View::Conversations;
+            self.page_back();
             return false;
         }
-        if self.view == View::Settings {
-            let row = ui::setting_row(self.config_field);
-            let press = ui::setting_press(row);
-            let space = e.key == "char" && e.ch == 32;
-            if press == ui::Press::Cycle && (e.key == "enter" || space) {
-                self.save_and_adopt(ui::setting_cycled(self.settings, row));
-                return false;
-            }
-            if press == ui::Press::Open && e.key == "enter" {
-                // a row that stands for a page of its own: its list opens
-                self.open_listing(match row {
-                    .Gateways -> View::Gateways,
-                    .Mcps -> View::Mcps,
-                    .Hats -> View::Hats,
-                    _ -> View::Roster,
-                });
-                return false;
-            }
+        let took = match self.view {
+            .Settings -> self.settings_page_key(e),
+            .Hat -> self.hat_page_key(e),
+            .Rostered -> self.rostered_page_key(e),
+            .Person -> self.person_page_key(e),
+            .Mcp -> self.mcp_page_key(e),
+            .Gateway -> self.gateway_page_key(e),
+            _ -> false,
+        };
+        if !took {
+            self.form_key(e);
         }
-        if self.view == View::Hat {
-            let row = self.hat_row();
-            if e.key == "enter" && row == ui::HatRow::Wear {
-                self.wear_hat(self.open_hat);
-                return false;
-            }
-            if e.key == "enter" && row == ui::HatRow::Sources {
-                if len(
-                    core::sources_waiting(
-                        self.settings,
-                        core::hat_named(self.settings, self.open_hat),
-                    ),
-                ) == 0 {
-                    self.say_flash("nothing waits for you");
-                } else {
-                    self.send(self.target_id(), "hat allow " + self.open_hat);
-                }
-                return false;
-            }
-            if e.key == "enter" && row == ui::HatRow::File {
-                self.say_flash(core::hat_path(self.open_hat));
-                return false;
-            }
-            if e.key == "char" && e.ch == 100 {
-                self.remove_hat(self.open_hat);
-                return false;
-            }
+        return false;
+    }
+
+    /// A key while a row's value is being typed: enter saves it, esc leaves it.
+    fn edit_key(e: tui::Event) {
+        if e.key == "esc" {
+            self.editing = false;
+            self.edit.set_focus(false);
+            return;
         }
-        if self.view == View::Rostered {
-            let row = ui::roster_row(self.config_field);
-            let space = e.key == "char" && e.ch == 32;
-            if row == ui::RosterRow::Hat && (space || e.key == "right" || e.key == "left") {
-                if len(self.open_rostered) > 0 {
-                    let _ = self.rostered_done(
-                        ui::roster_hat_cycled(self.settings, self.open_rostered, e.key == "left"),
-                    );
-                }
-                return false;
-            }
-            if e.key == "enter" && row == ui::RosterRow::Add {
-                if len(self.open_rostered) > 0 {
-                    self.send(self.target_id(), "meta add " + self.open_rostered);
-                    self.say_flash(self.open_rostered + " joins this session");
-                }
-                return false;
-            }
-            if e.key == "char" && e.ch == 100 {
-                self.remove_rostered(self.open_rostered);
-                return false;
-            }
+        if e.key == "enter" {
+            self.save_field(std::str::trim(self.edit.value));
+            self.editing = false;
+            self.edit.set_focus(false);
+            return;
         }
-        if self.view == View::Person {
-            let q = self.person_worn();
-            let row = ui::person_row(self.config_field);
-            let space = e.key == "char" && e.ch == 32;
-            if row == ui::PersonRow::Hat && (space || e.key == "right" || e.key == "left") {
-                self.send(
-                    self.target_id(),
-                    ui::person_hat_line(q, self.next_hat(q.hat, e.key == "left")),
-                );
-                return false;
-            }
-            if e.key == "enter" && ui::person_press(row) == ui::Press::Act {
-                self.send(self.target_id(), ui::person_pressed(q, row));
-                if row == ui::PersonRow::CheckIn {
-                    self.say_flash("asked " + q.name + " to check in");
-                }
-                return false;
-            }
-            if e.key == "char" && e.ch == 100 && !q.builtin {
-                self.send(self.target_id(), "meta drop " + q.name);
-                self.view = self.back;
-                self.focus = ui::Focus::People;
-                return false;
-            }
+        if clears(e) {
+            self.edit.set_value("");
+        } else {
+            self.edit.handle(e);
+        }
+    }
+
+    /// Esc on a page: back to the list it was opened from, on its row.
+    fn page_back() {
+        if self.view == View::Gateway {
+            // back to the gateways list, on this gateway's row
+            self.view = View::Gateways;
+            self.gw_sel = self.gateway_row_of(self.open_gateway);
+            return;
         }
         if self.view == View::Mcp {
-            if e.key == "enter" && ui::mcp_row(self.config_field) == ui::McpRow::Tools {
-                if len(self.open_mcp) == 0 {
-                    self.say_flash("name the server first");
-                } else {
-                    self.send("", "hands");
-                    self.say_flash("asked the agent for the servers' tools again");
-                }
-                return false;
-            }
-            if e.key == "char" && e.ch == 100 {
-                self.remove_mcp(self.open_mcp);
-                return false;
-            }
+            self.view = View::Mcps;
+            self.mcp_sel = self.mcp_row_of(self.open_mcp);
+            return;
         }
-        if self.view == View::Gateway {
-            let row = ui::gateway_row(self.config_field);
-            let space = e.key == "char" && e.ch == 32;
-            if row == ui::GatewayRow::Backend && (space || e.key == "right" || e.key == "left") {
-                let _ = self.gateway_done(
-                    ui::gateway_backend_cycled(self.settings, self.open_gateway, e.key == "left"),
-                    "",
-                );
-                return false;
-            }
-            if e.key == "enter" && row == ui::GatewayRow::Roles {
-                let _ = self.gateway_done(
-                    ui::gateway_for_roles(self.settings, self.open_gateway),
-                    "bare roles now answer from " + self.open_gateway,
-                );
-                return false;
-            }
-            if e.key == "enter" && row == ui::GatewayRow::Test {
-                self.gateway_test();
-                return false;
-            }
-            if e.key == "char" && e.ch == 100 {
-                self.remove_gateway(self.open_gateway);
-                return false;
-            }
+        if self.view == View::Hat {
+            self.view = View::Hats;
+            self.hat_sel = self.hat_row_of(self.open_hat);
+            return;
         }
+        if self.view == View::Rostered {
+            self.view = View::Roster;
+            self.roster_sel = self.roster_row_of(self.open_rostered);
+            return;
+        }
+        if self.view == View::Person {
+            self.view = self.back;
+            self.focus = ui::Focus::People;
+            return;
+        }
+        self.view = self.back;
+        if self.back == View::Conversation {
+            self.focus = ui::Focus::Ask;
+            self.ask.set_focus(true);
+        }
+        self.back = View::Conversations;
+    }
+
+    /// The settings page: a row that cycles turns over on enter or space; a
+    /// row that stands for a page of its own opens its list.
+    fn settings_page_key(e: tui::Event) -> Bool {
+        let row = ui::setting_row(self.config_field);
+        let press = ui::setting_press(row);
+        let space = e.key == "char" && e.ch == 32;
+        if press == ui::Press::Cycle && (e.key == "enter" || space) {
+            self.save_and_adopt(ui::setting_cycled(self.settings, row));
+            return true;
+        }
+        if press == ui::Press::Open && e.key == "enter" {
+            // a row that stands for a page of its own: its list opens
+            self.open_listing(match row {
+                .Gateways -> View::Gateways,
+                .Mcps -> View::Mcps,
+                .Hats -> View::Hats,
+                _ -> View::Roster,
+            });
+            return true;
+        }
+        return false;
+    }
+
+    /// A hat's page: wear it, let its sources in, show its file; `d` removes it.
+    fn hat_page_key(e: tui::Event) -> Bool {
+        let row = self.hat_row();
+        if e.key == "enter" && row == ui::HatRow::Wear {
+            self.wear_hat(self.open_hat);
+            return true;
+        }
+        if e.key == "enter" && row == ui::HatRow::Sources {
+            if len(
+                core::sources_waiting(
+                    self.settings,
+                    core::hat_named(self.settings, self.open_hat),
+                ),
+            ) == 0 {
+                self.say_flash("nothing waits for you");
+            } else {
+                self.send(self.target_id(), "hat allow " + self.open_hat);
+            }
+            return true;
+        }
+        if e.key == "enter" && row == ui::HatRow::File {
+            self.say_flash(core::hat_path(self.open_hat));
+            return true;
+        }
+        if deletes(e) {
+            self.remove_hat(self.open_hat);
+            return true;
+        }
+        return false;
+    }
+
+    /// A participant's page in the roster: its hat cycles, enter adds it to
+    /// this session; `d` removes it.
+    fn rostered_page_key(e: tui::Event) -> Bool {
+        let row = ui::roster_row(self.config_field);
+        if row == ui::RosterRow::Hat && cycles(e) {
+            if len(self.open_rostered) > 0 {
+                let _ = self.rostered_done(
+                    ui::roster_hat_cycled(self.settings, self.open_rostered, e.key == "left"),
+                );
+            }
+            return true;
+        }
+        if e.key == "enter" && row == ui::RosterRow::Add {
+            if len(self.open_rostered) > 0 {
+                self.send(self.target_id(), "meta add " + self.open_rostered);
+                self.say_flash(self.open_rostered + " joins this session");
+            }
+            return true;
+        }
+        if deletes(e) {
+            self.remove_rostered(self.open_rostered);
+            return true;
+        }
+        return false;
+    }
+
+    /// A participant of this session: its hat cycles, a row that acts does;
+    /// `d` drops one that is not built in.
+    fn person_page_key(e: tui::Event) -> Bool {
+        let q = self.person_worn();
+        let row = ui::person_row(self.config_field);
+        if row == ui::PersonRow::Hat && cycles(e) {
+            self.send(
+                self.target_id(),
+                ui::person_hat_line(q, self.next_hat(q.hat, e.key == "left")),
+            );
+            return true;
+        }
+        if e.key == "enter" && ui::person_press(row) == ui::Press::Act {
+            self.send(self.target_id(), ui::person_pressed(q, row));
+            if row == ui::PersonRow::CheckIn {
+                self.say_flash("asked " + q.name + " to check in");
+            }
+            return true;
+        }
+        if deletes(e) && !q.builtin {
+            self.send(self.target_id(), "meta drop " + q.name);
+            self.view = self.back;
+            self.focus = ui::Focus::People;
+            return true;
+        }
+        return false;
+    }
+
+    /// An MCP server's page: enter on its tools asks the agent for them
+    /// again; `d` removes it.
+    fn mcp_page_key(e: tui::Event) -> Bool {
+        if e.key == "enter" && ui::mcp_row(self.config_field) == ui::McpRow::Tools {
+            if len(self.open_mcp) == 0 {
+                self.say_flash("name the server first");
+            } else {
+                self.send("", "hands");
+                self.say_flash("asked the agent for the servers' tools again");
+            }
+            return true;
+        }
+        if deletes(e) {
+            self.remove_mcp(self.open_mcp);
+            return true;
+        }
+        return false;
+    }
+
+    /// A gateway's page: its backend cycles, roles answer from it, a test
+    /// runs; `d` removes it.
+    fn gateway_page_key(e: tui::Event) -> Bool {
+        let row = ui::gateway_row(self.config_field);
+        if row == ui::GatewayRow::Backend && cycles(e) {
+            let _ = self.gateway_done(
+                ui::gateway_backend_cycled(self.settings, self.open_gateway, e.key == "left"),
+                "",
+            );
+            return true;
+        }
+        if e.key == "enter" && row == ui::GatewayRow::Roles {
+            let _ = self.gateway_done(
+                ui::gateway_for_roles(self.settings, self.open_gateway),
+                "bare roles now answer from " + self.open_gateway,
+            );
+            return true;
+        }
+        if e.key == "enter" && row == ui::GatewayRow::Test {
+            self.gateway_test();
+            return true;
+        }
+        if deletes(e) {
+            self.remove_gateway(self.open_gateway);
+            return true;
+        }
+        return false;
+    }
+
+    /// The keys every page shares: enter edits the row, up and down (or k, j) move.
+    fn form_key(e: tui::Event) {
         if e.key == "enter" {
             // the editor opens on the value itself, never on a placeholder
             self.edit.set_value(
@@ -3220,21 +3267,20 @@ locus Wand {
             );
             self.edit.set_focus(true);
             self.editing = true;
-            return false;
+            return;
         }
         if e.key == "down" || (e.key == "char" && e.ch == 106) {
             if self.config_field + 1 < self.form_fields() {
                 self.config_field = self.config_field + 1;
             }
-            return false;
+            return;
         }
         if e.key == "up" || (e.key == "char" && e.ch == 107) {
             if self.config_field > 0 {
                 self.config_field = self.config_field - 1;
             }
-            return false;
+            return;
         }
-        return false;
     }
 
     fn save_field(value: String) {
@@ -5954,6 +6000,16 @@ fn main() {
         agents_root: root,
         offline: offline,
     };
+}
+
+/// Whether a key turns a row's value over: space, or left and right.
+fn cycles(e: tui::Event) -> Bool {
+    return (e.key == "char" && e.ch == 32) || e.key == "right" || e.key == "left";
+}
+
+/// Whether a key removes what a page is about: `d`.
+fn deletes(e: tui::Event) -> Bool {
+    return e.key == "char" && e.ch == 100;
 }
 
 /// Whether a key clears the line being typed: ctrl-u or ctrl-k.
