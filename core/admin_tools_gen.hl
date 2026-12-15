@@ -65,6 +65,122 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__graph_set",
+          "description": "Show the person a graph: `name` and `graph` (nodes in ranks, edges between them). A layout shows it as\n`graph[name]`, beside the conversation, until it is set again; a graph with no nodes removes it.\nFor anything with stages and arrows: a plan of your own, a pipeline, a dependency chain.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The graph's name, one word: a layout shows it as `graph[name]`."
+              },
+              "graph": {
+                "$ref": "#/$defs/Graph",
+                "description": "The graph: a `title`, `nodes` (each an `id`, a `label`, a `sub` line, a `rank` (its column, from 0),\na one-glyph `badge` and a `tone`: neutral, active, ok, bad, added, removed or quiet) and `edges`\n(each `from` and `to`, node ids, from a rank to a later one). No nodes removes the graph."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "A graph to show in a `graph[name]` pane.",
+            "$defs": {
+              "Graph": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/GraphNode"
+                    },
+                    "maxItems": 32
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/GraphEdge"
+                    },
+                    "maxItems": 64
+                  }
+                },
+                "required": []
+              },
+              "GraphEdge": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "description": "One edge, from a node to a node of a later rank."
+              },
+              "GraphNode": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "sub": {
+                    "type": "string",
+                    "description": "The line under the label: who, or what kind."
+                  },
+                  "rank": {
+                    "type": "integer",
+                    "description": "The column (or row) it stands in, 0-based; nodes of one rank are drawn together."
+                  },
+                  "badge": {
+                    "type": "string",
+                    "description": "One glyph before the label; \"\" for none."
+                  },
+                  "tone": {
+                    "type": "string",
+                    "enum": [
+                      "neutral",
+                      "active",
+                      "ok",
+                      "bad",
+                      "added",
+                      "removed",
+                      "quiet"
+                    ],
+                    "x-hale-type": "Tone",
+                    "x-hale-variants": {
+                      "Neutral": "neutral",
+                      "Active": "active",
+                      "Ok": "ok",
+                      "Bad": "bad",
+                      "Added": "added",
+                      "Removed": "removed",
+                      "Quiet": "quiet"
+                    },
+                    "x-hale-variant-descriptions": {
+                      "Active": "Running now.",
+                      "Added": "Not there before: new in what is proposed.",
+                      "Removed": "There before, and gone in what is proposed.",
+                      "Quiet": "Set aside: skipped, or not yet reached."
+                    },
+                    "description": "How a node stands, for whoever draws it: a colour where there is one,\nand a mark where there is not."
+                  }
+                },
+                "required": [],
+                "description": "One node: a card with a mark, a label and a line under it."
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__hat_refresh",
           "description": "Load a session's hats again: the sections a wearer loaded from their sources when it first turned are forgotten, and its next turn loads them fresh. `conv`, and `who` (main, or a participant) for one wearer; \"\" is every wearer.",
           "parameters": {

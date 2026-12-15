@@ -1,0 +1,57 @@
+// An agent shows the person a graph of its own: it posts one, a pane draws it.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "graph" };
+    let _ = w.new_session();
+    let good = "{\"name\":\"pipeline\",\"graph\":{\"title\":\"the build\",\"nodes\":[{\"id\":\"a\",\"label\":\"fetch\",\"rank\":0},{\"id\":\"b\",\"label\":\"build\",\"rank\":1,\"tone\":\"active\"}],\"edges\":[{\"from\":\"a\",\"to\":\"b\"}]}}";
+    let bad = "{\"name\":\"broken\",\"graph\":{\"nodes\":[{\"id\":\"a\",\"label\":\"fetch\"}],\"edges\":[{\"from\":\"a\",\"to\":\"nowhere\"}]}}";
+    w.script(
+        e2e::call("draw the pipeline", 1, "Admin__graph_set", good)
+            + e2e::call("draw a broken one", 1, "Admin__graph_set", bad)
+            + e2e::call(
+                "take it down",
+                1,
+                "Admin__graph_set",
+                "{\"name\":\"pipeline\",\"graph\":{}}",
+            )
+            + e2e::say("", "Done."),
+    );
+
+    // main holds the row, and it is not an ask
+    let drew = w.prompt("draw the pipeline");
+    std::test::assert(
+        w.asked("draw the pipeline").contains("Admin__graph_set"),
+        "main is offered the row",
+    );
+    std::test::assert(
+        w.calls(drew).contains("Admin::graph_set:ok"),
+        "and its call works: " + w.calls(drew),
+    );
+    let kept = core::Graph::api_decode(w.read(".wand/graphs/pipeline.json")) or core::Graph { };
+    std::test::assert(
+        kept.nodes.count() == 2 && kept.title == "the build",
+        "the graph is kept in the tree by its name",
+    );
+
+    // a graph whose edge goes nowhere is refused, and says why
+    let broken = w.prompt("draw a broken one");
+    std::test::assert(
+        w.calls(broken).contains("Admin::graph_set:refused"),
+        "a broken graph is refused: " + w.calls(broken),
+    );
+    std::test::assert(
+        w.asked("draw a broken one").contains("nowhere"),
+        "the model is told which edge",
+    );
+    std::test::assert_eq_str(w.read(".wand/graphs/broken.json"), "", "and nothing is kept");
+
+    // an empty one takes it down
+    let gone = w.prompt("take it down");
+    std::test::assert(
+        w.calls(gone).contains("Admin::graph_set:ok"),
+        "an empty graph is taken as a removal",
+    );
+    std::test::assert_eq_str(w.read(".wand/graphs/pipeline.json"), "", "and the graph is gone");
+}

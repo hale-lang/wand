@@ -14,7 +14,7 @@ type Focus = enum {
     Pane(String),
 };
 
-/// The focus a pane of the layout takes; a pane that takes none (the strip) is the prompt's.
+/// The focus a pane of the layout takes; a pane with nothing to scroll (the strip, a graph) takes none.
 fn focus_of_leaf(name: String, arg: String) -> Focus {
     return match name {
         "transcript" -> Focus::Transcript,
@@ -23,7 +23,7 @@ fn focus_of_leaf(name: String, arg: String) -> Focus {
         "flow" -> Focus::Flow,
         "people" -> Focus::People,
         "hat" -> Focus::Hat,
-        "strip" -> Focus::Ask,
+        "strip" | "graph" -> Focus::Ask,
         _ -> Focus::Pane(name + "[" + arg + "]"),
     };
 }

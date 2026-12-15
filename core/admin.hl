@@ -56,6 +56,16 @@ type ChangeOut {
     changed: String = "";
 }
 
+/// A graph to show in a `graph[name]` pane.
+type GraphSetReq {
+    /// The graph's name, one word: a layout shows it as `graph[name]`.
+    name: String;
+    /// The graph: a `title`, `nodes` (each an `id`, a `label`, a `sub` line, a `rank` (its column, from 0),
+    /// a one-glyph `badge` and a `tone`: neutral, active, ok, bad, added, removed or quiet) and `edges`
+    /// (each `from` and `to`, node ids, from a rank to a later one). No nodes removes the graph.
+    graph: Graph = Graph { };
+}
+
 /// Bind a role to a model: do.standard, think.deep, think.quick or decision.
 type RoleReq {
     /// do.standard, think.deep, think.quick or decision.
@@ -210,8 +220,9 @@ const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy
 
 /// The hands an admin thread holds besides its own: the readers.
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";
-/// The admin rows the main thread holds too: its plan, to read and to amend (an ask).
-const PLAN_ROWS: String = "Admin::plan_show,Admin::plan_amend";
+/// The admin rows the main thread holds too: its plan, to read and to amend (an ask),
+/// and a graph of its own to show the person.
+const PLAN_ROWS: String = "Admin::plan_show,Admin::plan_amend,Admin::graph_set";
 /// The rows the planner holds in plan mode: it reads the plan and the team,
 /// and proposes; nothing it holds changes anything by itself.
 const PROPOSE_ROWS: String = "Admin::plan_show,Admin::team_show,Admin::propose_plan,Admin::propose_team,Admin::propose_flow";
