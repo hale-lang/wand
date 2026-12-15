@@ -1412,33 +1412,18 @@ locus Session {
                 content: core::checkin_ask(p.name, c.goal, std::str::builder_finish(quoted)),
             }) or discard;
         }
-        let call = core::TurnEvent {
-            conv: conv,
-            turn: n,
-            seq: 3,
-            kind: core::EventKind::Model,
-            label: p.role + " → " + self.target(p.role),
-            thread: p.name,
-            purpose: "meta",
-            status: "streaming",
-            detail: p.name + ", " + to_string(history.count()) + " messages",
-            at: now,
-        };
-        self.record.events.push(call);
-        self.save_event(call);
-        let exit = core::TurnEvent {
-            conv: conv,
-            turn: n,
-            seq: 4,
-            kind: core::EventKind::Exit,
-            label: p.name,
-            thread: p.name,
-            purpose: "meta",
-            status: "streaming",
-            at: now,
-        };
-        self.record.events.push(exit);
-        self.save_event(exit);
+        self.post_event(
+            core::call_row(
+                conv,
+                n,
+                p.role + " → " + self.target(p.role),
+                p.name,
+                "meta",
+                p.name + ", " + to_string(history.count()) + " messages",
+                now,
+            ),
+        );
+        self.post_event(core::answer_row(conv, n, p.name, p.name, "meta", now));
         if !spoken {
             p.last_turn = n;
             p.last_at = now;
@@ -1534,6 +1519,14 @@ locus Session {
             self.say(why);
         }
         core::RowAppended <- row;
+    }
+
+    /// An event added to the record and written.
+    // @unbounded: the record holds every event of its sessions, a row at a time, by design
+    @unbounded
+    fn post_event(e: core::TurnEvent) {
+        self.record.events.push(e);
+        self.save_event(e);
     }
 
     fn save_event(e: core::TurnEvent) {
@@ -2037,51 +2030,22 @@ locus Session {
         let role = self.thread_role(id, "planner", "think.deep");
         let mut quoted = std::str::builder_new();
         for t in self.history_main(id, n) {
-            quoted = std::str::builder_append(
-                quoted,
-                (
-                    if t.role == "user" {
-                        "person: "
-                    } else if t.role == "assistant" {
-                        "main: "
-                    } else {
-                        ""
-                    }
-                )
-                    + t.content + "\n\n",
-            );
+            quoted = std::str::builder_append(quoted, core::quoted_line(t.role, t.content));
         }
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
-            content: "You are the planner of a coding harness's session, and the person has switched to plan mode to work with you directly. "
-                + "You help them shape two things: the team (the participants of the session: who they are, the role each speaks in, the hat each wears, the hands each may hold, how often each checks in) "
-                + "and the workflow (the plan's steps, and flows kept for later). "
-                + "You do not do the work and you change nothing yourself. Read first: Admin::team_show for the team, the hats and the flows kept, Admin::plan_show for the plan, and the files hands for the tree when the shape of the work depends on it. "
-                + "Then talk it through in plain words: say what you would set up and why, ask when a choice is the person's. "
-                + "When a change is worth making, propose it with Admin::propose_team, Admin::propose_plan or Admin::propose_flow, one proposal per coherent change with a one-sentence summary; "
-                + "it waits for the person's review (they approve, reject or revise it), so say what you proposed and stop there. Do not propose the same thing twice. "
-                + "The step grammar: `Name @who kind: brief`, `;` between stages, `|` between the members of a stage that run side by side; who is main, agent (a child agent), or {name} for a participant or a hat; kind is work, verdict, route, aggregate or loop. "
-                + "A participant is added with `add <name>: <what it is for>`, then shaped a line at a time: `role <name> do.standard`, `hat <name> <hat>`, `tools <name> reads`, `every <name> <turns> <min>`. "
-                + "A role is <mode>.<size>: mode think, tools or do; size quick, standard or deep. A participant that performs work steps needs a `do.` role (do.standard is the usual one); a reviewer or an adviser a `think.` one. "
-                + "Toolsets: with no tools line a participant holds the session's whole toolset, which is right for one that does the work. `tools <name> <list>` replaces its toolset with exactly that list, so a builder given only `toolchain` could not write a file. To take one thing away write it with a minus (`tools builder -Ops::exec` is everything but the shell). Read-only is exactly `tools <name> reads`, and `none` takes every hand. "
-                + "A hat gives a participant its discipline or its language, and only a hat that team_show lists can be worn. "
-                + "A participant a proposal adds never checks in by itself; give it `every <name> <turns> <min>` only when it should speak up unasked. "
-                + "main, planner, guard, ops and admin are built in and stay: propose new participants beside them, never their removal. "
-                + "A proposal the harness refuses tells you why: correct it and propose again.\n\n"
-                + "Right now: session " + c.id + " (\"" + c.title + "\", mode "
-                + core::Mode::name(c.mode) + ")"
-                + (if len(c.goal) > 0 { ", goal: " + c.goal } else { "" })
-                + ". Its workflow is " + w.id + "@" + to_string(w.revision) + ": "
-                + core::steps_text(w.steps)
-                + self.hat_layer(id, "planner", self.record.participant(id, "planner").hat),
+            content: core::planning_system(
+                c,
+                w,
+                self.hat_layer(id, "planner", self.record.participant(id, "planner").hat),
+            ),
         }) or discard;
         let said = std::str::builder_finish(quoted);
         if len(said) > 0 {
             history.push(model::Turn {
                 role: "user",
-                content: "The conversation the person has had with the main thread so far, for your reference:\n\n"
-                    + said,
+                content: core::spoken_preamble("", said),
             }) or discard;
         }
         // what the person and the planner have said in plan mode before
@@ -2112,33 +2076,18 @@ locus Session {
                 history.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
             }
         }
-        let call = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 3,
-            kind: core::EventKind::Model,
-            label: role + " → " + self.target(role),
-            thread: "planner",
-            purpose: "planning",
-            status: "streaming",
-            detail: "plan mode, " + to_string(history.count()) + " messages",
-            at: now,
-        };
-        self.record.events.push(call);
-        self.save_event(call);
-        let exit = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 4,
-            kind: core::EventKind::Exit,
-            label: "planner",
-            thread: "planner",
-            purpose: "reply",
-            status: "streaming",
-            at: now,
-        };
-        self.record.events.push(exit);
-        self.save_event(exit);
+        self.post_event(
+            core::call_row(
+                id,
+                n,
+                role + " → " + self.target(role),
+                "planner",
+                "planning",
+                "plan mode, " + to_string(history.count()) + " messages",
+                now,
+            ),
+        );
+        self.post_event(core::answer_row(id, n, "planner", "planner", "reply", now));
         self.ask_thread(id, n, "planner", model::Purpose::Planning, role, history);
     }
 
@@ -2215,34 +2164,13 @@ locus Session {
         for t in self.history(id, n) {
             history.push(t) or discard;
         }
-        let call = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 3,
-            kind: core::EventKind::Model,
-            label: self.thread_role(id, "admin", "think.deep") + " → "
+        self.post_event(core::call_row(id, n, self.thread_role(id, "admin", "think.deep") + " → "
                 + self.target(self.thread_role(id, "admin", "think.deep")),
-            thread: "admin",
-            purpose: "admin",
-            status: "streaming",
-            detail: "admin, " + to_string(history.count()) + " messages",
-            at: now,
-        };
-        self.record.events.push(call);
-        self.save_event(call);
-        let exit = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 4,
-            kind: core::EventKind::Exit,
-            label: "admin",
-            thread: "admin",
-            purpose: "reply",
-            status: "streaming",
-            at: now,
-        };
-        self.record.events.push(exit);
-        self.save_event(exit);
+            "admin",
+            "admin",
+            "admin, " + to_string(history.count()) + " messages",
+            now));
+        self.post_event(core::answer_row(id, n, "admin", "admin", "reply", now));
         self.ask_thread(
             id,
             n,
@@ -3307,34 +3235,25 @@ locus Session {
         for t in self.history_main(id, turn) {
             history.push(t) or discard;
         }
-        let call = core::TurnEvent {
-            conv: id,
-            turn: turn,
-            seq: 3,
-            kind: core::EventKind::Model,
-            label: actor.role + " → " + self.target(actor.role),
-            thread: actor.thread,
-            purpose: "work",
-            status: "streaming",
-            detail: "step " + to_string(k + 1) + " " + st.name + ", " + to_string(history.count())
-                + " messages",
-            at: now,
-        };
-        self.record.events.push(call);
-        self.save_event(call);
-        let exit = core::TurnEvent {
-            conv: id,
-            turn: turn,
-            seq: 4,
-            kind: core::EventKind::Exit,
-            label: if actor.thread == "main" { "wand" } else { actor.thread },
-            thread: actor.thread,
-            purpose: "reply",
-            status: "streaming",
-            at: now,
-        };
-        self.record.events.push(exit);
-        self.save_event(exit);
+        self.post_event(
+            core::call_row(
+                id,
+                turn,
+                actor.role + " → " + self.target(actor.role),
+                actor.thread,
+                "work",
+                "step " + to_string(k + 1) + " " + st.name + ", " + to_string(history.count())
+                    + " messages", now));
+        self.post_event(
+            core::answer_row(
+                id,
+                turn,
+                if actor.thread == "main" { "wand" } else { actor.thread },
+                actor.thread,
+                "reply",
+                now,
+            ),
+        );
         self.ask_thread(id, turn, actor.thread, model::Purpose::Work, actor.role, history);
     }
 
@@ -3637,32 +3556,16 @@ locus Session {
             );
         }
         let history = self.with_hat(c, self.history_main(id, n));
-        let call = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 3,
-            kind: core::EventKind::Model,
-            label: role + " → " + self.target(role),
-            thread: "main",
-            purpose: "answer", status: "streaming",
-            detail: "chat completion, " + to_string(history.count()) + " messages, no tools yet",
-            at: now,
-        };
-        self.record.events.push(call);
-        self.save_event(call);
-        let exit = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 4,
-            kind: core::EventKind::Exit,
-            label: "wand",
-            thread: "main",
-            purpose: "reply",
-            status: "streaming",
-            at: now,
-        };
-        self.record.events.push(exit);
-        self.save_event(exit);
+        self.post_event(core::call_row(
+            id,
+            n,
+            role + " → " + self.target(role),
+            "main",
+            "answer",
+            "chat completion, " + to_string(history.count()) + " messages, no tools yet",
+            now,
+        ));
+        self.post_event(core::answer_row(id, n, "wand", "main", "reply", now));
         self.ask_thread(id, n, "main", model::Purpose::Answer, role, history);
     }
 

@@ -235,6 +235,11 @@ const KB_JSON: String = """
       "text": "What the planner's answers say. It answers a goal with a plan (a title and\nits steps, as JSON), and after a step or a person's note with what to do\nnext. These read an answer; the session does what it says.\n\nDeclares: ReplanAction, PlanRead, read_plan, ReplanRead, read_replan, amended_steps"
      },
      {
+      "topic": "module/core/planning_prompt.hl",
+      "title": "module core/planning_prompt.hl",
+      "text": "What the planner is told in plan mode, and the two rows a model call\nopens in its turn's record.\n\nDeclares: planning_system, call_row, answer_row"
+     },
+     {
       "topic": "module/core/record.hl",
       "title": "module core/record.hl",
       "text": "The record of sessions in memory: conversations, turns, events, workflows,\nruns and amendments, folded from their rows. The session holds the one\nthat is the truth and writes every change as a row; a screen holds a\nmirror fed by the same rows. Both read it the same way, so a lookup is\nwritten once, here.\n\nDeclares: RowAppended, Said, Notice, Ask, Command, Where, Opened, Removed, Seen, SeenTurns, Record"
