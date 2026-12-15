@@ -336,7 +336,7 @@ locus Model {
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             return Answer { error: "bad url: " + err.detail };
         };
-        let body = request_body(model, messages_json(turns), max_tokens, true, cache_key, turn);
+        let body = request_body(model, messages_json(turns), "", max_tokens, true, cache_key, turn);
         let up = std::http::SseReader {
             req: std::http::ClientRequest {
                 method: "POST",
@@ -410,7 +410,7 @@ locus Model {
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             return Answer { error: "bad url: " + err.detail };
         };
-        let body = request_body(model, messages_json(turns), max_tokens, true, "", 0);
+        let body = request_body(model, messages_json(turns), "", max_tokens, true, "", 0);
         let up = std::http::SseReader {
             req: std::http::ClientRequest {
                 method: "POST",
@@ -538,15 +538,8 @@ locus Model {
             };
             return StreamEnd { error: "bad url: " + err.detail };
         };
-        let body = request_body_with_tools(
-            model,
-            messages,
-            tools,
-            max_tokens,
-            true,
-            cache_key,
-            turn,
-        );
+        // built once, in the builder: a request the size of a long conversation is not copied to add to it
+        let body = request_body(model, messages, tools, max_tokens, true, cache_key, turn);
         if len(keep) > 0 {
             // the request first, so a stream that dies still leaves what was asked
             std::io::fs::write_file(keep, exchange_json(body, StreamEnd { }, "", false)) or discard;
@@ -1054,7 +1047,7 @@ fn messages_json(turns: bounded[Turn; 256]) -> String {
 
 /// A whole chat completion request, as the stream sends it.
 fn request_json(model: String, turns: bounded[Turn; 256], max_tokens: Int, stream: Bool) -> String {
-    return request_body(model, messages_json(turns), max_tokens, stream, "", 0);
+    return request_body(model, messages_json(turns), "", max_tokens, stream, "", 0);
 }
 
 /// The request over ready-made `messages` JSON. `max_tokens` at or below 0
@@ -1065,6 +1058,7 @@ fn request_json(model: String, turns: bounded[Turn; 256], max_tokens: Int, strea
 fn request_body(
     model: String,
     messages: String,
+    tools: String,
     max_tokens: Int,
     stream: Bool,
     cache_key: String,
@@ -1087,27 +1081,12 @@ fn request_body(
         b.string_field("prompt_cache_key", cache_key);
         b.raw_field("metadata", metadata_json(cache_key, turn));
     }
+    // the hands offered, when there are any: `[]` offers none and is left out
+    if len(tools) >= 3 {
+        b.raw_field("tools", tools);
+    }
     b.end_object();
     return b.result();
-}
-
-/// The request with the tools the model may call (a JSON array; "" or "[]"
-/// offers none).
-fn request_body_with_tools(
-    model: String,
-    messages: String,
-    tools: String,
-    max_tokens: Int,
-    stream: Bool,
-    cache_key: String,
-    turn: Int
-) -> String {
-    let base = request_body(model, messages, max_tokens, stream, cache_key, turn);
-    if len(tools) < 3 {
-        return base;
-    }
-    // splice `"tools": [...]` in before the closing brace
-    return base[0..(len(base) - 1)] + ", \"tools\": " + tools + "}";
 }
 
 /// What the assistant said, as a message of its own with no calls.
