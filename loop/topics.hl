@@ -1,27 +1,27 @@
 // What the loop says only to itself: a session's asks of the streamer and
 // the sidecar, the setup walk's ask, and the facts a model call reveals.
 
+/// Where a model answers: its gateway's address, the vault slot of its key,
+/// the wire it speaks (`http` on the OpenAI wire, `cli` a command line), and
+/// the gateway's name in the settings, for the usage ledger.
+type Reach {
+    base: String = "";
+    key_slot: String = "";
+    kind: String = "http";
+    gateway: String = "";
+}
+
 /// One streamed call: which conversation turn, which thread, what for.
 type StreamAsk {
     conv: String = "";
     turn: Int = 0;
     model: String = "";
-    base: String = "";
-    key_slot: String = "";
-    /// The decision model's gateway and the reasoning model's, when their roles
-    /// name another endpoint than the ask's; "" means the ask's own.
-    guard_base: String = "";
-    guard_key_slot: String = "";
-    ops_base: String = "";
-    ops_key_slot: String = "";
-    /// Each gateway's kind: `http` on the OpenAI wire, `cli` a command line.
-    kind: String = "http";
-    guard_kind: String = "http";
-    ops_kind: String = "http";
-    /// The gateways' names in the settings, for the usage ledger.
-    gateway: String = "";
-    guard_gateway: String = "";
-    ops_gateway: String = "";
+    /// Where the ask's own model answers.
+    reach: Reach = Reach { };
+    /// Where the decision model and the ops position's reasoning model answer;
+    /// an empty address or key slot is the ask's own (`guard_at`, `ops_at`).
+    guard: Reach = Reach { };
+    ops: Reach = Reach { };
     /// The `messages` array, as JSON.
     messages: String = "";
     /// The tools the model may call, as JSON; "" offers none.

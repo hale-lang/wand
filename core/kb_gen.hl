@@ -422,12 +422,12 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/session.hl",
       "title": "module loop/session.hl",
-      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, with_language"
+      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, with_language, reach_of"
      },
      {
       "topic": "module/loop/streamer.hl",
       "title": "module loop/streamer.hl",
-      "text": "The streamer: model calls off the screen's thread, and the tool loop.\n\nThe screen publishes a `StreamAsked`. This locus, on its own pool, runs the\nstream; the model seed publishes each piece back as `model::DeltaArrived`.\nWhen the model asks for tools instead of answering, the loop dispatches\neach call through the hands, has the guard read every result before the\nmain thread does, appends the results as tool messages, and calls the\nmodel again, until it answers or the round budget ends. Every call and\nevery verdict is published as a `ToolHappened` for the screen and the log.\n\nDeclares: Sidecar, MAX_WAITS, MAX_DROPS, MAX_RETRY_WAIT_S, wait_delta, HEAD_MAX, SUSPECT, EMPTY_ASKS, SUSPECT_LOCAL, INSPECT_MIN, OPS_IDLE_MS, SAFE, OPS_RUN, OPS_REFUSE, EXTERNAL, ASK_WAIT, Streamer, Shells, Worker, last_user_content, calls_in, OpsVerdict, ops_cache_key, ops_ground, external_effect, external_match, ops_args, cancel_file, ask_file, guard_kind, guard_base, guard_slot, ops_base, ops_slot, open_array, CallsOut"
+      "text": "The streamer: model calls off the screen's thread, and the tool loop.\n\nThe screen publishes a `StreamAsked`. This locus, on its own pool, runs the\nstream; the model seed publishes each piece back as `model::DeltaArrived`.\nWhen the model asks for tools instead of answering, the loop dispatches\neach call through the hands, has the guard read every result before the\nmain thread does, appends the results as tool messages, and calls the\nmodel again, until it answers or the round budget ends. Every call and\nevery verdict is published as a `ToolHappened` for the screen and the log.\n\nDeclares: Sidecar, MAX_WAITS, MAX_DROPS, MAX_RETRY_WAIT_S, wait_delta, HEAD_MAX, SUSPECT, EMPTY_ASKS, SUSPECT_LOCAL, INSPECT_MIN, OPS_IDLE_MS, SAFE, OPS_RUN, OPS_REFUSE, EXTERNAL, ASK_WAIT, Streamer, Shells, Worker, last_user_content, calls_in, OpsVerdict, ops_cache_key, ops_ground, external_effect, external_match, ops_args, cancel_file, ask_file, guard_at, ops_at, open_array, CallsOut"
      },
      {
       "topic": "module/loop/threads.hl",
@@ -437,7 +437,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/topics.hl",
       "title": "module loop/topics.hl",
-      "text": "What the loop says only to itself: a session's asks of the streamer and\nthe sidecar, the setup walk's ask, and the facts a model call reveals.\n\nDeclares: StreamAsk, StreamAsked, SideAsked, SetupAsk, SetupAsked, ModelFact, ContextKnown, Beat, Tick, McpAsk, McpAsked, McpTools, McpListed, Watch, ShellAsk, ShellAsked, ShellDone, StepActor"
+      "text": "What the loop says only to itself: a session's asks of the streamer and\nthe sidecar, the setup walk's ask, and the facts a model call reveals.\n\nDeclares: Reach, StreamAsk, StreamAsked, SideAsked, SetupAsk, SetupAsked, ModelFact, ContextKnown, Beat, Tick, McpAsk, McpAsked, McpTools, McpListed, Watch, ShellAsk, ShellAsked, ShellDone, StepActor"
      },
      {
       "topic": "module/main.hl",

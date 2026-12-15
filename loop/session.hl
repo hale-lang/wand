@@ -3593,18 +3593,9 @@ locus Session {
             turn: n,
             manage: self.manage,
             model: core::model_for(self.settings, role),
-            base: ep.base,
-            key_slot: ep.key_slot,
-            guard_base: gp.base,
-            guard_key_slot: gp.key_slot,
-            ops_base: op.base,
-            ops_key_slot: op.key_slot,
-            kind: core::gateway_kind(ep.backend),
-            guard_kind: core::gateway_kind(gp.backend),
-            ops_kind: core::gateway_kind(op.backend),
-            gateway: ep.name,
-            guard_gateway: gp.name,
-            ops_gateway: op.name,
+            reach: reach_of(ep),
+            guard: reach_of(gp),
+            ops: reach_of(op),
             // a thread that holds the hands reads the tree's language under its hat
             messages: model::messages_json(
                 if works_tree(purpose, role)
@@ -4675,4 +4666,14 @@ fn with_language(
         i = i + 1;
     }
     return out;
+}
+
+/// Where an endpoint of the settings answers, as a stream ask carries it.
+fn reach_of(ep: core::Endpoint) -> Reach {
+    return Reach {
+        base: ep.base,
+        key_slot: ep.key_slot,
+        kind: core::gateway_kind(ep.backend),
+        gateway: ep.name,
+    };
 }

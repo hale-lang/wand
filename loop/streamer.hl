@@ -22,10 +22,10 @@ locus Sidecar {
 
     fn on_ask(a: StreamAsk) {
         let m = model::Model {
-            base: a.base,
-            key_slot: a.key_slot,
-            kind: a.kind,
-            gateway: a.gateway,
+            base: a.reach.base,
+            key_slot: a.reach.key_slot,
+            kind: a.reach.kind,
+            gateway: a.reach.gateway,
         };
         let end = m.stream_to_bus(
             a.model,
@@ -271,11 +271,11 @@ locus Worker {
             self.clear_cancel(); // a stale one from before this turn
         }
         let m = model::Model {
-            base: a.base,
-            key_slot: a.key_slot,
+            base: a.reach.base,
+            key_slot: a.reach.key_slot,
             cancel_path: cancel,
-            kind: a.kind,
-            gateway: a.gateway,
+            kind: a.reach.kind,
+            gateway: a.reach.gateway,
             hold_transient: true,
             // a step's worker that stops in plain words is asked once to settle the step
             // and the planner in plan mode, once, when it describes a proposal it did not file
@@ -285,7 +285,8 @@ locus Worker {
                 || a.purpose == model::Purpose::Planning,
         };
         // the decision model may live on another gateway than the role's
-        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a), kind: guard_kind(a) };
+        let g = guard_at(a);
+        let gm = model::Model { base: g.base, key_slot: g.key_slot, kind: g.kind };
         if a.purpose == model::Purpose::Analyze && len(a.guard_model) > 0 {
             self.classify(gm, a);
             return;
@@ -331,7 +332,7 @@ locus Worker {
                         finish: if self.cancelled() { "cancelled" } else { "" },
                         input_tokens: end.input_tokens,
                         output_tokens: end.output_tokens,
-                        gateway: a.gateway,
+                        gateway: a.reach.gateway,
                         model: a.model,
                         cost_micros: end.cost_micros,
                         error: end.error + " (after " + to_string(drops) + " retries)",
@@ -401,7 +402,7 @@ locus Worker {
                         tag: a.conv, turn: a.turn, thread: a.thread, purpose: model::Purpose::Round,
                         round: round + 1, finish: "tool_calls", text: "0",
                         input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                        gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                        gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                     };
                     round = round + 1;
                     self.open = self.open + ", " + model::tool_message_user(
@@ -427,7 +428,7 @@ locus Worker {
                     tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
                     finish: end.finish,
                     input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                     error: "the model stopped " + to_string(empties + 1)
                         + " times with no answer and no tool call (finish: "
                         + (if len(end.finish) > 0 { end.finish } else { "none" })
@@ -446,7 +447,7 @@ locus Worker {
                         tag: a.conv, turn: a.turn, thread: a.thread, purpose: model::Purpose::Round,
                         round: round + 1, finish: "tool_calls", text: "0",
                         input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                        gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                        gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                     };
                     round = round + 1;
                     self.open = self.open + ", " + model::assistant_message(end.text) + ", "
@@ -470,7 +471,7 @@ locus Worker {
                     tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
                     finish: end.finish,
                     input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                 };
                 return;
             }
@@ -484,7 +485,7 @@ locus Worker {
                         tag: a.conv, turn: a.turn, thread: a.thread, purpose: model::Purpose::Round,
                         round: round + 1, finish: "tool_calls", text: "0",
                         input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                        gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                        gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                     };
                     round = round + 1;
                     self.open = self.open + ", " + model::assistant_message(end.text) + ", "
@@ -509,7 +510,7 @@ locus Worker {
                     tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
                     finish: end.finish, verdict: std::str::trim(end.text),
                     input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                 };
                 return;
             }
@@ -528,7 +529,7 @@ locus Worker {
                 round: round + 1,
                 finish: "tool_calls", text: to_string(calls_in(end.calls)),
                 input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
             };
             round = round + 1;
             // the round's calls are run in a method of their own: what they allocate (the
@@ -549,7 +550,7 @@ locus Worker {
                     closes: true, said: "\n\n" + settled_text, verdict: settled_text, done: true,
                     finish: settled,
                     input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
                 };
                 return;
             }
@@ -570,7 +571,7 @@ locus Worker {
                 tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
                 finish: end.finish, verdict: std::str::trim(end.text),
                 input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                gateway: a.gateway, model: a.model, cost_micros: end.cost_micros,
+                gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
             };
         }
     }
@@ -762,7 +763,7 @@ locus Worker {
                 command: command,
                 ask_path: ask_path,
                 answer: if auto_yes { "auto" } else { "" },
-                judge_gateway: a.ops_gateway,
+                judge_gateway: a.ops.gateway,
                 judge_model: a.ops_model,
                 judge_in: judge_in,
                 judge_out: judge_out,
@@ -983,7 +984,7 @@ locus Worker {
             done: true,
             finish: "stop",
             input_tokens: d.input_tokens,
-            gateway: a.guard_gateway,
+            gateway: a.guard.gateway,
             model: a.guard_model,
         };
     }
@@ -1103,7 +1104,8 @@ locus Worker {
             ),
         }) or discard;
         let mut options: bounded[String; 255] = [];
-        let gm = model::Model { base: guard_base(a), key_slot: guard_slot(a), kind: guard_kind(a) };
+        let g = guard_at(a);
+        let gm = model::Model { base: g.base, key_slot: g.key_slot, kind: g.kind };
         let d = gm.decide(
             a.guard_model,
             turns,
@@ -1168,8 +1170,12 @@ locus Worker {
             role: "user",
             content: core::ops_case(ground, command, intent, p, scripts),
         }) or discard;
+        let o = ops_at(a);
         let om = model::Model {
-            base: ops_base(a), key_slot: ops_slot(a), kind: a.ops_kind, cancel_path: cancel_file(
+            base: o.base,
+            key_slot: o.key_slot,
+            kind: o.kind,
+            cancel_path: cancel_file(
                 a.root,
                 a.conv,
                 a.turn,
@@ -1441,28 +1447,28 @@ fn ask_file(root: String, conv: String, turn: Int, round: Int, index: Int) -> St
         + to_string(index) + ".ask";
 }
 
-/// The decision model's gateway's kind: as its role's, which is never cli
-/// when the guard is on, since only a voice gateway decides.
-fn guard_kind(a: StreamAsk) -> String {
-    return if len(a.guard_base) > 0 { a.guard_kind } else { a.kind };
+/// Where the decision model answers: at its role's endpoint, else at the
+/// ask's. Its wire follows its address (never cli when the guard is on,
+/// since only a voice gateway decides); its key slot falls back on its own.
+fn guard_at(a: StreamAsk) -> Reach {
+    let own = len(a.guard.base) > 0;
+    return Reach {
+        base: if own { a.guard.base } else { a.reach.base },
+        key_slot: if len(a.guard.key_slot) > 0 { a.guard.key_slot } else { a.reach.key_slot },
+        kind: if own { a.guard.kind } else { a.reach.kind },
+        gateway: a.guard.gateway,
+    };
 }
 
-/// The decision model's gateway: the one its role names, else the ask's.
-fn guard_base(a: StreamAsk) -> String {
-    return if len(a.guard_base) > 0 { a.guard_base } else { a.base };
-}
-
-fn guard_slot(a: StreamAsk) -> String {
-    return if len(a.guard_key_slot) > 0 { a.guard_key_slot } else { a.key_slot };
-}
-
-/// The reasoning model's gateway, for the ops position's own judgment.
-fn ops_base(a: StreamAsk) -> String {
-    return if len(a.ops_base) > 0 { a.ops_base } else { a.base };
-}
-
-fn ops_slot(a: StreamAsk) -> String {
-    return if len(a.ops_key_slot) > 0 { a.ops_key_slot } else { a.key_slot };
+/// Where the ops position's reasoning model answers, for its own judgment:
+/// at its role's endpoint, else at the ask's; its wire is its role's.
+fn ops_at(a: StreamAsk) -> Reach {
+    return Reach {
+        base: if len(a.ops.base) > 0 { a.ops.base } else { a.reach.base },
+        key_slot: if len(a.ops.key_slot) > 0 { a.ops.key_slot } else { a.reach.key_slot },
+        kind: a.ops.kind,
+        gateway: a.ops.gateway,
+    };
 }
 
 /// A turn's conversation opened for appending: the wire's `messages` without
