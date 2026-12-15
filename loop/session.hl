@@ -4447,71 +4447,31 @@ locus Session {
         let now = core::clock();
         let turn_at = self.record.turn_index(d.tag, d.turn);
         let mut t = self.record.turns.get(turn_at) or core::Turn { };
-        let failed = len(d.error) > 0;
-        let cancelled = !failed && d.finish == "cancelled";
-        let cut_off = !failed && d.finish == "length";
-        if cut_off && len(exit.detail) == 0 {
-            exit.detail = "(no answer: the model spent its whole output cap of "
-                + to_string(d.output_tokens)
-                + " tokens thinking; raise or clear max tokens in :settings)";
-        }
-        call.status = if failed {
-            "failed"
-        } else if cancelled {
-            "cancelled  " + core::dur_text(t.started, now)
-        } else if cut_off {
-            "cut off  " + core::dur_text(t.started, now)
-        } else {
-            "ok  " + core::dur_text(t.started, now)
-        };
-        call.detail = if failed {
-            d.error
-        } else {
-            "in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens) + " finish="
-                + d.finish
-        };
+        let outcome = core::turn_outcome(d.error, d.finish);
+        let failed = outcome == core::Outcome::Failed;
+        let cancelled = outcome == core::Outcome::Cancelled;
+        let cut_off = outcome == core::Outcome::CutOff;
+        call.status = core::call_status(outcome, core::dur_text(t.started, now));
+        call.detail = core::call_detail(
+            outcome,
+            d.error,
+            d.input_tokens,
+            d.output_tokens,
+            d.finish,
+        );
         self.settle_rounds(
             d.tag,
             d.turn,
-            if failed {
-                "failed"
-            } else if cancelled {
-                "cancelled"
-            } else {
-                "answered  in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens)
-            },
+            core::rounds_status(outcome, d.input_tokens, d.output_tokens),
         );
-        exit.status = if failed {
-            "failed"
-        } else if cancelled {
-            "cancelled"
-        } else if cut_off {
-            "cut off"
-        } else {
-            "done"
-        };
-        if cancelled {
-            exit.detail = if len(std::str::trim(exit.detail)) == 0 {
-                "(cancelled by you)"
-            } else {
-                std::str::trim(exit.detail) + "\n\n(cancelled by you)"
-            };
-        }
-        if failed && len(exit.detail) == 0 {
-            exit.detail = d.error;
-        }
+        exit.status = core::outcome_word(outcome);
+        exit.detail = core::outcome_detail(outcome, exit.detail, d.error, d.output_tokens);
         exit.at = now; // an exit is when the thread finished speaking, not when it began
         self.record.events.set(exit_at, exit) or discard;
         self.record.events.set(call_at, call) or discard;
         self.save_event(call);
         self.save_event(exit);
-        t.state = if failed {
-            core::TurnState::Failed
-        } else if cancelled {
-            core::TurnState::Cancelled
-        } else {
-            core::TurnState::Done
-        };
+        t.state = core::outcome_state(outcome);
         self.note_usage(d); // the main thread's call, to the ledger
         t.calls = t.calls + 1;
         t.tokens_in = t.tokens_in + d.input_tokens;
