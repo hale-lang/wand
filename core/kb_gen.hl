@@ -215,6 +215,11 @@ const KB_JSON: String = """
       "text": "How a turn ended, and how each part of its record says so: the call's\nrow, the rounds, the answer, the turn. One decision, made once, from the\nmodel call's end.\n\nDeclares: Outcome, turn_outcome, outcome_word, call_status, call_detail, rounds_status, outcome_detail, outcome_state"
      },
      {
+      "topic": "module/core/participant_prompt.hl",
+      "title": "module core/participant_prompt.hl",
+      "text": "What a participant is told when it speaks: who it is and what it holds,\nthe conversation it reads, and, when it checks in by itself, what is\nasked of it. The session renders the hat's layer and the hands' note.\n\nDeclares: participant_system, quoted_line, spoken_preamble, checkin_ask"
+     },
+     {
       "topic": "module/core/participants.hl",
       "title": "module core/participants.hl",
       "text": "Participants: the model threads a session runs behind its one transcript,\neach with a role (DNA's `<mode>.<size>`) and a purpose. Every session is\nborn with the same five. A person adds others, who check in on the\nconversation from a perspective of their own every so many turns or\nminutes, and whose rows the transcript shows apart.\n\nDeclares: Participant, Participants, default_participants, meta_default, cadence_text, READ_HANDS, VERDICT_HANDS, hands_of_word, ToolsEdit, tools_edited, narrowed, holds, tools_text"
