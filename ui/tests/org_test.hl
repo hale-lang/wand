@@ -1,0 +1,52 @@
+// The organization pane: what waits on the person first, then the records
+// as a tree under the person, the open one with its fields; and a bar.
+import ".." as ui;
+import "../../core" as core;
+
+fn rec(id: String, parent: String, now: String, at: Time) -> core::Status {
+    let s = core::Status { id: id, parent: parent, at: at, bar: "now,needs" };
+    return core::declare(s, core::Declare { key: "now", text: now }, at).status;
+}
+
+fn main() {
+    let t = `2026-12-15T12:00:00Z`;
+    let mut records: bounded[core::Status; 64] = [];
+    records.push(rec("a1/ops", "a1", "judging", t)) or discard;
+    let asking = core::declare(
+        rec("a1", "person", "fixing the bug", t),
+        core::Declare { key: "needs", text: "widen the roots?" },
+        t,
+    ).status;
+    records.push(asking) or discard;
+    records.push(rec("hale", "person", "releasing", t - 2h)) or discard;
+    let rows = ui::org_rows(records, t + 10s, "");
+    let first = rows.at(0) or ui::OrgRow { };
+    std::test::assert(
+        first.kind == "head" && first.flagged,
+        "what waits on the person comes first",
+    );
+    let need = rows.at(1) or ui::OrgRow { };
+    std::test::assert(
+        need.kind == "need" && need.id == "a1" && need.text.contains("widen the roots?"),
+        "the need: " + need.text,
+    );
+    let agent = rows.at(2) or ui::OrgRow { };
+    std::test::assert(
+        agent.id == "a1" && agent.depth == 0 && agent.live == "live",
+        "an agent at the top",
+    );
+    let child = rows.at(3) or ui::OrgRow { };
+    std::test::assert(
+        child.id == "a1/ops" && child.depth == 1 && child.text.contains("ops  judging"),
+        "its participant under it: " + child.text,
+    );
+    let other = rows.at(4) or ui::OrgRow { };
+    std::test::assert(
+        other.id == "hale" && other.live == "stale",
+        "a record not heard from in hours is stale",
+    );
+    std::test::assert_eq_int(rows.count(), 5, "no fields until a record is opened");
+    let open = ui::org_rows(records, t + 10s, "a1/ops");
+    std::test::assert_eq_int(open.count(), 6, "the open record shows its fields");
+    std::test::assert((open.at(4) or ui::OrgRow { }).kind == "field", "under its row");
+}

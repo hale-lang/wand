@@ -5,6 +5,8 @@
 /// One tool call of a turn, as it starts and as it ends.
 type ToolCalled {
     conv: String = "";
+    /// The thread that made the call: `main`, a participant's name, a hat's.
+    thread: String = "";
     turn: Int = 0;
     round: Int = 0;
     index: Int = 0;

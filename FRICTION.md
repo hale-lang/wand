@@ -128,3 +128,21 @@ heard there, and the legs carry their agents' frames tagged instead. The
 gate wants a handler for each, so the legs declare six that do nothing. A
 way to say "this topic is not this program's" would keep that out of the
 source.
+
+## A list's `set` whose value reads the same list through a method (hale 0.45.0)
+
+`self.on.set(i, !self.get(i))`, where `get` reads `self.on`, leaves the
+element as it was: the write is lost, with no error. Binding the value
+first, `let next = !self.get(i); self.on.set(i, next)`, writes it. The
+screen's folded panes hit it (`toggle_fold`); it is filed with the Hale
+session with a ten-line repro.
+
+## A copy the verifier names in a loop
+
+`hale verify` flags a value stored into a bounded list inside a loop
+when another name still reaches it: an element read with `at(i) or …`,
+a `for` element, a parameter. A field taken out by emptying its slot
+(and the slot reused by the next field) needs no copy; an entry kept
+elsewhere is copied through a literal (`item_copy`, `status_copy`), which
+the verifier counts as fresh; a tree is walked with a stack of indexes
+rather than by passing a growing list down a recursion.

@@ -60,6 +60,22 @@ fn stream_subjects(root: String) -> String {
     return root + ".*.*.wand.row," + root + ".*.*.agent";
 }
 
+/// The stream that keeps each status record's latest copy and nothing older:
+/// one subject per record, `<root>.<host>.<agent>.wand.status.<thread>`.
+const STATUS_STREAM: String = "WAND_STATUS";
+
+fn status_subjects(root: String) -> String {
+    return root + ".*.*.wand.status.*";
+}
+
+/// The subject's last token for a record: `main` for the agent's own, else its participant.
+fn status_token(agent: String, id: String) -> String {
+    if id == agent || !std::str::starts_with(id, agent + "/") {
+        return "main";
+    }
+    return id[(len(agent) + 1)..len(id)];
+}
+
 locus Nerves {
     params {
         url: String = "";
@@ -96,6 +112,7 @@ locus Nerves {
         subscribe core::AdminActed as on_unsaid_admin;
         subscribe core::ModelsListed as on_unsaid_models;
         subscribe core::HandsOffered as on_unsaid_offer;
+        subscribe core::StatusSaid as on_unsaid_status;
         publish core::Command;
     }
 
@@ -126,6 +143,8 @@ locus Nerves {
     fn on_unsaid_models(l: core::ModelsListing) { }
 
     fn on_unsaid_offer(o: core::Offered) { }
+
+    fn on_unsaid_status(s: core::Status) { }
 
     fn subject(agent: String, s: String) -> String {
         return self.root + "." + self.host + "." + agent + "." + s;
@@ -167,6 +186,23 @@ locus Nerves {
                 self.warned_stream = true;
             }
         };
+        nats::js_stream_create_with(
+            self.client,
+            nats::StreamSpec {
+                name: STATUS_STREAM,
+                subjects: status_subjects(self.root),
+                max_msgs_per_subject: 1,
+            },
+        ) or {
+            if !self.warned_stream {
+                println(
+                    std::time::iso8601(core::clock()),
+                    "  nerves: no stream for the status records: ",
+                    err.detail,
+                );
+                self.warned_stream = true;
+            }
+        };
         // a screen's command: <root>.<host>.<agent>.wand.command
         self.client.sub_to(self.root + "." + self.host + ".*.wand.command", "") or {
             return false;
@@ -182,6 +218,14 @@ locus Nerves {
         let data = std::bytes::from_string(f.payload);
         if f.subject == "wand.row" {
             nats::js_publish(self.client, self.subject(f.agent, f.subject), data) or discard;
+        } else if f.subject == "wand.status" {
+            // each record its own subject, so the stream keeps every record's latest
+            let id = std::json::find_string_field(f.payload, "id");
+            nats::js_publish(
+                self.client,
+                self.subject(f.agent, "wand.status." + status_token(f.agent, id)),
+                data,
+            ) or discard;
         } else {
             self.client.pub_msg(self.subject(f.agent, f.subject), "", data) or discard;
         }

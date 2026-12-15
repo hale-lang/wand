@@ -1,0 +1,194 @@
+// The session's side of status: the records this agent writes, its own and
+// one for each participant, and the copies it keeps of its parent's and its
+// children's, read from their directories in the registry. The session is
+// the one writer of its records: a thread's Status hands land here as its
+// calls end, and the harness's fields are kept here on the beat.
+
+import "../core" as core;
+import "../hands" as hands;
+
+locus Statuses {
+    params {
+        /// This agent's id, and its parent's: the agent that spawned it, or `person`.
+        agent: String = "";
+        parent: String = "";
+        host: String = "";
+        /// The records this agent writes: its own, then one per participant that has spoken.
+        own: core::StatusRecords = core::StatusRecords { };
+        /// Copies of the parent's record and the child agents' records.
+        copies: core::StatusRecords = core::StatusRecords { };
+    }
+
+    fn index_of(id: String) -> Int {
+        let n = self.own.len();
+        let mut i = 0;
+        while i < n {
+            let s = self.own.get(i) or core::Status { };
+            if s.id == id {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// A thread's record, made fresh when it has none yet.
+    fn of(thread: String) -> core::Status {
+        let id = core::status_id(self.agent, thread);
+        let i = self.index_of(id);
+        if i >= 0 {
+            return self.own.get(i) or core::Status { };
+        }
+        let is_agent = id == self.agent;
+        return core::Status {
+            id: id,
+            parent: if is_agent { self.parent } else { self.agent },
+            kind: if is_agent { "agent" } else { "participant" },
+            host: self.host,
+            bar: if is_agent { "now,state,needs,asks" } else { "now,busy,needs,asks" },
+        };
+    }
+
+    /// The record of an id this agent writes; an empty one when it writes none.
+    fn written(id: String) -> core::Status {
+        return self.own.get(self.index_of(id)) or core::Status { };
+    }
+
+    /// A record kept over its older self.
+    // @unbounded: one record per thread of the session that speaks, and the person's
+    @unbounded
+    fn keep(s: core::Status) {
+        let i = self.index_of(s.id);
+        if i < 0 {
+            self.own.push(s);
+        } else {
+            self.own.set(i, s) or discard;
+        }
+    }
+
+    /// The records this agent writes, as its directory keeps them.
+    fn book() -> core::StatusBook {
+        let mut out = core::StatusBook { };
+        let n = self.own.len();
+        let mut i = 0;
+        while i < n {
+            out.records.push(core::status_copy(self.own.get(i) or core::Status { })) or {
+                return out;
+            };
+            i = i + 1;
+        }
+        return out;
+    }
+
+    /// Every record this agent knows: its own, then the copies.
+    fn all() -> bounded[core::Status; 64] {
+        let mut out: bounded[core::Status; 64] = [];
+        let n = self.own.len();
+        let mut i = 0;
+        while i < n {
+            out.push(core::status_copy(self.own.get(i) or core::Status { })) or { return out; };
+            i = i + 1;
+        }
+        let m = self.copies.len();
+        let mut j = 0;
+        while j < m {
+            out.push(core::status_copy(self.copies.get(j) or core::Status { })) or { return out; };
+            j = j + 1;
+        }
+        return out;
+    }
+
+    /// The parent's and the children's records read again from the registry:
+    /// each agent's directory holds its book, and of it this agent reads only
+    /// the agent's own record, one level away.
+    // @unbounded: one read per agent in the registry, every ten seconds
+    @unbounded
+    fn read_copies(root: String) {
+        self.copies.clear();
+        if len(self.parent) > 0 && self.parent != "person" {
+            let p = core::status_book_record(root, self.parent);
+            if len(p.id) > 0 {
+                self.copies.push(p);
+            }
+        }
+        for id in core::registered(root) {
+            if id == self.agent || id == self.parent {
+                continue;
+            }
+            let rec = core::read_record(root, id);
+            if rec.parent != self.agent || core::is_set(rec.ended) {
+                continue;
+            }
+            let c = core::status_book_record(root, id);
+            if len(c.id) > 0 {
+                self.copies.push(c);
+            }
+        }
+    }
+}
+
+/// Whether a record says its thread is busy.
+fn is_busy(s: core::Status) -> Bool {
+    return core::field_of(s, "busy").text == "busy";
+}
+
+/// A Status hand's call as the declaration it makes; `op` "" when the call is no Status hand.
+fn declaration(name: String, args: String) -> core::Declare {
+    if name == "Status::set" {
+        let r = hands::StatusSet::api_decode(args) or { return core::Declare { op: "" }; };
+        return core::Declare {
+            op: "set",
+            key: r.key,
+            kind: r.kind,
+            text: r.text,
+            n: r.n,
+            of: r.of,
+            to: r.to,
+        };
+    }
+    if name == "Status::clear" {
+        let r = hands::StatusClear::api_decode(args) or { return core::Declare { op: "" }; };
+        return core::Declare { op: "clear", key: r.key };
+    }
+    if name == "Status::entry" {
+        let r = hands::StatusEntry::api_decode(args) or { return core::Declare { op: "" }; };
+        return core::Declare {
+            op: if r.op == "drop" { "drop" } else { "add" },
+            key: r.key,
+            id: r.id,
+            text: r.text,
+            pri: r.pri,
+            state: r.state,
+            to: r.to,
+        };
+    }
+    return core::Declare { op: "" };
+}
+
+/// The words a session's threads read of the organization each turn: what
+/// is bound to them and what their children say. "" when there is nothing
+/// beyond an empty record of their own.
+fn org_layer(me: core::Status, all: bounded[core::Status; 64]) -> String {
+    let mut related = core::field_count(me) > 0;
+    for r in all {
+        if r.id != me.id && (r.parent == me.id || (r.id == me.parent && len(me.parent) > 0)) {
+            related = true;
+        }
+    }
+    if !related {
+        return "";
+    }
+    return "\n\nThe organization as of this turn, from the status records (yours is yours to keep "
+        + "with the Status hands; your parent reads it, and so do your children and the person):\n"
+        + core::org_view(me, all);
+}
+
+/// A thread's hands with the Status hands among them: they touch only the
+/// writer's own record, so no narrowing takes them. "" (every hand) and
+/// `none` stay as they are.
+fn with_status_hands(held: String) -> String {
+    if len(held) == 0 || held == "none" || hands::name_in(held, "Status::set") {
+        return held;
+    }
+    return held + "," + hands::STATUS_HANDS;
+}

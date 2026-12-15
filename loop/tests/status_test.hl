@@ -1,0 +1,52 @@
+// The session's side of status: a Status hand's call read as a declaration,
+// the hands every thread holds, and what a thread reads of the organization.
+import ".." as loop;
+import "../../core" as core;
+
+fn main() {
+    let d = loop::declaration("Status::set", r#"{"key":"now","text":"reading"}"#);
+    std::test::assert(d.op == "set" && d.key == "now" && d.text == "reading", "a set");
+    std::test::assert_eq_str(
+        loop::declaration("Status::clear", r#"{"key":"needs"}"#).op,
+        "clear",
+        "a clear",
+    );
+    let e = loop::declaration("Status::entry", r#"{"key":"concerns","op":"drop","id":"C-2"}"#);
+    std::test::assert(e.op == "drop" && e.id == "C-2", "an entry dropped");
+    std::test::assert_eq_str(
+        loop::declaration("Status::entry", r#"{"key":"goals","text":"x","to":"a/ops"}"#).op,
+        "add",
+        "an entry added",
+    );
+    std::test::assert_eq_str(
+        loop::declaration("Files::read", "{}").op,
+        "",
+        "no other hand declares",
+    );
+
+    std::test::assert_eq_str(loop::with_status_hands(""), "", "every hand already holds them");
+    std::test::assert_eq_str(loop::with_status_hands("none"), "none", "no hands is no hands");
+    std::test::assert_eq_str(
+        loop::with_status_hands("Files::read"),
+        "Files::read,Status::set,Status::clear,Status::entry",
+        "a narrowed toolset keeps them",
+    );
+
+    let t = `2026-12-15T12:00:00Z`;
+    let me = core::Status { id: "a/ops", parent: "a" };
+    let mut all: bounded[core::Status; 64] = [];
+    all.push(me) or discard;
+    std::test::assert_eq_str(loop::org_layer(me, all), "", "nothing to read: no layer");
+    let parent = core::declare(
+        core::Status { id: "a", parent: "person" },
+        core::Declare { op: "add", key: "goals", text: "keep it short", to: "a/ops" },
+        t,
+    ).status;
+    all.push(parent) or discard;
+    let layer = loop::org_layer(me, all);
+    std::test::assert(
+        layer.contains("goal for you [G-1]"),
+        "a goal from the parent is read: " + layer,
+    );
+    std::test::assert(layer.contains("Status hands"), "and the layer says how to keep one's own");
+}

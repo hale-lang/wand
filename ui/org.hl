@@ -1,0 +1,257 @@
+// The organization pane, and the bar a pane folds into. The pane shows every
+// status record the screen has heard of as a tree under the person, with
+// what waits on the person first; the selected record opens to its fields.
+// A bar is any pane folded to one row: its name and what it says now, lit
+// when that changed since the pane was last open, flagged when something
+// in it waits on the person.
+
+import "vendor/pond/tui" as tui;
+import "../core" as core;
+
+/// One row of the organization pane.
+type OrgRow {
+    /// need | record | field | head
+    kind: String = "record";
+    /// The record the row belongs to.
+    id: String = "";
+    depth: Int = 0;
+    text: String = "";
+    /// How it stands: live, quiet, stale, ended, never; and whether it waits on the person.
+    live: String = "";
+    flagged: Bool = false;
+}
+
+/// The rows, the needs first, then the tree; `open` is the record shown whole.
+fn org_rows(records: bounded[core::Status; 64], now: Time, open: String) -> bounded[OrgRow; 128] {
+    let mut out: bounded[OrgRow; 128] = [];
+    let needs = core::needs_of(records, "person");
+    if needs.count() > 0 {
+        out.push(OrgRow {
+            kind: "head",
+            text: "⚑ waiting on you (" + to_string(needs.count()) + ")",
+            flagged: true,
+        }) or discard;
+        for n in needs {
+            out.push(OrgRow {
+                kind: "need",
+                id: n.from,
+                depth: 1,
+                text: short_id(n.from) + ": " + n.text,
+                flagged: true,
+            }) or { return out; };
+        }
+    }
+    // the tree in order, walked with a stack of places and depths: a record
+    // comes before its children, and siblings keep the order they were heard in
+    let n = records.count();
+    let mut stack: bounded[Int; 64] = [];
+    let mut depths: bounded[Int; 64] = [];
+    // the ended last: pushed first, since the stack is taken from its top
+    let mut pass = 0;
+    while pass < 2 {
+        let mut i = n - 1;
+        while i >= 0 {
+            let r = records.at(i) or core::Status { };
+            if is_root(records, r) && r.ended == (pass == 0) {
+                stack.push(i) or discard;
+                depths.push(0) or discard;
+            }
+            i = i - 1;
+        }
+        pass = pass + 1;
+    }
+    let mut visits = 0;
+    while stack.count() > 0 && visits < 64 {
+        visits = visits + 1;
+        let top = stack.count() - 1;
+        let at = stack.at(top) or 0;
+        let depth = depths.at(top) or 0;
+        stack = without_last(stack);
+        depths = without_last(depths);
+        let r = records.at(at) or core::Status { };
+        out.push(record_row(r, depth, now)) or { return out; };
+        if r.id == open {
+            for line in std::str::split(core::readout(r), "\n") {
+                if len(line) > 0 {
+                    out.push(OrgRow { kind: "field", id: r.id, depth: depth + 1, text: line }) or {
+                        return out;
+                    };
+                }
+            }
+            for it in core::field_of(core::record_of(records, "person"), "goals").items {
+                if it.to == r.id {
+                    out.push(OrgRow {
+                        kind: "field",
+                        id: r.id,
+                        depth: depth + 1,
+                        text: "your goal " + core::item_line(it),
+                    }) or { return out; };
+                }
+            }
+        }
+        if depth >= 6 {
+            continue;
+        }
+        let mut c = n - 1;
+        while c >= 0 {
+            let child = records.at(c) or core::Status { };
+            if child.parent == r.id && child.id != r.id {
+                stack.push(c) or discard;
+                depths.push(depth + 1) or discard;
+            }
+            c = c - 1;
+        }
+    }
+    return out;
+}
+
+fn without_last(list: bounded[Int; 64]) -> bounded[Int; 64] {
+    let mut out: bounded[Int; 64] = [];
+    let last = list.count() - 1;
+    let mut i = 0;
+    while i < last {
+        out.push(list.at(i) or 0) or discard;
+        i = i + 1;
+    }
+    return out;
+}
+
+/// A record with no parent among those heard: one whose parent is the person, or elsewhere.
+fn is_root(records: bounded[core::Status; 64], r: core::Status) -> Bool {
+    if r.id == "person" {
+        return false; // the person's goals show under the agent they are for
+    }
+    if len(r.parent) == 0 || r.parent == "person" {
+        return true;
+    }
+    for p in records {
+        if p.id == r.parent {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A record's own row: how it stands, its name, its bar.
+fn record_row(r: core::Status, depth: Int, now: Time) -> OrgRow {
+    let live = core::liveness(r, now);
+    let bar = core::bar_line(r);
+    return OrgRow {
+        id: r.id,
+        depth: depth,
+        live: live,
+        flagged: waits_on_person(r),
+        text: glyph(live) + " " + (if depth == 0 { r.id } else { short_id(r.id) })
+            + (if r.kind == "external" { " (outside)" } else { "" })
+            + (if len(bar) > 0 { "  " + bar } else { "" }),
+    };
+}
+
+/// Whether any gate of the record asks the person.
+fn waits_on_person(r: core::Status) -> Bool {
+    for f in r.fields {
+        if f.kind == core::FieldKind::Gate && f.to == "person" && len(f.text) > 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A participant's name alone, an agent's id whole.
+fn short_id(id: String) -> String {
+    let (_, tail) = std::str::cut_last(id, "/") or { return id; };
+    return tail;
+}
+
+fn glyph(live: String) -> String {
+    return match live {
+        "live" -> "●",
+        "quiet" -> "◐",
+        "stale" -> "◌",
+        "ended" -> "■",
+        _ -> "○",
+    };
+}
+
+/// The pane's rows drawn from the first that keeps the selected one in view.
+fn draw_org(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    rows: bounded[OrgRow; 128],
+    sel: Int,
+    focused: Bool,
+    pal: core::Palette
+) {
+    if h <= 0 {
+        return;
+    }
+    let n = rows.count();
+    if n == 0 {
+        s.put(
+            x,
+            y,
+            fit("no status records yet: agents write theirs as they work", w),
+            pal.quiet,
+                -1,
+            DIM,
+        );
+        return;
+    }
+    let first = if sel >= h { sel - h + 1 } else { 0 };
+    let mut r = 0;
+    while r < h && first + r < n {
+        let row = rows.at(first + r) or OrgRow { };
+        let pad = std::str::repeat("  ", row.depth);
+        let selected = focused && first + r == sel;
+        let fg = if row.flagged {
+            pal.prompt
+        } else if row.kind == "field" {
+            pal.quiet
+        } else if row.live == "live" {
+            pal.ok
+        } else if row.live == "stale" || row.live == "ended" {
+            pal.quiet
+        } else {
+                -1
+        };
+        let attrs = if row.kind == "head" { BOLD } else if row.live == "stale" { DIM } else { 0 };
+        s.put(
+            x,
+            y + r,
+            fit(pad + row.text, w),
+            fg,
+            if selected { pal.selected_bg } else { -1 },
+            attrs,
+        );
+        r = r + 1;
+    }
+}
+
+/// A pane folded to its bar: `▸ Name  what it says`, lit when it changed
+/// since the pane was last open, `⚑` when something in it waits on the person.
+fn draw_bar(
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    name: String,
+    text: String,
+    lit: Bool,
+    flagged: Bool,
+    focused: Bool,
+    pal: core::Palette
+) {
+    let mark = if flagged { "⚑ " } else if lit { "◆ " } else { "▸ " };
+    let line = mark + name + (if len(text) > 0 { "  " + text } else { "" });
+    s.put(
+        x,
+        y,
+        fit(line, w),
+        if flagged || lit { pal.prompt } else { pal.quiet },
+        if focused { pal.selected_bg } else { -1 },
+        if lit || flagged { BOLD } else { 0 },
+    );
+}

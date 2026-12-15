@@ -10,6 +10,8 @@ type Focus = enum {
     Flow,
     People,
     Hat,
+    /// The organization: every status record heard, and what waits on the person.
+    Org,
     /// A log, file or watch pane of the layout, by its leaf (`log[ops guard]`): keys scroll it.
     Pane(String),
 };
@@ -23,6 +25,7 @@ fn focus_of_leaf(name: String, arg: String) -> Focus {
         "flow" -> Focus::Flow,
         "people" -> Focus::People,
         "hat" -> Focus::Hat,
+        "org" -> Focus::Org,
         "strip" | "graph" -> Focus::Ask,
         _ -> Focus::Pane(name + "[" + arg + "]"),
     };

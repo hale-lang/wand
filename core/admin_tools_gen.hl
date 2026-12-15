@@ -657,7 +657,7 @@ const ADMIN_TOOLS_JSON: String = """
             "properties": {
               "layout": {
                 "type": "string",
-                "description": "side or stack."
+                "description": "side, stack or deck."
               },
               "orientation": {
                 "type": "string",

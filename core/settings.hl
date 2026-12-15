@@ -635,6 +635,7 @@ fn strong(s: Settings) -> Float {
 /// How the screen is laid out and colored.
 type UiSettings {
     /// side: the events and toolset panes beside the transcript. stack: under it.
+    /// deck: one pane open beside it, the rest folded to bars.
     layout: String = "side";
     /// With the side layout: the panes on the right or the left.
     orientation: String = "right";
@@ -643,6 +644,9 @@ type UiSettings {
     /// A layout of your own, in the layout grammar (core/layout.hl); "" uses
     /// the shipped one `layout` and `orientation` name.
     spec: String = "";
+    /// A folder where agents outside wand keep plain status files
+    /// (`<name>.status`): the organization pane reads them too. "" reads none.
+    sync_dir: String = "";
 }
 
 /// A theme: a name and its colors, `key=value;key=value`, 256-color indexes
@@ -1053,6 +1057,7 @@ fn copy_settings(s: Settings) -> Settings {
             orientation: s.ui.orientation,
             theme: s.ui.theme,
             spec: s.ui.spec,
+            sync_dir: s.ui.sync_dir,
         },
     };
     for r in s.roles {

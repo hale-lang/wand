@@ -225,6 +225,13 @@ fn default_tools(tools: Tools) {
     tools.push(Tool { name: "Work::done", family: "work", about: "the turn's verdict" });
     tools.push(Tool { name: "Work::fail", family: "work", about: "" });
     tools.push(Tool { name: "Work::ask_person", family: "work", about: "a question for you" });
+    tools.push(
+        Tool { name: "Status::set", family: "status", about: "a field of the thread's own record" },
+    );
+    tools.push(Tool { name: "Status::clear", family: "status", about: "" });
+    tools.push(
+        Tool { name: "Status::entry", family: "status", about: "a goal, concern or initiative" },
+    );
 }
 
 /// Unset: a `Time` field that nothing has stamped yet.

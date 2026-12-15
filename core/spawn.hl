@@ -32,6 +32,8 @@ type Launch {
     nerves_root: String = "wand";
     /// The org, under habitat.
     org: String = "";
+    /// The agent that spawns this one, by id; `person` when a person starts it.
+    parent: String = "person";
     /// The id the session opened on the brief takes; "" takes the next `c<n>`. A
     /// parent gives each child its own, so two children born at once in one
     /// tree never pick the same file.
@@ -284,6 +286,10 @@ fn apply_flags(sp: Spawn) -> Spawn {
     let v_org = flag_value("--org");
     if len(v_org) > 0 {
         l.org = v_org;
+    }
+    let v_parent = flag_value("--parent");
+    if len(v_parent) > 0 {
+        l.parent = v_parent;
     }
     let v_dir = flag_value("--agents-dir");
     if len(v_dir) > 0 {

@@ -1,0 +1,99 @@
+// The status hands: how a thread says what it is doing, what it needs and
+// what it holds, in its own record. They touch nothing on the machine. Here
+// a declaration is held to its shape; the session keeps the record, applies
+// it there, and every other agent reads the record.
+
+/// The status hands, as a family of rows.
+const STATUS_HANDS: String = "Status::set,Status::clear,Status::entry";
+
+/// The keys the harness writes for every record; a thread cannot declare them.
+const STATUS_HARNESS_KEYS: String = "busy,turn,spend,asks,model,hat,mode,state,title,refused";
+
+/// A key a thread may write: lowercase words joined by `_` or `.`, at most 40 bytes.
+fn status_key_ok(key: String) -> Bool {
+    let v = std::str::bytes_view(key);
+    if v.n == 0 || v.n > 40 {
+        return false;
+    }
+    let mut i = 0;
+    while i < v.n {
+        let b = std::str::byte_at(v, i);
+        let lower = b >= 97 && b <= 122;
+        let digit = b >= 48 && b <= 57;
+        if !lower && !(i > 0 && (digit || b == 95 || b == 46)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+/// Why a key cannot be written by a thread; "" when it can.
+fn status_key_refusal(key: String) -> String {
+    let k = std::str::trim(key);
+    if !status_key_ok(k) {
+        return "a key is lowercase words joined by _ or . (now, load, needs, goals, my_metric)";
+    }
+    if name_in(STATUS_HARNESS_KEYS, k) {
+        return k + " is the harness's to write";
+    }
+    return "";
+}
+
+locus Status {
+    fn set(req: StatusSet) -> StatusOut fallible(HandError) {
+        let why = status_key_refusal(req.key);
+        if len(why) > 0 {
+            fail HandError { kind: "refused", reason: why };
+        }
+        let k = std::str::trim(req.key);
+        if k == "goals" || k == "concerns" || k == "initiatives" {
+            fail HandError { kind: "refused", reason: k + " is a list: Status::entry adds to it" };
+        }
+        let gauge = k == "load" || std::str::lower(std::str::trim(req.kind)) == "gauge";
+        if gauge && (req.of <= 0 || req.n < 0) {
+            fail HandError {
+                kind: "refused",
+                reason: "a gauge is n of a whole: n >= 0 and of > 0",
+            };
+        }
+        return StatusOut { };
+    }
+
+    fn clear(req: StatusClear) -> StatusOut fallible(HandError) {
+        let why = status_key_refusal(req.key);
+        if len(why) > 0 {
+            fail HandError { kind: "refused", reason: why };
+        }
+        return StatusOut { };
+    }
+
+    fn entry(req: StatusEntry) -> StatusOut fallible(HandError) {
+        let why = status_key_refusal(req.key);
+        if len(why) > 0 {
+            fail HandError { kind: "refused", reason: why };
+        }
+        let k = std::str::trim(req.key);
+        let op = std::str::trim(req.op);
+        if op != "add" && op != "drop" && len(op) > 0 {
+            fail HandError { kind: "refused", reason: "op is add or drop" };
+        }
+        if k == "now" || k == "load" || k == "needs" || k == "waiting_on" {
+            fail HandError { kind: "refused", reason: k + " is not a list: Status::set sets it" };
+        }
+        if op == "drop" && len(std::str::trim(req.id)) == 0 {
+            fail HandError { kind: "refused", reason: "drop names the entry's id" };
+        }
+        if op != "drop" && len(std::str::trim(req.id)) == 0 && len(std::str::trim(req.text)) == 0 {
+            fail HandError { kind: "refused", reason: "a new entry needs its text" };
+        }
+        if k == "goals"
+            && op != "drop"
+            && len(std::str::trim(req.id)) == 0
+            && len(std::str::trim(req.to)) == 0
+        {
+            fail HandError { kind: "refused", reason: "a goal is bound to a child: name it in to" };
+        }
+        return StatusOut { };
+    }
+}

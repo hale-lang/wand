@@ -1,0 +1,992 @@
+// Status: what one agent says of itself, for every other to read. Each
+// agent and each participant of a session keeps one record and is the only
+// one that writes it; others hold copies. The record is a set of fields,
+// each typed so that anything can draw it: a line, a count, a part of a
+// whole, a state, a gate on someone, a pointer elsewhere, a short list.
+// The harness writes what it can measure (turns, spend, whether a thread is
+// busy, the asks that wait); the agent declares the rest with its hands.
+//
+// The organization runs on reading these records instead of asking. A
+// parent writes goals in its own record, each bound to a child; a child
+// writes concerns in its own, bound to its parent; anyone writes
+// initiatives about itself. Each list has a cap, and an entry past it
+// displaces the least urgent, which is kept as a drop that others see. A
+// reader sees one level each way: itself, its parent, its children.
+
+/// What a field holds, which says how it draws.
+@wire_case(snake)
+type FieldKind = enum {
+    /// A line of words.
+    Text,
+    /// A number: `n`.
+    Count,
+    /// A part of a whole: `n` of `of`.
+    Gauge,
+    /// One word from a small set: ok, busy, blocked, done.
+    State,
+    /// A question someone must answer before the writer can go on: `text`, asked of `to`.
+    Gate,
+    /// A pointer at something elsewhere: `text` names it, an agent or a thread's item.
+    Ref,
+    /// A short list: `items`.
+    Items,
+    Other(String) `json:",other"`,
+};
+
+/// One entry of a list: a goal, a concern, an initiative, a thread's open item.
+type Item {
+    id: String = "";
+    /// 0 is the most urgent, 3 the least.
+    pri: Int = 2;
+    text: String = "";
+    /// Its state in a word: open, accepted, fixed, verified, declined.
+    state: String = "open";
+    /// Whom it is bound to: a goal's child, a concern's parent; "" is the writer.
+    to: String = "";
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// One field of a record.
+type Field {
+    key: String = "";
+    kind: FieldKind = FieldKind::Text;
+    text: String = "";
+    n: Int = 0;
+    of: Int = 0;
+    /// Whom a gate asks: `person`, or an agent's id.
+    to: String = "";
+    items: bounded[Item; 8];
+    /// Written by the harness; the agent's hands cannot change it.
+    harness: Bool = false;
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// An entry a cap pushed out, kept where others can see it went.
+type Dropped {
+    key: String = "";
+    item: Item = Item { };
+    why: String = "";
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// What one agent says of itself.
+type Status {
+    /// The writer: `<agent>` for an agent, whose main thread speaks for it, and
+    /// `<agent>/<participant>` for a participant of its session.
+    id: String = "";
+    /// The writer's parent: the agent above it; "" is the person.
+    parent: String = "";
+    /// agent | participant | external (read from outside wand, never written here)
+    kind: String = "agent";
+    host: String = "";
+    /// Raised on every change, so a reader keeps the newest copy.
+    seq: Int = 0;
+    /// When the writer last spoke: a change or its beat. Liveness is read from it.
+    at: Time = `1970-01-01T00:00:00Z`;
+    /// The keys a collapsed pane shows, comma-separated, in order.
+    bar: String = "now,needs";
+    fields: bounded[Field; 24];
+    /// The last entries a cap pushed out, newest first.
+    dropped: bounded[Dropped; 8];
+    /// Entries made so far, for the next one's id.
+    made: Int = 0;
+    ended: Bool = false;
+}
+
+/// Records held whole, each replaced in place when a newer copy comes.
+@form(vec)
+locus StatusRecords {
+    capacity { heap items of Status; }
+}
+
+/// The records one agent writes, as its directory keeps them.
+type StatusBook {
+    records: bounded[Status; 16];
+}
+
+topic StatusSaid {
+    payload: Status;
+    subject: "wand.status";
+}
+
+/// The caps on the organization's lists: goals for each child, concerns, initiatives.
+const GOALS_CAP: Int = 3;
+const CONCERNS_CAP: Int = 3;
+const INITIATIVES_CAP: Int = 5;
+
+/// The keys with a meaning of their own, and the kind each takes.
+fn reserved_kind(key: String) -> FieldKind {
+    return match key {
+        "now" -> FieldKind::Text,
+        "load" -> FieldKind::Gauge,
+        "needs" -> FieldKind::Gate,
+        "waiting_on" -> FieldKind::Ref,
+        "goals" -> FieldKind::Items,
+        "concerns" -> FieldKind::Items,
+        "initiatives" -> FieldKind::Items,
+        _ -> FieldKind::Other(""),
+    };
+}
+
+/// The id of an agent's record, and of a participant's under it.
+fn status_id(agent: String, participant: String) -> String {
+    if len(participant) == 0 || participant == "main" {
+        return agent;
+    }
+    return agent + "/" + participant;
+}
+
+// ---- reading -----------------------------------------------------------------
+
+/// Whether the record has a field of that key.
+fn has_field(s: Status, key: String) -> Bool {
+    for f in s.fields {
+        if f.key == key {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The field of that key; an empty one when there is none.
+fn field_of(s: Status, key: String) -> Field {
+    for f in s.fields {
+        if f.key == key {
+            return f;
+        }
+    }
+    return Field { key: key };
+}
+
+/// How a record's writer stands: `ended`, `live` (spoke in the last minute),
+/// `quiet` (in the last quarter hour), `stale`, or `never`.
+fn liveness(s: Status, now: Time) -> String {
+    if s.ended {
+        return "ended";
+    }
+    if !is_set(s.at) {
+        return "never";
+    }
+    let age = if now > s.at { now - s.at } else { 0s };
+    if age < 1min {
+        return "live";
+    }
+    if age < 15min {
+        return "quiet";
+    }
+    return "stale";
+}
+
+/// A field as one short phrase: `now` reads as its words, a gauge as `2/3`,
+/// a gate as `⚑ <question>`, a list as its count and first entry.
+fn field_phrase(f: Field) -> String {
+    let body = match f.kind {
+        .Count -> to_string(f.n),
+        .Gauge -> to_string(f.n) + "/" + to_string(f.of),
+        .Gate -> if len(f.text) > 0 { "⚑ " + f.text } else { "" },
+        .Ref -> if len(f.text) > 0 { "→ " + f.text } else { "" },
+        .Items -> items_phrase(f.items),
+        _ -> f.text,
+    };
+    if len(body) == 0 || f.key == "now" || f.kind == FieldKind::Gate {
+        return body;
+    }
+    return f.key + " " + body;
+}
+
+fn items_phrase(items: bounded[Item; 8]) -> String {
+    let n = items.count();
+    if n == 0 {
+        return "";
+    }
+    let first = items.at(0) or Item { };
+    return to_string(n) + ": " + first.text;
+}
+
+/// The phrases a collapsed pane shows, the record's bar keys in order, the
+/// empty ones left out.
+fn bar_phrases(s: Status) -> bounded[String; 8] {
+    let mut out: bounded[String; 8] = [];
+    for key in std::str::split(s.bar, ",") {
+        let k = std::str::trim(key);
+        if len(k) == 0 || !has_field(s, k) {
+            continue;
+        }
+        let p = field_phrase(field_of(s, k));
+        if len(p) > 0 {
+            out.push(p) or { break; };
+        }
+    }
+    return out;
+}
+
+/// The bar as one line, phrases joined with ` · `.
+fn bar_line(s: Status) -> String {
+    let mut out = std::str::builder_new();
+    let mut first = true;
+    for p in bar_phrases(s) {
+        out = std::str::builder_append(out, (if first { "" } else { " · " }) + p);
+        first = false;
+    }
+    return std::str::builder_finish(out);
+}
+
+/// One line per field, then one per entry of each list, then the drops: the
+/// record whole, as a prompt or an open pane shows it.
+fn readout(s: Status) -> String {
+    let mut out = std::str::builder_new();
+    for f in s.fields {
+        if f.kind == FieldKind::Items {
+            if f.items.count() == 0 {
+                continue;
+            }
+            out = std::str::builder_append(out, f.key + ":\n");
+            for it in f.items {
+                out = std::str::builder_append(out, "  " + item_line(it) + "\n");
+            }
+            continue;
+        }
+        let p = field_phrase(f);
+        if len(p) == 0 {
+            continue;
+        }
+        let line = if f.key == "now" || f.kind == FieldKind::Gate {
+            f.key + ": " + p + gate_to(f)
+        } else {
+            p
+        };
+        out = std::str::builder_append(out, line + "\n");
+    }
+    for d in s.dropped {
+        out = std::str::builder_append(
+            out,
+            "dropped from " + d.key + ": " + item_line(d.item) + " (" + d.why + ")\n",
+        );
+    }
+    return std::str::builder_finish(out);
+}
+
+fn gate_to(f: Field) -> String {
+    return if f.kind == FieldKind::Gate && len(f.to) > 0 { "  (asks " + f.to + ")" } else { "" };
+}
+
+/// An entry in one line: `[C-2] P1 open → wand/c4: the text`.
+fn item_line(it: Item) -> String {
+    return "[" + it.id + "] P" + to_string(it.pri) + " " + it.state
+        + (if len(it.to) > 0 { " → " + it.to } else { "" }) + ": " + it.text;
+}
+
+// ---- writing -----------------------------------------------------------------
+
+/// A record after a change, and why the change was refused ("" when it was not).
+type StatusEdit {
+    status: Status = Status { };
+    why: String = "";
+    /// What the change pushed out, said once to whoever made it.
+    dropped: String = "";
+}
+
+/// The record with a field put in, over the one of its key if there is one.
+fn with_field(s: Status, f: Field) -> StatusEdit {
+    let mut out = s;
+    let at = field_index(s, f.key);
+    if at >= 0 {
+        out.fields.set(at, f) or discard;
+        return StatusEdit { status: out };
+    }
+    // a slot a cleared field left is taken before the list grows
+    let free = field_index(s, "");
+    if free >= 0 {
+        out.fields.set(free, f) or discard;
+        return StatusEdit { status: out };
+    }
+    out.fields.push(f) or {
+        return StatusEdit { status: s, why: "a record holds 24 fields; clear one first" };
+    };
+    return StatusEdit { status: out };
+}
+
+/// Where a field of that key is in the record; -1 when it has none.
+fn field_index(s: Status, key: String) -> Int {
+    let n = s.fields.count();
+    let mut i = 0;
+    while i < n {
+        let g = s.fields.at(i) or Field { };
+        if g.key == key {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+/// The record without the field of that key: its slot is emptied, and the
+/// next field put in takes it.
+fn without_field(s: Status, key: String) -> Status {
+    let mut out = s;
+    let at = field_index(s, key);
+    if at >= 0 && len(key) > 0 {
+        out.fields.set(at, Field { }) or discard;
+    }
+    return out;
+}
+
+/// How many fields the record holds, not counting emptied slots.
+fn field_count(s: Status) -> Int {
+    let mut n = 0;
+    for f in s.fields {
+        if len(f.key) > 0 {
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+/// What a writer asks of its record: set a field, clear one, or add, change
+/// or drop one entry of a list.
+type Declare {
+    /// set | clear | add | drop
+    op: String = "set";
+    key: String = "";
+    /// For `set`: the field's kind as a word; "" takes the key's own, else text.
+    kind: String = "";
+    text: String = "";
+    n: Int = 0;
+    of: Int = 0;
+    to: String = "";
+    /// For `add` and `drop`: the entry's id; "" on `add` makes one.
+    id: String = "";
+    pri: Int = 2;
+    state: String = "";
+}
+
+/// A writer's declaration applied to its record at `now`. The harness's keys
+/// are refused; a list entry past its cap displaces the least urgent.
+fn declare(s: Status, d: Declare, now: Time) -> StatusEdit {
+    let key = std::str::trim(d.key);
+    let refused = hands::status_key_refusal(key);
+    if len(refused) > 0 {
+        return StatusEdit { status: s, why: refused };
+    }
+    if d.op == "clear" {
+        let mut out = without_field(s, key);
+        out = stamped(out, now);
+        return StatusEdit { status: out };
+    }
+    if d.op == "add" || d.op == "drop" {
+        return entry(s, d, key, now);
+    }
+    if d.op != "set" {
+        return StatusEdit { status: s, why: "op is set, clear, add or drop" };
+    }
+    let kind = kind_for(key, d.kind);
+    if kind == FieldKind::Items {
+        return StatusEdit { status: s, why: key + " is a list: add or drop its entries" };
+    }
+    let mut f = Field {
+        key: key,
+        kind: kind,
+        text: std::str::trim(d.text),
+        n: d.n,
+        of: d.of,
+        to: std::str::trim(d.to),
+        at: now,
+    };
+    if kind == FieldKind::Gate && len(f.to) == 0 {
+        f.to = "person";
+    }
+    if kind == FieldKind::Gauge && (d.of <= 0 || d.n < 0) {
+        return StatusEdit { status: s, why: "a gauge is n of a whole: n >= 0, of > 0" };
+    }
+    let e = with_field(s, f);
+    if len(e.why) > 0 {
+        return e;
+    }
+    let out = stamped(e.status, now);
+    return StatusEdit { status: out };
+}
+
+/// The kind a set takes: the key's own when it has one, else the word given, else text.
+fn kind_for(key: String, word: String) -> FieldKind {
+    let own = reserved_kind(key);
+    if !is_other(own) {
+        return own;
+    }
+    let k = FieldKind::parse(std::str::lower(std::str::trim(word)));
+    return if is_other(k) { FieldKind::Text } else { k };
+}
+
+/// Whether a kind is none the record knows: a key without one of its own, or a word misspelt.
+fn is_other(k: FieldKind) -> Bool {
+    return match k {
+        .Other(_) -> true,
+        _ -> false,
+    };
+}
+
+/// The record marked changed: its sequence raised and its time now.
+fn stamped(s: Status, now: Time) -> Status {
+    let mut out = s;
+    out.seq = out.seq + 1;
+    out.at = now;
+    return out;
+}
+
+/// The cap on a list, and whether it is counted per child (goals) or whole.
+fn cap_of(key: String) -> Int {
+    return match key {
+        "goals" -> GOALS_CAP,
+        "concerns" -> CONCERNS_CAP,
+        "initiatives" -> INITIATIVES_CAP,
+        _ -> 8,
+    };
+}
+
+/// An entry added, changed or dropped.
+fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
+    let own = reserved_kind(key);
+    let mut f = field_of(s, key);
+    if has_field(s, key) && f.kind != FieldKind::Items {
+        return StatusEdit { status: s, why: key + " is not a list" };
+    }
+    if own != FieldKind::Items && !is_other(own) {
+        return StatusEdit { status: s, why: key + " is not a list" };
+    }
+    f.kind = FieldKind::Items;
+    f.at = now;
+    let id = std::str::trim(d.id);
+    let mut out = s;
+    if d.op == "drop" {
+        let mut kept: bounded[Item; 8] = [];
+        let mut found = false;
+        for it in f.items {
+            if it.id == id {
+                found = true;
+            } else {
+                kept.push(it) or discard;
+            }
+        }
+        if !found {
+            return StatusEdit { status: s, why: key + " has no entry " + id };
+        }
+        f.items = kept;
+        let e = with_field(out, f);
+        return StatusEdit { status: stamped(e.status, now) };
+    }
+    let text = std::str::trim(d.text);
+    let to = std::str::trim(d.to);
+    if key == "goals" && len(to) == 0 {
+        return StatusEdit { status: s, why: "a goal is bound to a child: name it in to" };
+    }
+    let pri = if d.pri < 0 { 0 } else if d.pri > 3 { 3 } else { d.pri };
+    // a change to an entry that is there keeps its id, place and time
+    let n = f.items.count();
+    let mut i = 0;
+    while i < n && len(id) > 0 {
+        let it = f.items.at(i) or Item { };
+        if it.id == id {
+            let mut next = it;
+            if len(text) > 0 {
+                next.text = text;
+            }
+            if len(d.state) > 0 {
+                next.state = std::str::trim(d.state);
+            }
+            if len(to) > 0 {
+                next.to = to;
+            }
+            next.pri = pri;
+            f.items.set(i, next) or discard;
+            let e = with_field(out, f);
+            return StatusEdit { status: stamped(e.status, now) };
+        }
+        i = i + 1;
+    }
+    if len(text) == 0 {
+        return StatusEdit { status: s, why: "a new entry needs its text" };
+    }
+    out.made = out.made + 1;
+    let fresh = Item {
+        id: if len(id) > 0 { id } else { id_prefix(key) + "-" + to_string(out.made) },
+        pri: pri,
+        text: text,
+        state: if len(d.state) > 0 { std::str::trim(d.state) } else { "open" },
+        to: to,
+        at: now,
+    };
+    let placed = capped(f.items, fresh, cap_of(key), key == "goals");
+    f.items = placed.items;
+    let e = with_field(out, f);
+    if len(e.why) > 0 {
+        return e;
+    }
+    let mut res = e.status;
+    let mut said = "";
+    for gone in placed.gone {
+        res = with_drop(res, Dropped {
+            key: key,
+            item: gone,
+            why: "over the cap of " + to_string(cap_of(key))
+                + (if key == "goals" { " for " + gone.to } else { "" }),
+            at: now,
+        });
+        said = said + (if len(said) > 0 { "; " } else { "" }) + "dropped " + item_line(gone);
+    }
+    return StatusEdit { status: stamped(res, now), dropped: said };
+}
+
+/// What a list holds after one entry joins it, and what the cap pushed out.
+type Placed {
+    items: bounded[Item; 8];
+    gone: bounded[Item; 2];
+}
+
+/// The list with an entry joined, then the least urgent pushed out while the
+/// list is past its cap: counted per child when `per_child`, else whole. Of
+/// two equally urgent the older goes, so the newer intent stands.
+fn capped(items: bounded[Item; 8], fresh: Item, cap: Int, per_child: Bool) -> Placed {
+    let mut list = items;
+    let mut out = Placed { };
+    if list.count() >= 8 {
+        // the whole list is full: the least urgent of all makes room
+        let w = weakest(list, "", false);
+        out.gone.push(item_copy(list.at(w) or Item { })) or discard;
+        list = removed(list, w);
+    }
+    list.push(fresh) or discard;
+    let mut guard = 0;
+    while counted(list, fresh.to, per_child) > cap && guard < 8 {
+        let w = weakest(list, fresh.to, per_child);
+        out.gone.push(item_copy(list.at(w) or Item { })) or discard;
+        list = removed(list, w);
+        guard = guard + 1;
+    }
+    out.items = list;
+    return out;
+}
+
+fn counted(list: bounded[Item; 8], to: String, per_child: Bool) -> Int {
+    let mut n = 0;
+    for it in list {
+        if !per_child || it.to == to {
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+/// The index of the least urgent entry among those counted, the older of a tie.
+fn weakest(list: bounded[Item; 8], to: String, per_child: Bool) -> Int {
+    let mut best = -1;
+    let mut i = 0;
+    let n = list.count();
+    while i < n {
+        let it = list.at(i) or Item { };
+        if !per_child || it.to == to {
+            if best < 0 {
+                best = i;
+            } else {
+                let b = list.at(best) or Item { };
+                if it.pri > b.pri {
+                    best = i;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return if best < 0 { 0 } else { best };
+}
+
+fn removed(list: bounded[Item; 8], at: Int) -> bounded[Item; 8] {
+    let mut out: bounded[Item; 8] = [];
+    let mut i = 0;
+    for it in list {
+        if i != at {
+            out.push(it) or discard;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn with_drop(s: Status, d: Dropped) -> Status {
+    let mut out = s;
+    out.dropped.clear();
+    out.dropped.push(d) or discard;
+    for old in s.dropped {
+        out.dropped.push(
+            Dropped { key: old.key, item: item_copy(old.item), why: old.why, at: old.at },
+        ) or {
+            break;
+        };
+    }
+    return out;
+}
+
+/// A record as a value of its own, to store in another list.
+fn status_copy(s: Status) -> Status {
+    return Status {
+        id: s.id,
+        parent: s.parent,
+        kind: s.kind,
+        host: s.host,
+        seq: s.seq,
+        at: s.at,
+        bar: s.bar,
+        fields: s.fields,
+        dropped: s.dropped,
+        made: s.made,
+        ended: s.ended,
+    };
+}
+
+/// A record marked ended, at `now`: how it stays once its agent is gone.
+fn status_ended(s: Status, now: Time) -> Status {
+    let mut out = status_copy(s);
+    out.ended = true;
+    out.at = now;
+    return out;
+}
+
+/// An entry as a value of its own.
+fn item_copy(it: Item) -> Item {
+    return Item { id: it.id, pri: it.pri, text: it.text, state: it.state, to: it.to, at: it.at };
+}
+
+fn id_prefix(key: String) -> String {
+    return match key {
+        "goals" -> "G",
+        "concerns" -> "C",
+        "initiatives" -> "I",
+        _ -> std::str::upper(key[0..1]),
+    };
+}
+
+/// A field the harness writes: refused to the hands, put in here whole.
+fn harness_set(s: Status, f: Field, now: Time) -> Status {
+    let mut g = f;
+    g.harness = true;
+    let old = field_of(s, f.key);
+    if has_field(s, f.key)
+        && old.kind == g.kind
+        && old.text == g.text
+        && old.n == g.n
+        && old.of == g.of
+        && old.to == g.to
+    {
+        return s; // nothing new: the record keeps its sequence
+    }
+    g.at = now;
+    let e = with_field(s, g);
+    return stamped(e.status, now);
+}
+
+/// A harness field taken away, if it is there.
+fn harness_clear(s: Status, key: String, now: Time) -> Status {
+    if !has_field(s, key) {
+        return s;
+    }
+    return stamped(without_field(s, key), now);
+}
+
+// ---- the organization ----------------------------------------------------------
+
+/// The parent of a record's id: `<agent>` for `<agent>/<participant>`; for an
+/// agent its record says, so "" here.
+fn parent_in_id(id: String) -> String {
+    let (head, _) = std::str::cut_last(id, "/") or { return ""; };
+    return head;
+}
+
+/// Whether `viewer` may read the record: its own, its parent's, its children's.
+fn sees(viewer: String, viewer_parent: String, s: Status) -> Bool {
+    return s.id == viewer || s.id == viewer_parent || s.parent == viewer;
+}
+
+/// What one writer reads of the organization: the goals bound to it and its
+/// parent's gates, its own record, and each child's line, gates and
+/// concerns. One level each way; siblings never.
+fn org_view(me: Status, records: bounded[Status; 64]) -> String {
+    let mut out = std::str::builder_new();
+    for r in records {
+        if r.id != me.parent || len(me.parent) == 0 {
+            continue;
+        }
+        out = std::str::builder_append(out, "Your parent, " + r.id + ":\n");
+        let now = field_of(r, "now");
+        if len(now.text) > 0 {
+            out = std::str::builder_append(out, "  now: " + now.text + "\n");
+        }
+        for it in field_of(r, "goals").items {
+            if it.to == me.id {
+                out = std::str::builder_append(out, "  goal for you " + item_line(it) + "\n");
+            }
+        }
+        for d in r.dropped {
+            if d.key == "goals" && d.item.to == me.id {
+                out = std::str::builder_append(
+                    out,
+                    "  dropped goal for you " + item_line(d.item) + "\n",
+                );
+            }
+        }
+    }
+    let mine = readout(me);
+    out = std::str::builder_append(
+        out,
+        "Your own record (" + me.id + "):\n"
+            + (if len(mine) > 0 { indent(mine) } else { "  (empty)\n" }),
+    );
+    let mut heads = false;
+    for r in records {
+        if r.parent != me.id || r.id == me.id || r.ended {
+            continue;
+        }
+        if !heads {
+            out = std::str::builder_append(out, "Your children:\n");
+            heads = true;
+        }
+        let bar = bar_line(r);
+        out = std::str::builder_append(
+            out,
+            "  " + r.id + (if len(bar) > 0 { ": " + bar } else { "" }) + "\n",
+        );
+        for it in field_of(r, "concerns").items {
+            out = std::str::builder_append(out, "    concern " + item_line(it) + "\n");
+        }
+    }
+    return std::str::builder_finish(out);
+}
+
+fn indent(text: String) -> String {
+    let mut out = std::str::builder_new();
+    for line in std::str::split(text, "\n") {
+        if len(line) > 0 {
+            out = std::str::builder_append(out, "  " + line + "\n");
+        }
+    }
+    return std::str::builder_finish(out);
+}
+
+/// One question waiting on someone, from whichever record holds it.
+type Need {
+    /// The record that asks, and the field that holds the question.
+    from: String = "";
+    key: String = "";
+    text: String = "";
+    to: String = "";
+    at: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// Every gate on `who` across the records, oldest first: what waits on them.
+fn needs_of(records: bounded[Status; 64], who: String) -> bounded[Need; 32] {
+    let mut out: bounded[Need; 32] = [];
+    for r in records {
+        if r.ended {
+            continue;
+        }
+        for f in r.fields {
+            if f.kind == FieldKind::Gate && len(f.text) > 0 && f.to == who {
+                out.push(Need { from: r.id, key: f.key, text: f.text, to: f.to, at: f.at }) or {
+                    return out;
+                };
+            }
+        }
+    }
+    return out;
+}
+
+/// The record of that id among many; an empty one when absent.
+fn record_of(records: bounded[Status; 64], id: String) -> Status {
+    for r in records {
+        if r.id == id {
+            return r;
+        }
+    }
+    return Status { };
+}
+
+/// The newer of two copies of one record: the higher sequence, then the later time.
+fn newer(a: Status, b: Status) -> Bool {
+    return a.seq > b.seq || (a.seq == b.seq && a.at > b.at);
+}
+
+/// Many records with one more taken in: a copy older than the one held is ignored.
+fn taken(records: bounded[Status; 64], s: Status) -> bounded[Status; 64] {
+    let mut out = records;
+    let mut at = -1;
+    let n = out.count();
+    let mut i = 0;
+    while i < n && at < 0 {
+        let r = out.at(i) or Status { };
+        if r.id == s.id {
+            at = i;
+        }
+        i = i + 1;
+    }
+    if at < 0 {
+        out.push(s) or discard;
+        return out;
+    }
+    let held = out.at(at) or Status { };
+    if newer(s, held) || s.at > held.at {
+        out.set(at, s) or discard;
+    }
+    return out;
+}
+
+// ---- records kept outside wand -------------------------------------------------
+
+/// A status file of the plain kind other agents keep in a shared folder, read
+/// as a record: `heartbeat: <UTC time>` first, then a line per thread
+/// (`<thread> — <role> — <words> — [ids]`) and a `now: <words>` line. A line
+/// that says `needs user` or `needs-user:` is a gate on the person. Such a
+/// record is read, never written: its writer is outside wand. `mtime` is the
+/// file's, for a heartbeat that does not parse.
+fn external_status(scope: String, text: String, mtime: Time) -> Status {
+    let mut s = Status {
+        id: scope,
+        parent: "person",
+        kind: "external",
+        bar: "now,needs,threads",
+        at: mtime,
+    };
+    let mut threads = Field { key: "threads", kind: FieldKind::Items };
+    for raw in std::str::split(text, "\n") {
+        let line = std::str::trim(raw);
+        if len(line) == 0 {
+            continue;
+        }
+        if std::str::starts_with(line, "heartbeat:") {
+            let when = heartbeat_time(std::str::trim(std::str::trim_prefix(line, "heartbeat:")));
+            if is_set(when) {
+                s.at = when;
+            }
+            continue;
+        }
+        if std::str::starts_with(line, "stopped") {
+            s.ended = true;
+            continue;
+        }
+        if std::str::starts_with(line, "now:") {
+            s = with_field(
+                s,
+                Field { key: "now", text: std::str::trim(std::str::trim_prefix(line, "now:")) },
+            ).status;
+            if asks_person(line) {
+                s = with_field(
+                    s,
+                    Field {
+                        key: "needs",
+                        kind: FieldKind::Gate,
+                        to: "person",
+                        text: after_marker(line),
+                    },
+                ).status;
+            }
+            continue;
+        }
+        let (head, rest) = std::str::cut(line, " — ") or { continue; };
+        let (role_part, more) = std::str::cut(rest, " — ") or { (rest, "") };
+        let (words_part, _) = std::str::cut(more, " — ") or { (more, "") };
+        let id = std::str::trim(head);
+        let role = std::str::trim(role_part);
+        let words = std::str::trim(words_part);
+        threads.items.push(Item { id: id, state: role, text: words, pri: 2 }) or discard;
+        if asks_person(line) && !has_field(s, "needs") {
+            s = with_field(
+                s,
+                Field {
+                    key: "needs",
+                    kind: FieldKind::Gate,
+                    to: "person",
+                    text: id + ": " + after_marker(words),
+                },
+            ).status;
+        }
+    }
+    if threads.items.count() > 0 {
+        s = with_field(s, threads).status;
+    }
+    return s;
+}
+
+/// A heartbeat's time: `2026-12-15 16:16 UTC`, or an ISO time; unset when it is neither.
+fn heartbeat_time(words: String) -> Time {
+    let t = std::str::trim(words);
+    let iso = if std::str::ends_with(t, " UTC") {
+        std::str::replace(std::str::trim_suffix(t, " UTC"), " ", "T") + ":00Z"
+    } else {
+        t
+    };
+    if !std::time::can_parse_iso8601(iso) {
+        return `1970-01-01T00:00:00Z`;
+    }
+    let secs = std::time::parse_iso8601(iso) or { return `1970-01-01T00:00:00Z`; };
+    return std::time::time_from_unix(secs);
+}
+
+/// Whether a line declares a gate on the person, by the protocol's explicit words.
+fn asks_person(line: String) -> Bool {
+    let l = std::str::lower(line);
+    return std::str::contains(l, "needs user") || std::str::contains(l, "needs-user")
+        || std::str::contains(l, "waiting on user") || std::str::contains(l, "needs operator");
+}
+
+/// The words after a gate's marker, or the line when it has none.
+fn after_marker(line: String) -> String {
+    let (_, rest) = std::str::cut(line, ":") or { return line; };
+    let r = std::str::trim(rest);
+    return if len(r) > 0 { r } else { line };
+}
+
+// ---- the books on disk ---------------------------------------------------------
+
+/// The book an agent's directory holds, beside its record.
+fn status_book_path(root: String, id: String) -> String {
+    return agent_dir(root, id) + "/status.json";
+}
+
+/// The book written whole; "" when written, else why not.
+fn write_status_book(root: String, id: String, book: StatusBook) -> String {
+    let path = status_book_path(root, id);
+    let tmp = path + ".tmp";
+    std::io::fs::write_file(tmp, StatusBook::api_encode(book)) or {
+        return "cannot write " + tmp + ": " + err.kind;
+    };
+    std::io::fs::rename(tmp, path) or { return "cannot replace " + path + ": " + err.kind; };
+    return "";
+}
+
+fn read_status_book(root: String, id: String) -> StatusBook {
+    let text = std::io::fs::read_file(status_book_path(root, id)) or "";
+    let book = StatusBook::api_decode(text) or StatusBook { };
+    return book;
+}
+
+/// The agent's own record from its book; an empty one when it has none.
+fn status_book_record(root: String, id: String) -> Status {
+    for s in read_status_book(root, id).records {
+        if s.id == id {
+            return s;
+        }
+    }
+    return Status { };
+}
+
+/// The plain status files of a shared folder, `<name>.status`, each read as
+/// a record named for its file. One shell pass gives every file's time.
+fn shared_statuses(dir: String) -> bounded[Status; 16] {
+    let mut out: bounded[Status; 16] = [];
+    let script = "for f in \"$1\"/*.status; do [ -f \"$f\" ] && printf '%s\\t%s\\n' \"$(date -r \"$f\" +%s)\" \"$f\"; done";
+    let got = std::process::run("sh\n-c\n" + script + "\nsh\n" + dir) or { return out; };
+    for line in std::str::split(got.stdout, "\n") {
+        let (secs, path) = std::str::cut(line, "\t") or { continue; };
+        let (_, file) = std::str::cut_last(path, "/") or { ("", path) };
+        let scope = std::str::trim_suffix(file, ".status");
+        let text = std::io::fs::read_file(path) or { continue; };
+        let mtime = std::time::time_from_unix(std::str::parse_int(std::str::trim(secs)) or 0);
+        out.push(external_status(scope, text, mtime)) or { return out; };
+    }
+    return out;
+}

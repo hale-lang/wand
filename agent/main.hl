@@ -94,11 +94,23 @@ locus Registrar {
         known: core::Conversations = core::Conversations { };
         /// The session the record on disk names.
         written_for: String = "";
+        /// The status records the session writes, as the book beside the record keeps them.
+        book: loop::Statuses = loop::Statuses { };
     }
 
     bus {
         subscribe core::RowAppended as on_row;
         subscribe core::Opened as on_opened;
+        subscribe core::StatusSaid as on_status;
+    }
+
+    /// A record of this agent's changed or beat: the book beside the record is written again.
+    fn on_status(s: core::Status) {
+        self.book.keep(s);
+        let why = core::write_status_book(self.root, self.record.id, self.book.book());
+        if len(why) > 0 {
+            println(why);
+        }
     }
 
     fn on_opened(w: core::Where) {
@@ -174,6 +186,12 @@ locus Registrar {
     fn end() {
         self.record.ended = core::clock();
         self.write();
+        // the records end with the agent, so a reader shows them ended rather than stale
+        let mut ended = core::StatusBook { };
+        for st in self.book.book().records {
+            ended.records.push(core::status_ended(st, core::clock())) or { break; };
+        }
+        let _ = core::write_status_book(self.root, self.record.id, ended);
     }
 }
 
@@ -206,6 +224,7 @@ main locus Agent {
         one_shell_done_voice: count publishers(topic loop::ShellDone) == 1;
         one_mcp_list_voice: count publishers(topic loop::McpListed) == 1;
         one_offer_voice: count publishers(topic core::HandsOffered) == 1;
+        one_status_voice: count publishers(topic core::StatusSaid) == 1;
         // the desk is the one way in, and it never calls the loop or the hands itself
         one_command_voice: count publishers(topic core::Command) == 1;
         desk_never_loops: forbid reaches(desk_g, session_g) via { calls };
@@ -283,6 +302,8 @@ main locus Agent {
             admin_allowed: self.admin_allowed,
             manage: self.manage,
             agents_root: self.agents_root,
+            agent: self.record.id,
+            parent_agent: self.record.parent,
         };
         streamer: loop::Streamer = loop::Streamer { };
         side: loop::Sidecar = loop::Sidecar { };
@@ -304,6 +325,7 @@ main locus Agent {
         core::AdminActed: self.hub requires: [screen], bound: 64, on_full: drop_old;
         core::AgentsListed: self.hub requires: [screen], bound: 4, on_full: drop_old;
         core::HandsOffered: self.hub requires: [screen], bound: 8, on_full: drop_old;
+        core::StatusSaid: self.hub requires: [screen], bound: 64, on_full: drop_old;
     }
     placement {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
@@ -390,6 +412,7 @@ fn main() {
         mode: l.mode,
         identity: l.identity,
         backend: l.backend,
+        parent: if len(l.parent) > 0 { l.parent } else { "person" },
         started: now,
         changed: now,
     };
