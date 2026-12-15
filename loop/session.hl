@@ -1351,6 +1351,50 @@ locus Session {
         }
     }
 
+    /// The main conversation before turn `n`, quoted with the person and main
+    /// named, for a thread that is to speak as itself and not as main going on.
+    // @unbounded: one quoted line per turn of the session's history
+    @unbounded
+    fn quoted_history(conv: String, n: Int) -> String {
+        let mut quoted = std::str::builder_new();
+        for t in self.history_main(conv, n) {
+            quoted = std::str::builder_append(quoted, core::quoted_line(t.role, t.content));
+        }
+        return std::str::builder_finish(quoted);
+    }
+
+    /// What the person and a participant said to each other before turn
+    /// `n`, since the last compaction: each ask and the answer that settled it.
+    // @unbounded: two turns per exchange, within the history's bound
+    @unbounded
+    fn earlier_exchanges(
+        conv: String,
+        n: Int,
+        name: String,
+        compacted: Int
+    ) -> bounded[model::Turn; 256] {
+        let mut out: bounded[model::Turn; 256] = [];
+        let mut asked_turn = 0;
+        let mut asked = "";
+        for k in 0..self.record.events.len() {
+            let e = self.record.events.get(k) or core::TurnEvent { };
+            if e.conv != conv || e.turn >= n || e.turn <= compacted {
+                continue;
+            }
+            if e.kind == core::EventKind::Entry && e.thread == "you" && e.purpose == "meta" {
+                asked_turn = e.turn;
+                asked = e.detail;
+            }
+            if e.kind == core::EventKind::Exit && e.thread == name && e.status == "done"
+                && e.turn == asked_turn
+            {
+                out.push(model::Turn { role: "user", content: asked }) or { break; };
+                out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+            }
+        }
+        return out;
+    }
+
     /// A participant's check-in: a turn of its own thread, reading the
     /// conversation the person has had with main, answering the person.
     // @unbounded: one turn's history, as long as the record it reads
@@ -1371,12 +1415,8 @@ locus Session {
         let held = self.hands_for(conv, n, p.name, model::Purpose::Meta);
         let c = self.record.conversations.get(self.record.index_of(conv)) or core::Conversation { };
         let now = core::clock();
-        // the conversation goes in quoted, person and main by name, so the participant
-        // speaks as itself and not as the main thread continuing
-        let mut quoted = std::str::builder_new();
-        for t in self.history_main(conv, n) {
-            quoted = std::str::builder_append(quoted, core::quoted_line(t.role, t.content));
-        }
+        // the conversation goes in quoted, so the participant speaks as itself
+        let quoted = self.quoted_history(conv, n);
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
@@ -1391,37 +1431,16 @@ locus Session {
         if spoken {
             history.push(model::Turn {
                 role: "user",
-                content: core::spoken_preamble(c.goal, std::str::builder_finish(quoted)),
+                content: core::spoken_preamble(c.goal, quoted),
             }) or discard;
-            // what the person and this participant have said to each other before
-            let total = self.record.events.len();
-            let mut k = 0;
-            let mut asked_turn = 0;
-            let mut asked = "";
-            while k < total {
-                let e = self.record.events.get(k) or core::TurnEvent { };
-                k = k + 1;
-                if e.conv != conv || e.turn >= n || e.turn <= c.compacted {
-                    continue;
-                }
-                if e.kind == core::EventKind::Entry && e.thread == "you" && e.purpose == "meta" {
-                    asked_turn = e.turn;
-                    asked = e.detail;
-                }
-                if e.kind == core::EventKind::Exit && e.thread == p.name && e.status == "done"
-                    && e.turn == asked_turn
-                {
-                    history.push(model::Turn { role: "user", content: asked }) or { break; };
-                    history.push(model::Turn { role: "assistant", content: e.detail }) or {
-                        break;
-                    };
-                }
+            for t in self.earlier_exchanges(conv, n, p.name, c.compacted) {
+                history.push(t) or { break; };
             }
             history.push(model::Turn { role: "user", content: said }) or discard;
         } else {
             history.push(model::Turn {
                 role: "user",
-                content: core::checkin_ask(p.name, c.goal, std::str::builder_finish(quoted)),
+                content: core::checkin_ask(p.name, c.goal, quoted),
             }) or discard;
         }
         self.post_event(
@@ -2040,10 +2059,7 @@ locus Session {
         let now = core::clock();
         let w = self.record.workflow_of(id);
         let role = self.thread_role(id, "planner", "think.deep");
-        let mut quoted = std::str::builder_new();
-        for t in self.history_main(id, n) {
-            quoted = std::str::builder_append(quoted, core::quoted_line(t.role, t.content));
-        }
+        let said = self.quoted_history(id, n);
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
@@ -2053,7 +2069,6 @@ locus Session {
                 self.planner_hat(id),
             ),
         }) or discard;
-        let said = std::str::builder_finish(quoted);
         if len(said) > 0 {
             history.push(model::Turn {
                 role: "user",
