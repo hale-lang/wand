@@ -96,8 +96,9 @@ topic ContextKnown {
     subject: "wand.model.context";
 }
 
-/// A beat of the agent's clock, a few seconds apart: the session looks at
-/// what it cannot be told, the children it delegated to.
+/// A beat of the agent's clock, a second apart: the session runs the
+/// watches that are due, and every fifth beat looks at what it cannot be
+/// told, the children it delegated to.
 type Beat {
     n: Int = 0;
 }
@@ -131,14 +132,33 @@ topic McpListed {
     subject: "wand.mcp.tools";
 }
 
-/// Something the agent keeps fresh for a `watch[name]` pane: an admin read row,
-/// asked again every so many seconds, its answer kept under `.wand/watch/`.
+/// Something the agent keeps fresh for a `watch[name]` pane: an admin read row
+/// asked again every so many seconds, or a shell command run as often, its
+/// answer kept under `.wand/watch/`.
 type Watch {
     name: String = "";
     every_s: Int = 5;
     row: String = "";
     args: String = "{}";
+    /// The shell command, for a watch that is one; "" for a row.
+    command: String = "";
     last: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// The session asks for a watched command to be run: the streamer's side
+/// runs it, off the session's thread, and writes what it printed.
+type ShellAsk {
+    name: String = "";
+    command: String = "";
+    /// The tree it runs in, and where its output is kept.
+    root: String = "";
+    out: String = "";
+    limit_s: Int = 5;
+}
+
+topic ShellAsked {
+    payload: ShellAsk;
+    subject: "wand.shell.ask";
 }
 
 /// Who performs a step: the thread it runs as, the role it speaks in, how its

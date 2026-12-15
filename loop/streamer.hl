@@ -194,6 +194,28 @@ locus Streamer {
 /// One turn's tool loop: the model called round by round, each call it asks
 /// for run through the hands under the policy, until it answers or the
 /// budget runs out. Born for one ask, gone when the turn has ended.
+/// The watched commands: each is run here, on a thread of its own, in the
+/// session's tree, with the key variables unset and a limit on how long it
+/// may take. What it printed is written where the pane reads it, whole or
+/// not at all. One at a time: a slow command delays the next watch, never a turn.
+locus Shells {
+    bus {
+        subscribe ShellAsked as on_shell;
+    }
+
+    fn on_shell(a: ShellAsk) {
+        let ran = hands::run_cmd("sh\n-c\n" + a.command, a.root, a.limit_s * 1s) or {
+            std::io::fs::write_file(a.out, "(" + err.reason + ")") or discard;
+            return;
+        };
+        let printed = hands::clipped(ran.stdout + ran.stderr);
+        let shown = core::watch_shown(printed, ran.code, ran.timed_out, a.limit_s);
+        // written beside and moved over, so a pane never reads half of it
+        std::io::fs::write_file(a.out + ".new", shown) or { return; };
+        std::io::fs::rename(a.out + ".new", a.out) or discard;
+    }
+}
+
 locus Worker {
     params {
         a: StreamAsk = StreamAsk { };

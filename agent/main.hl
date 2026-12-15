@@ -179,7 +179,7 @@ locus Registrar {
 
 group session_g = { loop::Session };
 group desk_g = { Desk, Registrar };
-group streamer_g = { loop::Streamer, loop::Sidecar };
+group streamer_g = { loop::Streamer, loop::Sidecar, loop::Shells };
 group admin_g = { loop::Admin };
 group hands_g = { hands::* };
 group dial = { std::http::* };
@@ -202,6 +202,7 @@ main locus Agent {
         one_notice_voice: count publishers(topic core::Notice) == 1;
         one_tick_voice: count publishers(topic loop::Tick) == 1;
         one_mcp_ask_voice: count publishers(topic loop::McpAsked) == 1;
+        one_shell_ask_voice: count publishers(topic loop::ShellAsked) == 1;
         one_mcp_list_voice: count publishers(topic loop::McpListed) == 1;
         one_offer_voice: count publishers(topic core::HandsOffered) == 1;
         // the desk is the one way in, and it never calls the loop or the hands itself
@@ -284,6 +285,7 @@ main locus Agent {
         };
         streamer: loop::Streamer = loop::Streamer { };
         side: loop::Sidecar = loop::Sidecar { };
+        shells: loop::Shells = loop::Shells { };
         registrar: Registrar = Registrar { root: self.agents_root, record: self.record };
     }
     bus {
@@ -306,6 +308,7 @@ main locus Agent {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
         streamer: cooperative(pool = net) where async_io; // the workers park on their model calls
         side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
+        shells: cooperative(pool = shells); // its own thread: a watched command that is slow holds only the next one
     }
 
     run() {
@@ -315,7 +318,8 @@ main locus Agent {
         while !self.draining && !self.desk.quit {
             std::time::sleep(200ms);
             i = i + 1;
-            if i >= 25 {
+            // a beat a second: the timers of the watches run on it
+            if i >= 5 {
                 i = 0;
                 beats = beats + 1;
                 loop::Tick <- loop::Beat { n: beats };
