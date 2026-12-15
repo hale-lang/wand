@@ -1,0 +1,115 @@
+// A step settles: how its end reads, what a failure fences off in its
+// stage, and where the run goes once the stage has settled. The session
+// does what these say (cancels, stops, writes); these decide it.
+
+/// Whether a step's finish is a failure: its `Work::fail`, or its model call failing.
+fn step_failed(finish: String) -> Bool {
+    return finish == "work_failed" || finish == "failed";
+}
+
+/// How a step's end reads, by its finish.
+fn step_how(finish: String) -> String {
+    return match finish {
+        "work_done" -> "done",
+        "work_failed" -> "failed",
+        "failed" -> "failed (the model call failed)",
+        _ -> "done (the thread stopped without calling Work::done)",
+    };
+}
+
+/// What a member's failure fences off in its stage: the run with the
+/// unstarted members and those delegated to a child agent skipped, the
+/// turns of the members still running (to cancel) and the child agents (to stop).
+type Fence {
+    run: Run = Run { };
+    cancel_turns: bounded[Int; 32];
+    stop_children: bounded[String; 32];
+}
+
+fn fenced(w: Workflow, r: Run, failed_at: Int) -> Fence {
+    let stage = (w.steps.at(failed_at) or Step { }).stage;
+    let mut run = run_copy(r);
+    let mut cancel: bounded[Int; 32] = [];
+    let mut stop: bounded[String; 32] = [];
+    let mut j = 0;
+    for other in w.steps {
+        if other.stage == stage && j != failed_at {
+            let running = r.turns.at(j) or 0;
+            let child = r.children.at(j) or "";
+            if running > 0 {
+                cancel.push(running) or discard;
+            } else if len(child) > 0 {
+                stop.push(child) or discard;
+                run.children.set(j, "") or discard;
+                run.states.set(j, StepState::Skipped) or discard;
+            } else if (r.states.at(j) or StepState::Pending) == StepState::Pending {
+                run.states.set(j, StepState::Skipped) or discard;
+            }
+        }
+        j = j + 1;
+    }
+    return Fence { run: run, cancel_turns: cancel, stop_children: stop };
+}
+
+/// Where the run goes once the stage of step `k` has settled, with a note
+/// for the plan's record when it is one ("" otherwise). A loop step that
+/// says `again` runs again; a route step that says `next: <name>` goes to
+/// that step, skipping those between (or on in order when there is none of
+/// that name); anything else goes to the next stage. A stage with a failed
+/// member goes nowhere.
+type After {
+    run: Run = Run { };
+    note: String = "";
+}
+
+fn after_stage(w: Workflow, r: Run, k: Int, said: String) -> After {
+    let st = w.steps.at(k) or Step { };
+    let mut out = After { run: run_copy(r) };
+    if members_in(w, r, st.stage, StepState::Failed) > 0 {
+        return out;
+    }
+    let words = said.trim().lower();
+    if st.kind == StepKind::Loop && words.starts_with("again") {
+        out.run.states.set(k, StepState::Active) or discard;
+        return out;
+    }
+    if st.kind == StepKind::Route && words.starts_with("next:") {
+        let target = route_target(said);
+        let to = step_named(w, target, k + 1);
+        if to < 0 {
+            out.note = "no step named " + target + " after " + st.name + "; going on in order";
+            out.run.step = next_stage_start(w, st.stage);
+            return out;
+        }
+        let mut run = run_copy(r);
+        for j in (k + 1)..to {
+            run.states.set(j, StepState::Skipped) or discard;
+        }
+        run.step = to;
+        return After { run: run };
+    }
+    out.run.step = next_stage_start(w, st.stage);
+    return out;
+}
+
+/// The step a route names: the first word after `next:`, without a closing stop or comma.
+fn route_target(text: String) -> String {
+    let (_, named) = text.trim().cut(":") or("", "");
+    let (line, _) = named.trim().cut("\n") or(named.trim(), "");
+    let (first, _) = line.trim().cut(" ") or(line.trim(), "");
+    return first.trim().trim_suffix(".").trim_suffix(",");
+}
+
+/// A run as a value of its own, to change without changing the one it was read from.
+fn run_copy(r: Run) -> Run {
+    return Run {
+        conv: r.conv,
+        workflow: r.workflow,
+        revision: r.revision,
+        step: r.step,
+        states: r.states,
+        results: r.results,
+        turns: r.turns,
+        children: r.children,
+    };
+}
