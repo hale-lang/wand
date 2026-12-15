@@ -1,0 +1,44 @@
+// Which part of the view has the keys, and the order ctrl-w goes round them.
+import ".." as ui;
+
+fn main() {
+    std::test::assert(
+        ui::focus_of_leaf("transcript", "") == ui::Focus::Transcript,
+        "the transcript",
+    );
+    std::test::assert(ui::focus_of_leaf("events", "") == ui::Focus::Events, "the events");
+    std::test::assert(
+        ui::focus_of_leaf("log", "ops guard") == ui::Focus::Pane("log[ops guard]"),
+        "a log pane by its leaf",
+    );
+    std::test::assert(
+        ui::focus_of_leaf("file", "a.md") != ui::focus_of_leaf("file", "b.md"),
+        "two file panes are two foci",
+    );
+    std::test::assert(
+        ui::focus_of_leaf("strip", "") == ui::Focus::Ask,
+        "the strip takes none: there is nothing in it to scroll",
+    );
+
+    let mut order: bounded[ui::Focus; 16] = [];
+    for leaf in ["transcript", "events", "strip", "tools", "events"] {
+        order = ui::with_focus(order, ui::focus_of_leaf(leaf, ""));
+    }
+    std::test::assert_eq_int(order.count(), 3, "each pane once, the strip not at all");
+    std::test::assert(
+        ui::next_focus(order, ui::Focus::Ask) == ui::Focus::Transcript,
+        "from the prompt, the first pane",
+    );
+    std::test::assert(
+        ui::next_focus(order, ui::Focus::Transcript) == ui::Focus::Events,
+        "then the next",
+    );
+    std::test::assert(
+        ui::next_focus(order, ui::Focus::Tools) == ui::Focus::Ask,
+        "after the last, the prompt",
+    );
+    std::test::assert(
+        ui::next_focus(order, ui::Focus::Hat) == ui::Focus::Ask,
+        "a focus the layout no longer shows goes back to the prompt",
+    );
+}

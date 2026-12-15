@@ -480,6 +480,11 @@ const KB_JSON: String = """
       "text": "The pages that open one thing of a session: its workflow, one of its\nturns, one of its events.\n\nDeclares: WORKFLOW_GRAMMAR, workflow_title, workflow_row, draw_workflow_page, turn_listing, turn_table_rows, draw_turn_page, event_title, event_detail_label, event_keys, draw_event_page"
      },
      {
+      "topic": "module/ui/focus.hl",
+      "title": "module ui/focus.hl",
+      "text": "Which part of the conversation view has the keys: the prompt, or one of\nthe panes the layout shows. ctrl-w goes round them in the layout's order.\n\nDeclares: Focus, focus_of_leaf, next_focus, with_focus"
+     },
+     {
       "topic": "module/ui/form.hl",
       "title": "module ui/form.hl",
       "text": "A form: a page that is a title, rows of a label and a value, and a line\nthat says what the keys do. The pages that edit one thing (the settings,\na gateway, a hat, a participant) are each a form; what their rows are and\nwhat an edit does to them is each page's own, and the drawing is here.\n\nDeclares: Press, FormRow, Form, press_hint, LABEL_WIDTH, draw_form, Edited, refused, Said"
