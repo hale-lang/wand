@@ -1,0 +1,27 @@
+// A round of many calls keeps every call's rows: none takes another's place
+// in the turn's record, nor the round's own.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "many-calls" };
+    let _ = w.new_session();
+    let mut calls = "";
+    for i in 0..20 {
+        calls = calls + (if i > 0 { "," } else { "" })
+            + "{\"name\":\"Files__list\",\"arguments\":\"{}\"}";
+    }
+    w.script(e2e::rule("list it all", 1, "", "", "[" + calls + "]") + e2e::say("", "Listed."));
+    let turn = w.prompt("list it all");
+    let mut seen = 0;
+    for word in w.calls(turn).split(" ") {
+        if word == "Files::list:ok" {
+            seen = seen + 1;
+        }
+    }
+    std::test::assert_eq_int(
+        seen,
+        20,
+        "every call of the round is in the record: " + w.calls(turn),
+    );
+    std::test::assert_eq_str(w.turn_state(turn), "done", "and settled");
+}

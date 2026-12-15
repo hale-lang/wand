@@ -4,7 +4,7 @@ import ".." as core;
 fn main() {
     let at = `2026-12-15T10:00:00Z`;
     std::test::assert_eq_int(core::call_seq(0, 0), 1000, "the first call of the first round");
-    std::test::assert_eq_int(core::call_seq(2, 3), 1215, "five rows a call, a hundred a round");
+    std::test::assert_eq_int(core::call_seq(2, 3), 3015, "five rows a call, a thousand a round");
 
     let running = core::ToolCalled { conv: "c1", turn: 3, name: "Ops::exec", status: "running" };
     let asking = core::ToolCalled { conv: "c1", turn: 3, name: "Ops::exec", status: "asking" };
@@ -128,4 +128,18 @@ fn main() {
     std::test::assert_eq_str(core::answer_status("yes"), "yes", "an approval answered yes");
     std::test::assert_eq_str(core::answer_status("no"), "no", "no");
     std::test::assert_eq_str(core::answer_status(""), "no answer", "or not at all");
+
+    // a round's calls and its model row never share a seq, nor run into the next round's
+    std::test::assert(
+        core::call_seq(2, 18) != core::round_seq(2),
+        "the nineteenth call is not the round's row",
+    );
+    std::test::assert(
+        core::call_seq(2, 198) + 4 < core::round_seq(2),
+        "nor is the last call a round holds",
+    );
+    std::test::assert(
+        core::round_seq(2) < core::call_seq(3, 0),
+        "and the next round begins after it",
+    );
 }

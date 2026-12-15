@@ -3,10 +3,19 @@
 // the guard's precheck and inspection. Each is built from the call as the
 // loop told it; the session places them.
 
-/// Where a call's rows sit in its turn: room for 20 calls a round, five
-/// rows each (call, result, precheck or verdict, inspection, approval).
+/// A round's rows take a block of seqs of their own: its calls first, five
+/// seqs each (the call, what came back, a ruling, the guard's reading, the
+/// person's answer), and the round's model row last. A round holds 199 calls.
+const ROUND_BLOCK: Int = 1000;
+
+/// Where a call's rows begin in its turn.
 fn call_seq(round: Int, index: Int) -> Int {
-    return 1000 + round * 100 + index * 5;
+    return 1000 + round * ROUND_BLOCK + index * 5;
+}
+
+/// Where a round's model row stands in its turn: after every call it can make.
+fn round_seq(round: Int) -> Int {
+    return 1000 + round * ROUND_BLOCK + ROUND_BLOCK - 5;
 }
 
 /// Whether a call is still under way: running, or waiting for the person.
