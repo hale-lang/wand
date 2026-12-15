@@ -225,6 +225,11 @@ const KB_JSON: String = """
       "text": "Persistence: conversations, turns and events as append-only JSONL under\nthe workspace's `.wand/`, one file per conversation. Each line is a Row\nthe api codec writes and reads; a later row for the same thing replaces\nthe earlier one when the files are folded back at startup. The directory\nignores itself, so it never lands in the repo it sits in.\n\nDeclares: RowKind, Row, wand_dir, conversations_dir, conversation_path, call_path, call_file, ensure_wand_dir, append_row, stored_conversation_ids, sorted_ids, read_conversation, id_number, remove_conversation"
      },
      {
+      "topic": "module/core/planner_reads.hl",
+      "title": "module core/planner_reads.hl",
+      "text": "What the planner's answers say. It answers a goal with a plan (a title and\nits steps, as JSON), and after a step or a person's note with what to do\nnext. These read an answer; the session does what it says.\n\nDeclares: ReplanAction, PlanRead, read_plan, ReplanRead, read_replan, amended_steps"
+     },
+     {
       "topic": "module/core/record.hl",
       "title": "module core/record.hl",
       "text": "The record of sessions in memory: conversations, turns, events, workflows,\nruns and amendments, folded from their rows. The session holds the one\nthat is the truth and writes every change as a row; a screen holds a\nmirror fed by the same rows. Both read it the same way, so a lookup is\nwritten once, here.\n\nDeclares: RowAppended, Said, Notice, Ask, Command, Where, Opened, Removed, Seen, SeenTurns, Record"

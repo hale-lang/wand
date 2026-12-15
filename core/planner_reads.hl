@@ -1,0 +1,99 @@
+// What the planner's answers say. It answers a goal with a plan (a title and
+// its steps, as JSON), and after a step or a person's note with what to do
+// next. These read an answer; the session does what it says.
+
+/// What the planner says to do after a step or a note.
+@wire_case(snake)
+type ReplanAction = enum {
+    /// Go on with the plan as it is.
+    Continue,
+    /// Replace the steps not yet settled with new ones.
+    Amend,
+    /// The goal is reached.
+    Finish,
+    Other(String) `json:",other"`,
+};
+
+/// A plan as the planner gave it, read.
+type PlanRead {
+    /// Whether there was a plan to read.
+    ok: Bool = false;
+    title: String = "";
+    steps: ParsedSteps = ParsedSteps { };
+    /// The planner's event row: its status and its words.
+    status: String = "";
+    detail: String = "";
+}
+
+/// The planner's answer to a goal, read: a JSON object with a `title` and
+/// `steps`. Without one, or with steps that do not parse, there is no plan,
+/// and the row says why and what was said.
+fn read_plan(said: String) -> PlanRead {
+    let json = json_object_in(said);
+    let title = std::json::find_string_field(json, "title");
+    let parsed = parse_steps(steps_from_json(std::json::find_field_raw(json, "steps")));
+    if len(json) == 0 || len(parsed.why) > 0 {
+        let why = if len(parsed.why) > 0 { " (" + parsed.why + ")" } else { "" };
+        return PlanRead {
+            status: "unparsed",
+            detail: "the planner gave no plan I could read" + why + ". It said: " + said,
+        };
+    }
+    return PlanRead {
+        ok: true,
+        title: title,
+        steps: parsed,
+        status: f"planned {parsed.steps.count()} steps",
+        detail: title + ": " + steps_text(parsed.steps),
+    };
+}
+
+/// The planner's answer after a step or a note, read.
+type ReplanRead {
+    action: ReplanAction = ReplanAction::Other("");
+    /// What it says to the person.
+    reply: String = "";
+    /// The steps it proposes, in the grammar, when it amends.
+    steps: String = "";
+    /// Its event row: the action as said (`unparsed` when none was), and its reply or its words.
+    status: String = "";
+    detail: String = "";
+}
+
+fn read_replan(said: String) -> ReplanRead {
+    let json = json_object_in(said);
+    let word = std::json::find_string_field(json, "action");
+    let reply = std::json::find_string_field(json, "reply");
+    return ReplanRead {
+        action: ReplanAction::parse(word),
+        reply: reply,
+        steps: steps_from_json(std::json::find_field_raw(json, "steps")),
+        status: if len(word) > 0 { word } else { "unparsed" },
+        detail: if len(reply) > 0 { reply } else { said },
+    };
+}
+
+/// A workflow amended: its first `settled` steps stay as they were, and the
+/// steps `text` names replace the rest. `why` says when they do not parse.
+fn amended_steps(w: Workflow, settled: Int, text: String) -> ParsedSteps {
+    let parsed = parse_steps(text);
+    let mut out = ParsedSteps { why: parsed.why };
+    for kept in w.steps {
+        if out.steps.count() >= settled {
+            break;
+        }
+        out.steps.push(
+            Step {
+                name: kept.name,
+                at: kept.at,
+                kind: kept.kind,
+                brief: kept.brief,
+                stage: kept.stage,
+            },
+        ) or discard;
+    }
+    for st in parsed.steps {
+        out.steps.push(st) or discard;
+    }
+    return out;
+}
