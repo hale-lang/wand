@@ -116,6 +116,17 @@ fn approve_known(a: Approve) -> Bool {
     };
 }
 
+/// Whether the approve mode answers an ask for the person: `auto` a hand's
+/// policy ask but not the ops position's (`verdict` "ask"), `all` both. A
+/// change to the scope the person accepted (`scope`) no mode answers: what
+/// runs without them, and where, is theirs alone to widen.
+fn mode_answers(mode: Approve, verdict: String, scope: Bool) -> Bool {
+    if scope {
+        return false;
+    }
+    return mode == Approve::All || (mode == Approve::Auto && verdict != "ask");
+}
+
 /// The approve mode after this one, as a key cycles them: ask, auto, all.
 fn approve_next(a: Approve) -> Approve {
     return match a {

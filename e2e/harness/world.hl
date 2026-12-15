@@ -392,6 +392,21 @@ locus World {
         return false;
     }
 
+    /// Whether a call of the session waits for the person's yes or no.
+    fn waiting() -> Bool {
+        let _ = self.load();
+        let n = self.record.events.len();
+        let mut i = 0;
+        while i < n {
+            let e = self.record.events.get(i) or core::TurnEvent { };
+            i = i + 1;
+            if e.conv == self.conv && e.kind == core::EventKind::Ask && e.status == "waiting…" {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// How a turn ended: done, failed, cancelled, …
     fn turn_state(turn: Int) -> String {
         return core::TurnState::name(self.record.turn_of(self.conv, turn).state);

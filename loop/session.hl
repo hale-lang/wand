@@ -3958,9 +3958,9 @@ locus Session {
             return;
         }
         let mode = self.settings.approve;
-        let ops_ask = self.pending.verdict == "ask";
-        if mode == core::Approve::All || (mode == core::Approve::Auto && !ops_ask) {
-            let name = self.pending.name;
+        let t = self.pending;
+        if core::mode_answers(mode, t.verdict, core::changes_scope(t.name, t.args)) {
+            let name = t.name;
             self.answer_ask("yes");
             self.say(f"allowed {name} (approve: {core::Approve::name(mode)})");
         }

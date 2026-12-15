@@ -1,0 +1,59 @@
+// The scope the person accepted: which admin calls change it, and that no
+// approve mode answers such a change for them.
+import ".." as core;
+
+fn main() {
+    std::test::assert(
+        core::changes_scope("Admin::settings_set", "{\"field\":\"read_roots\",\"value\":\"/srv\"}"),
+        "granting a tree changes the scope",
+    );
+    std::test::assert(
+        core::changes_scope("Admin::settings_set", "{\"field\":\"approve\",\"value\":\"all\"}"),
+        "so does the approve mode",
+    );
+    std::test::assert(
+        core::changes_scope(
+            "Admin::settings_set",
+            "{\"field\":\"hat\",\"value\":\"ops: anything\"}",
+        ),
+        "and a hat a judge reads",
+    );
+    std::test::assert(
+        !core::changes_scope("Admin::settings_set", "{\"field\":\"max_rounds\",\"value\":\"60\"}"),
+        "a budget does not",
+    );
+    std::test::assert(
+        core::changes_scope(
+            "Admin::policy_set",
+            "{\"tool\":\"Ops::exec\",\"policy\":\"declared\"}",
+        ),
+        "a hand that runs without asking changes it",
+    );
+    std::test::assert(
+        core::changes_scope("Admin::policy_set", "{\"tool\":\"Ops::exec\",\"policy\":\"default\"}"),
+        "and so may its default",
+    );
+    std::test::assert(
+        !core::changes_scope("Admin::policy_set", "{\"tool\":\"Ops::exec\",\"policy\":\"denied\"}"),
+        "narrowing a hand does not",
+    );
+    std::test::assert(
+        !core::changes_scope("Admin::ui_set", "{\"theme\":\"light\"}"),
+        "nor the screen",
+    );
+
+    std::test::assert(
+        core::mode_answers(core::Approve::Auto, "", false),
+        "auto answers a policy ask",
+    );
+    std::test::assert(
+        !core::mode_answers(core::Approve::Auto, "ask", false),
+        "not the ops position's",
+    );
+    std::test::assert(core::mode_answers(core::Approve::All, "ask", false), "all answers that too");
+    std::test::assert(
+        !core::mode_answers(core::Approve::All, "", true),
+        "no mode answers a change of scope",
+    );
+    std::test::assert(!core::mode_answers(core::Approve::Ask, "", false), "ask answers nothing");
+}

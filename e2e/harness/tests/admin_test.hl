@@ -1,4 +1,5 @@
-// The admin position: switched to, it says hello unless a setting says not to.
+// The admin position: switched to, it says hello unless a setting says not to;
+// under `approve: auto` its writes answer themselves, but a change of scope waits for the person.
 import ".." as e2e;
 import "../../../core" as core;
 
@@ -71,4 +72,47 @@ fn main() {
         "m2",
         "the binding is in the settings",
     );
+
+    // approve auto: a budget answers itself, a change of scope waits for the person
+    let mut auto = w.settings();
+    auto.approve = core::Approve::Auto;
+    w.use_settings(auto);
+    std::time::sleep(300ms);
+    w.tell("admin on");
+    w.script(
+        e2e::call(
+            "raise the budget",
+            1,
+            "Admin__settings_set",
+            r#"{"field":"max_rounds","value":"60"}"#,
+        )
+            + e2e::say("", "Raised."),
+    );
+    let budget = w.prompt("raise the budget");
+    std::test::assert_eq_str(w.calls(budget), "Admin::settings_set:ok", "a budget answers itself");
+    std::test::assert_eq_int(w.settings().max_rounds, 60, "and is set");
+    w.script(
+        e2e::call(
+            "grant a tree",
+            1,
+            "Admin__settings_set",
+            r#"{"field":"read_roots","value":"/srv"}"#,
+        )
+            + e2e::say("", "Asked."),
+    );
+    w.command("prompt grant a tree");
+    let mut tries = 0;
+    while tries < 200 && !w.waiting() {
+        std::time::sleep(50ms);
+        tries = tries + 1;
+    }
+    std::test::assert(w.waiting(), "a change of scope waits for the person, under auto");
+    w.command("answer no");
+    let grant = w.settle();
+    std::test::assert_eq_str(
+        w.calls(grant),
+        "Admin::settings_set:refused",
+        "and the person said no",
+    );
+    std::test::assert_eq_str(w.settings().read_roots, "", "so no tree is granted");
 }
