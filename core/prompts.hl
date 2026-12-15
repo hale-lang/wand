@@ -26,26 +26,32 @@ fn title_ask(prompt: String) -> String {
 }
 
 /// What the planner is asked when the person sets a goal: the plan, as JSON.
-fn plan_ask(c: Conversation) -> String {
+/// `hat` is the planner's hat as a layer of a prompt ("" when it wears none),
+/// read before the answer's form.
+fn plan_ask(c: Conversation, hat: String) -> String {
     return "You are the planner thread of a coding harness. The person set this goal: "
         + c.goal + "\n\n"
         + "Write the plan that delivers it as ordered steps. Each step is performed by one agent thread with these hands: "
         + "read, search, list, edit and write files; run the repo's check, tests, build and formatter; git status, diff, commit; "
         + "fetch web pages and search public sources; run a shell command through the ops position. "
         + "A step's brief is what that thread will be told to do: concrete, self-contained, ending in something checkable. "
-        + "Two to six steps.\n\n"
-        + "Answer with only a JSON object: {\"title\": \"<the plan in five words>\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …]}. "
+        + "Two to six steps."
+        + hat
+        + "\n\nAnswer with only a JSON object: {\"title\": \"<the plan in five words>\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …]}. "
         + "No prose, no code fence.";
 }
 
-/// What the planner is asked after a step settles, or when the person adds a note to a goal: continue, amend or finish, as JSON.
+/// What the planner is asked after a step settles, or when the person adds a
+/// note to a goal: continue, amend or finish, as JSON. `hat` is the planner's
+/// hat as a layer, as for `plan_ask`.
 fn replan_ask(
     c: Conversation,
     w: Workflow,
     r: Run,
     run_text: String,
     why: String,
-    done: Bool
+    done: Bool,
+    hat: String
 ) -> String {
     return "You are the planner thread of a coding harness, running a plan toward this goal: "
         + c.goal + "\n\n"
@@ -76,7 +82,8 @@ fn replan_ask(
         })
         + "Decide: continue (run the next step as planned), amend (replace the remaining steps with new ones, settled steps excluded; "
         + "a step with \"with\": \"<Step>\" runs side by side with that step, as members of one stage), "
-        + "or finish (the goal is delivered, or cannot be; say which). "
+        + "or finish (the goal is delivered, or cannot be; say which)."
+        + (if len(hat) > 0 { hat + "\n\n" } else { " " })
         + "Answer with only a JSON object: {\"action\": \"continue|amend|finish\", \"steps\": [{\"name\": \"<one or two words>\", \"brief\": \"<what to do>\"}, …] (only when amending), "
         + "\"reply\": \"<one or two sentences to the person>\"}. No prose, no code fence.";
 }

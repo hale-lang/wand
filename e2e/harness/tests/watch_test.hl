@@ -4,9 +4,10 @@ import ".." as e2e;
 import "../../../core" as core;
 import "../../../hands" as hands;
 
-/// Whether a process whose command line has `marker` is still alive two seconds on.
+/// Whether a process with the marker in its command line is still running
+/// after five seconds: a stop is quick, but the suite runs side by side.
 fn alive(marker: String) -> Bool {
-    for _ in 0..20 {
+    for _ in 0..50 {
         let out = std::process::run("pgrep\n-f\n" + marker) or { return false; };
         if out.code != 0 {
             return false;

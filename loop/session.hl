@@ -811,6 +811,11 @@ locus Session {
         return position_layer(self.attached);
     }
 
+    /// The planner's hat in a session, as a layer; "" when it wears none.
+    fn planner_hat(conv: String) -> String {
+        return self.hat_layer(conv, "planner", self.record.participant(conv, "planner").hat);
+    }
+
     /// A hat's text as a layer of a system prompt; nothing for the empty hat.
     // @unbounded: a few hats' sections, and one load row the first time a wearer turns
     @unbounded
@@ -2046,7 +2051,7 @@ locus Session {
             content: core::planning_system(
                 c,
                 w,
-                self.hat_layer(id, "planner", self.record.participant(id, "planner").hat),
+                self.planner_hat(id),
             ),
         }) or discard;
         let said = std::str::builder_finish(quoted);
@@ -2586,7 +2591,7 @@ locus Session {
         let mut history = self.history(id, n);
         history.push(model::Turn {
             role: "user",
-            content: core::plan_ask(c),
+            content: core::plan_ask(c, self.planner_hat(id)),
         }) or discard;
         self.ask_thread(
             id,
@@ -2626,7 +2631,15 @@ locus Session {
         let done = r.step >= w.steps.count();
         history.push(model::Turn {
             role: "user",
-            content: core::replan_ask(c, w, r, self.run_text(id), why, done),
+            content: core::replan_ask(
+                c,
+                w,
+                r,
+                self.run_text(id),
+                why,
+                done,
+                self.planner_hat(id),
+            ),
         }) or discard;
         self.ask_thread(
             id,
