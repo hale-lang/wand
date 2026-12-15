@@ -1454,20 +1454,6 @@ locus Session {
         );
     }
 
-    /// The plan rows the main thread may hold: all of them, or the ones the whitelist names.
-    fn plan_rows(held: String) -> String {
-        if len(std::str::trim(held)) == 0 {
-            return core::PLAN_ROWS;
-        }
-        let mut out = "";
-        for name in std::str::split(core::PLAN_ROWS, ",") {
-            if hands::name_in(held, name) {
-                out = out + (if len(out) > 0 { "," } else { "" }) + name;
-            }
-        }
-        return out;
-    }
-
     /// `/flow define <name>: <steps>` keeps a flow of the person's own;
     /// `/flow use <name>` installs one; `/flow list` names them all.
     fn flow_command(conv: String, rest: String) {
@@ -3714,10 +3700,7 @@ locus Session {
             ops_gateway: op.name,
             // a thread that holds the hands reads the tree's language under its hat
             messages: model::messages_json(
-                if purpose != model::Purpose::Meta
-                    && purpose != model::Purpose::Admin
-                    && purpose != model::Purpose::Planning
-                    && (std::str::starts_with(role, "do.") || purpose == model::Purpose::Work)
+                if works_tree(purpose, role)
                 {
                     with_language(history, core::language_layer(self.settings, self.root))
                 } else {
@@ -3727,40 +3710,14 @@ locus Session {
             max_tokens: self.settings.max_tokens,
             max_rounds: self.settings.max_rounds,
             mcp: servers_json(self.settings.mcp),
-            tools: if purpose == model::Purpose::Meta {
-                // a participant: its reads when it checks in, its toolset when spoken to
-                if held == "none" {
-                    ""
-                } else {
-                    core::allowed_tools(held, core::denied_tools(self.settings))
-                }
-            } else if purpose == model::Purpose::Planning {
-                // the planner in plan mode: it reads, and it proposes
-                hands::tools_json_merge(
-                    core::admin_tools_only(core::PROPOSE_ROWS),
-                    hands::tools_json_only(core::ADMIN_READS),
-                )
-            } else if purpose == model::Purpose::Admin {
-                if self.admin_allowed {
-                    hands::tools_json_merge(
-                        core::ADMIN_TOOLS_JSON,
-                        hands::tools_json_only(core::ADMIN_READS),
-                    )
-                } else {
-                    hands::tools_json_only(core::ADMIN_READS)
-                }
-            } else if std::str::starts_with(role, "do.") || purpose == model::Purpose::Work {
-                // a step's worker holds the hands whatever role it speaks in
-                hands::tools_json_merge(
-                    hands::tools_json_merge(
-                        core::allowed_tools(held, core::denied_tools(self.settings)),
-                        core::admin_tools_only(self.plan_rows(held)),
-                    ),
-                    if held == "none" { "" } else { self.mcp_tools },
-                )
-            } else {
-                ""
-            },
+            tools: offered_tools(
+                purpose,
+                role,
+                held,
+                core::denied_tools(self.settings),
+                self.admin_allowed,
+                self.mcp_tools,
+            ),
             denied: core::denied_tools(self.settings)
                 + (
                     if len(held) > 0 { "," + hands::names_except(held) } else { "" }
@@ -3786,11 +3743,7 @@ locus Session {
             thread: thread,
             purpose: purpose,
         };
-        if purpose == model::Purpose::Suggest
-            || purpose == model::Purpose::Plan
-            || purpose == model::Purpose::Replan
-            || purpose == model::Purpose::Compact
-            || purpose == model::Purpose::Title
+        if on_side(purpose)
         {
             SideAsked <- ask; // off the main streamer: the planner never holds a work's turn
         } else {

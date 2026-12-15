@@ -1,0 +1,81 @@
+// What a thread is offered when it asks a model: the hands it may call,
+// whether the tree's language layer is under its hat, and which streamer
+// carries the call. Decided by what the thread is for and the role it
+// speaks in; the session supplies what it holds.
+
+/// Whether a thread works the tree: a `do.` role, or a step's worker in
+/// any role; not a participant, the admin, or the planner in plan mode.
+fn works_tree(purpose: model::Purpose, role: String) -> Bool {
+    let apart = purpose == model::Purpose::Meta || purpose == model::Purpose::Admin
+        || purpose == model::Purpose::Planning;
+    return !apart && (role.starts_with("do.") || purpose == model::Purpose::Work);
+}
+
+/// Whether a call goes to the side streamer: the planner's and the
+/// housekeeping calls, so that they never hold a work's turn.
+fn on_side(purpose: model::Purpose) -> Bool {
+    return match purpose {
+        .Suggest | .Plan | .Replan | .Compact | .Title -> true,
+        _ -> false,
+    };
+}
+
+/// The plan's own rows a thread holds: all of them when it holds the
+/// session's toolset (`held` empty), else those its toolset names.
+fn plan_rows_held(held: String) -> String {
+    if len(held.trim()) == 0 {
+        return core::PLAN_ROWS;
+    }
+    let mut out = "";
+    for name in core::PLAN_ROWS.split(",") {
+        if hands::name_in(held, name) {
+            out = out + (if len(out) > 0 { "," } else { "" }) + name;
+        }
+    }
+    return out;
+}
+
+/// The tools a thread is offered, as the wire wants them. `held` is what it
+/// holds (`none` for nothing, "" for the session's toolset), `denied` the
+/// hands the settings deny, `admin_allowed` whether this agent's admin may
+/// write, `mcp_tools` the tools of the MCP servers the session reaches.
+fn offered_tools(
+    purpose: model::Purpose,
+    role: String,
+    held: String,
+    denied: String,
+    admin_allowed: Bool,
+    mcp_tools: String
+) -> String {
+    if purpose == model::Purpose::Meta {
+        // a participant: its reads when it checks in, its toolset when spoken to
+        return if held == "none" { "" } else { core::allowed_tools(held, denied) };
+    }
+    if purpose == model::Purpose::Planning {
+        // the planner in plan mode: it reads, and it proposes
+        return hands::tools_json_merge(
+            core::admin_tools_only(core::PROPOSE_ROWS),
+            hands::tools_json_only(core::ADMIN_READS),
+        );
+    }
+    if purpose == model::Purpose::Admin {
+        if admin_allowed {
+            return hands::tools_json_merge(
+                core::ADMIN_TOOLS_JSON,
+                hands::tools_json_only(core::ADMIN_READS),
+            );
+        }
+        return hands::tools_json_only(core::ADMIN_READS);
+    }
+    if role.starts_with("do.") || purpose == model::Purpose::Work {
+        // a step's worker holds the hands whatever role it speaks in
+        return hands::tools_json_merge(
+            hands::tools_json_merge(
+                core::allowed_tools(held, denied),
+                core::admin_tools_only(plan_rows_held(held)),
+            ),
+            if held == "none" { "" } else { mcp_tools },
+        );
+    }
+    return "";
+}

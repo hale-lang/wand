@@ -1,0 +1,122 @@
+// What a thread is offered.
+import ".." as loop;
+import "../../core" as core;
+import "../../model" as model;
+import "../../hands" as hands;
+
+fn main() {
+    // who works the tree
+    std::test::assert(
+        loop::works_tree(model::Purpose::Answer, "do.standard"),
+        "a do. role works the tree",
+    );
+    std::test::assert(
+        loop::works_tree(model::Purpose::Work, "think.deep"),
+        "a step's worker does, whatever its role",
+    );
+    std::test::assert(
+        !loop::works_tree(model::Purpose::Answer, "think.quick"),
+        "a think. role answering does not",
+    );
+    std::test::assert(
+        !loop::works_tree(model::Purpose::Meta, "do.standard"),
+        "a participant does not",
+    );
+    std::test::assert(!loop::works_tree(model::Purpose::Admin, "do.standard"), "nor the admin");
+    std::test::assert(
+        !loop::works_tree(model::Purpose::Planning, "do.deep"),
+        "nor the planner in plan mode",
+    );
+
+    // which streamer carries it
+    std::test::assert(
+        loop::on_side(model::Purpose::Plan)
+            && loop::on_side(model::Purpose::Title)
+            && loop::on_side(model::Purpose::Compact),
+        "the planner and the housekeeping go to the side",
+    );
+    std::test::assert(
+        !loop::on_side(model::Purpose::Work)
+            && !loop::on_side(model::Purpose::Answer)
+            && !loop::on_side(model::Purpose::Meta),
+        "work and answers do not",
+    );
+
+    // the plan's rows a thread holds
+    std::test::assert_eq_str(
+        loop::plan_rows_held(""),
+        core::PLAN_ROWS,
+        "the session's toolset holds them all",
+    );
+    std::test::assert_eq_str(
+        loop::plan_rows_held("Files::read"),
+        "",
+        "a narrowed one only those it names",
+    );
+
+    // what is offered
+    let worker = loop::offered_tools(model::Purpose::Work, "do.standard", "", "", false, "");
+    std::test::assert(
+        worker.contains("Files__write") && worker.contains("Ops__exec"),
+        "a worker holds the hands",
+    );
+    let denied = loop::offered_tools(
+        model::Purpose::Work,
+        "do.standard",
+        "",
+        "Ops::exec",
+        false,
+        "",
+    );
+    std::test::assert(!denied.contains("Ops__exec"), "less what the settings deny");
+    std::test::assert_eq_str(
+        loop::offered_tools(model::Purpose::Meta, "think.deep", "none", "", false, ""),
+        "",
+        "a participant that holds nothing is offered nothing",
+    );
+    let reader = loop::offered_tools(
+        model::Purpose::Meta,
+        "think.deep",
+        "Files::read,Files::list",
+        "",
+        false,
+        "",
+    );
+    std::test::assert(
+        reader.contains("Files__read") && !reader.contains("Files__write"),
+        "one that holds reads is offered its reads",
+    );
+    let planner = loop::offered_tools(model::Purpose::Planning, "think.deep", "", "", false, "");
+    std::test::assert(
+        planner.contains("Admin__propose_plan") && !planner.contains("Files__write"),
+        "the planner proposes and reads",
+    );
+    std::test::assert(
+        !loop::offered_tools(
+            model::Purpose::Admin,
+            "think.deep",
+            "",
+            "",
+            false,
+            "",
+        ).contains("Admin__role_bind"),
+        "an admin that may not write is offered the reads",
+    );
+    std::test::assert(
+        loop::offered_tools(
+            model::Purpose::Admin,
+            "think.deep",
+            "",
+            "",
+            true,
+            "",
+        ).contains("Admin__role_bind"),
+        "one that may is offered its rows",
+    );
+    std::test::assert_eq_str(
+        loop::offered_tools(model::Purpose::Answer, "think.quick", "", "", false, ""),
+        "",
+        "a thinker answering holds no hands",
+    );
+    let _ = hands::wired("Files::read");
+}
