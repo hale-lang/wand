@@ -282,7 +282,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/tool_events.hl",
       "title": "module core/tool_events.hl",
-      "text": "The rows a tool call leaves in its turn's record: the call, what came\nback, the ops position's verdict on a command, the person's approval, and\nthe guard's precheck and inspection. Each is built from the call as the\nloop told it; the session places them.\n\nDeclares: call_seq, call_open, call_row_status, result_event, verdict_event, approval_event, precheck_event, inspect_event, answer_status"
+      "text": "The rows a tool call leaves in its turn's record: the call, what came\nback, the ops position's verdict on a command, the person's approval, and\nthe guard's precheck and inspection. Each is built from the call as the\nloop told it; the session places them.\n\nDeclares: ROUND_BLOCK, call_seq, round_seq, call_open, call_row_status, result_event, verdict_event, approval_event, precheck_event, inspect_event, answer_status"
      },
      {
       "topic": "module/core/topics.hl",

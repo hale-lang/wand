@@ -3844,7 +3844,7 @@ locus Session {
     // @unbounded: one event per round of the tool loop
     @unbounded
     fn on_round(d: model::StreamDelta) {
-        let seq = 1000 + d.round * 100 + 90;
+        let seq = core::round_seq(d.round);
         let at = self.record.event_index(d.tag, d.turn, seq);
         let c = self.record.conversations.get(
             self.record.index_of(d.tag),

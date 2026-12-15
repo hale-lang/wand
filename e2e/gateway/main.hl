@@ -32,7 +32,7 @@ type Rule {
     /// its reasoning, as a model cut off mid-thought does.
     say: String = "";
     /// The tool calls it makes instead of saying anything.
-    calls: bounded[Call; 8];
+    calls: bounded[Call; 32];
     /// How long the model takes to begin its answer, in milliseconds.
     delay_ms: Int = 0;
 }
@@ -105,8 +105,8 @@ locus Gateway {
 
 /// A rule's answer as the chunks a gateway streams: the reasoning, then the
 /// calls or the words, then the finish with its usage, then the end mark.
-fn chunks(rule: Rule) -> bounded[String; 16] {
-    let mut out: bounded[String; 16] = [];
+fn chunks(rule: Rule) -> bounded[String; 40] {
+    let mut out: bounded[String; 40] = [];
     if len(rule.reasoning) > 0 {
         out.push(delta("reasoning_content", rule.reasoning)) or discard;
     }
