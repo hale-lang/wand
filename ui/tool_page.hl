@@ -16,8 +16,12 @@ fn tool_form(s: core::Settings, tool: String, by_default: String) -> Form {
     };
     form.rows.push(FormRow {
         label: "policy",
-        shown: if len(row.policy) > 0 { row.policy } else { by_default + "  (default)" },
-        raw: row.policy,
+        shown: if core::policy_set(row.policy) {
+            core::Policy::name(row.policy)
+        } else {
+            by_default + "  (default)"
+        },
+        raw: core::Policy::name(row.policy),
     }) or discard;
     form.rows.push(FormRow { label: "options", shown: row.options, raw: row.options }) or discard;
     form.notes.push(
@@ -35,12 +39,13 @@ fn tool_edited(s: core::Settings, tool: String, row: ToolRow, typed: String) -> 
     match row {
         .Policy -> {
             let (word, _) = value.cut(" ") or(value, "");
+            let policy = core::Policy::parse(word);
             if len(word) == 0 || word == "default" {
-                setting.policy = "";
-            } else if !hands::name_in(core::POLICIES.replace(" ", ","), word) {
+                setting.policy = core::Policy::Other("");
+            } else if !core::policy_known(policy) {
                 return refused("a policy is one of: " + core::POLICIES + ", or `default`");
             } else {
-                setting.policy = word;
+                setting.policy = policy;
             }
         },
         .Options -> {

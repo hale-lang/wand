@@ -118,10 +118,11 @@ fn draw_people(
 
 // ---- the toolset -------------------------------------------------------------
 
-/// A hand's row in the toolset, with its score. Its `tool.policy` is the
-/// policy to show, as `shown_policy` gives it.
+/// A hand's row in the toolset, with its score and its policy as the row shows it.
 type ToolLine {
     tool: core::Tool = core::Tool { };
+    /// The policy as the row shows it (`shown_policy`).
+    shown: String = "";
     marked: Bool = false;
     /// A call of it is in flight, or waits for the person.
     busy: Bool = false;
@@ -136,22 +137,26 @@ type ToolLine {
 /// (`own`, from the settings or its default).
 fn shown_policy(
     tool: core::Tool,
-    own: String,
+    own: core::Policy,
     admin: Bool,
     approve: core::Approve,
     holder: core::Participant
 ) -> String {
     if admin {
-        return if tool.policy == "ask" && approve != core::Approve::Ask {
+        return if tool.policy == core::Policy::Ask && approve != core::Approve::Ask {
             "auto"
         } else {
-            tool.policy
+            core::Policy::name(tool.policy)
         };
     }
     if len(holder.name) > 0 && len(holder.tools) > 0 && !core::holds(holder.tools, tool.name) {
         return "—";
     }
-    return if hands::wired(tool.name) || tool.family == "mcp" { own } else { "later" };
+    return if hands::wired(tool.name) || tool.family == "mcp" {
+        core::Policy::name(own)
+    } else {
+        "later"
+    };
 }
 
 /// The toolset pane's title: what is listed, and the keys while it has them.
@@ -205,7 +210,7 @@ fn draw_tools(
         if at >= h {
             break;
         }
-        let policy = l.tool.policy;
+        let policy = l.shown;
         let fg = if l.marked {
             pal.prompt
         } else if l.busy {
@@ -222,6 +227,7 @@ fn draw_tools(
         };
         let cells = core::tool_cells(
             l.tool,
+            l.shown,
             l.marked,
             l.calls,
             if l.busy { spinner(ticks) } else { "" },
