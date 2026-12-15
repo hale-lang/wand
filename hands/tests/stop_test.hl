@@ -54,6 +54,29 @@ fn main() {
     );
     std::test::assert_eq_int(done.code, 3, "and its exit code");
 
+    // a command of many lines runs whole: a heredoc keeps its body, a continuation joins
+    let many = "cat <<'EOF'\nfirst line\nsecond line\nEOF\necho joined \\\n  here";
+    let ran = hands::run_command(many, root, 5s, "") or {
+        std::test::assert(false, "a command of many lines runs");
+        return;
+    };
+    std::test::assert(
+        ran.stdout.contains("first line\nsecond line"),
+        "a heredoc keeps its body: " + ran.stdout,
+    );
+    std::test::assert(ran.stdout.contains("joined here"), "a continued line joins");
+    std::test::assert_eq_int(ran.code, 0, "and it ends well");
+    let failing = hands::run_command("true\nexit 4", root, 5s, "") or {
+        std::test::assert(false, "a failing script is not an error");
+        return;
+    };
+    std::test::assert_eq_int(failing.code, 4, "a script's own exit code is kept");
+    let one = hands::run_command("echo one line", root, 5s, "") or {
+        std::test::assert(false, "a command of one line runs");
+        return;
+    };
+    std::test::assert(one.stdout.contains("one line"), "a command of one line runs as before");
+
     // its timeout stops it, and the pipeline it started
     let slow = hands::run_stoppable("sh\n-c\necho begun; sleep 61.17 | cat", root, 1s, "") or {
         std::test::assert(false, "a timeout is not an error");

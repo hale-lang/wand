@@ -216,7 +216,7 @@ locus Shells {
             std::io::fs::unlink(stop) or discard;
             return;
         }
-        let ran = hands::run_stoppable("sh\n-c\n" + a.command, a.root, a.limit_s * 1s, stop) or {
+        let ran = hands::run_command(a.command, a.root, a.limit_s * 1s, stop) or {
             std::io::fs::unlink(stop) or discard;
             if err.kind != "cancelled" {
                 std::io::fs::write_file(a.out, "(" + err.reason + ")") or discard;

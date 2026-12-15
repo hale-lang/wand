@@ -159,4 +159,32 @@ fn main() {
         "the turn is cancelled: " + w.turn_state(gone),
     );
     std::test::assert(!alive("sleep 62.47"), "and its command with it");
+
+    // a command of many lines runs whole: a heredoc keeps its body
+    w.script(
+        e2e::call(
+            "write with a heredoc",
+            1,
+            "Ops__exec",
+            "{\"intent\":\"write a file\",\"command\":\"cat > made.txt <<'EOF'\\nfirst\\nsecond\\nEOF\\ncat made.txt\"}",
+        )
+            + e2e::say("write with a heredoc", "Written."),
+    );
+    let wrote = w.prompt("write with a heredoc");
+    std::test::assert(
+        w.calls(wrote).contains("Ops::exec:ok"),
+        "the command runs: " + w.calls(wrote),
+    );
+    std::test::assert_eq_str(
+        w.read("made.txt"),
+        "first\nsecond\n",
+        "the heredoc's body is written",
+    );
+    // the tool's answer is a JSON string inside the request's JSON: its newlines are escaped twice
+    std::test::assert(
+        w.request_having("write with a heredoc", "made.txt").contains(
+            "\\\"output\\\":\\\"first\\\\nsecond",
+        ),
+        "and the model reads what the script printed",
+    );
 }
