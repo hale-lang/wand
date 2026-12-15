@@ -295,6 +295,11 @@ const KB_JSON: String = """
       "text": "`/watch`: something the agent keeps fresh for a `watch[name]` pane. A\nwatch is one of the admin's read rows asked again every so many seconds,\nor a shell command of the person's own run on the same kind of timer.\n\nDeclares: WatchVerb, WatchAsk, WATCH_ROWS, WATCH_USAGE, parse_watch"
      },
      {
+      "topic": "module/core/work_prompt.hl",
+      "title": "module core/work_prompt.hl",
+      "text": "What a step's worker is told: who it is, the goal and the plan, which\nstep it performs, what its step's kind asks of it, and how it settles.\n\nDeclares: work_system, kind_brief"
+     },
+     {
       "topic": "module/core/workflow.hl",
       "title": "module core/workflow.hl",
       "text": "Workflows, on the fly: a session is born with one, the planner may propose\nchanges to it, the person ratifies them, and execution is read against it.\n\nThe grammar is DNA's board definition grammar, with the engine's members:\n\n<Step> @<assignee|{position}> <kind>: <brief>; <Step> …\n<Stage>: <Step> @<who> <kind>: <brief> | <Step> @<who> <kind>: <brief>; …\n\n`;` separates stages, `|` the members of one stage: a stage is done when\nevery member is, so neither mark can appear in a brief. A member's kind is\n`work` or `verdict` (DNA's), or one of wand's three for plans on the fly:\n`aggregate` reads what the previous stage's members found, `route` names\nthe step that runs next (`next: <Step>` at the head of its Work::done),\n`loop` runs again while its Work::done begins with `again`. Members run\none at a time for now; running them side by side is the subagents' work.\n\nDeclares: StepKind, StepState, Step, Workflow, Run, ProposalKind, ProposalState, Amendment, Amendments, WORKFLOWS, is_bare, KINDS, catalog_steps, catalog_title, ParsedSteps, parse_steps, at_of, delegated, at_text, steps_text, fresh_run, state_sigil, Workflows, Runs, reconcile_run, step_named, stage_results, stage_size, names_after, next_stage_start, step_of_turn, running_in_stage, members_in, flow_chosen, TEAM_VERBS, FLOW_VERBS, proposal_refusal, BUILTIN_PARTICIPANTS, role_shaped, team_line_refusal, team_line_name"
@@ -407,7 +412,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/session.hl",
       "title": "module loop/session.hl",
-      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, kind_brief, with_language"
+      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, with_language"
      },
      {
       "topic": "module/loop/streamer.hl",

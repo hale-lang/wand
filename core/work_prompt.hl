@@ -1,0 +1,50 @@
+// What a step's worker is told: who it is, the goal and the plan, which
+// step it performs, what its step's kind asks of it, and how it settles.
+
+/// The system message a step's worker speaks under. `intro` names who
+/// performs it; `note` is the note on the hands it holds and `layer` its
+/// hat's layer, as rendered.
+fn work_system(
+    intro: String,
+    goal: String,
+    w: Workflow,
+    r: Run,
+    st: Step,
+    k: Int,
+    note: String,
+    layer: String
+) -> String {
+    return intro + ", performing one step of a plan toward a goal.\n"
+        + "Goal: " + goal + "\nPlan: " + steps_text(w.steps)
+        + "\nYou are performing step " + to_string(k + 1) + ", " + st.name
+        + (if stage_size(w, st.stage) > 1 {
+            " (a member of a stage whose members run side by side; the stage is done when every member is)"
+        } else {
+            ""
+        })
+        + ".\n" + kind_brief(w, r, st, k)
+        + "Use the hands to do the work in the working tree. When the step is complete, call Work::done with a summary of what you did "
+        + "and what the next step needs to know. If it cannot be completed, call Work::fail with the reason. "
+        + "The turn ends with that call; do not stop without one."
+        + note
+        + layer;
+}
+
+/// What a step's kind asks of the thread beyond its brief.
+fn kind_brief(w: Workflow, r: Run, st: Step, k: Int) -> String {
+    if st.kind == StepKind::Aggregate && st.stage > 0 {
+        return "This step aggregates. What the previous stage's members found:\n"
+            + stage_results(w, r, st.stage - 1) + "\n";
+    }
+    if st.kind == StepKind::Route {
+        return "This step routes. Begin your Work::done summary with `next: <Step>`, naming one of: "
+            + names_after(w, k) + ".\n";
+    }
+    if st.kind == StepKind::Loop {
+        return "This step loops. Begin your Work::done summary with `again` if it should run once more, else with what it finished.\n";
+    }
+    if st.kind == StepKind::Verdict {
+        return "This step gives a verdict: approve, or say exactly what must change.\n";
+    }
+    return "";
+}
