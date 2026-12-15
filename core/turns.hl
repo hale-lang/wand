@@ -144,6 +144,14 @@ fn default_tools(tools: Tools) {
         },
     );
     tools.push(
+        Tool {
+            name: "Ops::watch",
+            family: "ops",
+            policy: "ask",
+            about: "a shell command on a timer, for a pane; the ops position rules on it when it is set",
+        },
+    );
+    tools.push(
         Tool { name: "Git::status", family: "git", about: "git status, short, with the branch" },
     );
     tools.push(Tool { name: "Git::diff", family: "git", about: "git diff, unstaged or staged" });
@@ -372,6 +380,7 @@ fn call_label(name: String, args: String) -> String {
         "Web::fetch" -> "url",
         "Sources::search" -> "query",
         "Ops::exec" -> "command",
+        "Ops::watch" -> "name",
         "Git::commit" -> "message",
         "Work::done" -> "summary",
         "Work::fail" -> "reason",

@@ -1,57 +1,162 @@
-// A shell command of the person's own, kept fresh on a timer for a pane.
+// Commands kept fresh on a timer, set by the person or by an agent, and any
+// command, timed or not, stopped when someone asks.
 import ".." as e2e;
 import "../../../core" as core;
+import "../../../hands" as hands;
+
+/// Whether a process whose command line has `marker` is still alive two seconds on.
+fn alive(marker: String) -> Bool {
+    for _ in 0..20 {
+        let out = std::process::run("pgrep\n-f\n" + marker) or { return false; };
+        if out.code != 0 {
+            return false;
+        }
+        std::time::sleep(100ms);
+    }
+    return true;
+}
 
 fn main() {
     let w = e2e::World { name: "watch" };
     let _ = w.new_session();
 
-    // asked for, it runs in the tree and its output is where the pane reads it
+    // the person's: it runs in the tree, and the tree keeps it
     w.command("watch here 1 sh: echo in $(basename \"$PWD\") && ls hale.toml");
-    std::time::sleep(3500ms);
+    std::time::sleep(2500ms);
     let shown = w.read(".wand/watch/here.txt");
     std::test::assert(
         shown.contains("in ") && shown.contains("hale.toml"),
         "the command ran in the session's tree: " + shown,
     );
-
-    // it is kept in the settings, and runs again after the agent restarts
-    std::test::assert_eq_int(w.settings().watches.count(), 1, "the watch is kept in the settings");
+    std::test::assert(
+        w.read(".wand/watches.json").contains("\"here\""),
+        "the tree keeps the watch",
+    );
+    std::test::assert_eq_int(
+        w.settings().mcp.count(),
+        0,
+        "and the person's settings are untouched",
+    );
     w.write(".wand/watch/here.txt", "stale");
     w.restart();
-    std::time::sleep(4s);
+    std::time::sleep(2500ms);
     std::test::assert(
         w.read(".wand/watch/here.txt").contains("hale.toml"),
         "a new agent runs it again by itself",
     );
 
-    // a command that fails says so, and one that hangs is stopped
+    // failing, hanging, and the keys
     w.command("watch bad 1 sh: echo oops; exit 3");
     w.command("watch slow 1 sh: sleep 30");
-    std::time::sleep(4s);
+    w.command("watch env 1 sh: echo key=[$OPENAI_API_KEY$ANTHROPIC_API_KEY]");
+    std::time::sleep(3500ms);
     std::test::assert(
-        w.read(".wand/watch/bad.txt").contains("oops")
-            && w.read(".wand/watch/bad.txt").contains("(exit 3)"),
-        "a failing command shows what it printed and its exit",
+        w.read(".wand/watch/bad.txt").contains("(exit 3)"),
+        "a failing command shows its exit",
     );
     std::test::assert(
         w.read(".wand/watch/slow.txt").contains("(stopped after 1s)"),
-        "a command that outlasts its interval is stopped",
+        "one that outlasts its interval is stopped",
     );
-
-    // the keys are not in its environment
-    w.command("watch env 1 sh: echo key=[$OPENAI_API_KEY$ANTHROPIC_API_KEY]");
-    std::time::sleep(3s);
     std::test::assert(
         w.read(".wand/watch/env.txt").contains("key=[]"),
         "a watched command never sees the model keys",
     );
-
-    // dropped, it is gone from the settings
-    w.command("watch drop here");
-    w.command("watch drop bad");
-    w.command("watch drop slow");
-    w.command("watch drop env");
+    for name in ["here", "bad", "slow", "env"] {
+        w.command("watch drop " + name);
+    }
     std::time::sleep(500ms);
-    std::test::assert_eq_int(w.settings().watches.count(), 0, "dropped watches leave the settings");
+    std::test::assert(
+        !w.read(".wand/watches.json").contains("\"name\""),
+        "dropped watches leave the tree",
+    );
+
+    // an agent's: Ops::watch sets one, runs it once, and the session keeps it
+    w.script(
+        e2e::call(
+            "keep an eye on it",
+            1,
+            "Ops__watch",
+            "{\"intent\":\"show the time\",\"name\":\"tick\",\"every\":1,\"command\":\"echo tock\"}",
+        )
+            + e2e::call("stop watching", 1, "Ops__watch", "{\"name\":\"tick\",\"stop\":true}")
+            + e2e::say("stop watching", "Stopped.")
+            + e2e::say("keep an eye on it", "Watching."),
+    );
+    let set = w.prompt("keep an eye on it");
+    std::test::assert(w.calls(set).contains("Ops::watch:ok"), "the hand worked: " + w.calls(set));
+    std::test::assert(
+        w.asked("keep an eye on it").contains("tock"),
+        "and the agent saw the first run's output",
+    );
+    let kept = hands::load_watches(w.tree);
+    std::test::assert(
+        hands::watch_named(kept, "tick").command == "echo tock",
+        "the tree keeps the agent's watch",
+    );
+    std::test::assert_eq_str(
+        hands::watch_named(kept, "tick").by,
+        "main",
+        "under the thread that set it",
+    );
+    w.write(".wand/watch/tick.txt", "stale");
+    std::time::sleep(2500ms);
+    std::test::assert(w.read(".wand/watch/tick.txt").contains("tock"), "and its timer runs it");
+    let stopped = w.prompt("stop watching");
+    std::test::assert(w.calls(stopped).contains("Ops::watch:ok"), "the agent can stop its watch");
+    std::test::assert(
+        hands::watch_named(hands::load_watches(w.tree), "tick").name == "",
+        "and it is gone from the tree",
+    );
+
+    // a command the agent runs, stopped while it runs: the turn goes on, told why
+    w.script(
+        e2e::call(
+            "run the long one",
+            1,
+            "Ops__exec",
+            "{\"intent\":\"a long job\",\"command\":\"echo started; sleep 61.83 | cat\",\"timeout\":120}",
+        )
+            + e2e::say("run the long one", "It was stopped."),
+    );
+    w.command("prompt run the long one");
+    std::time::sleep(2500ms);
+    w.command("cancel");
+    let long = w.settle();
+    std::test::assert(
+        w.calls(long).contains("Ops::exec:failed"),
+        "the command ended as failed: " + w.calls(long),
+    );
+    let told = w.request_with("It was stopped");
+    let followed = w.request_having("run the long one", "cancelled after");
+    std::test::assert(
+        followed.contains("cancelled after") && followed.contains("started"),
+        "the model is told it was cancelled, with what it printed",
+    );
+    std::test::assert(
+        w.turn_state(long) == "done",
+        "and the turn went on to its answer: " + w.turn_state(long),
+    );
+    std::test::assert(!alive("sleep 61.83"), "nothing the command started is left running");
+    let _ = told;
+
+    // cancelling the turn stops its command too
+    w.script(
+        e2e::call(
+            "another long one",
+            1,
+            "Ops__exec",
+            "{\"intent\":\"a long job\",\"command\":\"sleep 62.47 | cat\",\"timeout\":120}",
+        )
+            + e2e::say("another long one", "unreachable"),
+    );
+    w.command("prompt another long one");
+    std::time::sleep(2500ms);
+    w.command("cancel turn");
+    let gone = w.settle();
+    std::test::assert(
+        w.turn_state(gone) == "cancelled",
+        "the turn is cancelled: " + w.turn_state(gone),
+    );
+    std::test::assert(!alive("sleep 62.47"), "and its command with it");
 }

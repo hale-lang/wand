@@ -1,0 +1,161 @@
+// A command can be stopped, with everything it started: by its timeout, or
+// because someone asked. A watch is set, read and run through the ops hand.
+import ".." as hands;
+
+fn tree() -> String {
+    let root = "/tmp/wand-stop-test-" + to_string(std::process::pid());
+    std::process::run("rm\n-rf\n" + root) or discard;
+    std::io::fs::mkdir(root) or discard;
+    return root;
+}
+
+/// Whether a process whose command line has `marker` is still alive two
+/// seconds on: a stopped group is reaped by the system, not at once.
+fn alive(marker: String) -> Bool {
+    for _ in 0..20 {
+        let out = std::process::run("pgrep\n-f\n" + marker) or { return false; };
+        if out.code != 0 {
+            return false;
+        }
+        std::time::sleep(100ms);
+    }
+    return true;
+}
+
+/// Why a watch was refused, "" when it was not.
+fn watch_refusal(ops: hands::Ops, req: hands::WatchReq) -> String {
+    let _ = ops.watch(req) or { return err.kind + ": " + err.reason; };
+    return "";
+}
+
+fn exec_refusal(ops: hands::Ops, req: hands::OpsReq) -> String {
+    let _ = ops.exec(req) or { return err.kind + ": " + err.reason; };
+    return "";
+}
+
+fn run_refusal(argv: String, root: String, cancels: String) -> String {
+    let _ = hands::run_stoppable(argv, root, 30s, cancels) or {
+        return err.kind + ": " + err.reason;
+    };
+    return "";
+}
+
+fn main() {
+    let root = tree();
+
+    // a command that ends is read whole
+    let done = hands::run_stoppable("sh\n-c\necho out; echo err >&2; exit 3", root, 5s, "") or {
+        std::test::assert(false, "a command that ends is not an error");
+        return;
+    };
+    std::test::assert(
+        done.stdout.contains("out") && done.stderr.contains("err"),
+        "its output and its errors are read",
+    );
+    std::test::assert_eq_int(done.code, 3, "and its exit code");
+
+    // its timeout stops it, and the pipeline it started
+    let slow = hands::run_stoppable("sh\n-c\necho begun; sleep 61.17 | cat", root, 1s, "") or {
+        std::test::assert(false, "a timeout is not an error");
+        return;
+    };
+    std::test::assert(
+        slow.timed_out && slow.stdout.contains("begun"),
+        "a timed-out command says so, with what it printed",
+    );
+    std::test::assert(!alive("sleep 61.17"), "and nothing it started is left running");
+
+    // asked to stop, it stops, and says so
+    let stop = hands::stop_file(root, "c1-1");
+    hands::ask_stop(root, "c0-0");
+    std::test::assert(
+        std::io::fs::file_exists(hands::stop_file(root, "c0-0")),
+        "a stop is asked for with a file",
+    );
+    // the command asks for its own stop part way, as a person would while it runs
+    let why = run_refusal(
+        "sh\nc\n".replace("\nc\n", "\n-c\n") + "echo half; sleep 0.3; touch " + stop
+            + "; sleep 62.29 | cat",
+        root,
+        "/nowhere\n" + stop,
+    );
+    std::test::assert(
+        why.starts_with("cancelled: cancelled after"),
+        "a command asked to stop is cancelled: " + why,
+    );
+    std::test::assert(why.contains("half"), "with what it had printed");
+    std::test::assert(!alive("sleep 62.29"), "and nothing it started is left running");
+    std::io::fs::unlink(stop) or discard;
+
+    // the ops hand stops its command the same way
+    let ops = hands::Ops { root: root, cancels: stop };
+    hands::ask_stop(root, "c1-1");
+    std::test::assert(
+        exec_refusal(
+            ops,
+            hands::OpsReq { command: "sleep 63.41", timeout: 30 },
+        ).starts_with("cancelled"),
+        "Ops::exec is cancelled as asked",
+    );
+    std::io::fs::unlink(stop) or discard;
+
+    // a watch: named, set with a command and an interval, run once now
+    std::test::assert(hands::watch_name_ok("tests-2_b"), "a name of letters, digits, - and _");
+    std::test::assert(
+        !hands::watch_name_ok("a/b")
+            && !hands::watch_name_ok("")
+            && !hands::watch_name_ok("two words"),
+        "and nothing else",
+    );
+    let set = ops.watch(hands::WatchReq { name: "clock", every: 5, command: "echo tick" }) or {
+        std::test::assert(false, "a watch with a command and an interval is set");
+        return;
+    };
+    std::test::assert(set.output.contains("tick"), "set, it runs once and says what it printed");
+    std::test::assert(set.note.contains("watch[clock]"), "and where the person sees it");
+    std::test::assert(
+        (std::io::fs::read_file(hands::watch_output_path(root, "clock")) or "").contains("tick"),
+        "its pane has it at once",
+    );
+    std::test::assert(
+        watch_refusal(ops, hands::WatchReq { name: "clock", every: 5 }).contains("command"),
+        "an interval without a command is refused",
+    );
+    std::test::assert(
+        watch_refusal(ops, hands::WatchReq { name: "clock", command: "date" }).contains("every"),
+        "a command without an interval is refused",
+    );
+    let read = ops.watch(hands::WatchReq { name: "clock" }) or hands::WatchOut { };
+    std::test::assert(read.output.contains("tick"), "the name alone reads what it printed last");
+    std::test::assert(len(watch_refusal(ops, hands::WatchReq { name: "nothing" })) > 0,
+        "a watch that never ran has nothing to read",
+    );
+    std::test::assert(len(watch_refusal(ops, hands::WatchReq { name: "clock", stop: true })) > 0,
+        "stopping one the tree does not keep is refused",
+    );
+    let failed = ops.watch(
+        hands::WatchReq { name: "bad", every: 1, command: "echo no; exit 4" },
+    ) or hands::WatchOut { };
+    std::test::assert(
+        failed.output.contains("(exit 4)"),
+        "a failing command's watch says how it failed",
+    );
+
+    // the pane's text
+    std::test::assert_eq_int(
+        hands::watch_limit_s(5),
+        5,
+        "a quick watch runs for its interval at most",
+    );
+    std::test::assert_eq_int(
+        hands::watch_limit_s(600),
+        hands::WATCH_LIMIT_S,
+        "a slow one for the limit",
+    );
+    std::test::assert(
+        hands::watch_shown("", 0, true, 5).ends_with("(stopped after 5s)"),
+        "one cut off says so",
+    );
+
+    std::process::run("rm\n-rf\n" + root) or discard;
+}

@@ -28,9 +28,6 @@ type WatchAsk {
 /// The admin rows a watch may ask: the reads.
 const WATCH_ROWS: String = "Admin::sessions,Admin::events,Admin::plan_show,Admin::ledger,Admin::settings_get,Admin::ui_get,Admin::kb,Admin::team_show";
 
-/// The longest a watched command may run, whatever its interval.
-const WATCH_LIMIT_S: Int = 30;
-
 /// How `/watch` is used, for a line that is unclear and for its listing.
 const WATCH_USAGE: String = "/watch <name> <seconds> <Admin::row> [json], /watch <name> <seconds> sh: <command>, /watch drop <name>; a layout shows one as watch[name]";
 
@@ -48,7 +45,7 @@ fn parse_watch(rest: String) -> WatchAsk {
     let (seconds, what) = after_name.trim().cut(" ") or(after_name.trim(), "");
     let every = std::str::parse_int(seconds) or 0;
     let asked = what.trim();
-    if name.contains("/") || every < 1 || len(asked) == 0 {
+    if !hands::watch_name_ok(name) || every < 1 || len(asked) == 0 {
         return WatchAsk { verb: WatchVerb::Unclear };
     }
     if asked.starts_with("sh:") {
@@ -69,23 +66,4 @@ fn parse_watch(rest: String) -> WatchAsk {
         row: row,
         text: if len(args.trim()) > 0 { args.trim() } else { "{}" },
     };
-}
-
-/// How long a watched command may run: its own interval, and never more
-/// than the limit, so that one run has ended before the next is due.
-fn watch_limit_s(every_s: Int) -> Int {
-    return if every_s < WATCH_LIMIT_S { every_s } else { WATCH_LIMIT_S };
-}
-
-/// What a `watch[name]` pane shows of a command's run: its output, and
-/// after it a line when it failed or was cut off, so a pane that shows
-/// nothing new says why.
-fn watch_shown(output: String, exit_code: Int, timed_out: Bool, limit_s: Int) -> String {
-    if timed_out {
-        return output + f"\n(stopped after {limit_s}s)";
-    }
-    if exit_code != 0 {
-        return output + f"\n(exit {exit_code})";
-    }
-    return output;
 }

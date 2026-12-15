@@ -7,6 +7,8 @@
 locus Ops {
     params {
         root: String = ".";
+        /// Files whose presence stops the command it is running, one a line.
+        cancels: String = "";
     }
 
     /// Run a command as `sh -c` in the tree, for at most `timeout` seconds.
@@ -17,7 +19,7 @@ locus Ops {
         }
         let secs = if req.timeout < 1 { 1 } else if req.timeout > 900 { 900 } else { req.timeout };
         let t0 = std::time::monotonic();
-        let out = run_cmd("sh\n-c\n" + cmd, self.root, secs * 1s) or raise;
+        let out = run_stoppable("sh\n-c\n" + cmd, self.root, secs * 1s, self.cancels) or raise;
         let ms = (std::time::monotonic() - t0) / 1ms;
         let text = out.stdout
             + (
@@ -35,4 +37,151 @@ locus Ops {
             ms: ms,
         };
     }
+
+    /// A watch: set (`command` and `every`), read (`name` alone), or
+    /// stopped (`stop`). Set, it runs once now so the caller sees what it
+    /// prints; the session keeps it on its timer once this call is done.
+    fn watch(req: WatchReq) -> WatchOut fallible(HandError) {
+        let name = req.name.trim();
+        if !watch_name_ok(name) {
+            fail HandError {
+                kind: "refused",
+                reason: "a watch's name is one word of letters, digits, `-` or `_`",
+            };
+        }
+        let kept = load_watches(self.root);
+        let known = watch_named(kept, name);
+        if req.stop {
+            if len(known.name) == 0 {
+                fail HandError {
+                    kind: "refused",
+                    reason: "no watch named " + name + " in this tree",
+                };
+            }
+            return WatchOut { name: name, note: "stopped; its pane keeps what it last showed" };
+        }
+        let cmd = req.command.trim();
+        if len(cmd) == 0 {
+            if req.every > 0 {
+                fail HandError {
+                    kind: "refused",
+                    reason: "a watch needs `command` as well as `every`",
+                };
+            }
+            let shown = std::io::fs::read_file(watch_output_path(self.root, name)) or {
+                fail HandError {
+                    kind: "refused",
+                    reason: "no watch named " + name + " has run in this tree",
+                };
+            };
+            return WatchOut {
+                name: name,
+                every: known.every_s,
+                command: known.command,
+                output: clipped(shown),
+                note: "what it printed last",
+            };
+        }
+        if req.every < 1 {
+            fail HandError {
+                kind: "refused",
+                reason: "`every` is the seconds between runs, 1 or more",
+            };
+        }
+        let mut others = 0;
+        for w in kept.watches {
+            if w.name != name {
+                others = others + 1;
+            }
+        }
+        if others >= WATCHES_MAX {
+            fail HandError {
+                kind: "refused",
+                reason: f"{WATCHES_MAX} watches at most in a tree; stop one first",
+            };
+        }
+        let limit = watch_limit_s(req.every);
+        let out = run_stoppable("sh\n-c\n" + cmd, self.root, limit * 1s, self.cancels) or raise;
+        let shown = watch_shown(clipped(out.stdout + out.stderr), out.code, out.timed_out, limit);
+        std::io::fs::mkdir(self.root + "/.wand") or discard;
+        std::io::fs::mkdir(self.root + "/.wand/watch") or discard;
+        std::io::fs::write_file(watch_output_path(self.root, name), shown) or discard;
+        return WatchOut {
+            name: name,
+            every: req.every,
+            command: cmd,
+            output: shown,
+            code: out.code,
+            timed_out: out.timed_out,
+            note: f"runs every {req.every}s from now on; the person sees it as watch[{name}]; "
+                + "`Ops::watch` with the name alone reads what it last printed, `stop: true` ends it",
+        };
+    }
+}
+
+/// The most watches a tree keeps.
+const WATCHES_MAX: Int = 8;
+
+/// The longest a watched command may run, whatever its interval.
+const WATCH_LIMIT_S: Int = 30;
+
+/// Where a tree keeps its watches.
+fn watches_path(root: String) -> String {
+    return root + "/.wand/watches.json";
+}
+
+/// Where a watch's last output is kept, for its pane.
+fn watch_output_path(root: String, name: String) -> String {
+    return root + "/.wand/watch/" + name + ".txt";
+}
+
+/// A tree's watches; none when it keeps none.
+fn load_watches(root: String) -> ShellWatches {
+    let text = std::io::fs::read_file(watches_path(root)) or { return ShellWatches { }; };
+    return ShellWatches::api_decode(text) or ShellWatches { };
+}
+
+/// The watch of that name, unnamed when there is none.
+fn watch_named(kept: ShellWatches, name: String) -> ShellWatch {
+    for w in kept.watches {
+        if w.name == name {
+            return w;
+        }
+    }
+    return ShellWatch { name: "" };
+}
+
+/// Whether a name can name a watch: one word that is also a file's name.
+fn watch_name_ok(name: String) -> Bool {
+    if len(name) == 0 || len(name) > 40 {
+        return false;
+    }
+    let bytes = std::str::bytes_view(name);
+    for i in 0..len(name) {
+        let b = std::str::byte_at(bytes, i);
+        let letter = (b >= 97 && b <= 122) || (b >= 65 && b <= 90);
+        let digit = b >= 48 && b <= 57;
+        if !(letter || digit || b == 45 || b == 95) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// How long a watched command may run: its own interval, and never more
+/// than the limit, so that one run has ended before the next is due.
+fn watch_limit_s(every_s: Int) -> Int {
+    return if every_s < WATCH_LIMIT_S { every_s } else { WATCH_LIMIT_S };
+}
+
+/// What a `watch[name]` pane shows of a command's run: its output, and
+/// after it a line when it failed or was cut off.
+fn watch_shown(output: String, code: Int, timed_out: Bool, limit_s: Int) -> String {
+    if timed_out {
+        return output + f"\n(stopped after {limit_s}s)";
+    }
+    if code != 0 {
+        return output + f"\n(exit {code})";
+    }
+    return output;
 }

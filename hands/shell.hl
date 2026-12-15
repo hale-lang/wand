@@ -26,6 +26,134 @@ fn run_cmd(
     return out;
 }
 
+/// The most of a command's output kept while it runs: what is past it is
+/// read and let go, so a chatty command cannot fill the agent.
+const KEPT_MAX: Int = 1048576;
+
+/// Run `argv` in `cwd` as `run_cmd` does, and stop it, with everything it
+/// started, when `timeout` passes or when any of `cancels` (paths, one a
+/// line) comes to exist: a person, or an agent driving this one, asked for
+/// it to stop. A command run as `sh -c` starts a process group of its own,
+/// and the group is what is stopped, TERM and then KILL.
+// @unbounded: one command's run, polled until it ends; what it prints is kept up to KEPT_MAX
+@unbounded
+fn run_stoppable(
+    argv: String,
+    cwd: String,
+    timeout: Duration,
+    cancels: String
+) -> std::process::ProcessOutput fallible(HandError) {
+    let child = std::process::spawn_with(
+        argv,
+        std::process::SpawnOptions { cwd: cwd, unset_env: HIDDEN_ENV },
+    ) or {
+        fail HandError {
+            kind: "failed",
+            reason: "could not run " + first_word(argv) + ": " + err.kind,
+        };
+    };
+    std::process::close_stdin(child);
+    let t0 = std::time::monotonic();
+    let mut stdout = std::str::builder_new();
+    let mut stderr = std::str::builder_new();
+    let mut kept = 0;
+    while true {
+        let out = std::process::read_stdout(child) or "";
+        let err_out = std::process::read_stderr(child) or "";
+        if kept < KEPT_MAX {
+            stdout = std::str::builder_append(stdout, out);
+            stderr = std::str::builder_append(stderr, err_out);
+            kept = kept + len(out) + len(err_out);
+        }
+        let code = std::process::try_wait(child) or - 1;
+        if code != -2 {
+            // ended: what it printed last is still in the pipes
+            stdout = std::str::builder_append(stdout, std::process::read_stdout(child) or "");
+            stderr = std::str::builder_append(stderr, std::process::read_stderr(child) or "");
+            return std::process::ProcessOutput {
+                code: code,
+                signal: 0,
+                stdout: std::str::builder_finish(stdout),
+                stderr: std::str::builder_finish(stderr),
+                timed_out: false,
+            };
+        }
+        let waited = std::time::monotonic() - t0;
+        if waited >= timeout {
+            stop_group(child);
+            return std::process::ProcessOutput {
+                code: -1,
+                signal: 15,
+                stdout: std::str::builder_finish(stdout),
+                stderr: std::str::builder_finish(stderr),
+                timed_out: true,
+            };
+        }
+        if asked_to_stop(cancels) {
+            stop_group(child);
+            // what it printed up to the stop is still in the pipes
+            stdout = std::str::builder_append(stdout, std::process::read_stdout(child) or "");
+            stderr = std::str::builder_append(stderr, std::process::read_stderr(child) or "");
+            let printed = std::str::builder_finish(stdout) + std::str::builder_finish(stderr);
+            fail HandError {
+                kind: "cancelled",
+                reason: f"cancelled after {waited / 1s}s, as asked"
+                    + (
+                        if len(printed.trim()) > 0 {
+                            "; it had printed:\n" + clipped(tail_of(printed, 4096))
+                        } else {
+                            ""
+                        }
+                    ),
+            };
+        }
+        std::time::sleep(100ms);
+    }
+    fail HandError { kind: "failed", reason: "unreachable" };
+}
+
+/// Whether any of the paths, one a line, exists.
+fn asked_to_stop(cancels: String) -> Bool {
+    for path in cancels.lines() {
+        if len(path.trim()) > 0 && std::io::fs::file_exists(path.trim()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A child and everything it started stopped: its process group, which is
+/// its own, asked to end and then made to.
+fn stop_group(child: std::process::Child) {
+    let group = "-" + to_string(child.pid);
+    std::process::run("kill\n-TERM\n--\n" + group) or discard;
+    std::time::sleep(300ms);
+    std::process::run("kill\n-KILL\n--\n" + group) or discard;
+    std::process::kill(child) or discard;
+}
+
+/// The last `n` bytes of a text, or all of it.
+fn tail_of(text: String, n: Int) -> String {
+    if len(text) <= n {
+        return text;
+    }
+    return "…" + valid_utf8(text[(len(text) - n)..]);
+}
+
+/// The file whose presence stops the command a key's runs are on now: a
+/// turn's (`<conv>-<turn>`) or a watch's (`watch-<name>`). Written by
+/// whoever asks for the stop; taken away by the runner when it starts again.
+fn stop_file(root: String, key: String) -> String {
+    return root + "/.wand/cancel/" + key + ".stop";
+}
+
+/// Ask for the command running under a key to stop.
+fn ask_stop(root: String, key: String) {
+    std::io::fs::mkdir(root + "/.wand") or discard;
+    std::io::fs::mkdir(root + "/.wand/cancel") or discard;
+    std::io::fs::write_file(stop_file(root, key), "stop") or discard;
+}
+
 /// The first line of a newline-separated argv: the program.
 fn first_word(argv: String) -> String {
     let (head, _) = std::str::cut(argv, "\n") or { (argv, "") };

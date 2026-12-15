@@ -57,6 +57,7 @@ locus Session {
         subscribe McpListed as on_mcp;
         publish McpAsked;
         publish ShellAsked;
+        subscribe ShellDone as on_shell_done;
         publish core::HandsOffered;
         subscribe ContextKnown as on_context;
         subscribe core::AdminActed as on_admin;
@@ -70,6 +71,7 @@ locus Session {
         }
         let layers = core::load_layers();
         self.adopt(layers.settings);
+        self.adopt_watches(); // the tree's own, from `.wand/watches.json`
         // the organization probe waits for the first tick: a subprocess at birth
         // delays the desk, and a screen's first command would be lost
         core::default_tools(self.tools);
@@ -124,7 +126,12 @@ locus Session {
         } else if verb == "answer" {
             self.answer_ask(std::str::trim(rest));
         } else if verb == "cancel" {
-            self.cancel_turn(conv);
+            // `cancel turn` ends the turn (esc); `cancel` stops what is running, the commands first
+            if std::str::trim(rest) == "turn" {
+                self.cancel_turn(conv);
+            } else {
+                self.cancel_commands(conv);
+            }
         } else if verb == "agents" {
             core::AgentsListed <- core::listing(self.agents_root);
         } else if verb == "nudge" {
@@ -353,8 +360,13 @@ locus Session {
                     } else {
                         w.row + " " + w.args
                     };
+                    let by = if len(w.by) > 0 && w.by != "you" {
+                        " (set by " + w.by + ")"
+                    } else {
+                        ""
+                    };
                     out = out + (if len(out) > 0 { "; " } else { "" })
-                        + f"{w.name} every {w.every_s}s: {what}";
+                        + f"{w.name} every {w.every_s}s: {what}{by}";
                 }
                 self.say(
                     (if len(out) > 0 { "watches: " + out } else { "no watches" }) + "  ·  "
@@ -368,14 +380,7 @@ locus Session {
                 );
             },
             .Drop -> {
-                self.drop_watch(ask.name);
-                if core::without_watch(
-                    self.settings,
-                    ask.name,
-                ).watches.count() != self.settings.watches.count() {
-                    // a command's watch is kept in the settings: it goes from there too
-                    self.keep_settings(core::without_watch(self.settings, ask.name));
-                }
+                self.forget_watch(ask.name);
                 self.say("watch " + ask.name + " dropped");
             },
             .Row -> {
@@ -395,17 +400,17 @@ locus Session {
                     self.say("eight watches at most; /watch drop <name> frees one");
                     return;
                 }
-                // kept in the settings, so it is there again the next time wand starts
-                let kept = core::ShellWatch {
-                    name: ask.name,
-                    every_s: ask.every_s,
-                    command: ask.text,
-                };
-                if !self.keep_settings(core::with_watch(self.settings, kept)) {
-                    return;
-                }
+                self.keep_watch(
+                    hands::ShellWatch {
+                        name: ask.name,
+                        every_s: ask.every_s,
+                        command: ask.text,
+                        by: "you",
+                    },
+                    false,
+                );
                 self.say(
-                    f"running `{ask.text}` as {ask.name} every {ask.every_s}s, kept in the settings; a layout shows it as watch[{ask.name}]",
+                    f"running `{ask.text}` as {ask.name} every {ask.every_s}s, kept in this tree; a layout shows it as watch[{ask.name}]",
                 );
             },
         }
@@ -432,20 +437,118 @@ locus Session {
         self.watches = keep;
     }
 
-    /// Settings saved and taken up; whether they were. A failure is said.
-    fn keep_settings(s: core::Settings) -> Bool {
-        let why = core::save_settings(s);
-        if len(why) > 0 {
-            self.say(why);
-            return false;
+    /// A command's watch kept in the tree's `.wand/watches.json`, replacing
+    /// one of that name. `ran` says it has just run (an agent's `Ops::watch`
+    /// runs it once): its timer then starts from now.
+    // @unbounded: at most eight watches, rebuilt when one changes
+    @unbounded
+    fn keep_watch(w: hands::ShellWatch, ran: Bool) {
+        let kept = hands::load_watches(self.root);
+        let mut next = hands::ShellWatches { };
+        for one in kept.watches {
+            if one.name != w.name {
+                next.watches.push(one) or discard;
+            }
         }
-        self.adopt(core::load_layers().settings);
-        return true;
+        next.watches.push(w) or {
+            self.say("eight watches at most; /watch drop <name> frees one");
+            return;
+        };
+        self.write_watches(next);
+        if ran {
+            let mut timed: bounded[Watch; 8] = [];
+            for one in self.watches {
+                let mut t = one;
+                if t.name == w.name {
+                    t.last = core::clock();
+                }
+                timed.push(t) or discard;
+            }
+            self.watches = timed;
+        }
     }
 
-    /// The watches as the settings now have them: the rows asked for in this
-    /// run stay, and the commands are the settings' own, each keeping when it
-    /// last ran.
+    /// A watch's run is over: the next may be asked for when it is due.
+    // @unbounded: at most eight watches
+    @unbounded
+    fn on_shell_done(a: ShellAsk) {
+        let mut next: bounded[Watch; 8] = [];
+        for w in self.watches {
+            let mut one = w;
+            if one.name == a.name {
+                one.running = false;
+            }
+            next.push(one) or discard;
+        }
+        self.watches = next;
+    }
+
+    /// `/cancel`: every command running in the session is stopped, with what it
+    /// started; each turn goes on, told its command was cancelled. With no
+    /// command running, the turn that is running is cancelled instead, so the
+    /// word always stops what is happening. A person reaches it from the
+    /// prompt, an agent driving this one through the desk.
+    fn cancel_commands(conv: String) {
+        let mut stopped = 0;
+        let mut turns = ",";
+        let n = self.record.events.len();
+        for at in 0..n {
+            let e = self.record.events.get(at) or core::TurnEvent { };
+            if e.conv == conv && e.kind == core::EventKind::Call && e.status == "running"
+                && !turns.contains(f",{e.turn},")
+            {
+                hands::ask_stop(self.root, conv + "-" + to_string(e.turn));
+                turns = turns + f"{e.turn},";
+                stopped = stopped + 1;
+            }
+        }
+        if stopped == 0 && self.turn_running(conv) {
+            self.cancel_turn(conv);
+            return;
+        }
+        self.say(
+            if stopped == 0 {
+                "nothing is running in this session; /watch drop <name> ends a watch"
+            } else if stopped == 1 {
+                "stopping the command that is running"
+            } else {
+                f"stopping the {stopped} commands that are running"
+            },
+        );
+    }
+
+    /// A watch ended: a command's goes from the tree's file, a row's from this run.
+    // @unbounded: at most eight watches, rebuilt when one changes
+    @unbounded
+    fn forget_watch(name: String) {
+        let kept = hands::load_watches(self.root);
+        let mut next = hands::ShellWatches { };
+        for one in kept.watches {
+            if one.name != name {
+                next.watches.push(one) or discard;
+            }
+        }
+        if next.watches.count() != kept.watches.count() {
+            self.write_watches(next);
+            hands::ask_stop(self.root, "watch-" + name); // a run of it in flight ends too
+        }
+        self.drop_watch(name);
+    }
+
+    fn write_watches(kept: hands::ShellWatches) {
+        std::io::fs::mkdir(self.root + "/.wand") or discard;
+        std::io::fs::write_file(
+            hands::watches_path(self.root),
+            hands::ShellWatches::api_encode(kept),
+        ) or {
+            self.say("could not write " + hands::watches_path(self.root));
+            return;
+        };
+        self.adopt_watches();
+    }
+
+    /// The watches as the tree keeps them: the rows asked for in this run
+    /// stay, and the commands are the tree's own, each keeping when it last ran.
     // @unbounded: at most eight watches, rebuilt when one changes
     @unbounded
     fn adopt_watches() {
@@ -455,7 +558,7 @@ locus Session {
                 next.push(w) or discard;
             }
         }
-        for kept in self.settings.watches {
+        for kept in hands::load_watches(self.root).watches {
             let mut last = core::EPOCH;
             for w in self.watches {
                 if w.name == kept.name && w.command == kept.command {
@@ -463,10 +566,39 @@ locus Session {
                 }
             }
             next.push(
-                Watch { name: kept.name, every_s: kept.every_s, command: kept.command, last: last },
-            ) or discard;
+                Watch {
+                    name: kept.name,
+                    every_s: kept.every_s,
+                    command: kept.command,
+                    by: kept.by,
+                    last: last,
+                },
+            )
+            or discard;
         }
         self.watches = next;
+    }
+
+    /// An agent's `Ops::watch` that worked: the watch it set or stopped is the
+    /// tree's from now on, as if the person had typed `/watch`.
+    fn took_watch(t: core::ToolCalled) {
+        let name = std::json::find_string_field(t.args, "name").trim();
+        if std::json::find_field_raw(t.args, "stop").trim() == "true" {
+            self.forget_watch(name);
+            self.say(self.turn_thread(t.conv, t.turn) + " stopped the watch " + name);
+            return;
+        }
+        let command = std::json::find_string_field(t.args, "command").trim();
+        let every = std::str::parse_int(std::json::find_field_raw(t.args, "every").trim()) or 0;
+        if len(command) == 0 || every < 1 {
+            return; // a read
+        }
+        let by = self.turn_thread(t.conv, t.turn);
+        self.keep_watch(
+            hands::ShellWatch { name: name, every_s: every, command: command, by: by },
+            true,
+        );
+        self.say(f"{by} runs `{command}` every {every}s as watch[{name}]");
     }
 
     /// Each watch that is due asks its row and keeps the answer where the pane reads it.
@@ -481,7 +613,13 @@ locus Session {
         let mut changed = false;
         for wt in self.watches {
             let mut one = wt;
-            if now - wt.last >= wt.every_s * 1s && len(wt.command) > 0 {
+            // a run asked for and never reported done is given up on after its limit and a margin
+            let overdue = wt.running
+                && now - wt.last > (hands::watch_limit_s(wt.every_s) + 10) * 1s;
+            // a command's next run waits for its last to be done
+            let free = !wt.running || overdue;
+            let due = now - wt.last >= wt.every_s * 1s;
+            if len(wt.command) > 0 && due && free {
                 // a command is run off this thread: asked for, and its answer written when it ends
                 std::io::fs::mkdir(core::wand_dir() + "/watch") or discard;
                 ShellAsked <- ShellAsk {
@@ -489,11 +627,12 @@ locus Session {
                     command: wt.command,
                     root: self.root,
                     out: core::wand_dir() + "/watch/" + wt.name + ".txt",
-                    limit_s: core::watch_limit_s(wt.every_s),
+                    limit_s: hands::watch_limit_s(wt.every_s),
                 };
                 one.last = now;
+                one.running = true;
                 changed = true;
-            } else if now - wt.last >= wt.every_s * 1s {
+            } else if len(wt.command) == 0 && due {
                 let adm = Admin { root: self.root, own: self.current };
                 let r = adm.dispatch(wt.row, wt.args);
                 let text = std::json::find_string_field(r.content, "text");
@@ -3728,6 +3867,9 @@ locus Session {
     @unbounded
 
     fn on_tool(t: core::ToolCalled) {
+        if t.name == "Ops::watch" && t.status == "ok" {
+            self.took_watch(t);
+        }
         // room for 20 calls a round: call, result, precheck or ops verdict, inspect, ask at +0 … +4
         let seq = 1000 + t.round * 100 + t.index * 5;
         let at = self.record.event_index(t.conv, t.turn, seq);
@@ -4688,7 +4830,6 @@ locus Session {
 
     fn adopt(s: core::Settings) {
         self.settings = s;
-        self.adopt_watches();
         // the streamer may not be listening yet at birth: the clock's first beat asks again
         self.mcp_asked = false;
         self.ask_mcp();

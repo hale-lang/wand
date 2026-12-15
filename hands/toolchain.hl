@@ -4,6 +4,8 @@
 locus Toolchain {
     params {
         root: String = ".";
+        /// Files whose presence stops a command it is running, one a line.
+        cancels: String = "";
     }
 
     /// What this repo is, by its manifest at the root: hale | go | cargo | node | none.
@@ -165,7 +167,7 @@ locus Toolchain {
             };
         }
         let t0 = std::time::monotonic();
-        let out = run_cmd(argv, self.root, timeout) or raise;
+        let out = run_stoppable(argv, self.root, timeout, self.cancels) or raise;
         let ms = (std::time::monotonic() - t0) / 1ms;
         let text = out.stdout
             + (

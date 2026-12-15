@@ -230,6 +230,42 @@ const TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Ops__watch",
+          "description": "A shell command on a timer, for a pane the person watches: a clock, a test count, a server's health, a\nqueue's length. `name`, `every` (seconds), `command` (as `sh -c` runs it), `intent` sets it (or replaces the\nwatch of that name) and runs it once now; `name` alone reads what it last printed; `stop: true` ends it.\nThe ops position rules on the command once, when it is set. A run is stopped after its interval (30 s at most).",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "intent": {
+                "type": "string",
+                "description": "Why the command should run on a timer, in one sentence: context for the ops position."
+              },
+              "name": {
+                "type": "string",
+                "description": "The watch's name: one word (letters, digits, `-`, `_`). The person sees it in a `watch[name]` pane."
+              },
+              "every": {
+                "type": "integer",
+                "description": "Seconds between runs, 1 or more. With `command`, sets the watch (or replaces the one of that name)."
+              },
+              "command": {
+                "type": "string",
+                "description": "The command, as `sh -c` runs it in the working tree. Leave out, with `every`, to read what the watch last printed."
+              },
+              "stop": {
+                "type": "boolean",
+                "description": "End the watch of that name."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "Put a shell command on a timer, read what one last printed, or stop one."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Sources__search",
           "description": "Search one named source, no key needed: `source` is one of github-repos, github-code, github-issues,\nwikipedia, hn, stackoverflow, mdn, arxiv; `query`; optional `max`. Each result is a title, a URL and a snippet.",
           "parameters": {
