@@ -84,8 +84,8 @@ locus Wand {
         selected: Int = 0;
         /// When not -1, the top visible row of the open conversation's log.
         offset: Int = -1;
-        /// The one-line prompt: ":" command or "/" filter; "" when closed.
-        prompt: String = "";
+        /// The command line under the header, and what is typed in it.
+        line: ui::CommandLine = ui::CommandLine::Closed;
         prompt_input: tui::TextInput = tui::TextInput { focus: false };
         filter: String = "";
         ask: tui::TextInput = tui::TextInput {
@@ -1004,7 +1004,7 @@ locus Wand {
         }
         if e.key == "char" && e.ctrl && e.ch == 99 {
             // ctrl-c: close a prompt, clear the line, and only then arm quitting
-            if len(self.prompt) > 0 {
+            if self.line != ui::CommandLine::Closed {
                 self.close_prompt();
                 return false;
             }
@@ -1031,7 +1031,7 @@ locus Wand {
         let mid_sentence = self.view == View::Conversation
             && self.focus == ui::Focus::Ask
             && len(self.ask.value) > 0
-            || len(self.prompt) > 0 || self.editing;
+            || self.line != ui::CommandLine::Closed || self.editing;
         if len(self.pending.ask_path) > 0
             && !mid_sentence
             && e.key == "char"
@@ -1044,15 +1044,15 @@ locus Wand {
             }
             return false;
         }
-        if len(self.prompt) > 0 {
+        if self.line != ui::CommandLine::Closed {
             return self.prompt_key(e);
         }
         let typing = self.view == View::Conversation && len(self.ask.value) > 0 || self.editing;
         if e.key == "char" && !e.ctrl && e.ch == 58 && !typing {
-            return self.open_prompt(":");
+            return self.open_prompt(ui::CommandLine::Wand);
         }
         if e.key == "char" && !e.ctrl && e.ch == 47 && !typing {
-            return self.open_prompt("/");
+            return self.open_prompt(ui::CommandLine::Session);
         }
         if e.key == "char" && !e.ctrl && e.ch == 63 && self.view == View::Conversations {
             self.back = self.view;
@@ -1213,22 +1213,23 @@ locus Wand {
         return w / 3;
     }
 
-    fn open_prompt(kind: String) -> Bool {
-        self.prompt = kind;
-        self.prompt_input.set_value(if kind == "filter:" { self.filter } else { "" });
+    /// Open the command line: a filter starts from the one in force.
+    fn open_prompt(kind: ui::CommandLine) -> Bool {
+        self.line = kind;
+        self.prompt_input.set_value(if kind == ui::CommandLine::Filter { self.filter } else { "" });
         self.prompt_input.set_focus(true);
         return false;
     }
 
     fn close_prompt() {
-        self.prompt = "";
+        self.line = ui::CommandLine::Closed;
         self.prompt_input.set_focus(false);
         self.prompt_input.set_value("");
     }
 
     fn prompt_key(e: tui::Event) -> Bool {
         if e.key == "esc" {
-            if self.prompt == "filter:" {
+            if self.line == ui::CommandLine::Filter {
                 self.filter = "";
             }
             self.close_prompt();
@@ -1236,26 +1237,29 @@ locus Wand {
         }
         if e.key == "enter" {
             let text = std::str::trim(self.prompt_input.value);
-            let kind = self.prompt;
+            let kind = self.line;
             self.close_prompt();
-            if kind == "filter:" {
-                self.filter = text;
-                self.selected = 0;
-                return false;
-            }
-            if kind == "revise:" {
-                if len(text) > 0 && self.open_amendment > 0 {
-                    self.send(
-                        "",
-                        "revise " + to_string(self.open_amendment) + " "
-                            + std::str::replace(text, "\\n", "\n"),
-                    );
-                }
-                return false;
-            }
-            return self.command(kind, text);
+            return match kind {
+                .Filter -> {
+                    self.filter = text;
+                    self.selected = 0;
+                    false
+                },
+                .Revise -> {
+                    if len(text) > 0 && self.open_amendment > 0 {
+                        self.send(
+                            "",
+                            "revise " + to_string(self.open_amendment) + " "
+                                + std::str::replace(text, "\\n", "\n"),
+                        );
+                    }
+                    false
+                },
+                .Wand | .Session -> self.command(ui::line_label(kind), text),
+                .Closed -> false,
+            };
         }
-        if e.key == "tab" && self.prompt != "filter:" && self.prompt != "revise:" {
+        if e.key == "tab" && ui::takes_command(self.line) {
             // complete the one command the typed prefix matches
             let only = core::command_completion(
                 self.scope_commands(),
@@ -1271,7 +1275,7 @@ locus Wand {
         } else {
             self.prompt_input.handle(e);
         }
-        if self.prompt == "filter:" {
+        if self.line == ui::CommandLine::Filter {
             self.filter = self.prompt_input.value; // filters as you type
             self.selected = 0;
         }
@@ -1281,11 +1285,14 @@ locus Wand {
     /// The command list of the open prompt's scope.
 
     fn scope_commands() -> String {
-        return if self.prompt == ":" { core::WAND_COMMANDS } else { core::SESSION_COMMANDS };
+        return if self.line == ui::CommandLine::Wand {
+            core::WAND_COMMANDS
+        } else {
+            core::SESSION_COMMANDS
+        };
     }
 
-    /// Rename the session you are in.
-
+    /// A command typed at the `:` or `/` line, in that scope: whether the screen quits.
     fn command(scope: String, text: String) -> Bool {
         let cmd = core::parse_command(scope, text);
         let rest = cmd.rest;
@@ -1556,7 +1563,7 @@ locus Wand {
             return false;
         }
         if e.key == "char" && e.ch == 102 {
-            return self.open_prompt("filter:");
+            return self.open_prompt(ui::CommandLine::Filter);
         }
         if e.key == "char" && e.ch == 97 {
             // a: every session on this host, whatever tree it lives in
@@ -2333,7 +2340,7 @@ locus Wand {
                     self.record.amendment_index(self.open_amendment),
                 ) or core::Amendment { };
                 if a.state == core::ProposalState::Pending {
-                    self.prompt = "revise:";
+                    self.line = ui::CommandLine::Revise;
                     self.prompt_input.set_value(
                         std::str::replace(
                             if a.kind == core::ProposalKind::Plan { a.steps_text } else { a.body },
@@ -3781,94 +3788,96 @@ locus Wand {
                 if len(self.pending.ask_path) > 0 { self.pending.name } else { "" },
                 self.record.pending_amendments(""),
             ),
-            (self.ticks / 5) - ((self.ticks / 5) / 2) * 2 == 0,
+            (self.ticks / 5) % 2 == 0,
             self.pal,
         );
         let body_y = HEADER_ROWS + 1;
         let body_h = h - body_y - 1;
-        if self.view == View::Conversation {
-            self.draw_conversation(s, body_y, w, body_h);
-        } else if self.view == View::Turn {
-            self.draw_turn(s, body_y, w, body_h);
-        } else if self.view == View::Events {
-            self.draw_events(s, body_y, w, body_h);
-        } else if self.view == View::Workflow {
-            self.draw_workflow(s, body_y, w, body_h);
-        } else if self.view == View::Review {
-            self.draw_review(s, body_y, w, body_h);
-        } else if self.view == View::Help {
-            self.draw_help(s, body_y, w, body_h);
-        } else if self.view == View::Agents {
-            self.draw_agents(s, body_y, w, body_h);
-        } else if self.view == View::Everywhere {
-            self.draw_everywhere(s, body_y, w, body_h);
-        } else if self.view == View::Usage {
-            self.draw_usage(s, body_y, w, body_h);
-        } else if self.view == View::Event {
-            self.draw_event_view(s, body_y, w, body_h);
-        } else if self.view == View::Setup {
-            self.draw_setup(s, body_y, w, body_h);
-        } else if self.view == View::Gateways
-            || self.view == View::Mcps
-            || self.view == View::Hats
-            || self.view == View::Roster
-        {
-            ui::draw_listing(s, body_y, w, body_h, self.listing(w), self.listing_sel(), self.pal);
-        } else if self.view == View::Config
-            || self.view == View::Settings
-            || self.view == View::Tool
-            || self.view == View::Gateway || self.view == View::Mcp || self.view == View::Hat
-            || self.view == View::Rostered || self.view == View::Person
-        {
-            self.draw_config(s, body_y, w, body_h);
-        } else {
-            self.draw_conversations(s, body_y, w, body_h);
+        match self.view {
+            .Conversation -> self.draw_conversation(s, body_y, w, body_h),
+            .Turn -> self.draw_turn(s, body_y, w, body_h),
+            .Events -> self.draw_events(s, body_y, w, body_h),
+            .Workflow -> self.draw_workflow(s, body_y, w, body_h),
+            .Review -> self.draw_review(s, body_y, w, body_h),
+            .Help -> self.draw_help(s, body_y, w, body_h),
+            .Agents -> self.draw_agents(s, body_y, w, body_h),
+            .Everywhere -> self.draw_everywhere(s, body_y, w, body_h),
+            .Usage -> self.draw_usage(s, body_y, w, body_h),
+            .Event -> self.draw_event_view(s, body_y, w, body_h),
+            .Setup -> self.draw_setup(s, body_y, w, body_h),
+            .Gateways | .Mcps | .Hats | .Roster -> ui::draw_listing(
+                s,
+                body_y,
+                w,
+                body_h,
+                self.listing(w),
+                self.listing_sel(),
+                self.pal,
+            ),
+            .Config
+                | .Settings
+                | .Tool
+                | .Gateway
+                | .Mcp
+                | .Hat
+                | .Rostered
+                | .Person -> self.draw_config(
+                    s,
+                    body_y,
+                    w,
+                    body_h,
+                ),
+            _ -> self.draw_conversations(s, body_y, w, body_h),
         }
         self.draw_crumbs(s, h - 1, w);
-        if len(self.prompt) > 0 {
-            // the command line wraps and grows downward too, up to three rows, over
-            // the top of the body; the palette follows under it
-            let px = 2 + tui::str_width(self.prompt);
-            let avail = w - px - 1;
-            let text = self.prompt_input.value;
-            let lines = if len(text) == 0 { 1 } else { ui::wrapped_count(text, avail) };
-            // a proposal being rewritten is long: it gets the room to be read whole
-            let most = if self.prompt == "revise:" { 12 } else { 3 };
-            let rows = if lines > most { most } else { lines };
-            s.fill(0, HEADER_ROWS, w, rows, -1);
-            s.put(1, HEADER_ROWS, self.prompt, self.pal.prompt, -1, BOLD);
-            if len(text) == 0 {
-                self.prompt_input.draw(s, px, HEADER_ROWS, avail);
-            } else {
-                let _ = ui::draw_wrapped_bg(
-                    s,
-                    px,
-                    HEADER_ROWS,
-                    avail,
-                    text,
-                    lines - rows,
-                    rows,
-                        -1,
-                        -1,
-                    0,
-                );
-                if self.prompt_input.focus {
-                    s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
-                }
+        if self.line != ui::CommandLine::Closed {
+            self.draw_command_line(s, w);
+        }
+    }
+
+    /// The command line over the top of the body: it wraps and grows downward
+    /// as it is typed, and the palette of commands follows under it.
+    fn draw_command_line(s: tui::Screen, w: Int) {
+        let label = ui::line_label(self.line);
+        let px = 2 + tui::str_width(label);
+        let avail = w - px - 1;
+        let text = self.prompt_input.value;
+        let lines = if len(text) == 0 { 1 } else { ui::wrapped_count(text, avail) };
+        let most = ui::line_rows(self.line);
+        let rows = if lines > most { most } else { lines };
+        s.fill(0, HEADER_ROWS, w, rows, -1);
+        s.put(1, HEADER_ROWS, label, self.pal.prompt, -1, BOLD);
+        if len(text) == 0 {
+            self.prompt_input.draw(s, px, HEADER_ROWS, avail);
+        } else {
+            let _ = ui::draw_wrapped_bg(
+                s,
+                px,
+                HEADER_ROWS,
+                avail,
+                text,
+                lines - rows,
+                rows,
+                    -1,
+                    -1,
+                0,
+            );
+            if self.prompt_input.focus {
+                s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
             }
-            if self.prompt == "revise:" {
-                s.fill(0, HEADER_ROWS + rows, w, 1, -1);
-                s.put(
-                    1,
-                    HEADER_ROWS + rows,
-                    "enter saves  ·  ctrl-u clears  ·  a line break is \\n  ·  esc leaves it as it was",
-                        -1,
-                        -1,
-                    DIM,
-                );
-            } else if self.prompt != "filter:" {
-                self.draw_palette(s, HEADER_ROWS + rows, w);
-            }
+        }
+        if self.line == ui::CommandLine::Revise {
+            s.fill(0, HEADER_ROWS + rows, w, 1, -1);
+            s.put(
+                1,
+                HEADER_ROWS + rows,
+                "enter saves  ·  ctrl-u clears  ·  a line break is \\n  ·  esc leaves it as it was",
+                    -1,
+                    -1,
+                DIM,
+            );
+        } else if ui::takes_command(self.line) {
+            self.draw_palette(s, HEADER_ROWS + rows, w);
         }
     }
 
@@ -5412,7 +5421,7 @@ locus Wand {
             s.put(
                 3,
                 y + row,
-                ui::fit(self.prompt + name, 20),
+                ui::fit(ui::line_label(self.line) + name, 20),
                 if row == 0 && len(word) > 0 { self.pal.prompt } else { -1 },
                     -1,
                 0,

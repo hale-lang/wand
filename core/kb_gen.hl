@@ -470,6 +470,11 @@ const KB_JSON: String = """
       "text": "The alert: one line that says something waits for the person, and\nblinks so it is seen from across the room.\n\nDeclares: alert_text, draw_alert"
      },
      {
+      "topic": "module/ui/command_line.hl",
+      "title": "module ui/command_line.hl",
+      "text": "The line under the header where the person types something other than\na prompt: a command of wand's (`:`), a command of the session (`/`), a\nfilter over a list, or a proposal rewritten.\n\nDeclares: CommandLine, line_label, takes_command, line_rows"
+     },
+     {
       "topic": "module/ui/config_page.hl",
       "title": "module ui/config_page.hl",
       "text": "A session's own page: its title, the workflow it follows and that\nworkflow's steps. The session is the agent's to change, so an edit is a\nline said to it.\n\nDeclares: ConfigRow, config_row, config_form, config_typed"
