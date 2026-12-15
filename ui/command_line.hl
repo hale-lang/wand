@@ -1,0 +1,38 @@
+// The line under the header where the person types something other than
+// a prompt: a command of wand's (`:`), a command of the session (`/`), a
+// filter over a list, or a proposal rewritten.
+
+type CommandLine = enum {
+    Closed,
+    /// A command of wand's, the screen's or the agent's: `:`.
+    Wand,
+    /// A command of the session: `/`.
+    Session,
+    /// A filter over the list on the page, applied as it is typed.
+    Filter,
+    /// A proposal rewritten whole.
+    Revise,
+};
+
+/// What the line shows before what is typed; for a command, the scope it
+/// is parsed in.
+fn line_label(line: CommandLine) -> String {
+    return match line {
+        .Closed -> "",
+        .Wand -> ":",
+        .Session -> "/",
+        .Filter -> "filter:",
+        .Revise -> "revise:",
+    };
+}
+
+/// Whether the line takes a command: tab completes it and the palette shows under it.
+fn takes_command(line: CommandLine) -> Bool {
+    return line == CommandLine::Wand || line == CommandLine::Session;
+}
+
+/// How many rows the line may grow to as it wraps: a proposal is long, and
+/// gets the room to be read whole.
+fn line_rows(line: CommandLine) -> Int {
+    return if line == CommandLine::Revise { 12 } else { 3 };
+}

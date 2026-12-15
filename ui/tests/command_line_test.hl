@@ -1,0 +1,23 @@
+// The command line: what it shows before what is typed, and what it takes.
+import ".." as ui;
+
+fn main() {
+    std::test::assert_eq_str(ui::line_label(ui::CommandLine::Wand), ":", "wand's commands");
+    std::test::assert_eq_str(ui::line_label(ui::CommandLine::Session), "/", "the session's");
+    std::test::assert_eq_str(ui::line_label(ui::CommandLine::Filter), "filter:", "a filter");
+    std::test::assert_eq_str(ui::line_label(ui::CommandLine::Closed), "", "and none when closed");
+    std::test::assert(
+        ui::takes_command(ui::CommandLine::Wand) && ui::takes_command(ui::CommandLine::Session),
+        "a command line completes and shows the palette",
+    );
+    std::test::assert(
+        !ui::takes_command(ui::CommandLine::Filter) && !ui::takes_command(ui::CommandLine::Revise),
+        "a filter and a revision do not",
+    );
+    std::test::assert_eq_int(
+        ui::line_rows(ui::CommandLine::Revise),
+        12,
+        "a revision has room to be read",
+    );
+    std::test::assert_eq_int(ui::line_rows(ui::CommandLine::Wand), 3, "a command three rows");
+}
