@@ -94,14 +94,40 @@ about every shell command, which is a fine way to start. A command-line
 coding tool you already have (claude, codex, and others) can stand in for
 a gateway too; see the gateways below.
 
-The installed binaries need no toolchain. To build from source instead:
+The installed binaries need no toolchain. To build from source instead,
+first what the toolchain builds with: clang, which compiles hale's C
+runtime and links every program, and the zlib and OpenSSL headers that
+runtime includes. CI installs the same.
 
 ```sh
-curl -fsSL https://hale-lang.org/install.sh | sh    # the toolchain (hale.toml names the release)
+# Debian/Ubuntu
+sudo apt install clang lld libssl-dev zlib1g-dev
+# macOS: the Command Line Tools carry clang and zlib; OpenSSL comes from Homebrew
+xcode-select --install; brew install openssl@3
+```
+
+Then, in a clone, the hale release wand is built and tested with,
+`[dna] toolchain` in hale.toml. The installer takes the latest release
+unless `HALE_VERSION` names one, and puts hale in `~/.hale/bin` without
+touching `PATH`, so that directory goes first: an older hale found
+earlier on `PATH` fails on today's syntax with parse errors such as
+`expected top-level declaration, got Ident("role")`.
+
+```sh
+git clone https://github.com/hale-lang/wand && cd wand
+curl -fsSL https://hale-lang.org/install.sh \
+  | HALE_VERSION=$(sed -n 's/^toolchain *= *"\(v[^"]*\)".*/\1/p' hale.toml) sh
+export PATH="$HOME/.hale/bin:$PATH"                # before any other hale
+sh toolchain.sh                                    # checks all of the above, says what is missing
 hale fetch                                         # vendors the pinned deps
 hale build ./agent && hale build ./tui && hale build ./legs
 ./tui/tui                                          # a screen, and the agent it starts
 ```
+
+`sh toolchain.sh --install` installs the pinned hale itself when
+`~/.hale/bin` (`$HALE_INSTALL/bin`) holds another, and changes nothing
+else. Any patches in `vendor-patches/` go over the fetched deps, as
+[its README](vendor-patches/README.md) says.
 
 Or take a build: every [release](https://github.com/hale-lang/wand/releases)
 (`v*`) and every nightly (`nightly-YYYY-MM-DD`, the newest fourteen kept)
@@ -814,6 +840,8 @@ e2e/          the end-to-end tests: a scripted model gateway (e2e/gateway), the
               over MCP (e2e/harness), its scenarios (e2e/harness/tests), and
               session records earlier releases wrote (e2e/fixtures)
 .github/      the install action, ci, build-binaries, release and nightly
+install.sh    the binary installer (no toolchain needed)
+toolchain.sh  checks what building from source needs; --install takes the pinned hale
 FRICTION.md   what the language or toolchain made awkward, and the shape
               that worked; read before the next task
 ```
