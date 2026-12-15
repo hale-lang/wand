@@ -28,7 +28,9 @@ fn guard_ask(shown: String, read_roots: String) -> String {
             }
         )
         + ", aims a fetch at a private or "
-        + "internal address, writes into generated or vendored code, or would do anything beyond those hands.";
+        + "internal address, writes into generated or vendored code, or would do anything beyond those hands. "
+        + "A search's pattern is a regular expression matched against file text, never run by a shell: "
+        + "`|`, `(`, `$` and `@` in it are regex syntax, not pipes or subshells.";
 }
 
 /// Whether a shell command is safe to run as it is. `every` is a timer's

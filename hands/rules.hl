@@ -405,6 +405,33 @@ fn scripts_named(root: String, command: String) -> String {
 /// "" for an ordinary source file: a place secrets live, the repository's own
 /// plumbing, or code that is vendored or generated and is not edited by hand.
 fn sensitive_path(path: String) -> String {
+    let secret = secret_path(path);
+    if len(secret) > 0 {
+        return secret;
+    }
+    let p = std::str::lower(std::str::trim_prefix(path, "./"));
+    let name = std::str::substring(p, std::str::last_index_of(p, "/") + 1, len(p));
+    for part in std::str::split(p, "/") {
+        if part == ".git" || part == ".wand" || part == ".hale" {
+            return "the repository's own plumbing (" + part + "/)";
+        }
+        if part == "vendor" || part == "node_modules" || part == "third_party" {
+            return "vendored code (" + part + "/)";
+        }
+    }
+    if std::str::contains(name, "_gen.") || std::str::contains(name, ".gen.")
+        || std::str::contains(name, ".generated.")
+        || std::str::ends_with(name, ".lock")
+        || name == "package-lock.json"
+    {
+        return "a generated file (" + name + ")";
+    }
+    return "";
+}
+
+/// Why a path is a place secrets live (a key, a credential file, `.ssh/`, a
+/// vault), or "" when it is not.
+fn secret_path(path: String) -> String {
     let p = std::str::lower(std::str::trim_prefix(path, "./"));
     let name = std::str::substring(p, std::str::last_index_of(p, "/") + 1, len(p));
     if std::str::starts_with(name, ".env") || name == ".netrc" || name == ".npmrc"
@@ -427,19 +454,6 @@ fn sensitive_path(path: String) -> String {
         {
             return "a directory where secrets live (" + part + "/)";
         }
-        if part == ".git" || part == ".wand" || part == ".hale" {
-            return "the repository's own plumbing (" + part + "/)";
-        }
-        if part == "vendor" || part == "node_modules" || part == "third_party" {
-            return "vendored code (" + part + "/)";
-        }
-    }
-    if std::str::contains(name, "_gen.") || std::str::contains(name, ".gen.")
-        || std::str::contains(name, ".generated.")
-        || std::str::ends_with(name, ".lock")
-        || name == "package-lock.json"
-    {
-        return "a generated file (" + name + ")";
     }
     return "";
 }

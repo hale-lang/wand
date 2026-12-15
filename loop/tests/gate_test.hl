@@ -6,6 +6,48 @@ import "../../core" as core;
 import "../../hands" as hands;
 
 fn main() {
+    // the guard's rules: what a rule answers is never put to the model
+    std::test::assert(
+        loop::guard_rule(
+            "Files::search",
+            "{\"pattern\":\"@repo|repo\\\\(|ws::Hub\",\"path\":\"handbook\"}",
+        )
+            == "allow",
+        "a search in the tree runs nothing: a regex with a bar and a paren is no pipe",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::search", "{\"pattern\":\"KEY\",\"path\":\"secrets\"}") == "",
+        "a search where secrets live goes to the model",
+    );
+    std::test::assert(
+        loop::guard_rule(
+            "Files::search",
+            "{\"pattern\":\"fn \",\"path\":\"vendor/dna\"}",
+        ) == "allow",
+        "vendored code is searched like any other",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::write", "{\"path\":\"vendor/dna/a.hl\"}") == "deny",
+        "but not written",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::write", "{\"path\":\".env\"}") == "deny",
+        "a write where secrets live is denied",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::edit", "{\"path\":\"src/a.hl\"}") == "allow",
+        "an edit of ordinary source",
+    );
+    std::test::assert(
+        loop::guard_rule("Toolchain::check", "{}") == "allow",
+        "the tree's toolchain",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::read", "{\"path\":\"a\"}") == "",
+        "a read is the model's",
+    );
+    std::test::assert(loop::guard_rule("Web::fetch", "{}") == "", "a fetch is the model's");
+
     // asking: a policy ask, the ops position's ask, an admin write; the approve mode answers some
     let judged = loop::Gate { allow: "allow" };
     std::test::assert(

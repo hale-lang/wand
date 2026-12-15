@@ -30,6 +30,32 @@ type Gate {
     judge_cost: Int = 0;
 }
 
+/// The guard's word on a call when a rule gives it: `allow`, `deny`, or ""
+/// when the decision model must be asked.
+/// - A write or an edit: confinement holds the path inside the tree, and the
+///   content is the assistant's own work. The question is the path. A model
+///   asked about bytes it cannot see doubts every write.
+/// - A search: it runs nothing, confinement holds it to the tree and the
+///   granted roots, and ripgrep skips hidden and ignored files. Its pattern is
+///   a regular expression, which a model reads as shell, so `a|b(` looks like
+///   a pipe into a subshell. Only a search aimed at a place secrets live goes
+///   to the model; vendored and generated code is as readable as any.
+/// - The tree's own toolchain and a commit of the tree: the approve policy is
+///   the gate.
+fn guard_rule(name: String, args: String) -> String {
+    let path = std::json::find_string_field(args, "path");
+    if name == "Files::write" || name == "Files::edit" {
+        return if len(hands::sensitive_path(path)) > 0 { "deny" } else { "allow" };
+    }
+    if name == "Files::search" {
+        return if len(hands::secret_path(path)) > 0 { "" } else { "allow" };
+    }
+    if name == "Git::commit" || std::str::starts_with(name, "Toolchain::") {
+        return "allow";
+    }
+    return "";
+}
+
 /// Whether a call waits for the person, or the approve mode answers for them.
 type Asking {
     asks: Bool = false;
