@@ -247,3 +247,33 @@ fn admin_tools_only(names: String) -> String {
 fn admin_write(name: String) -> Bool {
     return hands::name_in(ADMIN_WRITES, name);
 }
+
+/// The settings that draw the scope the person accepted: what runs without
+/// them (approve, proposals, the hats the judges read), what the hands may
+/// reach (read_roots, mcp), and where the work is sent (the gateways).
+const SCOPE_FIELDS: String = "approve,proposals,hat,read_roots,mcp,endpoint,gateway,backend,base,key_slot";
+
+/// Whether an admin call changes the scope the person accepted: one of the
+/// settings above, or a hand's policy loosened (declared, or back to its
+/// default). The person rules on it whatever the approve mode.
+fn changes_scope(name: String, args: String) -> Bool {
+    return match name {
+        "Admin::settings_set" -> hands::name_in(
+            SCOPE_FIELDS,
+            std::str::trim(std::json::find_string_field(args, "field")),
+        ),
+        "Admin::policy_set" -> loosens(
+            std::str::trim(std::json::find_string_field(args, "policy")),
+        ),
+        _ -> false,
+    };
+}
+
+/// Whether a policy word lets a hand run with less of the person: anything
+/// but ask and denied.
+fn loosens(policy: String) -> Bool {
+    return policy != "ask" && policy != "denied";
+}
+
+/// Why a scope change waits, as its row says.
+const SCOPE_ASK: String = "it changes the scope you accepted, so you rule, whatever the approve mode";

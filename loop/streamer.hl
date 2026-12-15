@@ -645,7 +645,15 @@ locus Worker {
                 std::json::find_string_field(it.element, "arguments"),
             );
             let args = g.args;
-            let ask = asking(g, hands::name_in(a.asked, name), core::admin_write(name), a.auto);
+            let scope = core::changes_scope(name, args);
+            let ask = asking(
+                g,
+                hands::name_in(a.asked, name),
+                core::admin_write(name),
+                scope,
+                a.auto,
+            );
+            let why = if scope && len(g.reason) == 0 { core::SCOPE_ASK } else { g.reason };
             let ask_path = if ask.asks {
                 ask_file(a.root, a.conv, a.turn, round, index)
             } else {
@@ -663,7 +671,7 @@ locus Worker {
                 allow: g.allow,
                 safe: g.safe,
                 verdict: g.verdict,
-                reason: g.reason,
+                reason: why,
                 command: g.command,
                 ask_path: ask_path,
                 answer: if ask.auto { "auto" } else { "" },
@@ -674,7 +682,7 @@ locus Worker {
                 judge_cost: g.judge_cost,
             };
             let answer = if ask.asks {
-                self.ask_person(ask_path, name, args, g.reason)
+                self.ask_person(ask_path, name, args, why)
             } else if ask.auto {
                 "auto"
             } else {
@@ -725,7 +733,7 @@ locus Worker {
                 guard: done.guard,
                 injection: done.injection,
                 verdict: g.verdict,
-                reason: g.reason,
+                reason: why,
                 command: g.command,
                 ask_path: ask_path,
                 answer: answer,
@@ -1133,7 +1141,7 @@ locus Worker {
                 safe: p,
             }
         } else {
-            ruling(ans.text, command, p)
+            ruling(ans.text, command, p, a.root, a.read_roots)
         };
         v.tokens_in = ans.input_tokens;
         v.tokens_out = ans.output_tokens;

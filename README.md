@@ -475,7 +475,10 @@ admin's hands instead, scoreboard included.
 call in the status bar for your yes or no. `:auto` sets how asks are
 answered: `ask` (always you), `auto` (policy asks answer themselves; the
 ops position's own asks still reach you), `all` (everything short of a
-refusal runs).
+refusal runs). No mode answers a change to the scope you accepted: when
+the admin would grant a read root, change the approve mode or how
+proposals land, rewrite a hat, add a gateway or an MCP server, or loosen a
+hand's policy, it waits for you.
 
 **Read roots.** The file hands are confined to the tree you launched in.
 `:roots add <path>` grants another tree for reading; edits and writes stay
@@ -614,7 +617,7 @@ such server, so a session can read or steer another.
 | `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
 | `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
 | `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
-| `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode; steering another session needs the manage ring |
+| `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode, except a change of scope, which always asks you; steering another session needs the manage ring |
 
 Every subprocess runs with the working tree as its directory, with the key
 variables removed from its environment, under a timeout, with its output

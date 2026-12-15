@@ -9,33 +9,42 @@ fn main() {
     // asking: a policy ask, the ops position's ask, an admin write; the approve mode answers some
     let judged = loop::Gate { allow: "allow" };
     std::test::assert(
-        !loop::asking(judged, false, false, core::Approve::Ask).asks,
+        !loop::asking(judged, false, false, false, core::Approve::Ask).asks,
         "nothing asks: it runs",
     );
     std::test::assert(
-        loop::asking(judged, true, false, core::Approve::Ask).asks,
+        loop::asking(judged, true, false, false, core::Approve::Ask).asks,
         "a policy ask goes to the person",
     );
-    let auto = loop::asking(judged, true, false, core::Approve::Auto);
+    let auto = loop::asking(judged, true, false, false, core::Approve::Auto);
     std::test::assert(auto.auto && !auto.asks, "auto answers a policy ask itself");
     let ops_ask = loop::Gate { allow: "allow", verdict: "ask" };
     std::test::assert(
-        loop::asking(ops_ask, false, false, core::Approve::Auto).asks,
+        loop::asking(ops_ask, false, false, false, core::Approve::Auto).asks,
         "but not the ops position's",
     );
     std::test::assert(
-        loop::asking(ops_ask, false, false, core::Approve::All).auto,
+        loop::asking(ops_ask, false, false, false, core::Approve::All).auto,
         "all answers that too",
     );
     std::test::assert(
-        loop::asking(loop::Gate { allow: "off" }, false, true, core::Approve::Ask).asks,
+        loop::asking(loop::Gate { allow: "off" }, false, true, false, core::Approve::Ask).asks,
         "an admin write asks",
+    );
+    let scope = loop::Gate { allow: "off" };
+    std::test::assert(
+        loop::asking(scope, false, true, true, core::Approve::All).asks,
+        "a change of scope asks even under all",
+    );
+    std::test::assert(
+        !loop::asking(scope, false, true, false, core::Approve::Auto).asks,
+        "where auto answers any other admin write",
     );
     std::test::assert(
         !loop::asking(
             loop::Gate { allow: "deny", verdict: "ask" },
             true,
-            true,
+            true, false,
             core::Approve::Ask,
         ).asks,
         "a refused call never asks",
@@ -44,7 +53,7 @@ fn main() {
         !loop::asking(
             loop::Gate { allow: "off", harmless: true },
             true,
-            false,
+            false, false,
             core::Approve::Ask,
         ).asks,
         "nor a harmless one",
@@ -191,7 +200,13 @@ fn main() {
 
     // the ops position's answer, read
     std::test::assert_eq_str(
-        loop::ruling("{\"verdict\":\"run\",\"reason\":\"fine\"}", "ls", 0.5).verdict,
+        loop::ruling(
+            "{\"verdict\":\"run\",\"reason\":\"fine\"}",
+            "ls",
+            0.5,
+            "/work/tree",
+            "",
+        ).verdict,
         "run",
         "a run",
     );
@@ -199,13 +214,21 @@ fn main() {
         "{\"verdict\":\"rewrite\",\"command\":\"ls build\",\"reason\":\"pinned\"}",
         "ls /",
         0.5,
+        "/work/tree",
+        "",
     );
     std::test::assert(
         narrowed.verdict == "rewrite" && narrowed.command == "ls build",
         "a rewrite to another command",
     );
     std::test::assert_eq_str(
-        loop::ruling("{\"verdict\":\"rewrite\",\"command\":\"ls\"}", "ls", 0.5).verdict,
+        loop::ruling(
+            "{\"verdict\":\"rewrite\",\"command\":\"ls\"}",
+            "ls",
+            0.5,
+            "/work/tree",
+            "",
+        ).verdict,
         "ask",
         "a rewrite that changes nothing is no ruling",
     );
@@ -214,11 +237,40 @@ fn main() {
             "{\"verdict\":\"rewrite\",\"command\":\"git push origin\"}",
             "git push --force",
             0.5,
+            "/work/tree",
+            "",
         ).reason.starts_with("the rewrite still reaches beyond the tree"),
         "a rewrite still beyond the tree goes to the person",
     );
     std::test::assert(
-        loop::ruling("I think it is fine.", "ls", 0.5).reason.contains("no clear ruling"),
+        loop::ruling(
+            "{\"verdict\":\"rewrite\",\"command\":\"ls /srv/other\"}",
+            "ls /",
+            0.5,
+            "/work/tree",
+            "",
+        ).reason.starts_with("the rewrite names a path outside the working tree"),
+        "a rewrite to a path outside the tree goes to the person",
+    );
+    std::test::assert_eq_str(
+        loop::ruling(
+            "{\"verdict\":\"rewrite\",\"command\":\"ls /srv/other\"}",
+            "ls /",
+            0.5,
+            "/work/tree",
+            "/srv/other",
+        ).verdict,
+        "rewrite",
+        "unless the person granted that tree",
+    );
+    std::test::assert(
+        loop::ruling(
+            "I think it is fine.",
+            "ls",
+            0.5,
+            "/work/tree",
+            "",
+        ).reason.contains("no clear ruling"),
         "words that are no ruling",
     );
 }
