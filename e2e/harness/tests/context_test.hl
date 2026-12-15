@@ -1,0 +1,23 @@
+// A session knows how much its model holds: the sessions there when the
+// gateway said so, and the ones made after.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "context" };
+    let _ = w.new_session();
+    w.script(e2e::say("", "Hello."));
+    // the gateway is asked at the first turn; the session is written with it by the next
+    let _ = w.prompt("hello");
+    let _ = w.prompt("hello again");
+    std::test::assert_eq_int(
+        w.conversation().context_length,
+        200000,
+        "the gateway said how much the model holds",
+    );
+    let _ = w.new_session();
+    std::test::assert_eq_int(
+        w.conversation().context_length,
+        200000,
+        "and a session made after knows it from birth",
+    );
+}

@@ -51,11 +51,11 @@ locus Gateway {
 
     fn handle(req: std::http::Request) -> std::http::Response {
         if req.method != "POST" {
-            // the model listing a setup asks for
+            // the model listing a setup asks for, and how much the model holds
             return std::http::Response {
                 status: 200,
                 content_type: "application/json",
-                body: r#"{"data":[{"id":"m1"}]}"#,
+                body: r#"{"object":"list","data":[{"id":"m1","context_length":200000}]}"#,
             };
         }
         self.served = self.served + 1;
