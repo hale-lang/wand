@@ -1,0 +1,76 @@
+// What the judges are asked: the kind of an ask, a tool call, a shell
+// command, the ops position's ruling, and a tool's output.
+import ".." as core;
+
+fn main() {
+    let kind = core::kind_ask("fix the parser");
+    std::test::assert(kind.ends_with("\n\nfix the parser"), "the kind of an ask ends with the ask");
+    std::test::assert(kind.contains("change-request:"), "and names the kinds there are");
+
+    let guard = core::guard_ask("Files::read {\"path\":\".env\"}", "");
+    std::test::assert(guard.contains("Files::read {\"path\":\".env\"}"), "a call is shown as made");
+    std::test::assert(
+        !guard.contains("granted these trees"),
+        "with no trees granted, none are named",
+    );
+    std::test::assert(
+        core::guard_ask("x", "/src/lib").contains("granted these trees for reading: /src/lib"),
+        "trees granted for reading are named",
+    );
+
+    let once = core::ops_ask("make test", "", "run the tests", "GROUND", "");
+    std::test::assert(once.contains("run this shell command:\n\nmake test"), "a command run once");
+    std::test::assert(
+        once.contains("Its stated reason: run the tests\n\nGROUND\n\n"),
+        "with its reason and the tree",
+    );
+    std::test::assert(!once.contains("The scripts it names"), "and no scripts when it names none");
+    let timer = core::ops_ask("date", "5", "show the time", "GROUND", "run.sh: echo hi");
+    std::test::assert(
+        timer.contains("run this shell command every 5 seconds, for a pane the person watches:"),
+        "a timer says how often",
+    );
+    std::test::assert(
+        timer.contains("The scripts it names, as they are in the tree:\n\nrun.sh"),
+        "and the scripts it names",
+    );
+
+    std::test::assert(
+        core::ops_system().contains("\"verdict\": \"run\" | \"rewrite\""),
+        "the ops position rules in JSON",
+    );
+    let case = core::ops_case("GROUND", "rm -rf build", "clean", 0.5, "");
+    std::test::assert(
+        case.starts_with("GROUND\n\nCommand:\n\nrm -rf build\n\nStated intent: clean"),
+        "the ops position is shown the case",
+    );
+    std::test::assert(
+        case.contains("probability that it is safe: 0.5"),
+        "with the decision model's estimate",
+    );
+
+    let inspected = core::inspect_ask("Ops::exec", true, "SAMPLE");
+    std::test::assert(
+        inspected.contains("the text below is that command's output"),
+        "a command's output",
+    );
+    std::test::assert(inspected.ends_with("\n\nSAMPLE"), "ends with the text judged");
+    std::test::assert(
+        core::inspect_ask("Web::fetch", false, "x").contains("and it returned the text below"),
+        "another tool's text",
+    );
+
+    std::test::assert(
+        core::main_system("\n\nYou wear the hat `x`.").ends_with(
+            "runs it.\n\nYou wear the hat `x`.",
+        ),
+        "the main thread's prompt carries its hat",
+    );
+    std::test::assert(
+        core::compacted_preamble(
+            4,
+            "SUM",
+        ) == "The conversation so far (turns 1 to 4), summarized to save context:\n\nSUM",
+        "a compaction stands for its turns",
+    );
+}

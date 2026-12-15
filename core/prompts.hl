@@ -115,3 +115,17 @@ fn suggest_system() -> String {
         + "Answer with only a JSON object: {\"suggestion\": \"<the prompt>\", "
         + "\"confidence\": <0.0 to 1.0>, \"title\": \"<the title>\"}. No prose, no code fence.";
 }
+
+/// The main thread's system prompt when it wears a hat: who it is, then the
+/// hat as a layer.
+fn main_system(layer: String) -> String {
+    return "You are the main thread of a coding harness, talking to the person who runs it."
+        + layer;
+}
+
+/// What stands for the turns a compaction summarized, at the head of a history.
+fn compacted_preamble(turns: Int, summary: String) -> String {
+    return "The conversation so far (turns 1 to " + to_string(turns)
+        + "), summarized to save context:\n\n"
+        + summary;
+}

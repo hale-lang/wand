@@ -997,8 +997,7 @@ locus Session {
         let mut out: bounded[model::Turn; 256] = [];
         out.push(model::Turn {
             role: "system",
-            content: "You are the main thread of a coding harness, talking to the person who runs it."
-                + layer,
+            content: core::main_system(layer),
         }) or discard;
         for t in history {
             out.push(t) or { break; };
@@ -2663,8 +2662,7 @@ locus Session {
             if len(summary) > 0 {
                 out.push(model::Turn {
                     role: "system",
-                    content: "The conversation so far (turns 1 to " + to_string(c.compacted)
-                        + "), summarized to save context:\n\n" + summary,
+                    content: core::compacted_preamble(c.compacted, summary),
                 }) or discard;
             }
         }
@@ -4453,8 +4451,7 @@ locus Session {
             if len(summary) > 0 {
                 out.push(model::Turn {
                     role: "system",
-                    content: "The conversation so far (turns 1 to " + to_string(c.compacted)
-                        + "), summarized to save context:\n\n" + summary,
+                    content: core::compacted_preamble(c.compacted, summary),
                 }) or discard;
             }
         }
