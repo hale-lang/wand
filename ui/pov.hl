@@ -1,0 +1,44 @@
+// What a point of view shows of a session. With none ("") the screen shows
+// the session whole; with a thread's name (a participant, the planner) it
+// shows what that thread did: its own turns whole, and in another's turn
+// only what it did there itself.
+
+/// Whether an event says a turn is the thread's own: the turn's exit speaks as it.
+fn speaks_as(e: core::TurnEvent, pov: String) -> Bool {
+    return e.kind == core::EventKind::Exit && e.thread == pov;
+}
+
+/// Whether an event is in the log a point of view reads. `owned` says the
+/// event's turn is one the thread performed: there the turn's own rows (its
+/// entry, the calls and their results, the model rows, the asks) are the
+/// thread's too, since a call is filed under main whoever made it. Another
+/// thread's rows never are.
+fn in_pov_log(e: core::TurnEvent, pov: String, owned: Bool) -> Bool {
+    if len(pov) == 0 || e.thread == pov {
+        return true;
+    }
+    let filed_as_main = e.thread == "main" || e.thread == "you" || len(e.thread) == 0;
+    let turn_row = match e.kind {
+        .Call | .Result | .Model | .Entry | .Ask -> true,
+        _ -> false,
+    };
+    return owned && filed_as_main && turn_row;
+}
+
+/// Whether an event of a turn is drawn between the turn's entry and its
+/// exit in the transcript. Whole, a turn shows its calls; a thread's own turn
+/// shows its calls and its reasoning; another's turn shows only what the
+/// thread did in it (a ruling, a check, a guess), as entries of their own.
+fn in_transcript(e: core::TurnEvent, pov: String, mine: Bool) -> Bool {
+    if len(pov) == 0 {
+        return e.kind == core::EventKind::Call;
+    }
+    if mine {
+        return e.kind == core::EventKind::Call
+            || (e.kind == core::EventKind::Reasoning && e.thread == pov);
+    }
+    return e.thread == pov
+        && e.kind != core::EventKind::Entry
+        && e.kind != core::EventKind::Exit
+        && e.kind != core::EventKind::Model;
+}

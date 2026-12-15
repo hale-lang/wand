@@ -1,0 +1,64 @@
+// What a point of view shows: whose turn it is, its log, and its transcript.
+import ".." as ui;
+import "../../core" as core;
+
+fn ev(kind: core::EventKind, thread: String) -> core::TurnEvent {
+    return core::TurnEvent { conv: "c1", turn: 2, kind: kind, thread: thread };
+}
+
+fn main() {
+    // a turn is the thread's when its exit speaks as it
+    std::test::assert(ui::speaks_as(ev(core::EventKind::Exit, "reviewer"), "reviewer"), "its exit");
+    std::test::assert(
+        !ui::speaks_as(ev(core::EventKind::Entry, "reviewer"), "reviewer"),
+        "not its entry",
+    );
+    std::test::assert(
+        !ui::speaks_as(ev(core::EventKind::Exit, "main"), "reviewer"),
+        "nor another's exit",
+    );
+
+    // the log: everything whole; a thread's own rows, and the rows of a turn it performed
+    let call_as_main = ev(core::EventKind::Call, "main");
+    std::test::assert(ui::in_pov_log(call_as_main, "", false), "the whole session shows every row");
+    std::test::assert(
+        ui::in_pov_log(ev(core::EventKind::Reasoning, "reviewer"), "reviewer", false),
+        "a thread's own row",
+    );
+    std::test::assert(
+        ui::in_pov_log(call_as_main, "reviewer", true),
+        "a call filed under main, in its own turn",
+    );
+    std::test::assert(
+        !ui::in_pov_log(call_as_main, "reviewer", false),
+        "but not in another's turn",
+    );
+    std::test::assert(
+        !ui::in_pov_log(ev(core::EventKind::Reasoning, "main"), "reviewer", true),
+        "main's reasoning is never the thread's",
+    );
+    std::test::assert(
+        !ui::in_pov_log(ev(core::EventKind::Call, "planner"), "reviewer", true),
+        "nor another thread's call",
+    );
+
+    // the transcript between a turn's entry and exit
+    std::test::assert(ui::in_transcript(call_as_main, "", false), "whole, a turn shows its calls");
+    std::test::assert(
+        !ui::in_transcript(ev(core::EventKind::Reasoning, "main"), "", false),
+        "not its reasoning",
+    );
+    std::test::assert(
+        ui::in_transcript(ev(core::EventKind::Reasoning, "reviewer"), "reviewer", true),
+        "its own turn shows its reasoning",
+    );
+    std::test::assert(
+        ui::in_transcript(ev(core::EventKind::Guard, "reviewer"), "reviewer", false),
+        "in another's turn, what it did there",
+    );
+    std::test::assert(
+        !ui::in_transcript(ev(core::EventKind::Exit, "reviewer"), "reviewer", false),
+        "but not as an exit of the turn",
+    );
+    std::test::assert(!ui::in_transcript(call_as_main, "reviewer", false), "nor the turn's calls");
+}
