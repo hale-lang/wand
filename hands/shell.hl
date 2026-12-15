@@ -30,6 +30,38 @@ fn run_cmd(
 /// read and let go, so a chatty command cannot fill the agent.
 const KEPT_MAX: Int = 1048576;
 
+/// Run a shell command line however many lines it has. A process's argv
+/// is one argument a line, so `sh -c` would get only a command's first line
+/// (a heredoc would run with no body, and exit 0): a command of more than
+/// one line is written to a script that `sh` runs, removed after. A command
+/// of one line runs as `sh -c`. Stdin is closed either way.
+fn run_command(
+    command: String,
+    cwd: String,
+    timeout: Duration,
+    cancels: String
+) -> std::process::ProcessOutput fallible(HandError) {
+    if !command.contains("\n") {
+        return run_stoppable("sh\n-c\n" + command, cwd, timeout, cancels) or raise;
+    }
+    let script = std::io::fs::mktemp("/tmp/wand-command-", ".sh") or {
+        fail HandError {
+            kind: "failed",
+            reason: "cannot make a file for the command: " + err.kind,
+        };
+    };
+    std::io::fs::write_file(script, command + "\n") or {
+        std::io::fs::unlink(script) or discard;
+        fail HandError { kind: "failed", reason: "cannot write the command: " + err.kind };
+    };
+    let out = run_stoppable("sh\n" + script, cwd, timeout, cancels) or {
+        std::io::fs::unlink(script) or discard;
+        fail err;
+    };
+    std::io::fs::unlink(script) or discard;
+    return out;
+}
+
 /// Run `argv` in `cwd` as `run_cmd` does, and stop it, with everything it
 /// started, when `timeout` passes or when any of `cancels` (paths, one a
 /// line) comes to exist: a person, or an agent driving this one, asked for

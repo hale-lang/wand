@@ -342,7 +342,7 @@ const KB_JSON: String = """
      {
       "topic": "module/hands/shell.hl",
       "title": "module hands/shell.hl",
-      "text": "Subprocesses: one way to run a command, with a working directory, a\ntimeout, and the key variables kept out of the child's environment. argv\nis newline-separated, as std::process reads it; bodies never go on argv.\n\nDeclares: OUTPUT_MAX, HIDDEN_ENV, run_cmd, KEPT_MAX, run_stoppable, asked_to_stop, stop_group, tail_of, stop_file, ask_stop, first_word, clipped, valid_utf8, utf8_width, cont, cut_utf8, have"
+      "text": "Subprocesses: one way to run a command, with a working directory, a\ntimeout, and the key variables kept out of the child's environment. argv\nis newline-separated, as std::process reads it; bodies never go on argv.\n\nDeclares: OUTPUT_MAX, HIDDEN_ENV, run_cmd, KEPT_MAX, run_command, run_stoppable, asked_to_stop, stop_group, tail_of, stop_file, ask_stop, first_word, clipped, valid_utf8, utf8_width, cont, cut_utf8, have"
      },
      {
       "topic": "module/hands/sources.hl",
