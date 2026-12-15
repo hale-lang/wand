@@ -1380,30 +1380,7 @@ locus Wand {
                     // where this session stands with the organization its tree is grafted into
                     self.send(self.target_id(), "attach " + rest);
                 } else {
-                    // follow another agent
-                    let id = std::str::trim(rest);
-                    if self.nerves {
-                        let r = self.listed(id);
-                        if len(r.id) == 0 {
-                            self.say_flash(
-                                "no agent " + id + " in the last listing; :agents lists them",
-                            );
-                        } else {
-                            self.attach(r);
-                        }
-                    } else if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
-                        self.say_flash("no agent " + id + " here; :agents lists them");
-                    } else {
-                        let r = core::read_record(self.agents_root, id);
-                        if core::is_set(r.ended) {
-                            self.say_flash(
-                                "agent " + id + " has ended; open its record from :agents",
-                            );
-                        } else {
-                            self.attach(r); // whether it answers, the link will say
-                        }
-                    }
-
+                    self.follow_agent(std::str::trim(rest));
                 }
                 false
             },
@@ -1411,34 +1388,20 @@ locus Wand {
                 self.set_approve(rest);
                 false
             },
-            .Goal -> {
-                self.send(self.target_id(), "goal " + rest);
-                false
-            },
-            .Flow -> {
-                self.send(self.target_id(), "flow " + rest);
-                false
-            },
-            .Parallel -> {
-                self.send(self.target_id(), "parallel " + rest);
-                false
-            },
-            .Meta -> {
-                self.send(self.target_id(), "meta " + rest);
-                false
-            },
-            .Hat -> {
-                self.send(self.target_id(), "hat " + rest);
-                false
-            },
-            .Watch -> {
-                self.send(self.target_id(), "watch " + rest);
-                false
-            },
-            .Cancel -> {
-                self.send(self.target_id(), "cancel " + rest);
-                false
-            },
+            .Goal
+                | .Flow
+                | .Parallel
+                | .Meta
+                | .Hat
+                | .Watch
+                | .Cancel
+                | .Title
+                | .Amend
+                | .Step -> {
+                    // the agent's own word for what to do in the session
+                    self.send(self.target_id(), core::Verb::name(cmd.verb) + " " + rest);
+                    false
+                },
             .Compact -> {
                 self.send(self.target_id(), "compact");
                 false
@@ -1494,10 +1457,6 @@ locus Wand {
                 }
                 false
             },
-            .Title -> {
-                self.send(self.target_id(), "title " + rest);
-                false
-            },
             .Events -> {
                 self.view = View::Events;
                 false
@@ -1512,18 +1471,10 @@ locus Wand {
                 }
                 false
             },
-            .Amend -> {
-                self.send(self.target_id(), "amend " + rest);
-                false
-            },
             .Review -> {
                 self.back = self.view;
                 self.view = View::Review;
                 self.amend_sel = 0;
-                false
-            },
-            .Step -> {
-                self.send(self.target_id(), "step " + rest);
                 false
             },
             .Settings -> {
@@ -1559,6 +1510,29 @@ locus Wand {
                 false
             },
         };
+    }
+
+    /// Follow another agent, by id, if it is listed and has not ended.
+    fn follow_agent(id: String) {
+        if self.nerves {
+            let r = self.listed(id);
+            if len(r.id) == 0 {
+                self.say_flash("no agent " + id + " in the last listing; :agents lists them");
+            } else {
+                self.attach(r);
+            }
+            return;
+        }
+        if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
+            self.say_flash("no agent " + id + " here; :agents lists them");
+            return;
+        }
+        let r = core::read_record(self.agents_root, id);
+        if core::is_set(r.ended) {
+            self.say_flash("agent " + id + " has ended; open its record from :agents");
+        } else {
+            self.attach(r); // whether it answers, the link will say
+        }
     }
 
     fn list_key(e: tui::Event, s: tui::Screen) -> Bool {
