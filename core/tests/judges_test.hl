@@ -18,14 +18,14 @@ fn main() {
         "trees granted for reading are named",
     );
 
-    let once = core::ops_ask("make test", "", "run the tests", "GROUND", "");
+    let once = core::ops_ask("make test", "", "run the tests", "GROUND", "", "");
     std::test::assert(once.contains("run this shell command:\n\nmake test"), "a command run once");
     std::test::assert(
         once.contains("Its stated reason: run the tests\n\nGROUND\n\n"),
         "with its reason and the tree",
     );
     std::test::assert(!once.contains("The scripts it names"), "and no scripts when it names none");
-    let timer = core::ops_ask("date", "5", "show the time", "GROUND", "run.sh: echo hi");
+    let timer = core::ops_ask("date", "5", "show the time", "GROUND", "run.sh: echo hi", "");
     std::test::assert(
         timer.contains("run this shell command every 5 seconds, for a pane the person watches:"),
         "a timer says how often",
@@ -36,9 +36,26 @@ fn main() {
     );
 
     std::test::assert(
-        core::ops_system().contains("\"verdict\": \"run\" | \"rewrite\""),
+        core::ops_system("").contains("\"verdict\": \"run\" | \"rewrite\""),
         "the ops position rules in JSON",
     );
+    // the ops position's hat: the person's standing rules, read by the decision model and the ops position alike
+    let rules = "\n\nYou wear the hat `hale-ops`: removing /tmp/depot-* is fine.";
+    let ruled = core::ops_ask("rm -rf /tmp/depot-1", "", "clean up", "GROUND", "", rules);
+    std::test::assert(
+        ruled.ends_with(
+            "this machine.\n\nThe person's standing rules for the shell, which decide where they speak:"
+                + rules,
+        ),
+        "the decision model reads the person's rules last",
+    );
+    std::test::assert(!once.contains("standing rules"), "and without a hat there are none");
+    std::test::assert(
+        core::ops_system(rules).ends_with("say why." + rules),
+        "the ops position wears its hat",
+    );
+    std::test::assert(core::ops_system("").ends_with("say why."), "or none");
+
     let case = core::ops_case("GROUND", "rm -rf build", "clean", 0.5, "");
     std::test::assert(
         case.starts_with("GROUND\n\nCommand:\n\nrm -rf build\n\nStated intent: clean"),

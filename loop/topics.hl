@@ -36,6 +36,9 @@ type StreamAsk {
     asked: String = "";
     /// The reasoning model the ops position thinks with for a command in the grey zone; "" asks the person instead.
     ops_model: String = "";
+    /// The ops position's hat, as a layer of a prompt: the person's standing
+    /// rules for the shell; "" when it wears none.
+    ops_hat: String = "";
     /// How asks are answered: ask (the person, always), auto (policy asks answer themselves; the ops
     /// position's own asks still reach the person), all (everything short of a refusal runs).
     auto: core::Approve = core::Approve::Ask;
