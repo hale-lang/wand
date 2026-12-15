@@ -63,6 +63,8 @@ type Settings {
     participants: bounded[SavedParticipant; 16] indexed_by name;
     /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
     mcp: bounded[McpServer; 8] indexed_by name;
+    /// Shell commands the agent runs on a timer for a `watch[name]` pane (`/watch <name> <seconds> sh: <command>`).
+    watches: bounded[ShellWatch; 8] indexed_by name;
     /// The gateways, by name, as many as wanted (two voices, a voice and an
     /// OpenRouter, …): a role's row written `model@name` answers from that
     /// one, a bare `model` from the one `gateway` names.
@@ -1042,6 +1044,11 @@ fn copy_settings(s: Settings) -> Settings {
     for m in s.mcp {
         out.mcp.push(McpServer { name: m.name, url: m.url, token_file: m.token_file }) or discard;
     }
+    for w in s.watches {
+        out.watches.push(
+            ShellWatch { name: w.name, every_s: w.every_s, command: w.command },
+        ) or discard;
+    }
     for e in s.endpoints {
         out.endpoints.push(endpoint_copy(e)) or discard;
     }
@@ -1060,6 +1067,37 @@ type McpServer {
     url: String = "";
     /// A file holding the bearer the server wants; "" sends none.
     token_file: String = "";
+}
+
+/// A shell command the person wants kept fresh on the screen: run in the
+/// session's tree every so many seconds, its output shown by a `watch[name]` pane.
+type ShellWatch {
+    name: String = "";
+    every_s: Int = 5;
+    command: String = "";
+}
+
+/// The settings with one shell watch set by name.
+fn with_watch(s: Settings, w: ShellWatch) -> Settings {
+    let mut out = without_watch(s, w.name);
+    out.watches.push(
+        ShellWatch { name: w.name, every_s: w.every_s, command: w.command },
+    ) or discard;
+    return out;
+}
+
+/// The settings without the shell watch of that name.
+fn without_watch(s: Settings, name: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.watches.clear();
+    for w in s.watches {
+        if w.name != name {
+            out.watches.push(
+                ShellWatch { name: w.name, every_s: w.every_s, command: w.command },
+            ) or discard;
+        }
+    }
+    return out;
 }
 
 /// The settings with one MCP server set by name.

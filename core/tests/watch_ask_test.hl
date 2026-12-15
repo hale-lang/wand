@@ -1,0 +1,117 @@
+// `/watch`: a line taken apart, and what a watched command's pane shows.
+import ".." as core;
+
+fn main() {
+    std::test::assert(
+        core::parse_watch("").verb == core::WatchVerb::List,
+        "nothing asked lists the watches",
+    );
+    let drop = core::parse_watch("drop clock");
+    std::test::assert(drop.verb == core::WatchVerb::Drop && drop.name == "clock", "drop names one");
+
+    // a shell command of the person's own, on a timer
+    let sh = core::parse_watch("tests 30 sh: hale test ./core | tail -1");
+    std::test::assert(sh.verb == core::WatchVerb::Shell, "`sh:` makes it a command");
+    std::test::assert(sh.name == "tests" && sh.every_s == 30, "named, with its interval");
+    std::test::assert_eq_str(
+        sh.text,
+        "hale test ./core | tail -1",
+        "the command is everything after `sh:`, pipes and all",
+    );
+    std::test::assert_eq_str(
+        core::parse_watch("clock 1 sh:date").text,
+        "date",
+        "with or without a space after it",
+    );
+    std::test::assert(
+        core::parse_watch("clock 1 sh:").verb == core::WatchVerb::Unclear,
+        "no command is unclear",
+    );
+
+    // an admin read row
+    let row = core::parse_watch("plan 5 Admin::plan_show {\"conv\":\"c1\"}");
+    std::test::assert(
+        row.verb == core::WatchVerb::Row && row.row == "Admin::plan_show",
+        "a read row of the admin's",
+    );
+    std::test::assert_eq_str(row.text, "{\"conv\":\"c1\"}", "with its arguments");
+    std::test::assert_eq_str(core::parse_watch("plan 5 Admin::sessions").text, "{}", "or none");
+    std::test::assert(
+        core::parse_watch("x 5 Admin::role_bind").verb == core::WatchVerb::Unclear,
+        "a row that writes is not one a watch may ask",
+    );
+
+    // what is unclear
+    std::test::assert(
+        core::parse_watch("a/b 5 sh: date").verb == core::WatchVerb::Unclear,
+        "a name is a file's: no slash",
+    );
+    std::test::assert(
+        core::parse_watch("clock 0 sh: date").verb == core::WatchVerb::Unclear,
+        "an interval is a second or more",
+    );
+    std::test::assert(
+        core::parse_watch("clock soon sh: date").verb == core::WatchVerb::Unclear,
+        "and a number",
+    );
+    std::test::assert(
+        core::parse_watch("clock 5").verb == core::WatchVerb::Unclear,
+        "a watch of nothing is unclear",
+    );
+
+    // a command has its interval to run in, and never more than the limit
+    std::test::assert_eq_int(core::watch_limit_s(5), 5, "a quick watch has its interval");
+    std::test::assert_eq_int(core::watch_limit_s(600), core::WATCH_LIMIT_S, "a slow one the limit");
+
+    // what the pane shows
+    std::test::assert_eq_str(
+        core::watch_shown("ok\n", 0, false, 5),
+        "ok\n",
+        "a command that worked shows what it printed",
+    );
+    std::test::assert(
+        core::watch_shown("boom\n", 2, false, 5).ends_with("(exit 2)"),
+        "one that failed says how",
+    );
+    std::test::assert(
+        core::watch_shown("", 0, true, 5).ends_with("(stopped after 5s)"),
+        "one cut off says so",
+    );
+
+    // kept in the settings by name
+    let s = core::Settings { };
+    let kept = core::with_watch(s, core::ShellWatch { name: "clock", every_s: 1, command: "date" });
+    std::test::assert_eq_int(kept.watches.count(), 1, "a watch is kept");
+    let again = core::with_watch(
+        kept,
+        core::ShellWatch { name: "clock", every_s: 9, command: "date -u" },
+    );
+    std::test::assert_eq_int(
+        again.watches.count(),
+        1,
+        "set again by the same name, it is the same watch",
+    );
+    std::test::assert_eq_str(
+        (again.watches.at(0) or core::ShellWatch { }).command,
+        "date -u",
+        "with its new command",
+    );
+    std::test::assert_eq_int(
+        core::without_watch(again, "clock").watches.count(),
+        0,
+        "and dropped, it is gone",
+    );
+    let round = core::Settings::api_decode(core::Settings::api_encode(again)) or core::Settings { };
+    std::test::assert_eq_str(
+        (round.watches.at(0) or core::ShellWatch { }).command,
+        "date -u",
+        "the settings file keeps it",
+    );
+    let old = core::Settings::api_decode(
+        "{\"gateway\":\"voice\"}",
+    ) or core::Settings { gateway: "lost" };
+    std::test::assert(
+        old.gateway == "voice" && old.watches.count() == 0,
+        "a settings file from before watches still loads",
+    );
+}

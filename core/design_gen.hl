@@ -881,6 +881,7 @@ const DESIGN: String = """
     - `sources` (default (table)): Source schemes beside the built-in kinds, by name: `dna` → a command.
     - `participants` (default (table))
     - `mcp` (default (table)): MCP servers whose tools the main thread is offered as hands, under the ask policy.
+    - `watches` (default (table)): Shell commands the agent runs on a timer for a `watch[name]` pane (`/watch <name> <seconds> sh: <command>`).
     - `endpoints` (default (table)): The gateways, by name, as many as wanted (two voices, a voice and an OpenRouter, …): a role's row written `model@name` answers from that one, a bare `model` from the one `gateway` names.
     - `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.
     - `roles` (default (table)): Which model answers for each role (`<mode>.<size>`); a role with no row takes the backend's default for its mode. On the wire a map: {"do.standard": "coder", "think.deep": "general"}.

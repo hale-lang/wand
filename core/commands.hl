@@ -143,7 +143,7 @@ const SESSION_COMMANDS: String = """
     review	proposals awaiting you: for the plan, the team or a flow, each shown beside what is there now; approve, reject, or rewrite then approve
     step	settle the active step: `step done` or `step fail`
     hat	the main thread's hat: `hat <name>` wears one, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; a hat is a file of sections (:hats), and a section may load from a source: `hat allow <name>` lets its commands run, `hat refresh [who]` loads again, `hat loads` lists what is loaded; alone it lists the hats
-    watch	`watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's answer fresh for a `watch[name]` pane of a layout; `watch drop <name>`; alone it lists them
+    watch	keeps something fresh for a `watch[name]` pane of a layout: `watch <name> <seconds> sh: <command>` runs a shell command of yours in the tree on a timer (kept in the settings), `watch <name> <seconds> <Admin::row> [json]` asks an admin read row; `watch drop <name>`; alone it lists them
     attach	where this session stands with the organization its tree is grafted into: alone it says; `attach on`, `attach off`, `attach as person:<name>`
     help	keys and commands
     """;
