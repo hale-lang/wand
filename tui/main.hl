@@ -2467,175 +2467,45 @@ locus Wand {
     @unbounded
 
     fn ui_command(text: String) {
-        let (what, value) = std::str::cut(std::str::trim(text), " ") or {
-            (std::str::trim(text), "")
-        };
-        let v = std::str::trim(value);
-        let u = self.settings.ui;
-        if len(what) == 0 {
-            self.say_flash(
-                "ui: theme " + u.theme + " · layout " + u.layout + " · side " + u.orientation
-                    + "   (themes: " + core::SHIPPED_THEMES + self.defined_themes() + ")");
+        let (word, value) = text.trim().cut(" ") or(text.trim(), "");
+        let verb = ui::ui_verb(word);
+        let v = value.trim();
+        if verb == ui::UiVerb::Here {
+            self.lay_out_here(v);
             return;
         }
-        let mut next = self.settings;
-        if what == "here" {
-            // a layout for this screen alone: not saved, and over the settings' while it is set
-            if len(v) == 0 || v == "default" {
-                self.local_spec = "";
-                self.say_flash("this screen follows the settings' layout again");
-                return;
-            }
-            let parsed = core::parse_layout(v);
-            if len(parsed.why) > 0 {
-                self.say_flash(parsed.why);
-                return;
-            }
-            self.local_spec = v;
-            self.say_flash("layout set for this screen alone");
-            return;
-        }
-        if what == "spec" {
-            // a layout of your own, in the layout grammar; alone it shows the one in force
-            if len(v) == 0 {
-                self.say_flash(
-                    "layout spec: "
-                        + (
-                            if len(u.spec) > 0 {
-                                u.spec
-                            } else {
-                                core::preset_layout(u.layout, u.orientation) + "  (the shipped one)"
-                            }
-                        ),
-                );
-                return;
-            }
-            let spec = if v == "default" { "" } else { v };
-            if len(spec) > 0 {
-                let parsed = core::parse_layout(spec);
-                if len(parsed.why) > 0 {
-                    self.say_flash(parsed.why);
-                    return;
-                }
-            }
-            next.ui.spec = spec;
-            self.save_and_adopt(next);
-            self.say_flash(if len(spec) > 0 { "layout set" } else { "the shipped layout again" });
-            return;
-        }
-        if what == "profiles" {
-            let names = core::profile_names(self.settings);
-            self.say_flash(
-                if len(names) == 0 {
-                    "no saved profiles; `/ui save <name>` keeps the screen as it is"
-                } else {
-                    "profiles: " + names
-                },
-            );
-            return;
-        }
-        if what == "save" {
-            if len(v) == 0 || std::str::contains(v, " ") {
-                self.say_flash("a profile name is one word: /ui save <name>");
-                return;
-            }
-            next = core::with_profile(self.settings, core::UiProfile {
-                name: v,
-                layout: u.layout,
-                orientation: u.orientation,
-                theme: u.theme,
-                side_w: self.side_w,
-                spec: u.spec,
-            });
-            let why = core::save_settings(next);
+        let change = ui::ui_change(self.settings, verb, v, self.side_w);
+        if change.changed {
+            let why = core::save_settings(change.settings);
             if len(why) > 0 {
                 self.say_flash(why);
                 return;
             }
-            self.adopt(next);
-            self.say_flash(
-                "saved profile " + v + ": theme " + u.theme + " · layout " + u.layout + " · side "
-                    + u.orientation
-                    + (if self.side_w > 0 { " · width " + to_string(self.side_w) } else { "" }));
+            self.adopt(change.settings);
+            if change.side_w >= 0 {
+                self.side_w = change.side_w;
+            }
+            if change.agent_reads && !self.offline {
+                self.send("", "settings"); // the agent reads the file again
+            }
+        }
+        self.say_flash(change.said);
+    }
+
+    /// A layout for this screen alone: not saved, and over the settings' while it is set.
+    fn lay_out_here(spec: String) {
+        if len(spec) == 0 || spec == "default" {
+            self.local_spec = "";
+            self.say_flash("this screen follows the settings' layout again");
             return;
         }
-        if what == "load" {
-            let pr = core::profile_named(self.settings, v);
-            if len(pr.name) == 0 {
-                self.say_flash(
-                    "no profile named " + v
-                        + (
-                            if len(core::profile_names(self.settings)) > 0 {
-                                "; profiles: " + core::profile_names(self.settings)
-                            } else {
-                                ""
-                            }
-                        ),
-                );
-                return;
-            }
-            next = core::with_profile_applied(self.settings, pr);
-            let why = core::save_settings(next);
-            if len(why) > 0 {
-                self.say_flash(why);
-                return;
-            }
-            self.adopt(next);
-            self.side_w = pr.side_w;
-            self.say_flash(
-                "profile " + pr.name + ": theme " + pr.theme + " · layout " + pr.layout + " · side "
-                    + pr.orientation,
-            );
+        let parsed = core::parse_layout(spec);
+        if len(parsed.why) > 0 {
+            self.say_flash(parsed.why);
             return;
         }
-        if len(v) == 0 && (what == "theme" || what == "layout" || what == "side") {
-            // the setting alone: what it is, and what it may be
-            self.say_flash(match what {
-                "theme" -> "theme: " + u.theme + "   themes: " + core::SHIPPED_THEMES
-                    + self.defined_themes()
-                    + "   (:ui theme <name>)",
-                "layout" -> "layout: " + u.layout + "   layouts: side stack",
-                _ -> "side: " + u.orientation + "   sides: left right",
-            });
-            return;
-        }
-        if what == "theme" {
-            if !core::theme_known(self.settings, v) {
-                self.say_flash(
-                    "no theme named " + v + "; themes: " + core::SHIPPED_THEMES
-                        + self.defined_themes(),
-                );
-                return;
-            }
-            next = core::with_ui(self.settings, "", "", v);
-        } else if what == "layout" {
-            if v != "side" && v != "stack" {
-                self.say_flash("layout is side or stack");
-                return;
-            }
-            next = core::with_ui(self.settings, v, "", "");
-        } else if what == "side" {
-            if v != "left" && v != "right" {
-                self.say_flash("side is left or right");
-                return;
-            }
-            next = core::with_ui(self.settings, "", v, "");
-        } else {
-            self.say_flash(
-                "ui theme <name> · ui layout side|stack · ui side left|right · ui save|load <name> · ui profiles",
-            );
-            return;
-        }
-        let why = core::save_settings(next);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.adopt(next);
-        self.say_flash(
-            "ui: theme " + next.ui.theme + " · layout " + next.ui.layout + " · side "
-                + next.ui.orientation,
-        );
+        self.local_spec = spec;
+        self.say_flash("layout set for this screen alone");
     }
 
     /// The themes defined on the fly, as ` name name`.

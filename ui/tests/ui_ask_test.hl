@@ -1,0 +1,98 @@
+// `:ui`: what each ask changes in the settings, and what it answers.
+import ".." as ui;
+import "../../core" as core;
+
+fn main() {
+    let s = core::Settings { };
+    std::test::assert(ui::ui_verb("") == ui::UiVerb::Show, "alone it shows");
+    std::test::assert(ui::ui_verb("theme") == ui::UiVerb::Theme, "a word is its verb");
+    std::test::assert(
+        ui::ui_verb("colour") == ui::UiVerb::Other("colour"),
+        "and any other is kept",
+    );
+
+    // asking changes nothing
+    let shown = ui::ui_change(s, ui::UiVerb::Show, "", 0);
+    std::test::assert(!shown.changed, "showing changes nothing");
+    std::test::assert(
+        shown.said.starts_with("ui: theme "),
+        "it says the screen's settings: " + shown.said,
+    );
+    std::test::assert(shown.said.contains(core::SHIPPED_THEMES), "and the themes there are");
+    std::test::assert_eq_str(
+        ui::ui_change(s, ui::UiVerb::Other("colour"), "", 0).said,
+        ui::UI_USAGE,
+        "an unknown ask is told the usage",
+    );
+    std::test::assert(
+        ui::ui_change(s, ui::UiVerb::Layout, "", 0).said.contains("layouts: side stack"),
+        "a setting alone says what it may be",
+    );
+
+    // a setting, set
+    let side = ui::ui_change(s, ui::UiVerb::Side, "right", 0);
+    std::test::assert(side.changed && side.settings.ui.orientation == "right", "the side is set");
+    std::test::assert(side.said.ends_with("side right"), "and said: " + side.said);
+    std::test::assert(!side.agent_reads, "the agent has no need of it");
+    let wrong = ui::ui_change(s, ui::UiVerb::Side, "up", 0);
+    std::test::assert(
+        !wrong.changed && wrong.said == "side is left or right",
+        "a wrong value is refused",
+    );
+    std::test::assert(
+        ui::ui_change(s, ui::UiVerb::Theme, "nosuch", 0).said.starts_with("no theme named nosuch"),
+        "an unknown theme is refused",
+    );
+
+    // a layout of your own: checked, saved, and read by the agent
+    let spec = ui::ui_change(s, ui::UiVerb::Spec, "row(transcript, events)", 0);
+    std::test::assert(
+        spec.changed && spec.settings.ui.spec == "row(transcript, events)",
+        "a spec is set",
+    );
+    std::test::assert(spec.agent_reads, "and the agent reads it");
+    let bad = ui::ui_change(s, ui::UiVerb::Spec, "row(nosuchpane)", 0);
+    std::test::assert(
+        !bad.changed && bad.said.contains("nosuchpane"),
+        "a spec that does not parse says why",
+    );
+    std::test::assert(
+        ui::ui_change(s, ui::UiVerb::Spec, "", 0).said.contains("(the shipped one)"),
+        "alone, the one in force",
+    );
+    let back = ui::ui_change(spec.settings, ui::UiVerb::Spec, "default", 0);
+    std::test::assert(
+        back.changed && len(back.settings.ui.spec) == 0,
+        "`default` is the shipped one again",
+    );
+
+    // profiles: the screen kept with its divider, and brought back
+    std::test::assert(
+        ui::ui_change(
+            s,
+            ui::UiVerb::Save,
+            "two words",
+            0,
+        ).said.starts_with("a profile name is one word"),
+        "a profile's name is one word",
+    );
+    let saved = ui::ui_change(side.settings, ui::UiVerb::Save, "wide", 64);
+    std::test::assert(
+        saved.changed && saved.said.ends_with("width 64"),
+        "a profile keeps the divider: " + saved.said,
+    );
+    std::test::assert_eq_str(
+        ui::ui_change(saved.settings, ui::UiVerb::Profiles, "", 0).said,
+        "profiles: wide",
+        "and is listed",
+    );
+    let loaded = ui::ui_change(saved.settings, ui::UiVerb::Load, "wide", 0);
+    std::test::assert(loaded.changed && loaded.side_w == 64, "loading it brings the divider back");
+    std::test::assert(loaded.settings.ui.orientation == "right", "and its settings");
+    std::test::assert(
+        ui::ui_change(saved.settings, ui::UiVerb::Load, "narrow", 0).said
+            == "no profile named narrow; profiles: wide",
+        "an unknown profile names the ones there are",
+    );
+    std::test::assert_eq_int(side.side_w, -1, "only a profile moves the divider");
+}
