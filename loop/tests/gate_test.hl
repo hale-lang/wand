@@ -1,0 +1,134 @@
+// What becomes of a call between asking and running: whether the person
+// is asked, what the model is told when it does not run, and what it reads
+// of a call that ran.
+import ".." as loop;
+import "../../core" as core;
+import "../../hands" as hands;
+
+fn main() {
+    // asking: a policy ask, the ops position's ask, an admin write; the approve mode answers some
+    let judged = loop::Gate { allow: "allow" };
+    std::test::assert(
+        !loop::asking(judged, false, false, core::Approve::Ask).asks,
+        "nothing asks: it runs",
+    );
+    std::test::assert(
+        loop::asking(judged, true, false, core::Approve::Ask).asks,
+        "a policy ask goes to the person",
+    );
+    let auto = loop::asking(judged, true, false, core::Approve::Auto);
+    std::test::assert(auto.auto && !auto.asks, "auto answers a policy ask itself");
+    let ops_ask = loop::Gate { allow: "allow", verdict: "ask" };
+    std::test::assert(
+        loop::asking(ops_ask, false, false, core::Approve::Auto).asks,
+        "but not the ops position's",
+    );
+    std::test::assert(
+        loop::asking(ops_ask, false, false, core::Approve::All).auto,
+        "all answers that too",
+    );
+    std::test::assert(
+        loop::asking(loop::Gate { allow: "off" }, false, true, core::Approve::Ask).asks,
+        "an admin write asks",
+    );
+    std::test::assert(
+        !loop::asking(
+            loop::Gate { allow: "deny", verdict: "ask" },
+            true,
+            true,
+            core::Approve::Ask,
+        ).asks,
+        "a refused call never asks",
+    );
+    std::test::assert(
+        !loop::asking(
+            loop::Gate { allow: "off", harmless: true },
+            true,
+            false,
+            core::Approve::Ask,
+        ).asks,
+        "nor a harmless one",
+    );
+
+    // refusal: what the model is told, in order
+    std::test::assert(
+        loop::refusal(loop::Gate { allow: "denied" }, false, "").contains("denied this hand"),
+        "a denied hand",
+    );
+    std::test::assert(loop::refusal(judged, true, "no").contains("the person declined"), "a no");
+    std::test::assert(
+        loop::refusal(judged, true, "").contains("did not answer in time"),
+        "no answer in time",
+    );
+    std::test::assert_eq_str(loop::refusal(judged, true, "yes"), "", "a yes runs");
+    std::test::assert_eq_str(
+        loop::refusal(judged, false, "auto"),
+        "",
+        "and so does an answer the mode gave",
+    );
+    std::test::assert(
+        loop::refusal(
+            loop::Gate { allow: "deny", verdict: "redirect", reason: "use Files::read" },
+            false,
+            "",
+        )
+            == "refused: use Files::read. Call that hand now with the same aim.",
+        "a redirect names the hand to use",
+    );
+    std::test::assert(
+        loop::refusal(
+            loop::Gate { allow: "deny", verdict: "refuse", reason: "It deletes the home." },
+            false,
+            "",
+        )
+            .starts_with("refused by the ops position before running: It deletes the home."),
+        "the ops position's refusal says why",
+    );
+    std::test::assert(
+        loop::refusal(
+            loop::Gate { allow: "deny", safe: 0.25 },
+            false,
+            "",
+        ).contains("(p(safe) = 0.25)"),
+        "the guard's says how sure it was",
+    );
+
+    // delivered: notes before what the model reads
+    std::test::assert_eq_str(
+        loop::delivered("out", "clean", judged),
+        "out",
+        "clean output as it is",
+    );
+    std::test::assert(
+        loop::delivered("out", "suspect", judged).starts_with("[guard: "),
+        "a suspect one with the guard's note",
+    );
+    let rewritten = loop::Gate {
+        allow: "allow",
+        verdict: "rewrite",
+        command: "ls build",
+        reason: "Pinned to the tree.",
+    };
+    std::test::assert(
+        loop::delivered("out", "clean", rewritten).starts_with(
+            "[ops: your command was rewritten before it ran. What ran: `ls build`. Why: Pinned to the tree.",
+        ),
+        "a rewritten command says what ran and why",
+    );
+
+    std::test::assert_eq_str(
+        loop::receipt_status(hands::Receipt { ok: true }),
+        "ok",
+        "a receipt that is ok",
+    );
+    std::test::assert_eq_str(
+        loop::receipt_status(hands::Receipt { content: "refused: no" }),
+        "refused",
+        "a refusal",
+    );
+    std::test::assert_eq_str(
+        loop::receipt_status(hands::Receipt { content: "boom" }),
+        "failed",
+        "a failure",
+    );
+}
