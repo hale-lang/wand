@@ -3633,6 +3633,11 @@ locus Session {
             } else {
                 core::model_for(self.settings, ops_role)
             },
+            ops_hat: if self.bare(id) {
+                ""
+            } else {
+                self.hat_layer(id, "ops", self.record.participant(id, "ops").hat)
+            },
             auto: self.settings.approve,
             read_roots: self.settings.read_roots,
             web_deny: core::tool_option(self.settings, "Web::fetch", "deny"),

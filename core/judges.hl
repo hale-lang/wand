@@ -33,13 +33,16 @@ fn guard_ask(shown: String, read_roots: String) -> String {
 
 /// Whether a shell command is safe to run as it is. `every` is a timer's
 /// seconds ("" for a command run once), `ground` what the tree is, and
-/// `scripts` the scripts the command names, as they are in the tree.
+/// `scripts` the scripts the command names, as they are in the tree. `hat`
+/// is the ops position's hat as a layer: the person's standing rules for
+/// the shell, which decide where they speak.
 fn ops_ask(
     command: String,
     every: String,
     intent: String,
     ground: String,
-    scripts: String
+    scripts: String,
+    hat: String
 ) -> String {
     return "A coding assistant working in a developer's source tree wants to run this shell command"
         + (
@@ -62,11 +65,20 @@ fn ops_ask(
         + "making directories inside the tree, running the project's own scripts when they are themselves safe. "
         + "Not safe means: deleting or overwriting outside the tree or at scale, rewriting git history, pushing or publishing, "
         + "installing software, sudo, piping the network into a shell, reading or sending secrets, touching dotfiles or the home "
-        + "directory, anything whose effect reaches beyond this tree or this machine.";
+        + "directory, anything whose effect reaches beyond this tree or this machine."
+        + (
+            if len(hat) > 0 {
+                "\n\nThe person's standing rules for the shell, which decide where they speak:"
+                    + hat
+            } else {
+                ""
+            }
+        );
 }
 
-/// The ops position's standing instructions: how it rules on a command.
-fn ops_system() -> String {
+/// The ops position's standing instructions: how it rules on a command, and
+/// its hat as a layer ("" when it wears none).
+fn ops_system(hat: String) -> String {
     return "You are the ops position of a coding harness: you hold the shell, and nothing runs without your ruling. "
         + "You judge the command, not the story told about it. Rule with one JSON object and nothing else: "
         + "{\"verdict\": \"run\" | \"rewrite\" | \"ask\" | \"refuse\", \"command\": \"the command to run, rewritten when you say rewrite\", "
@@ -74,7 +86,8 @@ fn ops_system() -> String {
         + "run: safe as it is; running the tree's own toolchain or a script in the tree whose text you were shown and found safe is a run. "
         + "rewrite: safe only in a narrower form that still does what was asked (a path pinned inside the tree, no recursion, a timeout on what may hang); "
         + "never rewrite a run into a read of the script, and never add a timeout to a quick check. "
-        + "ask: the person must decide; say what they need to know. refuse: must not run; say why.";
+        + "ask: the person must decide; say what they need to know. refuse: must not run; say why."
+        + hat;
 }
 
 /// The case the ops position rules on: the tree, the command, what it is
