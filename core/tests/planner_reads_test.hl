@@ -1,0 +1,85 @@
+// The planner's answers, read.
+import ".." as core;
+
+fn main() {
+    // a plan
+    let plan = core::read_plan(
+        "Here it is: {\"title\": \"Fix the parser\", \"steps\": [{\"name\": \"Read\", \"brief\": \"read the parser\"}, {\"name\": \"Fix\", \"brief\": \"fix it\"}]} done",
+    );
+    std::test::assert(plan.ok, "a JSON object with steps is a plan, whatever is around it");
+    std::test::assert_eq_str(plan.title, "Fix the parser", "its title");
+    std::test::assert_eq_int(plan.steps.steps.count(), 2, "its steps");
+    std::test::assert_eq_str(plan.status, "planned 2 steps", "the row counts them");
+    std::test::assert(
+        plan.detail.starts_with("Fix the parser: Read @assignee"),
+        "and says them: " + plan.detail,
+    );
+
+    let none = core::read_plan("I would start by reading the code.");
+    std::test::assert(!none.ok, "words alone are no plan");
+    std::test::assert_eq_str(none.status, "unparsed", "the row says so");
+    std::test::assert(
+        none.detail.ends_with("It said: I would start by reading the code."),
+        "with what it said",
+    );
+    let bad = core::read_plan("{\"title\": \"x\", \"steps\": []}");
+    std::test::assert(!bad.ok, "a plan with no steps is no plan");
+
+    // after a step
+    let amend = core::read_replan(
+        "{\"action\": \"amend\", \"reply\": \"One more step.\", \"steps\": [{\"name\": \"Test\", \"brief\": \"run the tests\"}]}",
+    );
+    std::test::assert(amend.action == core::ReplanAction::Amend, "amend");
+    std::test::assert(
+        amend.steps.contains("Test @assignee"),
+        "with its steps in the grammar: " + amend.steps,
+    );
+    std::test::assert_eq_str(amend.status, "amend", "the row says the action");
+    std::test::assert_eq_str(amend.detail, "One more step.", "and the reply");
+    std::test::assert(
+        core::read_replan(
+            "{\"action\": \"finish\", \"reply\": \"Done.\"}",
+        ).action == core::ReplanAction::Finish,
+        "finish",
+    );
+    std::test::assert(
+        core::read_replan("{\"action\": \"continue\"}").action == core::ReplanAction::Continue,
+        "continue",
+    );
+    let lost = core::read_replan("not sure what to do");
+    std::test::assert_eq_str(lost.status, "unparsed", "no action said is unparsed");
+    std::test::assert_eq_str(lost.detail, "not sure what to do", "and the row keeps what was said");
+    std::test::assert(
+        core::read_replan("{\"action\": \"ponder\"}").action == core::ReplanAction::Other("ponder"),
+        "an action it does not know is kept",
+    );
+
+    // an amendment keeps what has settled
+    let w = core::Workflow {
+        id: "goal",
+        steps: core::parse_steps(
+            "A @assignee work: a; B @assignee work: b; C @assignee work: c",
+        ).steps,
+    };
+    let amended = core::amended_steps(w, 2, "D @assignee work: d");
+    std::test::assert_eq_int(amended.steps.count(), 3, "two settled steps and the new one");
+    std::test::assert_eq_str(
+        (amended.steps.at(1) or core::Step { }).name,
+        "B",
+        "the settled ones in their place",
+    );
+    std::test::assert_eq_str(
+        (amended.steps.at(2) or core::Step { }).name,
+        "D",
+        "the new one after them",
+    );
+    std::test::assert(
+        len(core::amended_steps(w, 1, "not a step at all").why) > 0,
+        "steps that do not parse say why",
+    );
+    std::test::assert_eq_int(
+        core::amended_steps(w, 9, "D @assignee work: d").steps.count(),
+        4,
+        "settled past the end keeps them all",
+    );
+}

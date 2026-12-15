@@ -3065,18 +3065,13 @@ locus Session {
             );
             return;
         }
-        let json = core::json_object_in(ev.detail);
         if d.purpose == model::Purpose::Plan {
-            let steps = core::steps_from_json(std::json::find_field_raw(json, "steps"));
-            let title = std::json::find_string_field(json, "title");
-            let parsed = core::parse_steps(steps);
-            if len(json) == 0 || len(parsed.why) > 0 {
-                ev.status = "unparsed";
-                ev.detail = "the planner gave no plan I could read"
-                    + (if len(parsed.why) > 0 { " (" + parsed.why + ")" } else { "" })
-                    + ". It said: " + ev.detail;
-                self.record.events.set(at, ev) or discard;
-                self.save_event(ev);
+            let plan = core::read_plan(ev.detail);
+            ev.status = plan.status;
+            ev.detail = plan.detail;
+            self.record.events.set(at, ev) or discard;
+            self.save_event(ev);
+            if !plan.ok {
                 self.end_turn(
                     turn_at,
                     d.turn,
@@ -3087,49 +3082,40 @@ locus Session {
                 );
                 return;
             }
-            ev.status = "planned " + to_string(parsed.steps.count()) + " steps";
-            ev.detail = title + ": " + core::steps_text(parsed.steps);
             let ci = self.record.index_of(d.tag);
             let mut named = self.record.conversations.get(ci) or core::Conversation { };
-            if core::untitled(named.title) && len(std::str::trim(title)) > 0 {
-                named.title = core::short_title(title);
+            if core::untitled(named.title) && len(plan.title.trim()) > 0 {
+                named.title = core::short_title(plan.title);
                 self.record.conversations.set(ci, named) or discard;
                 self.save_conversation(named);
             }
-            self.record.events.set(at, ev) or discard;
-            self.save_event(ev);
             self.end_turn(
                 turn_at,
                 d.turn,
                 core::TurnState::Done,
-                "Plan: " + title + "\n" + core::numbered_steps(parsed.steps),
+                "Plan: " + plan.title + "\n" + core::numbered_steps(plan.steps.steps),
                 0,
                 0,
             );
+            let steps = core::steps_text(plan.steps.steps);
             if self.settings.approve == core::Approve::Ask {
-                self.propose_amendment(d.tag, "planner", core::steps_text(parsed.steps));
+                self.propose_amendment(d.tag, "planner", steps);
                 self.say(
                     "the plan awaits your review (/review); the goal starts when you approve it",
                 );
                 return;
             }
-            let _ = self.install_workflow(
-                d.tag,
-                "goal",
-                core::steps_text(parsed.steps),
-                "planner, for the goal",
-            );
+            let _ = self.install_workflow(d.tag, "goal", steps, "planner, for the goal");
             self.start_step(d.tag);
             return;
         }
-        // replan
-        let action = std::json::find_string_field(json, "action");
-        let reply = std::json::find_string_field(json, "reply");
-        let steps = core::steps_from_json(std::json::find_field_raw(json, "steps"));
-        ev.status = if len(action) > 0 { action } else { "unparsed" };
-        ev.detail = if len(reply) > 0 { reply } else { ev.detail };
+        // replan: after a step, or a note from the person
+        let next = core::read_replan(ev.detail);
+        ev.status = next.status;
+        ev.detail = next.detail;
         self.record.events.set(at, ev) or discard;
         self.save_event(ev);
+        let reply = next.reply;
         self.end_turn(
             turn_at,
             d.turn,
@@ -3140,39 +3126,29 @@ locus Session {
         );
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
-        if action == "amend" && len(steps) > 0 {
+        if next.action == core::ReplanAction::Amend && len(next.steps) > 0 {
             let w = self.record.workflow_of(d.tag);
-            let r = self.record.run_of(d.tag);
             // settled steps stay; the planner's steps replace the rest
-            let mut kept: bounded[core::Step; 32] = [];
-            let mut k = 0;
-            while k < r.step && k < w.steps.count() {
-                kept.push(w.steps.at(k) or core::Step { }) or discard;
-                k = k + 1;
-            }
-            let parsed = core::parse_steps(steps);
-            for st in parsed.steps {
-                kept.push(st) or discard;
-            }
-            if len(parsed.why) > 0 {
+            let amended = core::amended_steps(w, self.record.run_of(d.tag).step, next.steps);
+            if len(amended.why) > 0 {
                 self.plan_event(
                     d.tag,
                     "amendment",
-                    "the planner's amendment did not parse: " + parsed.why,
+                    "the planner's amendment did not parse: " + amended.why,
                 );
             } else if self.settings.approve == core::Approve::Ask {
-                self.propose_amendment(d.tag, "planner", core::steps_text(kept));
+                self.propose_amendment(d.tag, "planner", core::steps_text(amended.steps));
                 return;
             } else {
                 let _ = self.install_workflow(
                     d.tag,
                     if core::flow_chosen(w.id) { w.id } else { "goal" },
-                    core::steps_text(kept),
+                    core::steps_text(amended.steps),
                     "planner, amending",
                 );
             }
         }
-        if action == "finish" {
+        if next.action == core::ReplanAction::Finish {
             c.mode = core::Mode::Chat;
             c.step_turn = 0;
             self.record.conversations.set(i, c) or discard;
