@@ -184,4 +184,25 @@ fn main() {
         core::desk_verb("frobnicate") == core::DeskVerb::Other("frobnicate"),
         "a word it does not know is kept",
     );
+
+    // the screen passes these on under their own names: each is the agent's word for it
+    let passed = [
+        core::Verb::Goal,
+        core::Verb::Flow,
+        core::Verb::Parallel,
+        core::Verb::Meta,
+        core::Verb::Hat,
+        core::Verb::Watch,
+        core::Verb::Cancel,
+        core::Verb::Title,
+        core::Verb::Amend,
+        core::Verb::Step,
+    ];
+    for v in passed {
+        let word = core::Verb::name(v);
+        std::test::assert(
+            core::desk_verb(word) != core::DeskVerb::Other(word),
+            "the agent knows `" + word + "`",
+        );
+    }
 }
