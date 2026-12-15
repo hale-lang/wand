@@ -1,13 +1,19 @@
-// What an earlier wand wrote, this one reads: a session recorded by the
-// v0.2.0 agent loads whole, and goes on from where it stopped. The fixture
-// under `e2e/fixtures/` is that agent's own output, never edited: when a
-// record's shape changes, this is the test that says whether old sessions
-// still open.
+// What an earlier wand wrote, this one reads: a session recorded by each
+// release's agent loads whole, and goes on from where it stopped. A fixture
+// under `e2e/fixtures/` is that agent's own output, never edited (the story
+// test, run against it with `WAND_E2E_KEEP=1`): when a record's shape
+// changes, this is the test that says whether old sessions still open.
 import ".." as e2e;
 import "../../../core" as core;
 
 fn main() {
-    let w = e2e::World { name: "records", fixture: "e2e/fixtures/v0.2.0" };
+    reads("v0.2.0");
+    reads("v0.3.0");
+}
+
+/// The session a release recorded, read whole and taken on a turn.
+fn reads(release: String) {
+    let w = e2e::World { name: "records-" + release, fixture: "e2e/fixtures/" + release };
     std::test::assert_eq_int(w.load(), 1, "the stored session is found");
     w.conv = "c1";
 

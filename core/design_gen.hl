@@ -794,9 +794,11 @@ const DESIGN: String = """
     registry, beside a gateway that answers from a script, drives the agent
     over its MCP surfaces as a screen or another harness would, and asserts on
     the session's record and on what was sent to the model. One of them opens
-    a session recorded by an earlier release (`e2e/fixtures/`), reads it whole
+    the sessions earlier releases recorded (`e2e/fixtures/`), reads each whole
     and takes another turn in it: the test that a change to the record's shape
-    has to keep passing. `WAND_E2E_KEEP=1` leaves a scenario's world under
+    has to keep passing. A release's fixture is the story test
+    (`e2e/harness/tests/story_test.hl`) run against that release's agent with
+    `WAND_E2E_KEEP=1`, its world's `.wand/conversations` kept unedited. `WAND_E2E_KEEP=1` leaves a scenario's world under
     `/tmp` to look at. A `v*` tag runs `release.yml`, which builds the three programs
     for every target and attaches the tarballs to the release; a `v0.*` tag is a
     pre-release. `nightly.yml` publishes main's newest green commit daily as a
