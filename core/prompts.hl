@@ -129,3 +129,52 @@ fn compacted_preamble(turns: Int, summary: String) -> String {
         + "), summarized to save context:\n\n"
         + summary;
 }
+
+/// A worker whose answer ended inside its reasoning, asked again to act:
+/// `out_of_tokens` when it ran out of output, `planning` for the planner in
+/// plan mode, which settles no step.
+fn reasoning_nudge(out_of_tokens: Bool, planning: Bool) -> String {
+    return "Your last answer ended inside your reasoning"
+        + (
+            if out_of_tokens {
+                ", out of output tokens"
+            } else {
+                ""
+            }
+        )
+        + ": no text and no tool call arrived. Keep the reasoning short and act now: "
+        + (if planning {
+            "make the next tool call, or answer the person in plain words."
+        } else {
+            "make the next tool call, or call Work::done if the step is complete, "
+                + "or Work::fail with the reason if it cannot be."
+        });
+}
+
+/// The planner in plan mode, which described a proposal and filed none.
+fn proposal_nudge() -> String {
+    return "You described a proposal but filed none: nothing reaches the person's review until you call "
+        + "Admin::propose_team, Admin::propose_plan or Admin::propose_flow. File what you described now, "
+        + "one call per proposal, then say in a line or two what you filed. If you mean to propose "
+        + "nothing yet, say so plainly instead.";
+}
+
+/// A step's worker that stopped in plain words without settling the step.
+fn settle_nudge() -> String {
+    return "You stopped without settling this step. If its work is complete, call Work::done "
+        + "with a summary of what was done. If it is not, carry on with the work now, using "
+        + "your tools, and call Work::done when it is. If it cannot be completed, call "
+        + "Work::fail with the reason. Do not answer in prose alone.";
+}
+
+/// The last call of a turn whose round budget is spent: no tools, an answer.
+fn budget_spent(budget: Int) -> String {
+    return f"Your tool budget for this turn ({budget} rounds) is spent. Answer the person now with "
+        + "what you have found so far, say plainly what you could not finish, and suggest the next step; "
+        + "do not call any tool.";
+}
+
+/// What a command-line gateway is asked once, to prove it answers.
+fn probe_ask() -> String {
+    return "Reply with the single word: ok";
+}

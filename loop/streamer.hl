@@ -52,6 +52,60 @@ const MAX_WAITS: Int = 4;
 const MAX_DROPS: Int = 3;
 const MAX_RETRY_WAIT_S: Int = 1800;
 
+/// A round's row for the screen: its spend, and `calls`, how many tools it
+/// asked for, as text.
+fn round_delta(
+    a: StreamAsk,
+    end: model::StreamEnd,
+    round: Int,
+    calls: String
+) -> model::StreamDelta {
+    return model::StreamDelta {
+        tag: a.conv,
+        turn: a.turn,
+        thread: a.thread,
+        purpose: model::Purpose::Round,
+        round: round,
+        finish: "tool_calls",
+        text: calls,
+        input_tokens: end.input_tokens,
+        output_tokens: end.output_tokens,
+        gateway: a.reach.gateway,
+        model: a.model,
+        cost_micros: end.cost_micros,
+    };
+}
+
+/// The turn's end, with its last round's spend: `finish` as the gateway or
+/// the harness says it.
+fn end_delta(a: StreamAsk, end: model::StreamEnd, finish: String) -> model::StreamDelta {
+    return model::StreamDelta {
+        tag: a.conv,
+        turn: a.turn,
+        thread: a.thread,
+        purpose: a.purpose,
+        done: true,
+        finish: finish,
+        input_tokens: end.input_tokens,
+        output_tokens: end.output_tokens,
+        gateway: a.reach.gateway,
+        model: a.model,
+        cost_micros: end.cost_micros,
+    };
+}
+
+/// A line break before what the thread says next.
+fn break_delta(a: StreamAsk) -> model::StreamDelta {
+    return model::StreamDelta {
+        tag: a.conv,
+        turn: a.turn,
+        thread: a.thread,
+        purpose: a.purpose,
+        closes: true,
+        said: "\n\n",
+    };
+}
+
 /// The end a call that will not wait on the gateway's Retry-After says: the
 /// stream itself said nothing, so the turn ends with this.
 fn wait_delta(a: StreamAsk, end: model::StreamEnd) -> model::StreamDelta {
@@ -149,7 +203,7 @@ locus Streamer {
             let m = model::Model { base: a.base, kind: "cli" };
             let mut turns: bounded[model::Turn; 256] = [];
             turns.push(
-                model::Turn { role: "user", content: "Reply with the single word: ok" },
+                model::Turn { role: "user", content: core::probe_ask() },
             ) or discard;
             // for a probe the slot carries the model to test with; "" takes the command's default
             let ans = m.complete(a.key_slot, turns, 0, "", 0);
@@ -323,46 +377,18 @@ locus Worker {
                 // the gateway dropped the call (a bounce, a cut body): ask the same round
                 // again after a growing wait, and only after a few tries fail the turn
                 if drops >= MAX_DROPS || self.cancelled() {
-                    model::DeltaArrived <- model::StreamDelta {
-                        tag: a.conv,
-                        turn: a.turn,
-                        thread: a.thread,
-                        purpose: a.purpose,
-                        done: true,
-                        finish: if self.cancelled() { "cancelled" } else { "" },
-                        input_tokens: end.input_tokens,
-                        output_tokens: end.output_tokens,
-                        gateway: a.reach.gateway,
-                        model: a.model,
-                        cost_micros: end.cost_micros,
-                        error: end.error + " (after " + to_string(drops) + " retries)",
-                    };
+                    let mut gone = end_delta(
+                        a,
+                        end,
+                        if self.cancelled() { "cancelled" } else { "" },
+                    );
+                    gone.error = end.error + " (after " + to_string(drops) + " retries)";
+                    model::DeltaArrived <- gone;
                     self.clear_cancel();
                     return;
                 }
                 drops = drops + 1;
-                let mut pause = 3;
-                let mut k = 1;
-                while k < drops {
-                    pause = pause * 3;
-                    k = k + 1;
-                }
-                model::DeltaArrived <- model::StreamDelta {
-                    tag: a.conv,
-                    turn: a.turn,
-                    thread: a.thread,
-                    purpose: a.purpose,
-                    note: "the gateway dropped the call (" + core::head_text(end.error, 60)
-                        + "); retry "
-                        + to_string(drops) + " of " + to_string(MAX_DROPS) + " in",
-                    wait_s: pause,
-                    rewind: len(end.text),
-                };
-                let mut slept = 0;
-                while slept < pause && !self.cancelled() {
-                    std::time::sleep(1s);
-                    slept = slept + 1;
-                }
+                self.wait_after_drop(end, drops);
                 continue; // the same round, asked again
             }
             drops = 0;
@@ -374,144 +400,60 @@ locus Worker {
                     return;
                 }
                 waits = waits + 1;
-                model::DeltaArrived <- model::StreamDelta {
-                    tag: a.conv,
-                    turn: a.turn,
-                    thread: a.thread,
-                    purpose: a.purpose,
-                    note: if len(end.note) > 0 {
-                        end.note
-                    } else {
-                        "waiting for the model: the gateway says try again in"
-                    },
-                    wait_s: end.retry_after_s,
-                };
-                let mut slept = 0;
-                while slept < end.retry_after_s && slept < MAX_RETRY_WAIT_S {
-                    std::time::sleep(1s);
-                    slept = slept + 1;
-                }
+                self.wait_for_seat(end);
                 continue; // the same round, asked again
             }
+            let more = !self.cancelled() && round + 1 < budget;
             if end.held && len(std::str::trim(end.text)) == 0 {
                 // nothing said and nothing called: the answer ended inside its reasoning.
                 // That is never a step's result. Asked again, twice; then the step fails.
-                if empties < EMPTY_ASKS && !self.cancelled() && round + 1 < budget {
+                if empties < EMPTY_ASKS && more {
                     empties = empties + 1;
-                    model::DeltaArrived <- model::StreamDelta {
-                        tag: a.conv, turn: a.turn, thread: a.thread, purpose: model::Purpose::Round,
-                        round: round + 1, finish: "tool_calls", text: "0",
-                        input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                        gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                    };
                     round = round + 1;
-                    self.open = self.open + ", " + model::tool_message_user(
-                        "Your last answer ended inside your reasoning"
-                            + (
-                                if end.finish == "length" {
-                                    ", out of output tokens"
-                                } else {
-                                    ""
-                                }
-                            )
-                            + ": no text and no tool call arrived. Keep the reasoning short and act now: "
-                            + (if a.purpose == model::Purpose::Planning {
-                                "make the next tool call, or answer the person in plain words."
-                            } else {
-                                "make the next tool call, or call Work::done if the step is complete, "
-                                    + "or Work::fail with the reason if it cannot be."
-                            })
+                    self.nudge(
+                        end,
+                        round,
+                        core::reasoning_nudge(
+                            end.finish == "length",
+                            a.purpose == model::Purpose::Planning,
+                        ),
+                        false,
                     );
                     continue;
                 }
-                model::DeltaArrived <- model::StreamDelta {
-                    tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
-                    finish: end.finish,
-                    input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                    error: "the model stopped " + to_string(empties + 1)
-                        + " times with no answer and no tool call (finish: "
-                        + (if len(end.finish) > 0 { end.finish } else { "none" })
-                        + "); the step is not done",
-                };
+                let mut failed = end_delta(a, end, end.finish);
+                failed.error = "the model stopped " + to_string(empties + 1)
+                    + " times with no answer and no tool call (finish: "
+                    + (if len(end.finish) > 0 { end.finish } else { "none" })
+                    + "); the step is not done";
+                model::DeltaArrived <- failed;
                 return;
             }
             if end.held && a.purpose == model::Purpose::Planning {
                 // plan mode: words about a proposal are not a proposal. Asked once to file
                 // what it described; talk that proposes nothing is an answer as it stands.
-                if !nudged && !proposed && !self.cancelled() && round + 1 < budget
-                    && std::str::contains(std::str::lower(end.text), "propos")
-                {
+                if !nudged && !proposed && more && std::str::lower(end.text).contains("propos") {
                     nudged = true;
-                    model::DeltaArrived <- model::StreamDelta {
-                        tag: a.conv, turn: a.turn, thread: a.thread, purpose: model::Purpose::Round,
-                        round: round + 1, finish: "tool_calls", text: "0",
-                        input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                        gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                    };
                     round = round + 1;
-                    self.open = self.open + ", " + model::assistant_message(end.text) + ", "
-                        + model::tool_message_user(
-                            "You described a proposal but filed none: nothing reaches the person's review until you call "
-                                + "Admin::propose_team, Admin::propose_plan or Admin::propose_flow. File what you described now, "
-                                + "one call per proposal, then say in a line or two what you filed. If you mean to propose "
-                                + "nothing yet, say so plainly instead."
-                        );
-                    model::DeltaArrived <- model::StreamDelta {
-                        tag: a.conv,
-                        turn: a.turn,
-                        thread: a.thread,
-                        purpose: a.purpose,
-                        closes: true,
-                        said: "\n\n",
-                    };
+                    self.nudge(end, round, core::proposal_nudge(), true);
                     continue;
                 }
-                model::DeltaArrived <- model::StreamDelta {
-                    tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
-                    finish: end.finish,
-                    input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                };
+                model::DeltaArrived <- end_delta(a, end, end.finish);
                 return;
             }
             if end.held {
-                if !nudged && !self.cancelled() && round + 1 < budget {
+                if !nudged && more {
                     // the step is not settled: a thread that only said what it would do
                     // next has not done it. Asked once; a second plain stop is its answer.
                     nudged = true;
-                    // the round's spend reaches the screen as any round's does
-                    model::DeltaArrived <- model::StreamDelta {
-                        tag: a.conv, turn: a.turn, thread: a.thread, purpose: model::Purpose::Round,
-                        round: round + 1, finish: "tool_calls", text: "0",
-                        input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                        gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                    };
                     round = round + 1;
-                    self.open = self.open + ", " + model::assistant_message(end.text) + ", "
-                        + model::tool_message_user(
-                            "You stopped without settling this step. If its work is complete, call Work::done "
-                                + "with a summary of what was done. If it is not, carry on with the work now, using "
-                                + "your tools, and call Work::done when it is. If it cannot be completed, call "
-                                + "Work::fail with the reason. Do not answer in prose alone."
-                        );
-                    model::DeltaArrived <- model::StreamDelta {
-                        tag: a.conv,
-                        turn: a.turn,
-                        thread: a.thread,
-                        purpose: a.purpose,
-                        closes: true,
-                        said: "\n\n",
-                    };
+                    self.nudge(end, round, core::settle_nudge(), true);
                     continue;
                 }
                 // the end the stream held back, told on as it would have been
-                model::DeltaArrived <- model::StreamDelta {
-                    tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
-                    finish: end.finish, verdict: std::str::trim(end.text),
-                    input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                };
+                let mut told = end_delta(a, end, end.finish);
+                told.verdict = std::str::trim(end.text);
+                model::DeltaArrived <- told;
                 return;
             }
             if end.finish != "tool_calls" || len(end.error) > 0 {
@@ -521,16 +463,7 @@ locus Worker {
                 return; // answered, failed, or cancelled: the stream already told the screen
             }
             // the round ended asking for tools: its spend and its call count reach the screen
-            model::DeltaArrived <- model::StreamDelta {
-                tag: a.conv,
-                turn: a.turn,
-                thread: a.thread,
-                purpose: model::Purpose::Round,
-                round: round + 1,
-                finish: "tool_calls", text: to_string(calls_in(end.calls)),
-                input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-            };
+            model::DeltaArrived <- round_delta(a, end, round + 1, to_string(calls_in(end.calls)));
             round = round + 1;
             // the round's calls are run in a method of their own: what they allocate (the
             // receipts, the rulings, the messages) is given back when it returns
@@ -541,24 +474,17 @@ locus Worker {
             if out.proposed {
                 proposed = true;
             }
-            let settled = out.settled;
-            let settled_text = out.text;
-            if len(settled) > 0 {
+            if len(out.settled) > 0 {
                 // the thread said it is done: the screen hears the end with the summary as the text
-                model::DeltaArrived <- model::StreamDelta {
-                    tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose,
-                    closes: true, said: "\n\n" + settled_text, verdict: settled_text, done: true,
-                    finish: settled,
-                    input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                    gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-                };
+                let mut settled = end_delta(a, end, out.settled);
+                settled.closes = true;
+                settled.said = "\n\n" + out.text;
+                settled.verdict = out.text;
+                model::DeltaArrived <- settled;
                 return;
             }
             // the answer that follows the calls starts on its own line
-            model::DeltaArrived <- model::StreamDelta {
-                tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, closes: true,
-                said: "\n\n",
-            };
+            model::DeltaArrived <- break_delta(a);
         }
         // the budget ran out: one last call with no tools, so the turn ends in an
         // answer that says what was found and what remains, not in a failure
@@ -567,12 +493,72 @@ locus Worker {
             model::DeltaArrived <- wait_delta(a, end);
         }
         if end.held {
-            model::DeltaArrived <- model::StreamDelta {
-                tag: a.conv, turn: a.turn, thread: a.thread, purpose: a.purpose, done: true,
-                finish: end.finish, verdict: std::str::trim(end.text),
-                input_tokens: end.input_tokens, output_tokens: end.output_tokens,
-                gateway: a.reach.gateway, model: a.model, cost_micros: end.cost_micros,
-            };
+            let mut told = end_delta(a, end, end.finish);
+            told.verdict = std::str::trim(end.text);
+            model::DeltaArrived <- told;
+        }
+    }
+
+    /// The gateway dropped the call: say so, and wait before the same round
+    /// is asked again, three seconds, then nine, then twenty-seven.
+    fn wait_after_drop(end: model::StreamEnd, drops: Int) {
+        let a = self.a;
+        let mut pause = 3;
+        for _ in 1..drops {
+            pause = pause * 3;
+        }
+        model::DeltaArrived <- model::StreamDelta {
+            tag: a.conv,
+            turn: a.turn,
+            thread: a.thread,
+            purpose: a.purpose,
+            note: "the gateway dropped the call (" + core::head_text(end.error, 60) + "); retry "
+                + to_string(drops) + " of " + to_string(MAX_DROPS) + " in",
+            wait_s: pause,
+            rewind: len(end.text),
+        };
+        let mut slept = 0;
+        while slept < pause && !self.cancelled() {
+            std::time::sleep(1s);
+            slept = slept + 1;
+        }
+    }
+
+    /// No seat for the model yet: wait as the gateway asks, and say so.
+    fn wait_for_seat(end: model::StreamEnd) {
+        let a = self.a;
+        model::DeltaArrived <- model::StreamDelta {
+            tag: a.conv,
+            turn: a.turn,
+            thread: a.thread,
+            purpose: a.purpose,
+            note: if len(end.note) > 0 {
+                end.note
+            } else {
+                "waiting for the model: the gateway says try again in"
+            },
+            wait_s: end.retry_after_s,
+        };
+        let mut slept = 0;
+        while slept < end.retry_after_s && slept < MAX_RETRY_WAIT_S {
+            std::time::sleep(1s);
+            slept = slept + 1;
+        }
+    }
+
+    /// A round that stopped short, asked again with a nudge: its spend reaches
+    /// the screen as any round's does. `echo` keeps what the thread said in the
+    /// history before the nudge, and starts what it says next on its own line.
+    // @unbounded: the turn's history grows by a nudge, at most EMPTY_ASKS + 1 times a turn
+    @unbounded
+    fn nudge(end: model::StreamEnd, round: Int, text: String, echo: Bool) {
+        let a = self.a;
+        model::DeltaArrived <- round_delta(a, end, round, "0");
+        self.open = self.open
+            + (if echo { ", " + model::assistant_message(end.text) } else { "" })
+            + ", " + model::tool_message_user(text);
+        if echo {
+            model::DeltaArrived <- break_delta(a);
         }
     }
 
@@ -600,11 +586,7 @@ locus Worker {
     /// ends in an answer that says what was found and what remains.
     fn ask_closing(m: model::Model, budget: Int) -> model::StreamEnd {
         let a = self.a;
-        let spent = model::tool_message_user(
-            f"Your tool budget for this turn ({budget} rounds) is spent. Answer the person now with "
-                + "what you have found so far, say plainly what you could not finish, and suggest the next step; "
-                + "do not call any tool.",
-        );
+        let spent = model::tool_message_user(core::budget_spent(budget));
         let end = m.stream_to_bus(
             a.model,
             self.open + ", " + spent + "]",
