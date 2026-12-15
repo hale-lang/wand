@@ -22,20 +22,22 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        # a mirror or a download that stalls would hold the job for hours: each
-        # try has five minutes, and there are three
+        # a package mirror stalls now and then, mid-download, and apt waits on it for
+        # as long as it is let: apt gives a connection fifteen seconds and tries
+        # the next, and a try that still hangs is cut at two minutes and made again
         patiently() {
-          for try in 1 2 3; do
-            if timeout 300 "$@"; then return 0; fi
-            echo "try $try of 3 failed or stalled: $*" >&2
-            sleep 5
+          for try in 1 2 3 4 5; do
+            if timeout 120 "$@"; then return 0; fi
+            echo "try $try of 5 failed or stalled: $*" >&2
+            sleep 3
           done
           return 1
         }
+        quick="-o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15"
         # the runner image carries a Microsoft apt source that goes unsigned now and then; not ours
         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
-        patiently sudo apt-get update
-        patiently sudo apt-get install -y --no-install-recommends \
+        patiently sudo apt-get $quick update
+        patiently sudo apt-get $quick install -y --no-install-recommends \
           clang-18 lld-18 libc6-dev libssl-dev \
           libffi8 libtinfo6 libzstd1 zlib1g-dev libstdc++6 ripgrep
         sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
