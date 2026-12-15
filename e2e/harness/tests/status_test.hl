@@ -40,8 +40,9 @@ fn main() {
         "the need asks the person",
     );
     std::test::assert_eq_str(mine.parent, "person", "a person's agent is the person's child");
+    // the harness's own fields are kept on the beat, a second apart
     std::test::assert(
-        len(core::field_of(mine, "state").text) > 0,
+        len(core::field_of(w.status_of(me, "state"), "state").text) > 0,
         "the harness keeps the session's state",
     );
 
