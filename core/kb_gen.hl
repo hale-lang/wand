@@ -540,6 +540,11 @@ const KB_JSON: String = """
       "text": "A session participant's page. A participant belongs to its session, so\nnothing here edits the settings: an edit is a line said to the agent, the\nsame `/hat` or `/meta` line a person could type at the prompt.\n\nDeclares: PersonRow, person_row, person_press, person_raw, person_form, person_hat_line, person_typed, person_pressed"
      },
      {
+      "topic": "module/ui/pov.hl",
+      "title": "module ui/pov.hl",
+      "text": "What a point of view shows of a session. With none (\"\") the screen shows\nthe session whole; with a thread's name (a participant, the planner) it\nshows what that thread did: its own turns whole, and in another's turn\nonly what it did there itself.\n\nDeclares: speaks_as, in_pov_log, in_transcript"
+     },
+     {
       "topic": "module/ui/review_page.hl",
       "title": "module ui/review_page.hl",
       "text": "The review page: the proposals that wait for the person, and one of\nthem opened beside what it would change. A proposal is for the plan (a\nsession's steps), the team (its participants) or the flows kept.\n\nDeclares: proposals_listing, proposal_cells, proposed_steps, team_line, Change, change_of, change_mark, proposal_keys, PROPOSAL_ITEM_ROWS, draw_proposal"

@@ -5548,11 +5548,7 @@ locus Wand {
             let mut k0 = 0;
             while k0 < total {
                 let e = self.record.events.get(k0) or core::TurnEvent { };
-                if e.conv == id
-                    && e.kind == core::EventKind::Exit
-                    && e.thread == pov
-                    && e.turn <= all_turns
-                {
+                if e.conv == id && ui::speaks_as(e, pov) && e.turn <= all_turns {
                     self.put_int(self.owned, e.turn, 1);
                 }
                 k0 = k0 + 1;
@@ -5563,17 +5559,8 @@ locus Wand {
         let mut k = 0;
         while k < total {
             let e = self.record.events.get(k) or core::TurnEvent { };
-            // its own events, and in a turn it performed, the turn's own rows (the
-            // calls are filed under main whoever made them); never another thread's
-            let own_turn = len(pov) > 0 && (self.owned.get(e.turn) or 0) == 1
-                && (e.thread == "main" || e.thread == "you" || len(e.thread) == 0)
-                && (
-                    e.kind == core::EventKind::Call
-                        || e.kind == core::EventKind::Result
-                        || e.kind == core::EventKind::Model
-                        || e.kind == core::EventKind::Entry
-                        || e.kind == core::EventKind::Ask);
-            if e.conv == id && (len(pov) == 0 || e.thread == pov || own_turn) {
+            let owned = len(pov) > 0 && (self.owned.get(e.turn) or 0) == 1;
+            if e.conv == id && ui::in_pov_log(e, pov, owned) {
                 self.put_int(self.evs, n, k);
                 n = n + 1;
             }
@@ -5615,18 +5602,7 @@ locus Wand {
             while i < n {
                 let at = self.evs.get(i) or 0;
                 let e = self.record.events.get(at) or core::TurnEvent { };
-                let shown = if len(pov) == 0 {
-                    e.kind == core::EventKind::Call
-                } else if mine {
-                    e.kind == core::EventKind::Call
-                        || (e.kind == core::EventKind::Reasoning && e.thread == pov)
-                } else {
-                    e.thread == pov
-                        && e.kind != core::EventKind::Entry
-                        && e.kind != core::EventKind::Exit
-                        && e.kind != core::EventKind::Model
-                };
-                if e.turn == t && shown {
+                if e.turn == t && ui::in_transcript(e, pov, mine) {
                     self.put_int(self.order, m, at);
                     m = m + 1;
                 }
