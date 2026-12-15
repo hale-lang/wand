@@ -965,19 +965,9 @@ locus Worker {
         if len(guard_model) == 0 {
             return ("off", 0.0);
         }
-        if name == "Files::write" || name == "Files::edit" {
-            // confinement holds the path inside the tree and the content is the
-            // assistant's own work: the question is the path, and a rule answers it.
-            // A model asked about bytes it cannot see doubts every write.
-            let touchy = hands::sensitive_path(std::json::find_string_field(args, "path"));
-            return (
-                if len(touchy) > 0 { "deny" } else { "allow" },
-                if len(touchy) > 0 { 0.0 } else { 1.0 }
-            );
-        }
-        if name == "Git::commit" || std::str::starts_with(name, "Toolchain::") {
-            // the tree's own toolchain and a commit of the tree: the approve policy is the gate
-            return ("allow", 1.0);
+        let ruled = guard_rule(name, args);
+        if len(ruled) > 0 {
+            return (ruled, if ruled == "allow" { 1.0 } else { 0.0 });
         }
         let shown = name + " " + args;
         let mut turns: bounded[model::Turn; 256] = [];
