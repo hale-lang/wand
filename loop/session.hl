@@ -3450,6 +3450,15 @@ locus Session {
                 "main",
                 core::Field { key: "turn", kind: core::FieldKind::Count, n: c.turns },
             );
+            self.status_harness(
+                "main",
+                core::Field {
+                    key: "spend",
+                    kind: core::FieldKind::Count,
+                    n: self.statuses.tokens,
+                    text: "tokens",
+                },
+            );
         }
         self.status_asks();
         let now = core::clock();
@@ -4344,6 +4353,7 @@ locus Session {
         t.tokens_in = t.tokens_in + tin;
         t.tokens_out = t.tokens_out + tout;
         self.record.turns.set(turn_at, t) or discard;
+        self.statuses.tokens = self.statuses.tokens + tin + tout;
     }
 
     /// One more run on a turn: its call count and tokens.

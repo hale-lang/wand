@@ -181,7 +181,7 @@ fn liveness(s: Status, now: Time) -> String {
 /// a gate as `⚑ <question>`, a list as its count and first entry.
 fn field_phrase(f: Field) -> String {
     let body = match f.kind {
-        .Count -> to_string(f.n),
+        .Count -> to_string(f.n) + (if len(f.text) > 0 { " " + f.text } else { "" }),
         .Gauge -> to_string(f.n) + "/" + to_string(f.of),
         .Gate -> if len(f.text) > 0 { "⚑ " + f.text } else { "" },
         .Ref -> if len(f.text) > 0 { "→ " + f.text } else { "" },

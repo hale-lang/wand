@@ -5173,7 +5173,18 @@ locus Wand {
             self.org_sel = if self.org_sel > 0 { self.org_sel - 1 } else { 0 };
         } else if e.key == "enter" || (e.key == "char" && e.ch == 97) {
             let row = rows.at(self.org_sel) or ui::OrgRow { };
-            if row.kind == "need" || (e.key == "char" && row.flagged) {
+            let (owner, _) = std::str::cut(row.id, "/") or { (row.id, "") };
+            let asks = row.kind == "need" || (e.key == "char" && row.flagged);
+            if asks && owner != self.agent_id {
+                // another agent's question is answered where it was asked: the screen follows it first
+                self.ask.set_value(":attach " + owner);
+                self.focus = ui::Focus::Ask;
+                self.ask.set_focus(true);
+                self.say_flash(
+                    "that question is " + owner
+                        + "'s: attach to it, then ctrl-g and enter to answer",
+                );
+            } else if asks {
                 // the answer is the person's to type: the prompt is readied for it
                 self.ask.set_value("/status answer " + row.id + " ");
                 self.focus = ui::Focus::Ask;

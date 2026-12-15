@@ -215,6 +215,11 @@ fn main() {
         "encoded and read back whole",
     );
     external();
+    std::test::assert_eq_str(
+        core::field_phrase(core::Field { key: "spend", kind: core::FieldKind::Count, n: 5, text: "tokens" }),
+        "spend 5 tokens",
+        "a count names its unit",
+    );
     let kept = core::copy_settings(
         core::Settings { ui: core::UiSettings { sync_dir: "/srv/sync" } },
     );

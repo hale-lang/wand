@@ -17,6 +17,8 @@ locus Statuses {
         own: core::StatusRecords = core::StatusRecords { };
         /// Copies of the parent's record and the child agents' records.
         copies: core::StatusRecords = core::StatusRecords { };
+        /// The tokens this agent's model calls have used since it started.
+        tokens: Int = 0;
     }
 
     fn index_of(id: String) -> Int {
