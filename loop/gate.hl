@@ -9,6 +9,9 @@ type Gate {
     /// guard or the ops position refused it), `allow` (judged and let
     /// through), or `off` (nothing to judge).
     allow: String = "";
+    /// Denied because the hand is not this thread's: not in its toolset, or a
+    /// row of the harness's own it was not offered.
+    not_held: Bool = false;
     /// It runs nothing new: reading a watch, or stopping one.
     harmless: Bool = false;
     /// The guard's or the decision model's probability that it is safe.
@@ -45,9 +48,14 @@ fn asking(g: Gate, asked: Bool, admin_write: Bool, mode: core::Approve) -> Askin
     return Asking { asks: would && !auto, auto: auto };
 }
 
-/// What the model is told when its call does not run; "" when it may run.
-/// `answer` is the person's (`yes`, `no`, `auto`, "" when none came in time).
-fn refusal(g: Gate, asks: Bool, answer: String) -> String {
+/// What the model is told when its call of `name` does not run; "" when it
+/// may run. `answer` is the person's (`yes`, `no`, `auto`, "" when none came
+/// in time).
+fn refusal(g: Gate, name: String, asks: Bool, answer: String) -> String {
+    if g.allow == "denied" && g.not_held {
+        return "refused: " + name
+            + " is not one of the hands you hold in this turn. Do not retry it.";
+    }
     if g.allow == "denied" {
         return "refused: the person has denied this hand in their settings. Do not retry it.";
     }

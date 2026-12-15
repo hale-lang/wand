@@ -32,6 +32,9 @@ type StreamAsk {
     guard_model: String = "";
     /// Hands the person denied, comma-separated: never offered, refused if called.
     denied: String = "";
+    /// Hands this thread does not hold (a participant's own toolset leaves
+    /// them out), comma-separated: never offered, refused if called.
+    unheld: String = "";
     /// Hands under the person's `ask` policy, comma-separated: the person is asked before each call.
     asked: String = "";
     /// The reasoning model the ops position thinks with for a command in the grey zone; "" asks the person instead.

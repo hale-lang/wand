@@ -93,4 +93,29 @@ fn main() {
     let check_in = w.request_with("Check in now, scout");
     std::test::assert(check_in.contains("Files__read"), "a check-in may read the tree");
     std::test::assert(!check_in.contains("Files__write"), "and changes nothing");
+
+    // a hand it does not hold, called anyway: refused, and told it is not its own
+    w.tell("meta tools scout reads");
+    w.script(
+        e2e::call(
+            "write it down",
+            1,
+            "Files__write",
+            "{\"path\":\"notes.txt\",\"content\":\"x\"}",
+        )
+            + e2e::say("", "Understood."),
+    );
+    let reached = w.prompt("@scout write it down");
+    std::test::assert(
+        w.calls(reached).contains("Files::write:refused"),
+        "the write is refused: " + w.calls(reached),
+    );
+    std::test::assert(
+        w.request_having(
+            "write it down",
+            "Files::write is not one of the hands you hold",
+        ).contains("Do not retry it."),
+        "and the participant is told it is not one of its hands",
+    );
+    std::test::assert_eq_str(w.read("notes.txt"), "", "and nothing is written");
 }

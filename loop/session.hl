@@ -3616,10 +3616,8 @@ locus Session {
                 self.admin_allowed,
                 self.mcp_tools,
             ),
-            denied: core::denied_tools(self.settings)
-                + (
-                    if len(held) > 0 { "," + hands::names_except(held) } else { "" }
-                ),
+            denied: core::denied_tools(self.settings),
+            unheld: if len(held) > 0 { hands::names_except(held) } else { "" },
             asked: self.asked_tools(),
             ops_model: if self.bare(id) {
                 ""
