@@ -1,0 +1,132 @@
+// A step settles: how it reads, what a failure fences off, where the run goes.
+import ".." as core;
+
+/// A run of `n` steps, all pending.
+fn fresh(n: Int) -> core::Run {
+    let mut r = core::Run { conv: "c1" };
+    for _ in 0..n {
+        r.states.push(core::StepState::Pending) or discard;
+        r.results.push("") or discard;
+        r.turns.push(0) or discard;
+        r.children.push("") or discard;
+    }
+    return r;
+}
+
+fn main() {
+    std::test::assert(
+        core::step_failed("work_failed") && core::step_failed("failed"),
+        "a Work::fail or a failed call fails a step",
+    );
+    std::test::assert(
+        !core::step_failed("work_done") && !core::step_failed("stop"),
+        "anything else does not",
+    );
+    std::test::assert_eq_str(core::step_how("work_done"), "done", "done");
+    std::test::assert_eq_str(
+        core::step_how("failed"),
+        "failed (the model call failed)",
+        "a failed call says so",
+    );
+    std::test::assert_eq_str(
+        core::step_how("stop"),
+        "done (the thread stopped without calling Work::done)",
+        "a thread that stopped by itself is done, and it says how",
+    );
+
+    // a stage of four members, one failing: the fence
+    let w = core::Workflow {
+        steps: core::parse_steps(
+            "A @assignee work: a | B @assignee work: b | C @assignee work: c | D @assignee work: d; E @assignee work: e",
+        ).steps,
+    };
+    let mut r = fresh(5);
+    r.states.set(0, core::StepState::Failed) or discard;
+    r.states.set(1, core::StepState::Active) or discard;
+    r.turns.set(1, 7) or discard;
+    r.states.set(2, core::StepState::Active) or discard;
+    r.children.set(2, "child-a") or discard;
+    let fence = core::fenced(w, r, 0);
+    std::test::assert_eq_int(
+        fence.cancel_turns.count(),
+        1,
+        "the member still running is cancelled",
+    );
+    std::test::assert_eq_int(fence.cancel_turns.at(0) or 0, 7, "by its turn");
+    std::test::assert_eq_str(
+        fence.stop_children.at(0) or "",
+        "child-a",
+        "a member delegated to a child agent is stopped",
+    );
+    std::test::assert(
+        (fence.run.states.at(2) or core::StepState::Pending) == core::StepState::Skipped
+            && (fence.run.children.at(2) or "") == "",
+        "and skipped, its child let go",
+    );
+    std::test::assert(
+        (fence.run.states.at(3) or core::StepState::Pending) == core::StepState::Skipped,
+        "an unstarted member is skipped",
+    );
+    std::test::assert(
+        (fence.run.states.at(4) or core::StepState::Pending) == core::StepState::Pending,
+        "a later stage is not touched",
+    );
+    std::test::assert(
+        (fence.run.states.at(0) or core::StepState::Pending) == core::StepState::Failed,
+        "and the failed one stays failed",
+    );
+
+    // where the run goes: a stage with a failure goes nowhere
+    std::test::assert_eq_int(
+        core::after_stage(w, r, 0, "").run.step,
+        r.step,
+        "a stage with a failed member stays where it is",
+    );
+
+    // a loop runs again when it says so, and goes on when it does not
+    let loop_w = core::Workflow {
+        steps: core::parse_steps("Polish @assignee loop: tidy; Ship @assignee work: ship").steps,
+    };
+    let mut lr = fresh(2);
+    lr.states.set(0, core::StepState::Done) or discard;
+    let again = core::after_stage(loop_w, lr, 0, "Again: two more spots");
+    std::test::assert(
+        (again.run.states.at(0) or core::StepState::Pending) == core::StepState::Active
+            && again.run.step == 0,
+        "a loop that says again runs again where it is",
+    );
+    std::test::assert_eq_int(
+        core::after_stage(loop_w, lr, 0, "all tidy").run.step,
+        1,
+        "one that does not goes on",
+    );
+
+    // a route goes where it says, skipping what is between
+    let route_w = core::Workflow {
+        steps: core::parse_steps(
+            "Triage @assignee route: sort; Fix @assignee work: fix; Docs @assignee work: write; Ship @assignee work: ship",
+        ).steps,
+    };
+    let mut rr = fresh(4);
+    rr.states.set(0, core::StepState::Done) or discard;
+    let routed = core::after_stage(route_w, rr, 0, "next: Docs, it is only a typo");
+    std::test::assert_eq_int(routed.run.step, 2, "a route goes to the step it names");
+    std::test::assert(
+        (routed.run.states.at(1) or core::StepState::Pending) == core::StepState::Skipped,
+        "the steps between are skipped",
+    );
+    std::test::assert_eq_str(routed.note, "", "and nothing more is said");
+    let lost = core::after_stage(route_w, rr, 0, "next: Nowhere");
+    std::test::assert_eq_int(lost.run.step, 1, "a route to no step goes on in order");
+    std::test::assert(lost.note.starts_with("no step named Nowhere after Triage"), "and says so");
+    std::test::assert_eq_str(
+        core::route_target("next: Docs."),
+        "Docs",
+        "a route's target is the word after next:, without its stop",
+    );
+    std::test::assert_eq_int(
+        core::after_stage(route_w, rr, 0, "fixed it").run.step,
+        1,
+        "a route that names nothing goes on in order",
+    );
+}

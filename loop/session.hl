@@ -3494,14 +3494,9 @@ locus Session {
             return;
         }
         let st = w.steps.at(k) or core::Step { };
-        let failed = finish == "work_failed" || finish == "failed";
+        let failed = core::step_failed(finish);
         let state = if failed { core::StepState::Failed } else { core::StepState::Done };
-        let how = match finish {
-            "work_done" -> "done",
-            "work_failed" -> "failed",
-            "failed" -> "failed (the model call failed)",
-            _ -> "done (the thread stopped without calling Work::done)",
-        };
+        let how = core::step_how(finish);
         r.states.set(k, state) or discard;
         r.results.set(k, std::str::trim(text)) or discard;
         r.turns.set(k, 0) or discard;
@@ -3512,32 +3507,18 @@ locus Session {
         );
         let stage = st.stage;
         if failed {
-            // the fence: the stage's running members are cancelled, the unstarted skipped
-            let mut j = 0;
-            for other in w.steps {
-                if other.stage == stage && j != k {
-                    let running = r.turns.at(j) or 0;
-                    let child = r.children.at(j) or "";
-                    if running > 0 {
-                        std::io::fs::write_file(
-                            cancel_file(self.root, id, running),
-                            "cancel",
-                        ) or discard;
-                    } else if len(child) > 0 {
-                        // a child agent is stopped the way the legs stop theirs
-                        let rec = core::read_record(self.agents_root, child);
-                        if rec.pid > 0 {
-                            std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
-                        }
-                        r.children.set(j, "") or discard;
-                        r.states.set(j, core::StepState::Skipped) or discard;
-                    } else if (
-                        r.states.at(j) or core::StepState::Pending
-                    ) == core::StepState::Pending {
-                        r.states.set(j, core::StepState::Skipped) or discard;
-                    }
+            // the fence: the stage's running members are cancelled, the unstarted skipped,
+            // and a member delegated to a child agent stopped the way the legs stop theirs
+            let fence = core::fenced(w, r, k);
+            r = fence.run;
+            for turn in fence.cancel_turns {
+                std::io::fs::write_file(cancel_file(self.root, id, turn), "cancel") or discard;
+            }
+            for child in fence.stop_children {
+                let rec = core::read_record(self.agents_root, child);
+                if rec.pid > 0 {
+                    std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
                 }
-                j = j + 1;
             }
         }
         let running = core::running_in_stage(w, r, stage);
@@ -3558,36 +3539,10 @@ locus Session {
             return; // the stage waits for its other members
         }
         // the stage has settled: where the run goes next
-        let said = std::str::lower(std::str::trim(text));
-        let stage_failed = core::members_in(w, r, stage, core::StepState::Failed) > 0;
-        if !stage_failed
-            && st.kind == core::StepKind::Loop
-            && std::str::starts_with(said, "again")
-        {
-            r.states.set(k, core::StepState::Active) or discard; // the loop runs again where it is
-        } else if !stage_failed
-            && st.kind == core::StepKind::Route
-            && std::str::starts_with(said, "next:")
-        {
-            let to = core::step_named(w, route_target(text), k + 1);
-            if to < 0 {
-                self.plan_event(
-                    id,
-                    "route",
-                    "no step named " + route_target(text) + " after " + st.name
-                        + "; going on in order",
-                );
-                r.step = core::next_stage_start(w, stage);
-            } else {
-                let mut j = k + 1;
-                while j < to {
-                    r.states.set(j, core::StepState::Skipped) or discard;
-                    j = j + 1;
-                }
-                r.step = to;
-            }
-        } else if !stage_failed {
-            r.step = core::next_stage_start(w, stage);
+        let after = core::after_stage(w, r, k, text);
+        r = after.run;
+        if len(after.note) > 0 {
+            self.plan_event(id, "route", after.note);
         }
         self.record.put_run(r);
         self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
@@ -4805,14 +4760,6 @@ fn kind_brief(w: core::Workflow, r: core::Run, st: core::Step, k: Int) -> String
         return "This step gives a verdict: approve, or say exactly what must change.\n";
     }
     return "";
-}
-
-/// The step a route named: the word after `next:`, without trailing punctuation.
-fn route_target(text: String) -> String {
-    let (_, named) = std::str::cut(std::str::trim(text), ":") or { ("", "") };
-    let (line, _) = std::str::cut(std::str::trim(named), "\n") or { (std::str::trim(named), "") };
-    let (first, _) = std::str::cut(std::str::trim(line), " ") or { (std::str::trim(line), "") };
-    return std::str::trim_suffix(std::str::trim_suffix(std::str::trim(first), "."), ",");
 }
 
 /// A history with the language layer under whatever the system turn already
