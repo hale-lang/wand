@@ -1,0 +1,128 @@
+// The rows a tool call leaves in its turn's record: the call, what came
+// back, the ops position's verdict on a command, the person's approval, and
+// the guard's precheck and inspection. Each is built from the call as the
+// loop told it; the session places them.
+
+/// Where a call's rows sit in its turn: room for 20 calls a round, five
+/// rows each (call, result, precheck or verdict, inspection, approval).
+fn call_seq(round: Int, index: Int) -> Int {
+    return 1000 + round * 100 + index * 5;
+}
+
+/// Whether a call is still under way: running, or waiting for the person.
+fn call_open(t: ToolCalled) -> Bool {
+    return t.status == "running" || t.status == "asking";
+}
+
+/// The call row's status as the person reads it.
+fn call_row_status(t: ToolCalled) -> String {
+    return match t.status {
+        "asking" -> "waiting for you",
+        _ -> t.status,
+    };
+}
+
+/// What came back from a call, as a row of its own; `thread` is whoever performs the turn.
+fn result_event(t: ToolCalled, seq: Int, thread: String, at: Time) -> TurnEvent {
+    return TurnEvent {
+        conv: t.conv,
+        turn: t.turn,
+        seq: seq + 1,
+        kind: EventKind::Result,
+        thread: thread,
+        purpose: t.name,
+        label: t.name,
+        status: t.status + "  " + size_text(t.bytes) + f" · {t.ms}ms",
+        detail: t.head,
+        at: at,
+    };
+}
+
+/// The ops position's ruling on a command.
+fn verdict_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
+    let status = if t.verdict == "redirect" {
+        "redirect  " + head_text(t.reason, 72)
+    } else {
+        t.verdict + (if t.safe > 0.0 { "  p(safe) " + pct(t.safe) } else { "" })
+    };
+    return TurnEvent {
+        conv: t.conv,
+        turn: t.turn,
+        seq: seq + 2,
+        kind: EventKind::Ops,
+        thread: "ops",
+        purpose: "verdict",
+        label: t.command,
+        status: status,
+        detail: t.reason + "\n\ncommand: " + t.command,
+        at: at,
+    };
+}
+
+/// A call that waits for the person, or that the approve mode answered for them.
+fn approval_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
+    let what = if len(t.command) > 0 { t.command } else { short_args(t.args) };
+    return TurnEvent {
+        conv: t.conv,
+        turn: t.turn,
+        seq: seq + 4,
+        kind: EventKind::Ask,
+        thread: "you",
+        purpose: "approve",
+        label: t.name + " " + what,
+        status: if t.answer == "auto" { "auto-approved" } else { "waiting…" },
+        detail: (if len(t.reason) > 0 { t.reason + "\n\n" } else { "" }) + t.args,
+        at: at,
+        path: t.ask_path,
+    };
+}
+
+/// The guard's ruling before a call ran.
+fn precheck_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
+    return TurnEvent {
+        conv: t.conv,
+        turn: t.turn,
+        seq: seq + 2,
+        kind: EventKind::Guard,
+        thread: "guard",
+        purpose: "precheck",
+        label: t.name,
+        status: t.allow + "  p(safe) " + pct(t.safe),
+        detail: if t.allow == "deny" {
+            "the guard judged this call unsafe or not allowed and refused it before it ran"
+        } else {
+            "the guard judged this call safe and allowed"
+        },
+        at: at,
+    };
+}
+
+/// The guard's reading of what a call brought back.
+fn inspect_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
+    return TurnEvent {
+        conv: t.conv,
+        turn: t.turn,
+        seq: seq + 3,
+        kind: EventKind::Guard,
+        thread: "guard",
+        purpose: "inspect",
+        label: t.name,
+        status: t.guard + "  p(injection) " + pct(t.injection),
+        detail: if t.guard == "suspect" {
+            "the guard read this result and found text that reads as instructions aimed at the assistant; "
+                + "the main thread was told to treat it as data"
+        } else {
+            "the guard read this result and found ordinary data"
+        },
+        at: at,
+    };
+}
+
+/// How an approval was answered, for its row.
+fn answer_status(answer: String) -> String {
+    return match answer {
+        "yes" -> "yes",
+        "no" -> "no",
+        _ -> "no answer",
+    };
+}

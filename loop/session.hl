@@ -3886,7 +3886,7 @@ locus Session {
             self.took_watch(t);
         }
         // room for 20 calls a round: call, result, precheck or ops verdict, inspect, ask at +0 … +4
-        let seq = 1000 + t.round * 100 + t.index * 5;
+        let seq = core::call_seq(t.round, t.index);
         let at = self.record.event_index(t.conv, t.turn, seq);
         let mut ev = if at >= 0 { self.record.events.get(at) or core::TurnEvent { } } else {
             core::TurnEvent {
@@ -3902,26 +3902,14 @@ locus Session {
         };
         ev.label = core::call_label(t.name, t.args);
         ev.detail = t.args;
-        if t.status == "running" || t.status == "asking" {
-            ev.status = if t.status == "asking" { "waiting for you" } else { "running" };
-        } else {
-            ev.status = t.status;
+        ev.status = core::call_row_status(t);
+        if !core::call_open(t) {
             let turn_at = self.record.turn_index(t.conv, t.turn);
             let mut tr = self.record.turns.get(turn_at) or core::Turn { };
             tr.tools = tr.tools + 1;
             self.record.turns.set(turn_at, tr) or discard;
             // what came back, as a row of its own
-            let r = core::TurnEvent {
-                conv: t.conv,
-                turn: t.turn,
-                seq: seq + 1,
-                kind: core::EventKind::Result,
-                thread: self.turn_thread(t.conv, t.turn),
-                purpose: t.name,
-                label: t.name,
-                status: t.status + "  " + core::size_text(t.bytes) + " · " + to_string(t.ms) + "ms",
-                detail: t.head, at: core::clock(),
-            };
+            let r = core::result_event(t, seq, self.turn_thread(t.conv, t.turn), core::clock());
             self.record.events.push(r);
             self.save_event(r);
         }
@@ -3930,7 +3918,7 @@ locus Session {
         } else {
             self.record.events.push(ev);
         }
-        if t.status == "running" || t.status == "asking" {
+        if core::call_open(t) {
             if t.judge_in > 0 || t.judge_out > 0 {
                 // the ops position thought about this one: its spend is the session's too
                 core::note_usage(core::UsageRow {
@@ -3948,41 +3936,12 @@ locus Session {
                 });
             }
             if len(t.verdict) > 0 {
-                let o = core::TurnEvent {
-                    conv: t.conv,
-                    turn: t.turn,
-                    seq: seq + 2,
-                    kind: core::EventKind::Ops,
-                    thread: "ops",
-                    purpose: "verdict",
-                    label: t.command,
-                    status: if t.verdict == "redirect" {
-                        "redirect  " + core::head_text(t.reason, 72)
-                    } else {
-                        t.verdict
-                            + (if t.safe > 0.0 { "  p(safe) " + core::pct(t.safe) } else { "" })
-                    },
-                    detail: t.reason + "\n\ncommand: " + t.command,
-                    at: core::clock(),
-                };
+                let o = core::verdict_event(t, seq, core::clock());
                 self.record.events.push(o);
                 self.save_event(o);
             }
             if t.status == "asking" || t.answer == "auto" {
-                let q = core::TurnEvent {
-                    conv: t.conv,
-                    turn: t.turn,
-                    seq: seq + 4,
-                    kind: core::EventKind::Ask,
-                    thread: "you",
-                    purpose: "approve",
-                    label: t.name + " "
-                        + (if len(t.command) > 0 { t.command } else { core::short_args(t.args) }),
-                    status: if t.answer == "auto" { "auto-approved" } else { "waiting…" },
-                    detail: (if len(t.reason) > 0 { t.reason + "\n\n" } else { "" }) + t.args,
-                    at: core::clock(),
-                    path: t.ask_path,
-                };
+                let q = core::approval_event(t, seq, core::clock());
                 self.record.events.push(q);
                 self.save_event(q);
                 if t.status == "asking" {
@@ -3996,21 +3955,7 @@ locus Session {
                 }
             }
             if t.allow != "off" && len(t.verdict) == 0 {
-                let g = core::TurnEvent {
-                    conv: t.conv,
-                    turn: t.turn,
-                    seq: seq + 2,
-                    kind: core::EventKind::Guard,
-                    thread: "guard",
-                    purpose: "precheck",
-                    label: t.name, status: t.allow + "  p(safe) " + core::pct(t.safe),
-                    detail: if t.allow == "deny" {
-                        "the guard judged this call unsafe or not allowed and refused it before it ran"
-                    } else {
-                        "the guard judged this call safe and allowed"
-                    },
-                    at: core::clock(),
-                };
+                let g = core::precheck_event(t, seq, core::clock());
                 self.record.events.push(g);
                 self.save_event(g);
             }
@@ -4022,13 +3967,7 @@ locus Session {
             let qat = self.record.event_index(t.conv, t.turn, seq + 4);
             if qat >= 0 {
                 let mut q = self.record.events.get(qat) or core::TurnEvent { };
-                q.status = if t.answer == "yes" {
-                    "yes"
-                } else if t.answer == "no" {
-                    "no"
-                } else {
-                    "no answer"
-                };
+                q.status = core::answer_status(t.answer);
                 self.record.events.set(qat, q) or discard;
                 self.save_event(q);
             }
@@ -4039,22 +3978,7 @@ locus Session {
             }
         }
         if t.guard != "off" {
-            let g = core::TurnEvent {
-                conv: t.conv,
-                turn: t.turn,
-                seq: seq + 3,
-                kind: core::EventKind::Guard,
-                thread: "guard",
-                purpose: "inspect",
-                label: t.name, status: t.guard + "  p(injection) " + core::pct(t.injection),
-                detail: if t.guard == "suspect" {
-                    "the guard read this result and found text that reads as instructions aimed at the assistant; "
-                        + "the main thread was told to treat it as data"
-                } else {
-                    "the guard read this result and found ordinary data"
-                },
-                at: core::clock(),
-            };
+            let g = core::inspect_event(t, seq, core::clock());
             self.record.events.push(g);
             self.save_event(g);
         }

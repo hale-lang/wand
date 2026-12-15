@@ -1,0 +1,131 @@
+// The rows a tool call leaves in its turn's record.
+import ".." as core;
+
+fn main() {
+    let at = `2026-12-15T10:00:00Z`;
+    std::test::assert_eq_int(core::call_seq(0, 0), 1000, "the first call of the first round");
+    std::test::assert_eq_int(core::call_seq(2, 3), 1215, "five rows a call, a hundred a round");
+
+    let running = core::ToolCalled { conv: "c1", turn: 3, name: "Ops::exec", status: "running" };
+    let asking = core::ToolCalled { conv: "c1", turn: 3, name: "Ops::exec", status: "asking" };
+    let done = core::ToolCalled {
+        conv: "c1",
+        turn: 3,
+        name: "Files::read",
+        status: "ok",
+        bytes: 2048,
+        ms: 12,
+        head: "fn main() {",
+    };
+    std::test::assert(
+        core::call_open(running) && core::call_open(asking) && !core::call_open(done),
+        "a call is open while it runs or waits",
+    );
+    std::test::assert_eq_str(
+        core::call_row_status(asking),
+        "waiting for you",
+        "a call that waits says for whom",
+    );
+    std::test::assert_eq_str(core::call_row_status(running), "running", "one that runs says so");
+    std::test::assert_eq_str(core::call_row_status(done), "ok", "a finished one how it ended");
+
+    let r = core::result_event(done, 1000, "critic", at);
+    std::test::assert(
+        r.seq == 1001 && r.kind == core::EventKind::Result && r.thread == "critic",
+        "what came back sits after the call, filed under its performer",
+    );
+    std::test::assert_eq_str(r.status, "ok  2.0k · 12ms", "with how much and how long");
+    std::test::assert_eq_str(r.detail, "fn main() {", "and the head of it");
+
+    let ruled = core::ToolCalled {
+        conv: "c1",
+        turn: 3,
+        name: "Ops::exec",
+        command: "make",
+        verdict: "run",
+        reason: "a build",
+        safe: 0.93,
+    };
+    let v = core::verdict_event(ruled, 1000, at);
+    std::test::assert(
+        v.seq == 1002 && v.thread == "ops" && v.label == "make",
+        "the ops ruling, on the command",
+    );
+    std::test::assert(
+        v.status.starts_with("run  p(safe) "),
+        "with how safe it judged it: " + v.status,
+    );
+    std::test::assert(v.detail.ends_with("command: make"), "and why");
+    let redirected = core::ToolCalled {
+        command: "ls",
+        verdict: "redirect",
+        reason: "use Files::list for this",
+    };
+    std::test::assert(
+        core::verdict_event(redirected, 1000, at).status.starts_with("redirect  use Files::list"),
+        "a redirect says where to",
+    );
+
+    let waiting = core::ToolCalled {
+        conv: "c1",
+        turn: 3,
+        name: "Files::write",
+        args: "{\"path\":\"a\"}",
+        reason: "a write",
+        ask_path: "/x/ask",
+    };
+    let q = core::approval_event(waiting, 1000, at);
+    std::test::assert(
+        q.seq == 1004 && q.thread == "you" && q.path == "/x/ask",
+        "the approval is the person's, with where to answer",
+    );
+    std::test::assert_eq_str(q.status, "waiting…", "it waits");
+    std::test::assert(q.detail.starts_with("a write\n\n"), "and says why it asks");
+    let auto = core::ToolCalled { name: "Ops::exec", command: "make", answer: "auto" };
+    let qa = core::approval_event(auto, 1000, at);
+    std::test::assert(
+        qa.status == "auto-approved" && qa.label == "Ops::exec make",
+        "one the approve mode answered says so, by its command",
+    );
+
+    let denied = core::precheck_event(
+        core::ToolCalled { name: "Web::fetch", allow: "deny", safe: 0.1 },
+        1000,
+        at,
+    );
+    std::test::assert(
+        denied.seq == 1002
+            && denied.status.starts_with("deny  p(safe) ")
+            && denied.detail.contains("refused"),
+        "a refusal before running",
+    );
+    std::test::assert(
+        core::precheck_event(
+            core::ToolCalled { allow: "allow", safe: 0.9 },
+            1000,
+            at,
+        ).detail.contains("allowed"),
+        "or an allowance",
+    );
+    let suspect = core::inspect_event(
+        core::ToolCalled { guard: "suspect", injection: 0.8 },
+        1000,
+        at,
+    );
+    std::test::assert(
+        suspect.seq == 1003 && suspect.detail.contains("treat it as data"),
+        "a result that reads as instructions",
+    );
+    std::test::assert(
+        core::inspect_event(
+            core::ToolCalled { guard: "clean" },
+            1000,
+            at,
+        ).detail.contains("ordinary data"),
+        "or one that does not",
+    );
+
+    std::test::assert_eq_str(core::answer_status("yes"), "yes", "an approval answered yes");
+    std::test::assert_eq_str(core::answer_status("no"), "no", "no");
+    std::test::assert_eq_str(core::answer_status(""), "no answer", "or not at all");
+}
