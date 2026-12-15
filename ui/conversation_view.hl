@@ -1,0 +1,30 @@
+// The conversation view's words: its title line, and what the prompt says
+// about who is listening.
+
+/// The title line: the session, how many turns it has had, and the
+/// proposals that wait for the person.
+fn conversation_title(c: core::Conversation, turns: Int, pending: Int) -> String {
+    let waiting = if pending > 0 {
+        "   ⚠ " + to_string(pending) + (if pending == 1 { " proposal" } else { " proposals" })
+            + " to review (/review)"
+    } else {
+        ""
+    };
+    return "Conversation(" + c.id + ") " + c.title + "   " + to_string(turns) + " turns" + waiting;
+}
+
+/// What the prompt line begins with: which thread hears what is typed. The
+/// admin thread, the planner in plan mode, a participant spoken to, a goal's
+/// planner, or the main thread.
+fn prompt_prefix(c: core::Conversation, to: String) -> String {
+    if c.admin {
+        return " ADMIN ";
+    }
+    if c.plan {
+        return "plan >";
+    }
+    if len(to) > 0 {
+        return "@" + to + " >";
+    }
+    return if c.mode == core::Mode::Goal { "goal >" } else { ">" };
+}

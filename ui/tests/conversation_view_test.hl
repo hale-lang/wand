@@ -1,0 +1,44 @@
+// The conversation view's title line and the prompt's prefix.
+import ".." as ui;
+import "../../core" as core;
+
+fn main() {
+    let c = core::Conversation { id: "c4", title: "Fix the parser" };
+    std::test::assert_eq_str(
+        ui::conversation_title(c, 3, 0),
+        "Conversation(c4) Fix the parser   3 turns",
+        "the session and its turns",
+    );
+    std::test::assert_eq_str(
+        ui::conversation_title(c, 3, 1),
+        "Conversation(c4) Fix the parser   3 turns   ⚠ 1 proposal to review (/review)",
+        "a proposal that waits",
+    );
+    std::test::assert(
+        ui::conversation_title(c, 0, 2).ends_with("⚠ 2 proposals to review (/review)"),
+        "and several",
+    );
+
+    // who hears what is typed
+    std::test::assert_eq_str(ui::prompt_prefix(c, ""), ">", "the main thread");
+    std::test::assert_eq_str(
+        ui::prompt_prefix(c, "reviewer"),
+        "@reviewer >",
+        "a participant spoken to",
+    );
+    std::test::assert_eq_str(
+        ui::prompt_prefix(core::Conversation { mode: core::Mode::Goal }, ""),
+        "goal >",
+        "a goal's planner",
+    );
+    std::test::assert_eq_str(
+        ui::prompt_prefix(core::Conversation { plan: true }, "reviewer"),
+        "plan >",
+        "plan mode over a participant",
+    );
+    std::test::assert_eq_str(
+        ui::prompt_prefix(core::Conversation { admin: true, plan: true }, ""),
+        " ADMIN ",
+        "and admin over everything",
+    );
+}

@@ -470,6 +470,11 @@ const KB_JSON: String = """
       "text": "A session's own page: its title, the workflow it follows and that\nworkflow's steps. The session is the agent's to change, so an edit is a\nline said to it.\n\nDeclares: ConfigRow, config_row, config_form, config_typed"
      },
      {
+      "topic": "module/ui/conversation_view.hl",
+      "title": "module ui/conversation_view.hl",
+      "text": "The conversation view's words: its title line, and what the prompt says\nabout who is listening.\n\nDeclares: conversation_title, prompt_prefix"
+     },
+     {
       "topic": "module/ui/crumbs.hl",
       "title": "module ui/crumbs.hl",
       "text": "The last line of the screen. A call that waits for the person takes all\nof it; otherwise it is where the person is, as crumbs, with either what\nwas just said to them or, in a conversation, the session's status.\n\nDeclares: Seg, SEG_GAP, ask_text, Status, context_fg, status_segs, draw_segs, draw_crumbs"

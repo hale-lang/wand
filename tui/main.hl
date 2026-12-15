@@ -3957,26 +3957,57 @@ locus Wand {
             id: self.current,
             title: "?",
         };
-        let nturns = self.record.turn_count(c.id);
-        let pending = self.record.pending_amendments(c.id);
         ui::draw_title(
             s,
             0,
             y,
             w,
-            "Conversation(" + c.id + ") " + c.title + "   " + to_string(nturns)
-                + " turns"
-                + (
-                    if pending > 0 {
-                        "   ⚠ " + to_string(pending)
-                            + (if pending == 1 { " proposal" } else { " proposals" })
-                            + " to review (/review)"
-                    } else {
-                        ""
-                    }
-                ));
-        // the layout is data: the spec in the settings, else the shipped one for
-        // this layout and orientation; parsed once per change
+            ui::conversation_title(
+                c,
+                self.record.turn_count(c.id),
+                self.record.pending_amendments(c.id),
+            ),
+        );
+        self.layout_in_force();
+        // when the layout shows the plan (the flow pane, or the strip as a pane of its
+        // own), the strip across the top would say it twice: one line says where the
+        // session stands instead, and the panes get the rows back
+        let goal = c.mode == core::Mode::Goal
+            && self.record.workflow_of(self.current).steps.count() > 0;
+        let plan_shown = w >= 100 && self.plan_in_layout(w, goal);
+        if plan_shown {
+            self.draw_goal_line(s, y + 1, w, c);
+        } else {
+            self.draw_workflow_strip(s, 0, y + 1, w);
+        }
+        let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
+        // the prompt wraps and grows downward as it is typed, up to five rows; the
+        // panes above give the room
+        let prefix = ui::prompt_prefix(c, self.pov_person().name);
+        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
+        let avail = w - px - 1;
+        let ask_lines = if len(self.ask.value) == 0 {
+            1
+        } else {
+            ui::wrapped_count(self.ask.value, avail)
+        };
+        let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
+        let ask_y = y + h - ask_rows;
+        let pane_h = ask_y - top - 1;
+        self.forget_places();
+        if w < 100 {
+            // too narrow for splits: the transcript alone
+            self.place_pane(s, core::LayoutNode { name: "transcript" }, 0, top, w, pane_h);
+        } else {
+            self.place(s, 0, 0, top, w, pane_h, w, goal, 0);
+        }
+        self.draw_prompt(s, c, prefix, px, avail, ask_y, ask_lines, ask_rows, w);
+    }
+
+    /// The layout in force: this screen's own, else the settings' spec, else
+    /// the shipped one for the layout and side. Parsed once per change; a spec
+    /// that does not parse falls back to the shipped side layout.
+    fn layout_in_force() {
         let src = if len(self.local_spec) > 0 {
             self.local_spec
         } else if len(self.settings.ui.spec) > 0 {
@@ -3999,42 +4030,11 @@ locus Wand {
                 z = z + 1;
             }
         }
-        // when the layout shows the plan (the flow pane, or the strip as a pane of its
-        // own), the strip across the top would say it twice: one line says where the
-        // session stands instead, and the panes get the rows back
-        let goal0 = c.mode == core::Mode::Goal
-            && self.record.workflow_of(self.current).steps.count() > 0;
-        let plan_shown = w >= 100 && self.plan_in_layout(w, goal0);
-        if plan_shown {
-            self.draw_goal_line(s, y + 1, w, c);
-        } else {
-            self.draw_workflow_strip(s, 0, y + 1, w);
-        }
-        let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
-        // the prompt wraps and grows downward as it is typed, up to five rows; the
-        // panes above give the room
-        let to = self.pov_person();
-        let prefix = if c.admin {
-            " ADMIN "
-        } else if c.plan {
-            "plan >"
-        } else if len(to.name) > 0 {
-            "@" + to.name + " >"
-        } else if c.mode == core::Mode::Goal {
-            "goal >"
-        } else {
-            ">"
-        };
-        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
-        let avail = w - px - 1;
-        let ask_lines = if len(self.ask.value) == 0 {
-            1
-        } else {
-            ui::wrapped_count(self.ask.value, avail)
-        };
-        let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
-        let ask_y = y + h - ask_rows;
-        let pane_h = ask_y - top - 1;
+    }
+
+    /// Where the last frame put its panes and borders, forgotten before the
+    /// next is placed.
+    fn forget_places() {
         self.events_x0 = 0;
         self.events_x1 = 0;
         self.tools_x0 = 0;
@@ -4049,15 +4049,22 @@ locus Wand {
         self.b_next.clear();
         self.b_start.clear();
         self.b_end.clear();
-        let goal = c.mode == core::Mode::Goal
-            && self.record.workflow_of(self.current).steps.count() > 0;
-        if w < 100 {
-            // too narrow for splits: the transcript alone
-            self.place_pane(s, core::LayoutNode { name: "transcript" }, 0, top, w, pane_h);
-        } else {
-            self.place(s, 0, 0, top, w, pane_h, w, goal, 0);
-        }
+    }
 
+    /// The prompt at the foot of the view: the prefix says which thread is
+    /// listening, and what is typed wraps over up to five rows, its last
+    /// rows shown so the cursor's line is on screen.
+    fn draw_prompt(
+        s: tui::Screen,
+        c: core::Conversation,
+        prefix: String,
+        px: Int,
+        avail: Int,
+        ask_y: Int,
+        ask_lines: Int,
+        ask_rows: Int,
+        w: Int
+    ) {
         self.ask_row = ask_y;
         self.ask_rows = ask_rows;
         self.ask.placeholder = self.offer;
