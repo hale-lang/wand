@@ -133,4 +133,55 @@ fn main() {
         "",
         "a prefix of several completes to none",
     );
+
+    // the desk's words: every one a screen, the harness or an agent's launch sends is known
+    for word in [
+        "prompt",
+        "answer",
+        "cancel",
+        "agents",
+        "nudge",
+        "settings",
+        "parallel",
+        "meta",
+        "hat",
+        "attach",
+        "watch",
+        "flow",
+        "workflow",
+        "steps",
+        "probe",
+        "setup",
+        "new",
+        "newas",
+        "open",
+        "resume",
+        "hands",
+        "prune",
+        "delete",
+        "title",
+        "goal",
+        "compact",
+        "admin",
+        "plan",
+        "revise",
+        "amend",
+        "step",
+        "decide"
+    ] {
+        let known = match core::desk_verb(word) {
+            .Other(_) -> false,
+            _ -> true,
+        };
+        std::test::assert(known, "the desk knows " + word);
+        std::test::assert_eq_str(
+            core::DeskVerb::name(core::desk_verb(word)),
+            word,
+            "and spells it back the same: " + word,
+        );
+    }
+    std::test::assert(
+        core::desk_verb("frobnicate") == core::DeskVerb::Other("frobnicate"),
+        "a word it does not know is kept",
+    );
 }

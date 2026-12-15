@@ -97,7 +97,10 @@ locus Session {
             (std::str::trim(a.text), "")
         };
         let conv = self.current;
-        if (verb == "prompt" || verb == "goal") && len(std::str::trim(rest)) > 0 {
+        let asked = core::desk_verb(verb);
+        if (asked == core::DeskVerb::Prompt || asked == core::DeskVerb::Goal)
+            && len(std::str::trim(rest)) > 0
+        {
             // a shared host caps the turns running at once across its agents
             let h = core::load_host();
             if h.max_turns > 0 {
@@ -113,111 +116,147 @@ locus Session {
                 }
             }
         }
-        if verb == "prompt" {
-            // one turn of the person's at a time in a session: a prompt sent while one
-            // runs waits for it. A goal is the exception: its steps are turns, and a
-            // prompt then is a note to the planner beside them.
-            let c = self.record.conversation(conv);
-            if c.mode != core::Mode::Goal && self.turn_running(conv) {
-                self.enqueue(rest);
-            } else {
-                self.make_turn(rest);
-            }
-        } else if verb == "answer" {
-            self.answer_ask(std::str::trim(rest));
-        } else if verb == "cancel" {
-            // `cancel turn` ends the turn (esc); `cancel` stops what is running, the commands first
-            if std::str::trim(rest) == "turn" {
-                self.cancel_turn(conv);
-            } else {
-                self.cancel_commands(conv);
-            }
-        } else if verb == "agents" {
-            core::AgentsListed <- core::listing(self.agents_root);
-        } else if verb == "nudge" {
-            core::Notice <- core::Said { conv: conv, text: "" }; // a frame, so a screen's ear that must end reads one
-        } else if verb == "settings" {
-            self.adopt(core::load_layers().settings);
-            self.answer_by_mode();
-        } else if verb == "parallel" {
-            self.parallel_command(conv, rest);
-        } else if verb == "meta" {
-            self.meta_command(conv, rest);
-        } else if verb == "hat" {
-            self.hat_command(conv, rest);
-        } else if verb == "attach" {
-            self.attach_command(conv, rest);
-        } else if verb == "watch" {
-            self.watch_command(rest);
-        } else if verb == "flow" {
-            self.flow_command(conv, rest);
-        } else if verb == "workflow" {
-            let name = std::str::trim(rest);
-            let text = core::catalog_steps(self.settings, name);
-            if len(text) == 0 {
-                self.say("workflows: " + core::WORKFLOWS);
-            } else {
-                let _ = self.install_workflow(conv, name, text, "you");
-            }
-        } else if verb == "steps" {
-            let w = self.record.workflow_of(conv);
-            let _ = self.install_workflow(conv, w.id, rest, "you");
-        } else if verb == "probe" {
-            // a cli gateway's test: `probe <model>\t<command>`, the command run once on a one-line prompt
-            let (model, command) = std::str::cut(rest, "\t") or { ("", rest) };
-            SetupAsked <- SetupAsk {
-                base: std::str::trim(command),
-                key_slot: std::str::trim(model),
-                kind: "cli",
-            };
-        } else if verb == "setup" {
-            let (base, slot) = std::str::cut(std::str::trim(rest), " ") or {
-                (std::str::trim(rest), "")
-            };
-            SetupAsked <- SetupAsk { base: base, key_slot: std::str::trim(slot) };
-        } else if verb == "new" {
-            self.new_conversation(rest, "");
-        } else if verb == "newas" {
-            self.new_conversation("", std::str::trim(rest));
-        } else if verb == "open" || verb == "resume" {
-            self.open_conversation(rest);
-        } else if verb == "hands" {
-            // a screen that just attached asks what the agent offers beyond its own
-            if !self.mcp_asked {
-                self.ask_mcp();
-            } else {
-                self.offer_hands();
-            }
-        } else if verb == "prune" {
-            self.prune_command(std::str::trim(rest) == "all");
-        } else if verb == "delete" {
-            self.delete_conversation(if len(rest) > 0 { rest } else { conv });
-        } else if verb == "title" {
-            self.rename_current(rest);
-        } else if verb == "goal" {
-            self.goal_command(conv, rest);
-        } else if verb == "compact" {
-            self.start_compact(conv, "you");
-        } else if verb == "admin" {
-            self.admin_command(conv, rest);
-        } else if verb == "plan" {
-            self.plan_command(conv, rest);
-        } else if verb == "revise" {
-            let (id, body) = std::str::cut(std::str::trim(rest), " ") or {
-                (std::str::trim(rest), "")
-            };
-            self.revise_proposal(std::str::parse_int(id) or 0, body);
-        } else if verb == "amend" {
-            self.propose_amendment(conv, "planner", rest);
-        } else if verb == "step" {
-            self.step_command(conv, rest);
-        } else if verb == "decide" {
-            let (id, what) = std::str::cut(std::str::trim(rest), " ") or {
-                (std::str::trim(rest), "")
-            };
-            self.decide_amendment(std::str::parse_int(id) or 0, std::str::trim(what) == "approve");
-        } else {
-            self.say("the session knows no command " + verb);
+        match asked {
+            .Prompt -> {
+                // one turn of the person's at a time in a session: a prompt sent while one
+                // runs waits for it. A goal is the exception: its steps are turns, and a
+                // prompt then is a note to the planner beside them.
+                let c = self.record.conversation(conv);
+                if c.mode != core::Mode::Goal && self.turn_running(conv) {
+                    self.enqueue(rest);
+                } else {
+                    self.make_turn(rest);
+                }
+            },
+            .Answer -> {
+                self.answer_ask(std::str::trim(rest));
+            },
+            .Cancel -> {
+                // `cancel turn` ends the turn (esc); `cancel` stops what is running, the commands first
+                if std::str::trim(rest) == "turn" {
+                    self.cancel_turn(conv);
+                } else {
+                    self.cancel_commands(conv);
+                }
+            },
+            .Agents -> {
+                core::AgentsListed <- core::listing(self.agents_root);
+            },
+            .Nudge -> {
+                core::Notice <- core::Said { conv: conv, text: "" }; // a frame, so a screen's ear that must end reads one
+            },
+            .Settings -> {
+                self.adopt(core::load_layers().settings);
+                self.answer_by_mode();
+            },
+            .Parallel -> {
+                self.parallel_command(conv, rest);
+            },
+            .Meta -> {
+                self.meta_command(conv, rest);
+            },
+            .Hat -> {
+                self.hat_command(conv, rest);
+            },
+            .Attach -> {
+                self.attach_command(conv, rest);
+            },
+            .Watch -> {
+                self.watch_command(rest);
+            },
+            .Flow -> {
+                self.flow_command(conv, rest);
+            },
+            .Workflow -> {
+                let name = std::str::trim(rest);
+                let text = core::catalog_steps(self.settings, name);
+                if len(text) == 0 {
+                    self.say("workflows: " + core::WORKFLOWS);
+                } else {
+                    let _ = self.install_workflow(conv, name, text, "you");
+                }
+            },
+            .Steps -> {
+                let w = self.record.workflow_of(conv);
+                let _ = self.install_workflow(conv, w.id, rest, "you");
+            },
+            .Probe -> {
+                // a cli gateway's test: `probe <model>\t<command>`, the command run once on a one-line prompt
+                let (model, command) = std::str::cut(rest, "\t") or { ("", rest) };
+                SetupAsked <- SetupAsk {
+                    base: std::str::trim(command),
+                    key_slot: std::str::trim(model),
+                    kind: "cli",
+                };
+            },
+            .Setup -> {
+                let (base, slot) = std::str::cut(std::str::trim(rest), " ") or {
+                    (std::str::trim(rest), "")
+                };
+                SetupAsked <- SetupAsk { base: base, key_slot: std::str::trim(slot) };
+            },
+            .New -> {
+                self.new_conversation(rest, "");
+            },
+            .NewAs -> {
+                self.new_conversation("", std::str::trim(rest));
+            },
+            .Open | .Resume -> {
+                self.open_conversation(rest);
+            },
+            .Hands -> {
+                // a screen that just attached asks what the agent offers beyond its own
+                if !self.mcp_asked {
+                    self.ask_mcp();
+                } else {
+                    self.offer_hands();
+                }
+            },
+            .Prune -> {
+                self.prune_command(std::str::trim(rest) == "all");
+            },
+            .Delete -> {
+                self.delete_conversation(if len(rest) > 0 { rest } else { conv });
+            },
+            .Title -> {
+                self.rename_current(rest);
+            },
+            .Goal -> {
+                self.goal_command(conv, rest);
+            },
+            .Compact -> {
+                self.start_compact(conv, "you");
+            },
+            .Admin -> {
+                self.admin_command(conv, rest);
+            },
+            .Plan -> {
+                self.plan_command(conv, rest);
+            },
+            .Revise -> {
+                let (id, body) = std::str::cut(std::str::trim(rest), " ") or {
+                    (std::str::trim(rest), "")
+                };
+                self.revise_proposal(std::str::parse_int(id) or 0, body);
+            },
+            .Amend -> {
+                self.propose_amendment(conv, "planner", rest);
+            },
+            .Step -> {
+                self.step_command(conv, rest);
+            },
+            .Decide -> {
+                let (id, what) = std::str::cut(std::str::trim(rest), " ") or {
+                    (std::str::trim(rest), "")
+                };
+                self.decide_amendment(
+                    std::str::parse_int(id) or 0,
+                    std::str::trim(what) == "approve",
+                );
+            },
+            .Other(word) -> {
+                self.say("the session knows no command " + word);
+            },
         }
     }
 

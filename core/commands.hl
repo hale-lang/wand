@@ -208,3 +208,49 @@ fn command_completion(commands: String, typed: String) -> String {
     }
     return if hits == 1 { found } else { "" };
 }
+
+/// What a screen, or an agent driving this one, asks of the agent: the
+/// first word of a line sent to its desk. Some are the person's commands
+/// passed on; some are the screen's own (`prompt`, `answer`, `nudge`,
+/// `probe`, `newas`, `revise`, `decide`, `steps`, `hands`).
+@wire_case(snake)
+type DeskVerb = enum {
+    Prompt,
+    Answer,
+    Cancel,
+    Agents,
+    Nudge,
+    Settings,
+    Parallel,
+    Meta,
+    Hat,
+    Attach,
+    Watch,
+    Flow,
+    Workflow,
+    Steps,
+    Probe,
+    Setup,
+    New,
+    NewAs `json:"newas"`,
+    Open,
+    Resume,
+    Hands,
+    Prune,
+    Delete,
+    Title,
+    Goal,
+    Compact,
+    Admin,
+    Plan,
+    Revise,
+    Amend,
+    Step,
+    Decide,
+    Other(String) `json:",other"`,
+};
+
+/// The desk's word for a line's first word.
+fn desk_verb(word: String) -> DeskVerb {
+    return DeskVerb::parse(word);
+}
