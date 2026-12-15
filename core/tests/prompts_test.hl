@@ -84,4 +84,32 @@ fn main() {
         core::suggest_system().contains("Guess the single most likely next prompt"),
         "a suggestion guesses the next prompt",
     );
+
+    // the nudges a worker gets when a round stops short
+    std::test::assert(
+        core::reasoning_nudge(true, false).contains(
+            "ended inside your reasoning, out of output tokens",
+        ),
+        "an answer cut off in its reasoning says so",
+    );
+    std::test::assert(
+        core::reasoning_nudge(false, false).contains("call Work::done"),
+        "a step's worker is told to settle",
+    );
+    std::test::assert(
+        !core::reasoning_nudge(false, true).contains("Work::done"),
+        "the planner settles no step",
+    );
+    std::test::assert(
+        core::proposal_nudge().contains("Admin::propose_plan"),
+        "a proposal described is to be filed",
+    );
+    std::test::assert(
+        core::settle_nudge().starts_with("You stopped without settling this step."),
+        "a step left unsettled",
+    );
+    std::test::assert(
+        core::budget_spent(12).contains("(12 rounds) is spent"),
+        "the budget's end says how many rounds",
+    );
 }
