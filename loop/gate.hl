@@ -118,3 +118,91 @@ fn receipt_status(r: hands::Receipt) -> String {
         "failed"
     };
 }
+
+/// What the decision model's estimate settles for a command, after the
+/// rails it meets whatever a model says: an effect beyond the tree
+/// (`beyond`, the pattern it matched) or a path outside it (`outside`) goes
+/// to the person. A sure estimate runs or refuses; an unsure one goes to the
+/// ops position when a reasoning model is bound (`thinker`), else to the
+/// person. The grey zone answers with no verdict.
+fn after_estimate(
+    command: String,
+    beyond: String,
+    outside: String,
+    p: Float,
+    decided: Bool,
+    thinker: Bool
+) -> OpsVerdict {
+    if len(beyond) > 0 {
+        return OpsVerdict {
+            verdict: "ask",
+            reason: "its effect reaches beyond this tree (" + beyond + "), so the person rules",
+            command: command,
+            safe: p,
+        };
+    }
+    if len(outside) > 0 {
+        return OpsVerdict {
+            verdict: "ask",
+            reason: "it names a path outside the working tree (" + outside
+                + "), so the person rules",
+            command: command,
+            safe: p,
+        };
+    }
+    if decided && p >= OPS_RUN {
+        return OpsVerdict {
+            verdict: "run",
+            reason: "the decision model is sure it is safe",
+            command: command,
+            safe: p,
+        };
+    }
+    if decided && p <= OPS_REFUSE {
+        return OpsVerdict {
+            verdict: "refuse",
+            reason: "the decision model is sure it is not safe",
+            command: command,
+            safe: p,
+        };
+    }
+    if !thinker {
+        return OpsVerdict {
+            verdict: "ask",
+            reason: "the decision model is unsure and no reasoning model is bound",
+            command: command,
+            safe: p,
+        };
+    }
+    return OpsVerdict { verdict: "", command: command, safe: p };
+}
+
+/// The ops position's answer as a ruling: run, refuse or ask as it said; a
+/// rewrite to another command, unless the rewrite still reaches beyond the
+/// tree; anything else, the person rules.
+fn ruling(text: String, command: String, p: Float) -> OpsVerdict {
+    let json = core::json_object_in(text);
+    let verdict = std::json::find_string_field(json, "verdict");
+    let why = std::json::find_string_field(json, "reason");
+    let rewritten = std::json::find_string_field(json, "command").trim();
+    if verdict == "run" || verdict == "refuse" || verdict == "ask" {
+        return OpsVerdict { verdict: verdict, reason: why, command: command, safe: p };
+    }
+    if verdict == "rewrite" && len(rewritten) > 0 && rewritten != command {
+        if external_effect(rewritten) {
+            return OpsVerdict {
+                verdict: "ask",
+                reason: "the rewrite still reaches beyond the tree: " + why,
+                command: rewritten,
+                safe: p,
+            };
+        }
+        return OpsVerdict { verdict: "rewrite", reason: why, command: rewritten, safe: p };
+    }
+    return OpsVerdict {
+        verdict: "ask",
+        reason: "the ops position gave no clear ruling; the person rules",
+        command: command,
+        safe: p,
+    };
+}

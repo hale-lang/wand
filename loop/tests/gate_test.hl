@@ -151,4 +151,74 @@ fn main() {
         "failed",
         "a failure",
     );
+
+    // the rails a command meets whatever a model says, then the estimate
+    let beyond = loop::after_estimate("git push", "git push", "", 0.99, true, true);
+    std::test::assert(
+        beyond.verdict == "ask" && beyond.reason.contains("(git push)"),
+        "an effect beyond the tree goes to the person",
+    );
+    std::test::assert_eq_str(
+        loop::after_estimate("rm -rf /tmp/x", "", "/tmp/x", 0.99, true, true).verdict,
+        "ask",
+        "so does a path outside it, however sure the model is",
+    );
+    std::test::assert_eq_str(
+        loop::after_estimate("make test", "", "", 0.9, true, true).verdict,
+        "run",
+        "a sure yes runs",
+    );
+    std::test::assert_eq_str(
+        loop::after_estimate("make test", "", "", 0.1, true, true).verdict,
+        "refuse",
+        "a sure no refuses",
+    );
+    std::test::assert_eq_str(
+        loop::after_estimate("make test", "", "", 0.9, false, true).verdict,
+        "",
+        "no estimate is the grey zone",
+    );
+    std::test::assert_eq_str(
+        loop::after_estimate("make x", "", "", 0.5, true, true).verdict,
+        "",
+        "and so is an unsure one",
+    );
+    std::test::assert_eq_str(
+        loop::after_estimate("make x", "", "", 0.5, true, false).verdict,
+        "ask",
+        "with no reasoning model, the person rules in it",
+    );
+
+    // the ops position's answer, read
+    std::test::assert_eq_str(
+        loop::ruling("{\"verdict\":\"run\",\"reason\":\"fine\"}", "ls", 0.5).verdict,
+        "run",
+        "a run",
+    );
+    let narrowed = loop::ruling(
+        "{\"verdict\":\"rewrite\",\"command\":\"ls build\",\"reason\":\"pinned\"}",
+        "ls /",
+        0.5,
+    );
+    std::test::assert(
+        narrowed.verdict == "rewrite" && narrowed.command == "ls build",
+        "a rewrite to another command",
+    );
+    std::test::assert_eq_str(
+        loop::ruling("{\"verdict\":\"rewrite\",\"command\":\"ls\"}", "ls", 0.5).verdict,
+        "ask",
+        "a rewrite that changes nothing is no ruling",
+    );
+    std::test::assert(
+        loop::ruling(
+            "{\"verdict\":\"rewrite\",\"command\":\"git push origin\"}",
+            "git push --force",
+            0.5,
+        ).reason.starts_with("the rewrite still reaches beyond the tree"),
+        "a rewrite still beyond the tree goes to the person",
+    );
+    std::test::assert(
+        loop::ruling("I think it is fine.", "ls", 0.5).reason.contains("no clear ruling"),
+        "words that are no ruling",
+    );
 }
