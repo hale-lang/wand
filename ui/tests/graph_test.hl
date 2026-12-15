@@ -79,7 +79,10 @@ fn main() {
         "Seed check @main work: a; Survey @main work: b; Amend the plan @main work: c",
         "",
     );
-    std::test::assert(chain.contains("          │\n          ▾\n"), "a rail runs straight down: " + chain);
+    std::test::assert(
+        chain.contains("          │\n          ▾\n"),
+        "a rail runs straight down: " + chain,
+    );
     std::test::assert(
         !chain.contains("┘")
             && !chain.contains("┌")
