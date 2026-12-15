@@ -2563,49 +2563,14 @@ locus Wand {
     fn setup_key(e: tui::Event) -> Bool {
         let st = self.setup.step;
         if self.editing {
-            if e.key == "esc" {
-                self.editing = false;
-                self.edit.set_focus(false);
-                return false;
-            }
-            if e.key == "enter" {
-                let v = std::str::trim(self.edit.value);
-                self.editing = false;
-                self.edit.set_focus(false);
-                let mut next = self.settings;
-                if st == core::SetupStep::Address {
-                    next = core::with_gateway_base(self.settings, std::str::trim_suffix(v, "/"));
-                } else if st == core::SetupStep::Key {
-                    next = core::with_gateway_key_slot(self.settings, v);
-                }
-                self.save_and_adopt(next);
-                self.setup_advance();
-                return false;
-            }
-            if clears(e) {
-                self.edit.set_value("");
-            } else {
-                self.edit.handle(e);
-            }
+            self.setup_edit_key(e, st);
             return false;
         }
         if e.key == "esc" {
-            if st == core::SetupStep::Backend
-                || (self.setup.reconfigure && st == core::SetupStep::Address)
-            {
-                if self.settings.backend == "none" {
-                    self.say_flash("wand needs a backend before it can do anything; pick one");
-                    return false;
-                }
-                self.close_setup();
-                return false;
-            }
-            self.setup.step = core::setup_before(st);
-            self.setup.pick = self.setup_pick_for(self.setup.step);
+            self.setup_back(st);
             return false;
         }
-        let options = self.setup_options();
-        let n = core::word_count(options);
+        let n = core::word_count(self.setup_options());
         if e.key == "down" || (e.key == "char" && e.ch == 106) {
             if n > 0 && self.setup.pick + 1 < n {
                 self.setup.pick = self.setup.pick + 1;
@@ -2618,24 +2583,15 @@ locus Wand {
             }
             return false;
         }
-        if st == core::SetupStep::Roles
-            && (e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left")
-        {
-            // the selected role takes the next (or previous) listed model; "" for the decision role means none
-            let role = core::word_at(core::ROLES, self.setup.pick);
-            let ids = core::listed_ids(self.setup.models)
-                + (if role == "decision" { " -" } else { "" });
-            let cur = core::model_for(self.settings, role);
-            let at = core::word_index(ids, if len(cur) == 0 { "-" } else { cur });
-            let total = core::word_count(ids);
-            let next_at = if e.key == "left" {
-                (at + total - 1) - ((at + total - 1) / total) * total
-            } else {
-                (at + 1) - ((at + 1) / total) * total
-            };
-            let chosen = core::word_at(ids, next_at);
+        if st == core::SetupStep::Roles && cycles(e) {
+            // the selected role takes the next (or previous) listed model
             self.save_and_adopt(
-                core::with_role(self.settings, role, if chosen == "-" { "" } else { chosen }),
+                core::role_cycled(
+                    self.settings,
+                    self.setup.models,
+                    self.setup.pick,
+                    e.key == "left",
+                ),
             );
             return false;
         }
@@ -2651,12 +2607,60 @@ locus Wand {
             return false;
         }
         if e.key == "enter" {
-            if st == core::SetupStep::Backend {
-                let name = core::word_at(core::SETUP_BACKENDS, self.setup.pick);
-                let next = core::backend_defaults(name, self.settings);
-                self.save_and_adopt(next);
+            self.setup_enter(st);
+        }
+        return false;
+    }
+
+    /// A key while the address or the key slot is typed: enter keeps it and
+    /// goes on, esc leaves it.
+    fn setup_edit_key(e: tui::Event, st: core::SetupStep) {
+        if e.key == "esc" {
+            self.editing = false;
+            self.edit.set_focus(false);
+            return;
+        }
+        if e.key == "enter" {
+            let typed = std::str::trim(self.edit.value);
+            self.editing = false;
+            self.edit.set_focus(false);
+            self.save_and_adopt(core::setup_typed(self.settings, st, typed));
+            self.setup_advance();
+            return;
+        }
+        if clears(e) {
+            self.edit.set_value("");
+        } else {
+            self.edit.handle(e);
+        }
+    }
+
+    /// Esc in the walk: a step back, or out from its first step once a backend is set.
+    fn setup_back(st: core::SetupStep) {
+        if st == core::SetupStep::Backend
+            || (self.setup.reconfigure && st == core::SetupStep::Address)
+        {
+            if self.settings.backend == "none" {
+                self.say_flash("wand needs a backend before it can do anything; pick one");
+                return;
+            }
+            self.close_setup();
+            return;
+        }
+        self.setup.step = core::setup_before(st);
+        self.setup.pick = self.setup_pick_for(self.setup.step);
+    }
+
+    /// Enter in the walk: take the pick and go on, or the step's own action.
+    fn setup_enter(st: core::SetupStep) {
+        match st {
+            .Backend | .Approve | .Theme | .Layout -> {
+                self.save_and_adopt(
+                    core::setup_chosen(self.settings, st, self.setup.pick, self.setup_options()),
+                );
                 self.setup_advance();
-            } else if st == core::SetupStep::Address || st == core::SetupStep::Key {
+            },
+            .Address | .Key -> {
                 // enter keeps what is there when it is filled, else edits it
                 let filled = if st == core::SetupStep::Address {
                     len(self.settings.base) > 0
@@ -2668,7 +2672,8 @@ locus Wand {
                 } else {
                     self.setup_edit(st);
                 }
-            } else if st == core::SetupStep::Test {
+            },
+            .Test -> {
                 if self.setup.test == "ok" {
                     self.setup_advance();
                 } else if self.setup.test == "asking…" {
@@ -2676,39 +2681,14 @@ locus Wand {
                 } else {
                     self.setup_test();
                 }
-            } else if st == core::SetupStep::Roles {
+            },
+            .Roles -> {
                 self.setup_advance();
-            } else if st == core::SetupStep::Approve {
-                let mut next = self.settings;
-                next.approve = core::Approve::parse(core::word_at("ask auto all", self.setup.pick));
-                self.save_and_adopt(next);
-                self.setup_advance();
-            } else if st == core::SetupStep::Theme {
-                self.save_and_adopt(
-                    core::with_ui(
-                        self.settings,
-                        "",
-                        "",
-                        core::word_at(self.setup_options(), self.setup.pick),
-                    ),
-                );
-                self.setup_advance();
-            } else if st == core::SetupStep::Layout {
-                self.save_and_adopt(
-                    core::with_ui(
-                        self.settings,
-                        core::word_at("side stack", self.setup.pick),
-                        "",
-                        "",
-                    ),
-                );
-                self.setup_advance();
-            } else {
+            },
+            .Done -> {
                 self.close_setup();
-            }
-            return false;
+            },
         }
-        return false;
     }
 
     /// Start editing the address or the key slot.
