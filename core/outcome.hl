@@ -1,0 +1,101 @@
+// How a turn ended, and how each part of its record says so: the call's
+// row, the rounds, the answer, the turn. One decision, made once, from the
+// model call's end.
+
+/// How a turn ended.
+type Outcome = enum {
+    /// The model answered.
+    Done,
+    /// The model spent its whole output cap; what it said stands.
+    CutOff,
+    /// The person stopped it.
+    Cancelled,
+    /// The call failed: the gateway, the network, the model.
+    Failed,
+};
+
+/// How a turn ended, from the end of its last call: an error fails it, a
+/// `cancelled` finish was the person's, a `length` finish hit the output cap.
+fn turn_outcome(error: String, finish: String) -> Outcome {
+    if len(error) > 0 {
+        return Outcome::Failed;
+    }
+    return match finish {
+        "cancelled" -> Outcome::Cancelled,
+        "length" -> Outcome::CutOff,
+        _ -> Outcome::Done,
+    };
+}
+
+/// The answer's status word.
+fn outcome_word(o: Outcome) -> String {
+    return match o {
+        .Done -> "done",
+        .CutOff -> "cut off",
+        .Cancelled -> "cancelled",
+        .Failed -> "failed",
+    };
+}
+
+/// The call row's status: how it ended and how long it took (`took`, as
+/// `dur_text` says it); a failure is the word alone.
+fn call_status(o: Outcome, took: String) -> String {
+    return match o {
+        .Failed -> "failed",
+        .Done -> "ok  " + took,
+        _ -> outcome_word(o) + "  " + took,
+    };
+}
+
+/// The call row's detail: the error, or what the call cost and how it finished.
+fn call_detail(
+    o: Outcome,
+    error: String,
+    tokens_in: Int,
+    tokens_out: Int,
+    finish: String
+) -> String {
+    if o == Outcome::Failed {
+        return error;
+    }
+    return f"in={tokens_in} out={tokens_out} finish={finish}";
+}
+
+/// What the turn's last open round says when the turn ends.
+fn rounds_status(o: Outcome, tokens_in: Int, tokens_out: Int) -> String {
+    return match o {
+        .Failed -> "failed",
+        .Cancelled -> "cancelled",
+        _ -> f"answered  in={tokens_in} out={tokens_out}",
+    };
+}
+
+/// The answer's words when the turn ends: what was said, with why it is
+/// short when it is. A cut-off answer that said nothing says the cap took
+/// it; a cancelled one says so after what it said; a failed one that said
+/// nothing is its error.
+fn outcome_detail(o: Outcome, said: String, error: String, tokens_out: Int) -> String {
+    return match o {
+        .CutOff -> if len(said) == 0 {
+            f"(no answer: the model spent its whole output cap of {tokens_out} tokens thinking; raise or clear max tokens in :settings)"
+        } else {
+            said
+        },
+        .Cancelled -> if len(said.trim()) == 0 {
+            "(cancelled by you)"
+        } else {
+            said.trim() + "\n\n(cancelled by you)"
+        },
+        .Failed -> if len(said) == 0 { error } else { said },
+        .Done -> said,
+    };
+}
+
+/// The turn's state once it has ended: a cut-off answer is a finished turn.
+fn outcome_state(o: Outcome) -> TurnState {
+    return match o {
+        .Failed -> TurnState::Failed,
+        .Cancelled -> TurnState::Cancelled,
+        _ -> TurnState::Done,
+    };
+}

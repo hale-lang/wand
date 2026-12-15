@@ -1,0 +1,126 @@
+// How a turn ended, said the same way in every part of its record.
+import ".." as core;
+
+fn main() {
+    std::test::assert(core::turn_outcome("", "stop") == core::Outcome::Done, "a stop is an answer");
+    std::test::assert(
+        core::turn_outcome("", "tool_calls") == core::Outcome::Done,
+        "so is any finish that is not special",
+    );
+    std::test::assert(
+        core::turn_outcome("", "length") == core::Outcome::CutOff,
+        "the output cap cuts it off",
+    );
+    std::test::assert(
+        core::turn_outcome("", "cancelled") == core::Outcome::Cancelled,
+        "the person cancels it",
+    );
+    std::test::assert(
+        core::turn_outcome("502 bad gateway", "length") == core::Outcome::Failed,
+        "an error fails it, whatever the finish",
+    );
+
+    // the call's row
+    std::test::assert_eq_str(
+        core::call_status(core::Outcome::Done, "3.2s"),
+        "ok  3.2s",
+        "an answer took so long",
+    );
+    std::test::assert_eq_str(
+        core::call_status(core::Outcome::CutOff, "3.2s"),
+        "cut off  3.2s",
+        "a cut-off one too",
+    );
+    std::test::assert_eq_str(
+        core::call_status(core::Outcome::Cancelled, "1s"),
+        "cancelled  1s",
+        "and a cancelled one",
+    );
+    std::test::assert_eq_str(
+        core::call_status(core::Outcome::Failed, "1s"),
+        "failed",
+        "a failure is the word alone",
+    );
+    std::test::assert_eq_str(
+        core::call_detail(core::Outcome::Done, "", 120, 30, "stop"),
+        "in=120 out=30 finish=stop",
+        "what the call cost",
+    );
+    std::test::assert_eq_str(
+        core::call_detail(core::Outcome::Failed, "timeout", 0, 0, ""),
+        "timeout",
+        "or why it failed",
+    );
+
+    // the rounds
+    std::test::assert_eq_str(
+        core::rounds_status(core::Outcome::Done, 120, 30),
+        "answered  in=120 out=30",
+        "the last round answered",
+    );
+    std::test::assert_eq_str(
+        core::rounds_status(core::Outcome::CutOff, 1, 2),
+        "answered  in=1 out=2",
+        "a cut-off answer is an answer",
+    );
+    std::test::assert_eq_str(
+        core::rounds_status(core::Outcome::Cancelled, 1, 2),
+        "cancelled",
+        "or it was cancelled",
+    );
+
+    // the answer
+    std::test::assert_eq_str(
+        core::outcome_word(core::Outcome::CutOff),
+        "cut off",
+        "the answer's status word",
+    );
+    std::test::assert(
+        core::outcome_detail(
+            core::Outcome::CutOff,
+            "",
+            "",
+            4096,
+        ).contains("output cap of 4096 tokens"),
+        "a cap that took the whole answer says so",
+    );
+    std::test::assert_eq_str(
+        core::outcome_detail(core::Outcome::CutOff, "half an answer", "", 4096),
+        "half an answer",
+        "what was said before the cap stands",
+    );
+    std::test::assert_eq_str(
+        core::outcome_detail(core::Outcome::Cancelled, "  ", "", 0),
+        "(cancelled by you)",
+        "a cancel with nothing said",
+    );
+    std::test::assert_eq_str(
+        core::outcome_detail(core::Outcome::Cancelled, "began to say ", "", 0),
+        "began to say\n\n(cancelled by you)",
+        "a cancel after something was said",
+    );
+    std::test::assert_eq_str(
+        core::outcome_detail(core::Outcome::Failed, "", "timeout", 0),
+        "timeout",
+        "a failure with nothing said is its error",
+    );
+    std::test::assert_eq_str(
+        core::outcome_detail(core::Outcome::Failed, "partial", "timeout", 0),
+        "partial",
+        "with something said, what was said",
+    );
+
+    // the turn
+    std::test::assert(
+        core::outcome_state(core::Outcome::CutOff) == core::TurnState::Done,
+        "a cut-off turn is done",
+    );
+    std::test::assert(
+        core::outcome_state(core::Outcome::Cancelled) == core::TurnState::Cancelled,
+        "a cancelled one cancelled",
+    );
+    std::test::assert(
+        core::outcome_state(core::Outcome::Failed) == core::TurnState::Failed,
+        "a failed one failed",
+    );
+}

@@ -210,6 +210,11 @@ const KB_JSON: String = """
       "text": "`/meta`: the session's participants, by command. A line is taken apart\ninto what it asks, and each ask is a function from a participant to the\nparticipant after it and the words to say, or to why not. The session\nlooks the participant up, calls the function and writes what it made.\n\nDeclares: MetaVerb, MetaAsk, META_USAGE, parse_meta, MetaDone, meta_refused, meta_switched, meta_hatted, meta_briefed, meta_tooled, meta_paced, meta_roled, meta_dropped, meta_joining, meta_kept"
      },
      {
+      "topic": "module/core/outcome.hl",
+      "title": "module core/outcome.hl",
+      "text": "How a turn ended, and how each part of its record says so: the call's\nrow, the rounds, the answer, the turn. One decision, made once, from the\nmodel call's end.\n\nDeclares: Outcome, turn_outcome, outcome_word, call_status, call_detail, rounds_status, outcome_detail, outcome_state"
+     },
+     {
       "topic": "module/core/participants.hl",
       "title": "module core/participants.hl",
       "text": "Participants: the model threads a session runs behind its one transcript,\neach with a role (DNA's `<mode>.<size>`) and a purpose. Every session is\nborn with the same five. A person adds others, who check in on the\nconversation from a perspective of their own every so many turns or\nminutes, and whose rows the transcript shows apart.\n\nDeclares: Participant, Participants, default_participants, meta_default, cadence_text, READ_HANDS, VERDICT_HANDS, hands_of_word, ToolsEdit, tools_edited, narrowed, holds, tools_text"
