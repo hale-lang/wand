@@ -1,0 +1,58 @@
+// The planner in plan mode, and the rows a model call opens.
+import ".." as core;
+
+fn main() {
+    let c = core::Conversation {
+        id: "c4",
+        title: "parser",
+        mode: core::Mode::Goal,
+        goal: "fix the parser",
+    };
+    let w = core::Workflow {
+        id: "one-off",
+        revision: 2,
+        steps: core::parse_steps("Fix @assignee work: fix it").steps,
+    };
+    let said = core::planning_system(c, w, " HAT");
+    std::test::assert(
+        said.starts_with("You are the planner of a coding harness's session"),
+        "who it is",
+    );
+    std::test::assert(
+        said.contains("Admin::propose_team, Admin::propose_plan or Admin::propose_flow"),
+        "how it proposes",
+    );
+    std::test::assert(
+        said.contains("Right now: session c4 (\"parser\", mode goal), goal: fix the parser."),
+        "where the session stands, its mode by its word",
+    );
+    std::test::assert(
+        said.contains("Its workflow is one-off@2: Fix @assignee work: fix it"),
+        "and its workflow",
+    );
+    std::test::assert(said.ends_with(" HAT"), "with its hat's layer last");
+
+    let at = `2026-12-15T10:00:00Z`;
+    let call = core::call_row(
+        "c4",
+        2,
+        "think.deep → voice/general",
+        "planner",
+        "planning",
+        "plan mode, 3 messages",
+        at,
+    );
+    std::test::assert(
+        call.seq == 3 && call.kind == core::EventKind::Model && call.status == "streaming",
+        "a call's row opens streaming, third in its turn",
+    );
+    std::test::assert_eq_str(call.detail, "plan mode, 3 messages", "with what it sends");
+    let answer = core::answer_row("c4", 2, "planner", "planner", "reply", at);
+    std::test::assert(
+        answer.seq == 4
+            && answer.kind == core::EventKind::Exit
+            && answer.status == "streaming"
+            && len(answer.detail) == 0,
+        "its answer's row opens empty, fourth",
+    );
+}

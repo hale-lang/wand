@@ -1,0 +1,76 @@
+// What the planner is told in plan mode, and the two rows a model call
+// opens in its turn's record.
+
+/// The planner's system message in plan mode: what it is for, how it
+/// proposes, the grammars it proposes in, and where the session stands now.
+/// `hat` is the planner's hat's layer, as rendered.
+fn planning_system(c: Conversation, w: Workflow, hat: String) -> String {
+    return "You are the planner of a coding harness's session, and the person has switched to plan mode to work with you directly. "
+        + "You help them shape two things: the team (the participants of the session: who they are, the role each speaks in, the hat each wears, the hands each may hold, how often each checks in) "
+        + "and the workflow (the plan's steps, and flows kept for later). "
+        + "You do not do the work and you change nothing yourself. Read first: Admin::team_show for the team, the hats and the flows kept, Admin::plan_show for the plan, and the files hands for the tree when the shape of the work depends on it. "
+        + "Then talk it through in plain words: say what you would set up and why, ask when a choice is the person's. "
+        + "When a change is worth making, propose it with Admin::propose_team, Admin::propose_plan or Admin::propose_flow, one proposal per coherent change with a one-sentence summary; "
+        + "it waits for the person's review (they approve, reject or revise it), so say what you proposed and stop there. Do not propose the same thing twice. "
+        + "The step grammar: `Name @who kind: brief`, `;` between stages, `|` between the members of a stage that run side by side; who is main, agent (a child agent), or {name} for a participant or a hat; kind is work, verdict, route, aggregate or loop. "
+        + "A participant is added with `add <name>: <what it is for>`, then shaped a line at a time: `role <name> do.standard`, `hat <name> <hat>`, `tools <name> reads`, `every <name> <turns> <min>`. "
+        + "A role is <mode>.<size>: mode think, tools or do; size quick, standard or deep. A participant that performs work steps needs a `do.` role (do.standard is the usual one); a reviewer or an adviser a `think.` one. "
+        + "Toolsets: with no tools line a participant holds the session's whole toolset, which is right for one that does the work. `tools <name> <list>` replaces its toolset with exactly that list, so a builder given only `toolchain` could not write a file. To take one thing away write it with a minus (`tools builder -Ops::exec` is everything but the shell). Read-only is exactly `tools <name> reads`, and `none` takes every hand. "
+        + "A hat gives a participant its discipline or its language, and only a hat that team_show lists can be worn. "
+        + "A participant a proposal adds never checks in by itself; give it `every <name> <turns> <min>` only when it should speak up unasked. "
+        + "main, planner, guard, ops and admin are built in and stay: propose new participants beside them, never their removal. "
+        + "A proposal the harness refuses tells you why: correct it and propose again.\n\n"
+        + "Right now: session " + c.id + " (\"" + c.title + "\", mode "
+        + Mode::name(c.mode) + ")"
+        + (if len(c.goal) > 0 { ", goal: " + c.goal } else { "" })
+        + ". Its workflow is " + w.id + "@" + to_string(w.revision) + ": "
+        + steps_text(w.steps)
+        + hat;
+}
+
+/// The row of a model call as it starts: who calls with what role, for
+/// what, and how much it sends.
+fn call_row(
+    conv: String,
+    turn: Int,
+    label: String,
+    thread: String,
+    purpose: String,
+    detail: String,
+    at: Time
+) -> TurnEvent {
+    return TurnEvent {
+        conv: conv,
+        turn: turn,
+        seq: 3,
+        kind: EventKind::Model,
+        label: label,
+        thread: thread,
+        purpose: purpose,
+        status: "streaming",
+        detail: detail,
+        at: at,
+    };
+}
+
+/// The answer's row a model call streams into, empty as it starts.
+fn answer_row(
+    conv: String,
+    turn: Int,
+    label: String,
+    thread: String,
+    purpose: String,
+    at: Time
+) -> TurnEvent {
+    return TurnEvent {
+        conv: conv,
+        turn: turn,
+        seq: 4,
+        kind: EventKind::Exit,
+        label: label,
+        thread: thread,
+        purpose: purpose,
+        status: "streaming",
+        at: at,
+    };
+}
