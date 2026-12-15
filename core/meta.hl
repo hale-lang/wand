@@ -1,0 +1,212 @@
+// `/meta`: the session's participants, by command. A line is taken apart
+// into what it asks, and each ask is a function from a participant to the
+// participant after it and the words to say, or to why not. The session
+// looks the participant up, calls the function and writes what it made.
+
+/// What a `/meta` line asks.
+@wire_case(snake)
+type MetaVerb = enum {
+    List,
+    On,
+    Off,
+    Hat,
+    Brief,
+    /// Keep the participant on the roster, for any session.
+    Save,
+    Add,
+    Tools,
+    /// How often it checks in by itself: every so many turns, or minutes.
+    Every,
+    Role,
+    Drop,
+    /// Ask it to check in at once.
+    Now,
+    Other(String) `json:",other"`,
+};
+
+/// A `/meta` line taken apart.
+type MetaAsk {
+    verb: MetaVerb = MetaVerb::List;
+    /// Whom it is about; `meta` where the line names nobody and the verb allows that.
+    name: String = "";
+    /// What follows the name: a hat, a brief, a role, a cadence, a toolset.
+    value: String = "";
+}
+
+/// What `/meta` can be asked, for a line that asks none of it.
+const META_USAGE: String = "/meta [list | on|off [name] | add <name>[: <brief>] | every <name> <turns> [<min>] | role <name> <role> | hat <name> <hat>|off | tools <name> all|none|reads|<hands>|+<hand>|-<hand> | brief <name>: <text> | save <name> | now [name] | drop <name>]  ·  @<name> <text> speaks to one";
+
+/// A `/meta` line taken apart. A brief is set apart from its name by a
+/// colon (`brief critic: watch the tests`, `add critic: watch the tests`),
+/// anything else by a space.
+fn parse_meta(rest: String) -> MetaAsk {
+    let line = rest.trim();
+    if len(line) == 0 {
+        return MetaAsk { };
+    }
+    let (word, after) = line.cut(" ") or(line, "");
+    let verb = MetaVerb::parse(word);
+    let colon = verb == MetaVerb::Brief || verb == MetaVerb::Add;
+    let (name, value) = after.trim().cut(if colon { ":" } else { " " }) or(after.trim(), "");
+    let who = name.trim().lower();
+    // the verbs that have always meant `meta` itself when nobody is named
+    let default_meta = match verb {
+        .On | .Off | .Every | .Role | .Drop | .Now -> true,
+        _ -> false,
+    };
+    return MetaAsk {
+        verb: verb,
+        name: if len(who) == 0 && default_meta { "meta" } else { who },
+        value: value.trim(),
+    };
+}
+
+/// A participant after an ask, with the words to say; or why the ask was refused.
+type MetaDone {
+    who: Participant = Participant { };
+    said: String = "";
+    /// Whether the change belongs in the session's record of its plan, where a later reader sees who joined and what they wore.
+    noted: Bool = false;
+    why: String = "";
+}
+
+fn meta_refused(why: String) -> MetaDone {
+    return MetaDone { why: why };
+}
+
+/// Turned on or off. A builtin is always on.
+fn meta_switched(p: Participant, on: Bool) -> MetaDone {
+    if p.builtin {
+        return meta_refused(p.name + " is built in; it is always on");
+    }
+    let mut who = p;
+    who.on = on;
+    who.gone = false;
+    return MetaDone {
+        who: who,
+        said: p.name + (if on { " is on, " + cadence_text(who) } else { " is off" }),
+    };
+}
+
+/// Given a hat, one that is kept; `off`, `none` or nothing takes it off.
+fn meta_hatted(s: Settings, p: Participant, hat: String) -> MetaDone {
+    let mut who = p;
+    if len(hat) == 0 || hat == "off" || hat == "none" {
+        who.hat = "";
+        return MetaDone { who: who, said: p.name + " takes its hat off", noted: true };
+    }
+    let missing = hats_unknown(s, hat);
+    if len(missing) > 0 {
+        return meta_refused("no hat named " + missing + "; /hat define " + missing + ": <text>");
+    }
+    who.hat = hat;
+    return MetaDone { who: who, said: p.name + " wears the hat " + hat, noted: true };
+}
+
+/// Given a brief. A builtin's is fixed.
+fn meta_briefed(p: Participant, brief: String) -> MetaDone {
+    if p.builtin {
+        return meta_refused(p.name + " is built in; its brief is fixed");
+    }
+    if len(brief) == 0 {
+        return meta_refused("/meta brief <name>: <text>");
+    }
+    let mut who = p;
+    who.brief = brief;
+    return MetaDone { who: who, said: p.name + ": " + brief };
+}
+
+/// Its toolset narrowed or given back. A builtin holds what the loop gives it.
+/// What it then holds is the session's to say, since that depends on the
+/// session's own toolset.
+fn meta_tooled(p: Participant, spec: String) -> MetaDone {
+    if p.builtin {
+        return meta_refused(
+            p.name + " is built in: main holds the session's toolset (the toolset pane sets it), "
+                + "and the others hold what the loop gives them",
+        );
+    }
+    let edit = tools_edited(p.tools, spec);
+    if len(edit.unknown) > 0 {
+        return meta_refused(
+            "no hand or family named " + edit.unknown
+                + "; a row (Files::edit), a family (files, git, toolchain, ops, web), reads, all or none",
+        );
+    }
+    let mut who = p;
+    who.tools = edit.tools;
+    return MetaDone { who: who, noted: true };
+}
+
+/// Its cadence set: `<turns> [<minutes>]`, 0 for never.
+fn meta_paced(p: Participant, cadence: String) -> MetaDone {
+    if p.builtin {
+        return meta_refused(p.name + " is built in; it stays");
+    }
+    let (turns_word, minutes_word) = cadence.cut(" ") or(cadence, "");
+    let turns = std::str::parse_int(turns_word.trim()) or - 1;
+    let minutes = if len(minutes_word.trim()) > 0 {
+        std::str::parse_int(minutes_word.trim()) or - 1
+    } else {
+        0
+    };
+    if turns < 0 || minutes < 0 {
+        return meta_refused("/meta every <name> <turns> [<min>]  (0 for never)");
+    }
+    let mut who = p;
+    who.every_turns = turns;
+    who.every_min = minutes;
+    return MetaDone { who: who, said: p.name + " checks in " + cadence_text(who) };
+}
+
+/// Its role set; `target` is the gateway and model the role answers from.
+fn meta_roled(p: Participant, role: String, target: String) -> MetaDone {
+    if len(role) == 0 {
+        return meta_refused("/meta role <name> <mode>.<size>");
+    }
+    let mut who = p;
+    who.role = role;
+    return MetaDone { who: who, said: p.name + " speaks as " + role + " (" + target + ")" };
+}
+
+/// Dropped from the session: kept as a row, shown nowhere. A builtin stays.
+fn meta_dropped(p: Participant) -> MetaDone {
+    if p.builtin {
+        return meta_refused(p.name + " is built in; it stays");
+    }
+    let mut who = p;
+    who.on = false;
+    who.gone = true;
+    return MetaDone { who: who, said: p.name + " leaves" };
+}
+
+/// A participant joining a session by name: with the brief given, or as it
+/// is kept on the roster, or as the default second perspective.
+fn meta_joining(conv: String, name: String, brief: String, kept: SavedParticipant) -> Participant {
+    let mut p = meta_default(conv);
+    p.name = name;
+    if len(brief) > 0 {
+        p.brief = brief;
+    } else if len(kept.name) > 0 {
+        p.role = kept.role;
+        p.brief = kept.brief;
+        p.every_turns = kept.every_turns;
+        p.every_min = kept.every_min;
+        p.hat = kept.hat;
+        p.tools = kept.tools;
+    }
+    return p;
+}
+
+/// A session's participant as it is kept on the roster.
+fn meta_kept(p: Participant) -> SavedParticipant {
+    return SavedParticipant {
+        name: p.name,
+        role: p.role,
+        brief: p.brief,
+        every_turns: p.every_turns,
+        every_min: p.every_min,
+        hat: p.hat,
+        tools: p.tools,
+    };
+}
