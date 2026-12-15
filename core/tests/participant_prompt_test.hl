@@ -1,0 +1,63 @@
+// What a participant is told when it speaks.
+import ".." as core;
+
+fn main() {
+    let critic = core::Participant { name: "critic", brief: "watches the tests" };
+    let bare = core::participant_system(critic, "none", false, "", "");
+    std::test::assert(
+        bare.starts_with(
+            "You are critic, a participant in a coding harness's conversation who watches the tests. ",
+        ),
+        "who it is and what it is for",
+    );
+    std::test::assert(bare.contains("You are not the main thread"), "that it is not main");
+    std::test::assert(
+        bare.ends_with("You hold no tools; do not write code."),
+        "and that it holds nothing",
+    );
+    let reading = core::participant_system(critic, "Files::read", false, " NOTE", " HAT");
+    std::test::assert(
+        reading.contains("hands that read the working tree and change nothing"),
+        "checking in by itself, it reads and changes nothing",
+    );
+    std::test::assert(
+        reading.ends_with(" NOTE HAT"),
+        "with the note on its hands and its hat's layer, in that order",
+    );
+    let spoken = core::participant_system(critic, "Files::read", true, "", "");
+    std::test::assert(
+        spoken.contains("The person is speaking to you directly now."),
+        "spoken to, it does what is asked",
+    );
+
+    std::test::assert_eq_str(
+        core::quoted_line("user", "fix it"),
+        "person: fix it\n\n",
+        "the person by name",
+    );
+    std::test::assert_eq_str(
+        core::quoted_line("assistant", "done"),
+        "main: done\n\n",
+        "main by name",
+    );
+    std::test::assert_eq_str(core::quoted_line("system", "x"), "x\n\n", "anything else as it is");
+
+    std::test::assert_eq_str(
+        core::spoken_preamble("", "Q"),
+        "The conversation the person has had with the main thread so far, for your reference:\n\nQ",
+        "the conversation, for reference",
+    );
+    std::test::assert(
+        core::spoken_preamble("ship it", "Q").contains("(the goal: ship it)"),
+        "with the goal when there is one",
+    );
+    let ask = core::checkin_ask("critic", "", "Q");
+    std::test::assert(
+        ask.starts_with("The conversation so far:\n\nQCheck in now, critic: "),
+        "a check-in reads the conversation and is asked by name",
+    );
+    std::test::assert(
+        ask.contains("the one thing you would do next"),
+        "for what it notices and what it would do",
+    );
+}

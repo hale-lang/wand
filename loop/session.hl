@@ -1363,44 +1363,23 @@ locus Session {
         // speaks as itself and not as the main thread continuing
         let mut quoted = std::str::builder_new();
         for t in self.history_main(conv, n) {
-            quoted = std::str::builder_append(
-                quoted,
-                (
-                    if t.role == "user" {
-                        "person: "
-                    } else if t.role == "assistant" {
-                        "main: "
-                    } else {
-                        ""
-                    }
-                )
-                    + t.content + "\n\n",
-            );
+            quoted = std::str::builder_append(quoted, core::quoted_line(t.role, t.content));
         }
         let mut history: bounded[model::Turn; 256] = [];
         history.push(model::Turn {
             role: "system",
-            content: "You are " + p.name + ", a participant in a coding harness's conversation who "
-                + p.brief + ". "
-                + "You are not the main thread and do not continue its answers: you read the conversation "
-                + "the person has had with it and speak to the person in your own voice. "
-                + (if held == "none" {
-                    "You hold no tools; do not write code."
-                } else if spoken {
-                    "The person is speaking to you directly now. You hold hands of your own in the working tree: "
-                        + "use them to do what is asked, and answer in plain words when it is done."
-                } else {
-                    "You hold hands that read the working tree and change nothing: use them to check what you are about to say, sparingly."
-                })
-                + self.held_note(held)
-                + self.hat_layer(conv, p.name, p.hat),
+            content: core::participant_system(
+                p,
+                held,
+                spoken,
+                self.held_note(held),
+                self.hat_layer(conv, p.name, p.hat),
+            ),
         }) or discard;
         if spoken {
             history.push(model::Turn {
                 role: "user",
-                content: "The conversation the person has had with the main thread so far"
-                    + (if len(c.goal) > 0 { " (the goal: " + c.goal + ")" } else { "" })
-                    + ", for your reference:\n\n" + std::str::builder_finish(quoted),
+                content: core::spoken_preamble(c.goal, std::str::builder_finish(quoted)),
             }) or discard;
             // what the person and this participant have said to each other before
             let total = self.record.events.len();
@@ -1430,12 +1409,7 @@ locus Session {
         } else {
             history.push(model::Turn {
                 role: "user",
-                content: "The conversation so far"
-                    + (if len(c.goal) > 0 { " (the goal: " + c.goal + ")" } else { "" })
-                    + ":\n\n" + std::str::builder_finish(quoted)
-                    + "Check in now, " + p.name
-                    + ": in a few sentences from your perspective, say what you notice "
-                    + "(what is going well, what is drifting, what nobody has asked) and the one thing you would do next.",
+                content: core::checkin_ask(p.name, c.goal, std::str::builder_finish(quoted)),
             }) or discard;
         }
         let call = core::TurnEvent {

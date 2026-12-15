@@ -1,0 +1,62 @@
+// What a participant is told when it speaks: who it is and what it holds,
+// the conversation it reads, and, when it checks in by itself, what is
+// asked of it. The session renders the hat's layer and the hands' note.
+
+/// The system message a participant speaks under. `holds` is what it holds
+/// (`none` for no hands); `spoken` says the person addressed it; `note` and
+/// `hat` are the note on its hands and its hat's layer, as rendered.
+fn participant_system(
+    p: Participant,
+    holds: String,
+    spoken: Bool,
+    note: String,
+    hat: String
+) -> String {
+    return "You are " + p.name + ", a participant in a coding harness's conversation who "
+        + p.brief + ". "
+        + "You are not the main thread and do not continue its answers: you read the conversation "
+        + "the person has had with it and speak to the person in your own voice. "
+        + (if holds == "none" {
+            "You hold no tools; do not write code."
+        } else if spoken {
+            "The person is speaking to you directly now. You hold hands of your own in the working tree: "
+                + "use them to do what is asked, and answer in plain words when it is done."
+        } else {
+            "You hold hands that read the working tree and change nothing: use them to check what you are about to say, sparingly."
+        })
+        + note
+        + hat;
+}
+
+/// One turn of the conversation as a participant reads it: the person and
+/// the main thread by name, so it speaks as itself and not as main going on.
+fn quoted_line(role: String, content: String) -> String {
+    return (
+        if role == "user" {
+            "person: "
+        } else if role == "assistant" {
+            "main: "
+        } else {
+            ""
+        }
+    )
+        + content + "\n\n";
+}
+
+/// What comes before the person's words when they speak to a participant:
+/// the conversation with main, for reference.
+fn spoken_preamble(goal: String, quoted: String) -> String {
+    return "The conversation the person has had with the main thread so far"
+        + (if len(goal) > 0 { " (the goal: " + goal + ")" } else { "" })
+        + ", for your reference:\n\n" + quoted;
+}
+
+/// What a participant is asked when it checks in by itself.
+fn checkin_ask(name: String, goal: String, quoted: String) -> String {
+    return "The conversation so far"
+        + (if len(goal) > 0 { " (the goal: " + goal + ")" } else { "" })
+        + ":\n\n" + quoted
+        + "Check in now, " + name
+        + ": in a few sentences from your perspective, say what you notice "
+        + "(what is going well, what is drifting, what nobody has asked) and the one thing you would do next.";
+}
