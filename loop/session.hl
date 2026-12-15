@@ -1920,50 +1920,37 @@ locus Session {
 
     // ---- workflow and review views -------------------------------------------
 
+    /// The participant a prompt speaks to: `@backend <text>` is a turn of
+    /// the participant the person added, when it is there and something is
+    /// said to it; else nobody.
+    fn addressed(id: String, prompt: String) -> core::Participant {
+        if !std::str::starts_with(prompt, "@") {
+            return core::Participant { };
+        }
+        let (name, said) = std::str::cut(prompt[1..len(prompt)], " ") or { ("", "") };
+        let i = self.record.participant_index(id, std::str::lower(std::str::trim(name)));
+        let p = self.record.participants.get(i) or core::Participant { };
+        if i < 0 || p.builtin || p.gone || len(std::str::trim(said)) == 0 {
+            return core::Participant { };
+        }
+        return p;
+    }
+
     // @unbounded: one entry and one turn per prompt the person sends
     @unbounded
     fn make_turn(prompt: String) {
         let id = self.current;
-        // `@backend <text>` speaks to a participant the person added: a turn of its own
-        if std::str::starts_with(prompt, "@") {
-            let (name0, said0) = std::str::cut(prompt[1..len(prompt)], " ") or { ("", "") };
-            let name = std::str::lower(std::str::trim(name0));
-            let i = self.record.participant_index(id, name);
-            let p = self.record.participants.get(i) or core::Participant { };
-            if i >= 0 && !p.builtin && !p.gone && len(std::str::trim(said0)) > 0 {
-                self.check_in(id, p, std::str::trim(said0));
-                return;
-            }
+        let to = self.addressed(id, prompt);
+        if len(to.name) > 0 {
+            let (_, said) = std::str::cut(prompt, " ") or { ("", "") };
+            self.check_in(id, to, std::str::trim(said));
+            return;
         }
-        let n = self.record.turn_count(id) + 1;
-        let now = core::clock();
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
-        let entry = core::TurnEvent {
-            conv: id,
-            turn: n,
-            seq: 1,
-            kind: core::EventKind::Entry,
-            label: "you",
-            thread: "you",
-            purpose: if c.admin { "admin" } else if c.plan { "planning" } else { "ask" },
-            detail: prompt,
-            at: now,
-        };
-        self.record.events.push(entry);
-        self.save_event(entry);
-        let turn_at = self.record.turns.len();
-        let t = core::Turn {
-            conv: id,
-            n: n,
-            state: core::TurnState::Running,
-            role: c.role,
-            model: self.target(c.role),
-            started: now,
-        };
-        self.record.turns.push(t);
-        self.save_turn(t);
-        self.bump_turns(id);
-
+        let purpose = if c.admin { "admin" } else if c.plan { "planning" } else { "ask" };
+        let n = self.begin_turn(id, "you", "you", purpose, prompt);
+        let now = core::clock();
+        let turn_at = self.record.turn_index(id, n);
         if self.settings.backend == "none" {
             let skipped = core::TurnEvent {
                 conv: id,
