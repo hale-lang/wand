@@ -72,6 +72,20 @@ fn main() {
         "the toolchain's check",
     );
     std::test::assert(
+        hands::covered_by_hand("hale check --matrix .") == "",
+        "a check the hand cannot ask for",
+    );
+    std::test::assert(hands::covered_by_hand("hale check --units ./proto") == "", "a units audit");
+    std::test::assert(hands::covered_by_hand("hale check --api ./core") == "", "an api check");
+    std::test::assert(
+        hands::covered_by_hand("hale test ./core | tail -5") == "Toolchain::test",
+        "a flag downstream is the reader's",
+    );
+    std::test::assert(
+        hands::covered_by_hand("hale doc std::str --full") == "Toolchain::doc",
+        "the doc hand carries --full",
+    );
+    std::test::assert(
         hands::covered_by_hand("cat > tmp.txt <<'EOF'\nhello\nEOF") == "",
         "cat into a file is a write",
     );

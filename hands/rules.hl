@@ -281,13 +281,17 @@ fn outside_word(home: String, base: String, read_roots: String, word: String) ->
 /// The typed hand that already does what a command does, or "". Only a plain
 /// pipeline of readers is covered: anything that redirects, chains (`;`,
 /// `&&`, `||`), feeds a here-document or runs in the background is a command
-/// of its own, and `cat > f <<EOF` is a write, not a read.
+/// of its own, and `cat > f <<EOF` is a write, not a read. A toolchain verb
+/// is covered only when its hand can say the same thing: the Toolchain hands
+/// take a target and nothing else, so `hale check --matrix .` is a command of
+/// its own (only `hale doc --full` has a field to carry the flag).
 fn covered_by_hand(command: String) -> String {
     let mut hand = "";
     let mut head = "";
     let mut second = "";
     let mut n = 0;
     let mut writes = false;
+    let mut flagged = false;
     let words = shell_words(command);
     let count = words.count();
     let mut i = 0;
@@ -308,6 +312,12 @@ fn covered_by_hand(command: String) -> String {
                         || t.text == "-ok"))
             {
                 writes = true;
+            }
+            // a toolchain verb told what its typed hand cannot say
+            if head == "hale" && n >= 2 && std::str::starts_with(t.text, "-")
+                && !(second == "doc" && t.text == "--full")
+            {
+                flagged = true;
             }
             n = n + 1;
             i = i + 1;
@@ -344,7 +354,7 @@ fn covered_by_hand(command: String) -> String {
             "sort" | "uniq" | "cut" | "tr" | "echo" -> hand,
             _ -> "",
         };
-        if len(h) == 0 || writes {
+        if len(h) == 0 || writes || flagged {
             return "";
         }
         if len(hand) == 0 {

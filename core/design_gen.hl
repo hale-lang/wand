@@ -643,7 +643,9 @@ const DESIGN: String = """
 
     **The ops position.** `Ops::exec` is a request, not an execution. A command
     that a typed hand already does is refused and redirected to that hand. A
-    command whose effect reaches beyond the tree, such as a push, a publish, an
+    toolchain command with a flag the hand can't take, such as `hale check
+    --matrix .`, is not redirected; it goes to the judgment below. A command
+    whose effect reaches beyond the tree, such as a push, a publish, an
     install or sudo, or that names a path outside the tree, always goes to you.
     Otherwise a decision model gives a probability that the command is safe:
     sure enough either way, that is the ruling; in between, a reasoning model
