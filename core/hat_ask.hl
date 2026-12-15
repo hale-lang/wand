@@ -1,0 +1,167 @@
+// `/hat`: the main thread's hat and the hats kept, by command. A line is
+// taken apart into what it asks; an ask that changes the hats kept is a
+// function from the settings to the settings after it and the words to
+// say, or to why not. The session writes what it made.
+
+/// What a `/hat` line asks.
+@wire_case(snake)
+type HatVerb = enum {
+    List,
+    /// Load a wearer's sections again at its next turn.
+    Refresh,
+    /// What each wearer has loaded, and from where.
+    Loads,
+    /// Allow the sources of a hat that wait for the person.
+    Allow,
+    Define,
+    Role,
+    Drop,
+    /// Take the main thread's hat off.
+    Off,
+    /// Put a hat on the main thread: the line is the hat's name.
+    Wear,
+};
+
+/// A `/hat` line taken apart.
+type HatAsk {
+    verb: HatVerb = HatVerb::List;
+    /// The hat it is about, or for a refresh the wearer.
+    name: String = "";
+    /// A hat's text for `define`, its role for `role`.
+    value: String = "";
+}
+
+/// A `/hat` line taken apart. A word that is none of the verbs is a hat's
+/// name, to wear (`a+b` wears two).
+fn parse_hat(rest: String) -> HatAsk {
+    let line = rest.trim();
+    let (word, after) = line.cut(" ") or(line, "");
+    let arg = after.trim();
+    return match word {
+        "" | "list" -> HatAsk { },
+        "refresh" -> HatAsk { verb: HatVerb::Refresh, name: arg.lower() },
+        "loads" | "sources" -> HatAsk { verb: HatVerb::Loads },
+        "allow" -> HatAsk { verb: HatVerb::Allow, name: arg.lower() },
+        "drop" -> HatAsk { verb: HatVerb::Drop, name: arg.lower() },
+        "define" -> {
+            let (name, text) = arg.cut(":") or(arg, "");
+            HatAsk { verb: HatVerb::Define, name: name.trim().lower(), value: text.trim() }
+        },
+        "role" -> {
+            let (name, role) = arg.cut(" ") or(arg, "");
+            HatAsk { verb: HatVerb::Role, name: name.trim().lower(), value: role.trim() }
+        },
+        _ -> {
+            let name = word.lower();
+            if name == "off" || name == "none" {
+                HatAsk { verb: HatVerb::Off }
+            } else {
+                HatAsk { verb: HatVerb::Wear, name: name }
+            }
+        },
+    };
+}
+
+/// The settings after an ask about the hats kept, with the words to say;
+/// or why the ask was refused.
+type HatDone {
+    settings: Settings = Settings { };
+    said: String = "";
+    why: String = "";
+}
+
+fn hat_refused(why: String) -> HatDone {
+    return HatDone { why: why };
+}
+
+/// How the hats are changed, for the end of `/hat`'s own line.
+const HATS_HOWTO: String = "  ·  /hat <name> wears one (a+b wears two), /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>, /hat allow <name>, /hat refresh [who], /hat loads  ·  a hat is a file: ";
+
+/// The hats there are, and how to change them, for `/hat` alone. `worn` is
+/// the hat the main thread wears.
+fn hats_line(s: Settings, worn: String) -> String {
+    let mut names = "";
+    for h in s.hats {
+        names = names + (if len(names) > 0 { ", " } else { "" }) + h.name
+            + (if len(h.role) > 0 { " (" + h.role + ")" } else { "" });
+    }
+    return "hat: " + (if len(worn) > 0 { worn } else { "none" }) + "; hats kept: "
+        + (if len(names) > 0 { names } else { "none" })
+        + "; built in: " + BUILTIN_HATS + HATS_HOWTO + hats_dir() + "/<name>.md";
+}
+
+/// A hat defined, or given new words: its role, if it had one, is kept.
+fn hat_defined(s: Settings, name: String, text: String) -> HatDone {
+    if len(name) == 0 || name.contains(" ") || len(text) == 0 {
+        return hat_refused("/hat define <name>: <text>  (one word for the name)");
+    }
+    let was = hat_named(s, name);
+    return HatDone {
+        settings: with_hat(s, Hat { name: name, text: text, role: was.role }),
+        said: "hat " + name + " defined; /hat " + name + " wears it",
+    };
+}
+
+/// A hat given a role of its own, or with none named, the wearer's again.
+fn hat_roled(s: Settings, name: String, role: String) -> HatDone {
+    let was = hat_named(s, name);
+    if len(was.name) == 0 {
+        return hat_refused("no hat named " + name);
+    }
+    return HatDone {
+        settings: with_hat(s, Hat { name: name, text: was.text, role: role }),
+        said: "hat " + name
+            + (if len(role) > 0 { " speaks as " + role } else { " keeps the wearer's role" }),
+    };
+}
+
+/// A hat dropped from those kept. `worn` is the hat the main thread wears:
+/// dropped from under it, the thread is bare again.
+fn hat_dropped(s: Settings, name: String, worn: String) -> HatDone {
+    if len(hat_named(s, name).name) == 0 {
+        return hat_refused("no hat named " + name);
+    }
+    return HatDone {
+        settings: without_hat(s, name),
+        said: "hat " + name + " dropped"
+            + (if worn == name { "; this session's main thread is bare again" } else { "" }),
+    };
+}
+
+/// The sources of a hat that waited for the person, allowed.
+fn hat_allowed(s: Settings, name: String) -> HatDone {
+    let h = hat_live(s, name);
+    if len(h.name) == 0 {
+        return hat_refused("no hat named " + name);
+    }
+    let waiting = sources_waiting(s, h);
+    if len(waiting) == 0 {
+        return hat_refused("hat " + name + " has no source waiting for you");
+    }
+    return HatDone {
+        settings: with_sources_ok(s, h),
+        said: "allowed for hat " + name + ": " + waiting.replace("\n", "; "),
+    };
+}
+
+/// What is said when a wearer's sections are to load again: `who` is the
+/// wearer, "" for everyone, and `count` how many sections that is.
+fn hat_refreshed(who: String, count: Int) -> String {
+    let whom = if len(who) > 0 { who } else { "everyone" };
+    let sections = if count == 1 { "1 section" } else { f"{count} sections" };
+    return whom + " loads " + sections + " again at the next turn";
+}
+
+/// What the plan's record says when the main thread puts a hat on, and what
+/// the person is told: its role if it has one, and its first words.
+fn hat_worn_noted(s: Settings, name: String) -> String {
+    let role = hats_role(s, name, "");
+    return "the main thread wears the hat " + name
+        + (if len(role) > 0 { ", as " + role } else { "" });
+}
+
+fn hat_worn_said(s: Settings, name: String) -> String {
+    let role = hats_role(s, name, "");
+    return "wearing " + name + (if len(role) > 0 { " (" + role + ")" } else { "" }) + ": "
+        + head_text(hats_words(s, name), 120);
+}

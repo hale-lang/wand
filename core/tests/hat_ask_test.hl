@@ -1,0 +1,174 @@
+// `/hat`: a line taken apart, and what each ask makes of the hats kept.
+import ".." as core;
+
+fn main() {
+    // lines taken apart
+    std::test::assert(
+        core::parse_hat("").verb == core::HatVerb::List,
+        "nothing asked lists the hats",
+    );
+    std::test::assert(core::parse_hat("list").verb == core::HatVerb::List, "and so does list");
+    std::test::assert(
+        core::parse_hat("off").verb == core::HatVerb::Off
+            && core::parse_hat("None").verb == core::HatVerb::Off,
+        "off and none take the hat off",
+    );
+    let wear = core::parse_hat("Auditor");
+    std::test::assert(
+        wear.verb == core::HatVerb::Wear && wear.name == "auditor",
+        "any other word is a hat to wear, in lower case",
+    );
+    std::test::assert_eq_str(
+        core::parse_hat("auditor+skeptic").name,
+        "auditor+skeptic",
+        "two hats joined are worn as one name",
+    );
+    let define = core::parse_hat("define Auditor: Doubt every claim: ask for the test.");
+    std::test::assert(
+        define.verb == core::HatVerb::Define && define.name == "auditor",
+        "define names a hat",
+    );
+    std::test::assert_eq_str(
+        define.value,
+        "Doubt every claim: ask for the test.",
+        "and its words keep their colons",
+    );
+    let role = core::parse_hat("role auditor think.deep");
+    std::test::assert(
+        role.verb == core::HatVerb::Role && role.name == "auditor" && role.value == "think.deep",
+        "role names a hat and a role",
+    );
+    std::test::assert_eq_str(
+        core::parse_hat("role auditor").value,
+        "",
+        "or no role, for the wearer's own",
+    );
+    std::test::assert(
+        core::parse_hat("sources").verb == core::HatVerb::Loads
+            && core::parse_hat("loads").verb == core::HatVerb::Loads,
+        "loads, by either word",
+    );
+    let refresh = core::parse_hat("refresh Critic");
+    std::test::assert(
+        refresh.verb == core::HatVerb::Refresh && refresh.name == "critic",
+        "refresh names a wearer",
+    );
+    std::test::assert_eq_str(core::parse_hat("refresh").name, "", "or nobody, for everyone");
+    std::test::assert(
+        core::parse_hat("allow auditor").verb == core::HatVerb::Allow
+            && core::parse_hat("drop auditor").verb == core::HatVerb::Drop,
+        "allow and drop name a hat",
+    );
+
+    let s = core::Settings { };
+
+    // define, and define again
+    std::test::assert(len(core::hat_defined(s, "", "words").why) > 0, "a hat needs a name");
+    std::test::assert(len(core::hat_defined(s, "two words", "words").why) > 0, "of one word");
+    std::test::assert(len(core::hat_defined(s, "auditor", "").why) > 0, "and words");
+    let defined = core::hat_defined(s, "auditor", "Doubt every claim.");
+    std::test::assert_eq_str(
+        core::hat_named(defined.settings, "auditor").text,
+        "Doubt every claim.",
+        "a hat is kept with its words",
+    );
+    std::test::assert_eq_str(
+        defined.said,
+        "hat auditor defined; /hat auditor wears it",
+        "and the person is told how to wear it",
+    );
+
+    // a role of its own, kept when its words change
+    std::test::assert(
+        len(core::hat_roled(s, "auditor", "think.deep").why) > 0,
+        "a hat nobody kept has no role to set",
+    );
+    let roled = core::hat_roled(defined.settings, "auditor", "think.deep");
+    std::test::assert_eq_str(
+        core::hat_named(roled.settings, "auditor").role,
+        "think.deep",
+        "a role of its own",
+    );
+    std::test::assert_eq_str(roled.said, "hat auditor speaks as think.deep", "said so");
+    let rewritten = core::hat_defined(roled.settings, "auditor", "Trust, then verify.");
+    std::test::assert_eq_str(
+        core::hat_named(rewritten.settings, "auditor").role,
+        "think.deep",
+        "new words keep the role",
+    );
+    std::test::assert_eq_str(
+        core::hat_roled(roled.settings, "auditor", "").said,
+        "hat auditor keeps the wearer's role",
+        "no role named gives the wearer's back",
+    );
+
+    // the list, and wearing one
+    std::test::assert(
+        core::hats_line(s, "").starts_with("hat: none; hats kept: none; built in: "),
+        "with none kept and none worn, the line says so",
+    );
+    std::test::assert(
+        core::hats_line(roled.settings, "auditor").starts_with(
+            "hat: auditor; hats kept: auditor (think.deep); built in: ",
+        ),
+        "a kept hat is listed with its role",
+    );
+    std::test::assert(
+        core::hats_line(s, "").contains("/hat define <name>: <text>"),
+        "and how to change them follows",
+    );
+    // a hat's role is read from its file, which this test does not write: the words without it
+    std::test::assert(
+        core::hat_worn_noted(roled.settings, "auditor").starts_with(
+            "the main thread wears the hat auditor",
+        ),
+        "the record notes a hat put on",
+    );
+    std::test::assert(
+        core::hat_worn_said(defined.settings, "auditor").starts_with("wearing auditor"),
+        "and the person is told what it wears",
+    );
+
+    // dropped, from under the main thread or not
+    std::test::assert(
+        len(core::hat_dropped(s, "auditor", "").why) > 0,
+        "a hat nobody kept cannot be dropped",
+    );
+    let dropped = core::hat_dropped(defined.settings, "auditor", "auditor");
+    std::test::assert_eq_str(
+        core::hat_named(dropped.settings, "auditor").name,
+        "",
+        "dropped, it is kept no more",
+    );
+    std::test::assert(
+        dropped.said.ends_with("this session's main thread is bare again"),
+        "and the thread that wore it is told",
+    );
+    std::test::assert_eq_str(
+        core::hat_dropped(defined.settings, "auditor", "other").said,
+        "hat auditor dropped",
+        "one nobody wears is just dropped",
+    );
+
+    // sources that wait
+    std::test::assert(
+        len(core::hat_allowed(s, "auditor").why) > 0,
+        "a hat nobody kept has nothing to allow",
+    );
+    std::test::assert(
+        core::hat_allowed(defined.settings, "auditor").why.contains("no source waiting"),
+        "nor has one whose sections are words",
+    );
+
+    // refresh
+    std::test::assert_eq_str(
+        core::hat_refreshed("", 3),
+        "everyone loads 3 sections again at the next turn",
+        "everyone, counted",
+    );
+    std::test::assert_eq_str(
+        core::hat_refreshed("critic", 1),
+        "critic loads 1 section again at the next turn",
+        "one wearer, one section",
+    );
+}

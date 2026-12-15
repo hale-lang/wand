@@ -185,6 +185,11 @@ const KB_JSON: String = """
       "text": "A small graph, for drawing: nodes in ranks, edges between them. It says\nnothing about what the nodes are; a workflow is one thing that can be\nshown as one (`workflow_graph`), and anything else that has stages and\narrows can be another.\n\nDeclares: Tone, GraphNode, GraphEdge, Graph, kind_badge, workflow_graph, rank_count, rank_size"
      },
      {
+      "topic": "module/core/hat_ask.hl",
+      "title": "module core/hat_ask.hl",
+      "text": "`/hat`: the main thread's hat and the hats kept, by command. A line is\ntaken apart into what it asks; an ask that changes the hats kept is a\nfunction from the settings to the settings after it and the words to\nsay, or to why not. The session writes what it made.\n\nDeclares: HatVerb, HatAsk, parse_hat, HatDone, hat_refused, HATS_HOWTO, hats_line, hat_defined, hat_roled, hat_dropped, hat_allowed, hat_refreshed, hat_worn_noted, hat_worn_said"
+     },
+     {
       "topic": "module/core/hats.hl",
       "title": "module core/hats.hl",
       "text": "Hats as documents. A hat is a markdown file, `<config>/hats/<name>.md`:\nfront matter that may name a role, then sections. A section is a `# heading`\nand the words under it, or a source the words come from, written as one\ncomment line under the heading:\n\n# open work\n<!-- source: cmd:gh issue list --limit 10 | every turn -->\n\nA hat with no heading and no source is one section of plain words: a\nprompt. wand reads nothing into a heading; what a section is for is the\nhat's business.\n\nDeclares: Section, Loaded, HatLoad, HatLoads, SourceScheme, SOURCE_MAX, SOURCE_TIMEOUT, hats_dir, hat_path, hat_file_text, hat_from_text, hat_on_disk, write_hat, drop_hat_file, with_hat_files, hat_live, parse_sections, section_text, sections_text, section_line, section_from_line, source_kind, source_arg, source_needs_ok, source_ok, with_sources_ok, sources_waiting, scheme_named, ran, load_source"

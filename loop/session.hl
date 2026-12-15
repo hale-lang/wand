@@ -737,178 +737,80 @@ locus Session {
             self.say("no session selected");
             return;
         }
-        let t = std::str::trim(rest);
-        let (verb, arg0) = std::str::cut(t, " ") or { (t, "") };
-        let arg = std::str::trim(arg0);
-        let i = self.record.index_of(conv);
-        let mut c = self.record.conversations.get(i) or core::Conversation { };
-        if len(t) == 0 || verb == "list" {
-            let mut names = "";
-            for h in self.settings.hats {
-                names = names + (if len(names) > 0 { ", " } else { "" }) + h.name
-                    + (if len(h.role) > 0 { " (" + h.role + ")" } else { "" });
-            }
-            self.say(
-                "hat: " + (if len(c.hat) > 0 { c.hat } else { "none" })
-                    + "; hats kept: " + (if len(names) > 0 { names } else { "none" })
-                    + "; built in: " + core::BUILTIN_HATS
-                    + "  ·  /hat <name> wears one (a+b wears two), /hat off, /hat define <name>: <text>, /hat role <name> <role>, /hat drop <name>, /hat allow <name>, /hat refresh [who], /hat loads  ·  a hat is a file: "
-                    + core::hats_dir() + "/<name>.md",
-            );
-            return;
-        }
-        if verb == "refresh" {
-            let who = std::str::lower(arg);
-            let count = self.refresh_hats(conv, who);
-            let said = (if len(who) > 0 { who } else { "everyone" }) + " loads "
-                + (if count == 1 { "1 section" } else { to_string(count) + " sections" })
-                + " again at the next turn";
-            self.plan_event(conv, "hat", said);
-            self.say(said);
-            return;
-        }
-        if verb == "loads" || verb == "sources" {
-            self.say(self.loads_text(conv));
-            return;
-        }
-        if verb == "allow" {
-            let name = std::str::lower(arg);
-            let h = core::hat_live(self.settings, name);
-            if len(h.name) == 0 {
-                self.say("no hat named " + name);
+        let ask = core::parse_hat(rest);
+        let name = ask.name;
+        let at = self.record.index_of(conv);
+        let mut c = self.record.conversations.get(at) or core::Conversation { };
+        // the asks that leave the hats kept as they are
+        match ask.verb {
+            .List -> {
+                self.say(core::hats_line(self.settings, c.hat));
                 return;
-            }
-            let waiting = core::sources_waiting(self.settings, h);
-            if len(waiting) == 0 {
-                self.say("hat " + name + " has no source waiting for you");
+            },
+            .Loads -> {
+                self.say(self.loads_text(conv));
                 return;
-            }
-            let why = core::save_settings(core::with_sources_ok(self.settings, h));
-            if len(why) > 0 {
-                self.say(why);
+            },
+            .Refresh -> {
+                let said = core::hat_refreshed(name, self.refresh_hats(conv, name));
+                self.plan_event(conv, "hat", said);
+                self.say(said);
                 return;
-            }
-            self.adopt(core::load_layers().settings);
-            let said = "allowed for hat " + name + ": " + std::str::replace(waiting, "\n", "; ");
-            self.plan_event(conv, "hat", said);
-            self.say(said);
-            return;
-        }
-        if verb == "define" {
-            let (name0, text0) = std::str::cut(arg, ":") or { (arg, "") };
-            let name = std::str::lower(std::str::trim(name0));
-            let text = std::str::trim(text0);
-            if len(name) == 0 || std::str::contains(name, " ") || len(text) == 0 {
-                self.say("/hat define <name>: <text>  (one word for the name)");
-                return;
-            }
-            let was = core::hat_named(self.settings, name);
-            let s = core::with_hat(
-                self.settings,
-                core::Hat { name: name, text: text, role: was.role },
-            );
-            let why = core::save_settings(s);
-            if len(why) > 0 {
-                self.say(why);
-                return;
-            }
-            self.adopt(core::load_layers().settings);
-            self.say("hat " + name + " defined; /hat " + name + " wears it");
-            return;
-        }
-        if verb == "role" {
-            let (name0, role0) = std::str::cut(arg, " ") or { (arg, "") };
-            let name = std::str::lower(std::str::trim(name0));
-            let role = std::str::trim(role0);
-            let was = core::hat_named(self.settings, name);
-            if len(was.name) == 0 {
-                self.say("no hat named " + name);
-                return;
-            }
-            let s = core::with_hat(
-                self.settings,
-                core::Hat { name: name, text: was.text, role: role },
-            );
-            let why = core::save_settings(s);
-            if len(why) > 0 {
-                self.say(why);
-                return;
-            }
-            self.adopt(core::load_layers().settings);
-            self.say(
-                "hat " + name
-                    + (
-                        if len(role) > 0 {
-                            " speaks as " + role
-                        } else {
-                            " keeps the wearer's role"
-                        }
-                    ),
-            );
-            return;
-        }
-        if verb == "drop" {
-            let name = std::str::lower(arg);
-            if len(core::hat_named(self.settings, name).name) == 0 {
-                self.say("no hat named " + name);
-                return;
-            }
-            core::drop_hat_file(name);
-            let why = core::save_settings(core::without_hat(self.settings, name));
-            if len(why) > 0 {
-                self.say(why);
-                return;
-            }
-            self.adopt(core::load_layers().settings);
-            self.say(
-                "hat " + name + " dropped"
-                    + (
-                        if c.hat == name {
-                            "; this session's main thread is bare again"
-                        } else {
-                            ""
-                        }
-                    ),
-            );
-            if c.hat == name {
+            },
+            .Off -> {
                 c.hat = "";
-                self.record.conversations.set(i, c) or discard;
+                self.record.conversations.set(at, c) or discard;
                 self.save_conversation(c);
-            }
-            return;
+                self.plan_event(conv, "hat", "the main thread takes its hat off");
+                self.say("hat off");
+                return;
+            },
+            .Wear -> {
+                let missing = core::hats_unknown(self.settings, name);
+                if len(missing) > 0 {
+                    self.say("no hat named " + missing + "; /hat define " + missing + ": <text>");
+                    return;
+                }
+                c.hat = name;
+                self.record.conversations.set(at, c) or discard;
+                self.save_conversation(c);
+                self.plan_event(conv, "hat", core::hat_worn_noted(self.settings, name));
+                self.say(core::hat_worn_said(self.settings, name));
+                return;
+            },
+            _ -> {
+                // the rest change the hats kept
+            },
         }
-        let name = std::str::lower(verb);
-        if name == "off" || name == "none" {
-            c.hat = "";
-            self.record.conversations.set(i, c) or discard;
-            self.save_conversation(c);
-            self.plan_event(conv, "hat", "the main thread takes its hat off");
-            self.say("hat off");
-            return;
-        }
-        let missing = core::hats_unknown(self.settings, name);
-        if len(missing) > 0 {
-            self.say("no hat named " + missing + "; /hat define " + missing + ": <text>");
-            return;
-        }
-        let h = core::Hat {
-            name: name,
-            text: core::hats_words(self.settings, name),
-            role: core::hats_role(self.settings, name, ""),
+        let done = match ask.verb {
+            .Define -> core::hat_defined(self.settings, name, ask.value),
+            .Role -> core::hat_roled(self.settings, name, ask.value),
+            .Allow -> core::hat_allowed(self.settings, name),
+            _ -> core::hat_dropped(self.settings, name, c.hat),
         };
-        c.hat = name;
-        self.record.conversations.set(i, c) or discard;
-        self.save_conversation(c);
-        self.plan_event(
-            conv,
-            "hat",
-            "the main thread wears the hat " + name
-                + (if len(h.role) > 0 { ", as " + h.role } else { "" }),
-        );
-        self.say(
-            "wearing " + name + (if len(h.role) > 0 { " (" + h.role + ")" } else { "" }) + ": "
-                + core::head_text(h.text, 120),
-        );
+        if len(done.why) > 0 {
+            self.say(done.why);
+            return;
+        }
+        if ask.verb == core::HatVerb::Drop {
+            core::drop_hat_file(name); // a hat is a file: it goes with it
+        }
+        let why = core::save_settings(done.settings);
+        if len(why) > 0 {
+            self.say(why);
+            return;
+        }
+        self.adopt(core::load_layers().settings);
+        if ask.verb == core::HatVerb::Allow {
+            self.plan_event(conv, "hat", done.said);
+        }
+        self.say(done.said);
+        if ask.verb == core::HatVerb::Drop && c.hat == name {
+            // dropped from under the main thread, which is bare again
+            c.hat = "";
+            self.record.conversations.set(at, c) or discard;
+            self.save_conversation(c);
+        }
     }
 
     fn meta_command(conv: String, rest: String) {
