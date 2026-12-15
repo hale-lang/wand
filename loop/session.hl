@@ -35,6 +35,9 @@ locus Session {
         mcp_tools: String = "";
         /// Whether the servers' tools have been asked for since the settings last changed.
         mcp_asked: Bool = false;
+        /// What each model holds, as the gateway said, for the sessions born or
+        /// rebound after it said so.
+        known: bounded[ModelFact; 16];
         /// Asks behind the pending one, oldest first.
         asks: bounded[core::ToolCalled; 8];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
@@ -2783,26 +2786,53 @@ locus Session {
         );
     }
 
-    /// The gateway said how much a model holds.
-
+    /// The gateway said how much a model holds: kept, and given to the sessions that use it.
     fn on_context(f: ModelFact) {
-        let total = self.record.conversations.len();
-        let mut i = 0;
-        while i < total {
+        let fact = ModelFact { model: f.model, context_length: f.context_length };
+        let mut told = false;
+        for i in 0..self.known.count() {
+            if (self.known.at(i) or ModelFact { }).model == f.model {
+                self.known.set(i, fact) or discard;
+                told = true;
+            }
+        }
+        if !told {
+            self.known.push(fact) or discard;
+        }
+        self.fit_contexts();
+    }
+
+    /// Whether a session's role answers from a model.
+    fn uses_model(c: core::Conversation, model: String) -> Bool {
+        return self.target(c.role) == self.settings.backend + "/" + model
+            || core::model_for(self.settings, c.role) == model;
+    }
+
+    /// How much the model a session uses holds, as far as the gateway has said; 0 when it has not.
+    fn context_known(c: core::Conversation) -> Int {
+        for k in self.known {
+            if self.uses_model(c, k.model) {
+                return k.context_length;
+            }
+        }
+        return 0;
+    }
+
+    /// Every session's context length from what is known of its model. The
+    /// screens learn a change now, not when the session is next written.
+    fn fit_contexts() {
+        for i in 0..self.record.conversations.len() {
             let mut c = self.record.conversations.get(i) or core::Conversation { };
-            if self.target(c.role) == self.settings.backend + "/" + f.model
-                || core::model_for(self.settings, c.role) == f.model
-            {
-                c.context_length = f.context_length;
+            let n = self.context_known(c);
+            if n > 0 && n != c.context_length {
+                c.context_length = n;
                 self.record.conversations.set(i, c) or discard;
-                // the screens learn it now, not when the session is next written
                 core::RowAppended <- core::Row {
                     kind: core::RowKind::Conversation,
                     at: core::clock(),
                     conversation: c,
                 };
             }
-            i = i + 1;
         }
     }
 
@@ -2822,7 +2852,8 @@ locus Session {
         if input_tokens * 100 >= c.context_length * pct && c.compacted < n {
             self.start_compact(
                 id,
-                "auto, past " + to_string(pct) + "% of " + core::size_text(c.context_length),
+                "auto, past " + to_string(pct) + "% of " + core::count_text(c.context_length)
+                    + " tokens",
             );
         }
     }
@@ -4513,6 +4544,7 @@ locus Session {
         // the streamer may not be listening yet at birth: the clock's first beat asks again
         self.mcp_asked = false;
         self.ask_mcp();
+        self.fit_contexts(); // a role bound to another model holds what that one holds
     }
 
     /// The hands under the `ask` policy, comma-separated, as the loop wants them.
@@ -4554,7 +4586,8 @@ locus Session {
             self.record.made = self.record.made + 1;
         }
         let t = if len(title) > 0 { title } else { "untitled" };
-        let c = core::Conversation { id: id, title: t, born: core::clock() };
+        let mut c = core::Conversation { id: id, title: t, born: core::clock() };
+        c.context_length = self.context_known(c); // a model the gateway told of already
         self.record.conversations.push(c);
         self.save_conversation(c);
         for p in core::default_participants(id) {
