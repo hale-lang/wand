@@ -240,6 +240,11 @@ const KB_JSON: String = """
       "text": "What the planner is told in plan mode, and the two rows a model call\nopens in its turn's record.\n\nDeclares: planning_system, call_row, answer_row"
      },
      {
+      "topic": "module/core/prompts.hl",
+      "title": "module core/prompts.hl",
+      "text": "The prompts the harness writes for its own threads: the admin, the\nplanner (a title, a plan, a replan, an analysis, a suggestion) and a\ncompaction. Written here so that what a model is told is in one place\nand tested; the session supplies what each reads.\n\nDeclares: admin_system, title_ask, plan_ask, replan_ask, compact_ask, analyze_system, suggest_system"
+     },
+     {
       "topic": "module/core/record.hl",
       "title": "module core/record.hl",
       "text": "The record of sessions in memory: conversations, turns, events, workflows,\nruns and amendments, folded from their rows. The session holds the one\nthat is the truth and writes every change as a row; a screen holds a\nmirror fed by the same rows. Both read it the same way, so a lookup is\nwritten once, here.\n\nDeclares: RowAppended, Said, Notice, Ask, Command, Where, Opened, Removed, Seen, SeenTurns, Record"
