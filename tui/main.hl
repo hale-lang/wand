@@ -21,28 +21,6 @@ const DIM: Int = 2;
 const BOLD: Int = 1;
 const REVERSE: Int = 16;
 
-/// Every command, `name<TAB>what it does`, for the palette and the help.
-/// `/` commands act on the session you are in.
-const SESSION_COMMANDS: String = """
-    goal	`goal <objective>`: the planner plans it and runs the plan step by step; `goal stop` ends it; alone it reports
-    admin	the admin position, which stays on until `admin off` (also ctrl-a)
-    plan	plan mode: you talk to the planner, which shapes the team (participants, roles, hats, toolsets) and the workflow with you and proposes what it would change; every proposal waits in /review until you approve it. `plan off` returns to the main thread
-    compact	summarize the history so far for the model; happens by itself past `compact at %` in settings
-    title	rename this session: `title <name>`
-    config	this session's title, workflow and steps (also ctrl-e)
-    workflow	this session's workflow, with briefs
-    flow	`flow use <name>` installs a flow (research, review, triage, …); `flow define <name>: <steps>` keeps your own, `|` between a stage's members; `flow list`
-    parallel	`parallel <n>` sets how many members of a stage this session runs at once (the settings' `parallel` is the default); alone it says what it is
-    meta	the session's participants: `meta` lists them, `meta on` adds a second perspective that checks in every few turns or minutes, `meta add <name>: <brief>` another, `meta every <name> <turns> [<min>]`, `meta tools <name> reads|none|all|<hands>|-<hand>` narrows the session's toolset for one, `meta now [name]`, `meta off|drop <name>`; a prompt that starts `@<name>` speaks to one
-    amend	propose new steps for review: `amend Implement @assignee work: …; Review @{reviewer} verdict: …`
-    review	proposals awaiting you: for the plan, the team or a flow, each shown beside what is there now; approve, reject, or rewrite then approve
-    step	settle the active step: `step done` or `step fail`
-    hat	the main thread's hat: `hat <name>` wears one, `hat off`, `hat define <name>: <text>`, `hat role <name> <role>`, `hat drop <name>`; a hat is a file of sections (:hats), and a section may load from a source: `hat allow <name>` lets its commands run, `hat refresh [who]` loads again, `hat loads` lists what is loaded; alone it lists the hats
-    watch	`watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's answer fresh for a `watch[name]` pane of a layout; `watch drop <name>`; alone it lists them
-    attach	where this session stands with the organization its tree is grafted into: alone it says; `attach on`, `attach off`, `attach as person:<name>`
-    help	keys and commands
-    """;
-
 /// The page the screen shows: a list, a session, or a page that edits one thing.
 @wire_case(snake)
 type View = enum {
@@ -71,35 +49,6 @@ type View = enum {
     Rostered,
     Person,
 };
-
-/// `:` commands leave the session or act on wand as a whole, k9s-style.
-const WAND_COMMANDS: String = """
-    conversations	the sessions of this tree (also `ls`); `conversations all` (or `a` in the list) is every session on this host, whatever tree it lives in
-    new	start a session; `new <title>` names it, else the planner names it from the first prompt
-    open	open a session: `open c3`; alone it lists them
-    resume	reopen a session: `resume c3`; alone it lists them; an interrupted turn runs again
-    delete	delete a session: `delete c3`; alone, the one you are in
-    prune	deletes the sessions nobody used, the untitled and the empty; `prune all` deletes every session; the open one stays
-    settings	backend, models per role, default workflow, max tokens, approve mode
-    setup	the guided walk: backend, address, key, a gateway test, roles, approve, theme, layout
-    auto	approve mode: `auto` (policy asks answer themselves), `all`, `ask`; alone it cycles
-    roots	trees the file hands may read besides this one: `roots add ~/code/x`, `roots clear`; alone it lists
-    ui	the screen: `ui theme dark|light|mono|<defined>`, `ui layout side|stack`, `ui side left|right`; `ui save|load <name>`, `ui profiles`
-    pov	read the session as one participant: `pov backend` shows its briefs, its thinking, its calls and its answers, only its events and its own toolset, and what you type goes to it; `pov off` is everyone. `v` in the participants pane does the same
-    events	the event log, every session
-    agents	the agents on this host, live or gone: enter attaches to a live one, or opens a gone one's record
-    role	which model answers for a role: `role do.deep sonnet@claude` binds one (`model`, or `model@gateway`), `role do.deep default` unbinds it; alone it lists them. A participant takes a role with `/meta role <name> <role>`
-    usage	the last seven days per gateway: tokens, calls and cost where the gateway states it, every gateway side by side
-    gateways	the gateways, each with a page of its own: backend, address or command, key slot, a test; also a row of :settings
-    mcp	the MCP servers whose tools the main thread is offered, each with a page: url, token file, the tools listed; also a row of :settings
-    hats	the hats kept: the context a speaker wears, one layer of its system prompt; a page each, and w puts one on this session's main thread
-    participants	the participants kept to bring into any session (/meta add <name>): role, brief, cadence, hat; a page each
-    attach	follow another agent: `attach <id>`; the agent this screen started keeps running
-    help	keys and commands
-    detach	leave: the screen goes, the agent it started keeps running (:agents lists it, a screen attaches again)
-    stop	end an agent: `stop <id>`; alone, the one followed
-    quit	leave wand
-    """;
 
 const SESSION_KEYS: String = """
     type and enter        send a prompt; up and down recall earlier prompts
@@ -1339,56 +1288,42 @@ locus Wand {
     /// The command list of the open prompt's scope.
 
     fn scope_commands() -> String {
-        return if self.prompt == ":" { WAND_COMMANDS } else { SESSION_COMMANDS };
+        return if self.prompt == ":" { core::WAND_COMMANDS } else { core::SESSION_COMMANDS };
     }
 
     /// Rename the session you are in.
 
     fn command(scope: String, text: String) -> Bool {
-        let (verb, rest) = std::str::cut(text, " ") or { (text, "") };
-        let canon = core::canon_verb(verb);
-        if len(canon) > 0 && canon != "help" {
-            let session_verb = core::command_known(SESSION_COMMANDS, canon);
-            let wand_verb = core::command_known(WAND_COMMANDS, canon);
-            if scope == "/" && !session_verb && wand_verb {
-                self.say_flash(
-                    ":" + canon
-                        + " is a wand command, it leaves this session or acts on all of wand: type : then "
-                        + canon,
-                );
-                return false;
-            }
-            if scope == ":" && !wand_verb && session_verb && canon != "review" {
-                self.say_flash(
-                    "/" + canon + " acts on the session you are in: type / then " + canon,
-                );
-                return false;
-            }
+        let cmd = core::parse_command(scope, text);
+        let rest = cmd.rest;
+        let why = core::scope_refusal(cmd);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return false;
         }
-        return match verb {
-            "" -> false,
-            "q" | "quit" | "exit" -> {
+        return match cmd.verb {
+            .Quit -> {
                 if self.owns_agent {
                     self.send("", "quit");
                     self.quit_sent = true;
                 }
                 true
             },
-            "detach" -> {
+            .Detach -> {
                 // the screen goes, the agent stays: :agents lists it, a screen attaches again
                 self.owns_agent = false;
                 true
             },
-            "stop" -> {
+            .Stop -> {
                 self.stop_agent(rest);
                 false
             },
-            "help" | "h" | "?" -> {
+            .Help -> {
                 self.back = self.view;
                 self.view = View::Help;
                 false
             },
-            "conversations" | "conv" | "c" | "list" | "ls" -> {
+            .Conversations -> {
                 if std::str::trim(rest) == "all" {
                     self.open_everywhere();
                 } else {
@@ -1396,112 +1331,117 @@ locus Wand {
                 }
                 false
             },
-            "everywhere" | "all" -> {
+            .Everywhere -> {
                 self.open_everywhere();
                 false
             },
-            "agents" | "ag" -> {
+            .Agents -> {
                 self.load_agents();
                 self.agent_sel = 0;
                 self.back = self.view;
                 self.view = View::Agents;
                 false
             },
-            "role" | "roles" -> {
+            .Role -> {
                 self.bind_role(rest);
                 false
             },
-            "usage" -> {
+            .Usage -> {
                 self.usage = core::week_usage(core::clock());
                 self.back = self.view;
                 self.view = View::Usage;
                 false
             },
-            "gateways" -> {
+            .Gateways -> {
                 self.open_listing(View::Gateways);
                 false
             },
-            "mcp" -> {
+            .Mcp -> {
                 self.open_listing(View::Mcps);
                 false
             },
-            "hats" -> {
+            .Hats -> {
                 self.adopt(core::load_settings());
                 self.open_listing(View::Hats);
                 false
             },
-            "participants" -> {
+            .Participants -> {
                 self.adopt(core::load_settings());
                 self.open_listing(View::Roster);
                 false
             },
-            "attach" -> {
-                let id = std::str::trim(rest);
-                if self.nerves {
-                    let r = self.listed(id);
-                    if len(r.id) == 0 {
-                        self.say_flash(
-                            "no agent " + id + " in the last listing; :agents lists them",
-                        );
-                    } else {
-                        self.attach(r);
-                    }
-                } else if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
-                    self.say_flash("no agent " + id + " here; :agents lists them");
+            .Attach -> {
+                if cmd.scope == core::Scope::Session {
+                    // where this session stands with the organization its tree is grafted into
+                    self.send(self.target_id(), "attach " + rest);
                 } else {
-                    let r = core::read_record(self.agents_root, id);
-                    if core::is_set(r.ended) {
-                        self.say_flash("agent " + id + " has ended; open its record from :agents");
+                    // follow another agent
+                    let id = std::str::trim(rest);
+                    if self.nerves {
+                        let r = self.listed(id);
+                        if len(r.id) == 0 {
+                            self.say_flash(
+                                "no agent " + id + " in the last listing; :agents lists them",
+                            );
+                        } else {
+                            self.attach(r);
+                        }
+                    } else if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
+                        self.say_flash("no agent " + id + " here; :agents lists them");
                     } else {
-                        self.attach(r); // whether it answers, the link will say
+                        let r = core::read_record(self.agents_root, id);
+                        if core::is_set(r.ended) {
+                            self.say_flash(
+                                "agent " + id + " has ended; open its record from :agents",
+                            );
+                        } else {
+                            self.attach(r); // whether it answers, the link will say
+                        }
                     }
+
                 }
                 false
             },
-            "auto" | "approve" -> {
+            .Auto -> {
                 self.set_approve(rest);
                 false
             },
-            "goal" -> {
+            .Goal -> {
                 self.send(self.target_id(), "goal " + rest);
                 false
             },
-            "flow" -> {
+            .Flow -> {
                 self.send(self.target_id(), "flow " + rest);
                 false
             },
-            "parallel" -> {
+            .Parallel -> {
                 self.send(self.target_id(), "parallel " + rest);
                 false
             },
-            "meta" -> {
+            .Meta -> {
                 self.send(self.target_id(), "meta " + rest);
                 false
             },
-            "hat" -> {
+            .Hat -> {
                 self.send(self.target_id(), "hat " + rest);
                 false
             },
-            "attach" -> {
-                self.send(self.target_id(), "attach " + rest);
-                false
-            },
-            "watch" -> {
+            .Watch -> {
                 self.send(self.target_id(), "watch " + rest);
                 false
             },
-            "compact" -> {
+            .Compact -> {
                 self.send(self.target_id(), "compact");
                 false
             },
-            "admin" -> {
+            .Admin -> {
                 self.send(self.target_id(), "admin " + rest);
                 if self.pov == "planner" {
                     self.set_pov("");
                 }
                 false
             },
-            "plan" -> {
+            .Plan -> {
                 // plan mode: the prompt goes to the planner, and the screen reads as it does
                 let c = self.record.conversations.get(
                     self.record.index_of(self.target_id()),
@@ -1512,23 +1452,23 @@ locus Wand {
                 self.set_pov(if on { "planner" } else { "" });
                 false
             },
-            "ui" -> {
+            .Ui -> {
                 self.ui_command(rest);
                 false
             },
-            "pov" | "as" -> {
+            .Pov -> {
                 self.set_pov(std::str::trim(rest));
                 false
             },
-            "roots" -> {
+            .Roots -> {
                 self.set_roots(rest);
                 false
             },
-            "new" | "n" -> {
+            .New -> {
                 self.send("", "new " + rest);
                 false
             },
-            "resume" -> {
+            .Resume -> {
                 if len(rest) == 0 {
                     self.view = View::Conversations;
                     self.say_flash("pick the session to resume; enter opens it");
@@ -1537,7 +1477,7 @@ locus Wand {
                 }
                 false
             },
-            "open" | "o" -> {
+            .Open -> {
                 if len(rest) == 0 {
                     self.view = View::Conversations;
                 } else {
@@ -1545,15 +1485,15 @@ locus Wand {
                 }
                 false
             },
-            "title" -> {
+            .Title -> {
                 self.send(self.target_id(), "title " + rest);
                 false
             },
-            "events" | "ev" | "log" -> {
+            .Events -> {
                 self.view = View::Events;
                 false
             },
-            "workflow" | "wf" -> {
+            .Workflow -> {
                 if len(self.target_id()) > 0 {
                     self.current = self.target_id();
                     self.back = self.view;
@@ -1563,33 +1503,33 @@ locus Wand {
                 }
                 false
             },
-            "amend" -> {
+            .Amend -> {
                 self.send(self.target_id(), "amend " + rest);
                 false
             },
-            "review" | "rv" -> {
+            .Review -> {
                 self.back = self.view;
                 self.view = View::Review;
                 self.amend_sel = 0;
                 false
             },
-            "step" -> {
+            .Step -> {
                 self.send(self.target_id(), "step " + rest);
                 false
             },
-            "settings" | "set" | "s" -> {
+            .Settings -> {
                 self.open_form(View::Settings);
                 false
             },
-            "setup" | "onboard" -> {
+            .Setup -> {
                 self.open_setup(true);
                 false
             },
-            "prune" -> {
+            .Prune -> {
                 self.send("", "prune " + rest);
                 false
             },
-            "delete" | "rm" -> {
+            .Delete -> {
                 let id = if len(rest) > 0 { rest } else { self.target_id() };
                 if self.record.index_of(id) < 0 {
                     self.say_flash("no conversation " + id);
@@ -1598,13 +1538,15 @@ locus Wand {
                 }
                 false
             },
-            "config" | "cfg" | "e" -> {
+            .Config -> {
                 let id = if len(rest) > 0 { rest } else { self.target_id() };
                 self.open_config(id);
                 false
             },
-            _ -> {
-                self.say_flash("unknown command: " + verb);
+            .Other(word) -> {
+                if len(word) > 0 {
+                    self.say_flash("unknown command: " + word);
+                }
                 false
             },
         };
@@ -1796,8 +1738,8 @@ locus Wand {
                 };
                 let canon = core::canon_verb(verb);
                 if len(canon) > 0
-                    && (core::command_known(SESSION_COMMANDS, canon)
-                            || core::command_known(WAND_COMMANDS, canon))
+                    && (core::command_known(core::SESSION_COMMANDS, canon)
+                            || core::command_known(core::WAND_COMMANDS, canon))
                 {
                     return self.command(line[0..1], line[1..len(line)]);
                 }
@@ -1936,7 +1878,7 @@ locus Wand {
         row = row + 1;
         s.put(2, row, "/ commands   this session   (tab completes)", -1, -1, BOLD);
         row = row + 1;
-        for line in std::str::lines(SESSION_COMMANDS) {
+        for line in std::str::lines(core::SESSION_COMMANDS) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
             s.put(4, row, ui::fit("/" + name, 22), self.pal.prompt, -1, 0);
             s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
@@ -1948,7 +1890,7 @@ locus Wand {
         row = row + 1;
         s.put(2, row, ": commands   wand, and the other sessions", -1, -1, BOLD);
         row = row + 1;
-        for line in std::str::lines(WAND_COMMANDS) {
+        for line in std::str::lines(core::WAND_COMMANDS) {
             let (name, about) = std::str::cut(line, "\t") or { (line, "") };
             s.put(4, row, ui::fit(":" + name, 22), self.pal.prompt, -1, 0);
             s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
