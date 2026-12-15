@@ -4,6 +4,8 @@
 # (a `v*` tag) and nightly.yml (main, daily). Targets: Linux x86_64 and
 # arm64 on ubuntu-24.04 (its glibc, 2.39, is the floor), macOS Apple
 # Silicon on macos-15; Intel Mac runs the arm64 binary under Rosetta.
+# Built for the target's portable baseline (x86-64-v3 on x86_64), not
+# for the runner's CPU.
 
 name: build-binaries
 
@@ -43,7 +45,14 @@ jobs:
         with:
           version: ${{ inputs.hale }}
       - name: Build
-        run: hale build ./agent && hale build ./tui && hale build ./legs
+        # for any machine of the target, not the runner: hale tunes to the host
+        # by default, and a runner with AVX-512 makes a binary that dies with
+        # SIGILL on one without it. portable is x86-64-v3 (AVX2) on x86_64,
+        # generic on arm64
+        run: |
+          hale build --target-cpu portable ./agent
+          hale build --target-cpu portable ./tui
+          hale build --target-cpu portable ./legs
       - name: Pack
         shell: bash
         run: |

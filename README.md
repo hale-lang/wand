@@ -72,7 +72,7 @@ and puts `wand`, `wand-agent` and `wand-legs` in `~/.local/bin`
 # macOS (Apple Silicon; an Intel Mac runs the arm64 build under Rosetta)
 curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
 
-# Linux (x86_64 or arm64, glibc 2.39 or newer)
+# Linux (x86_64 with AVX2, or arm64; glibc 2.39 or newer)
 curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
 ```
 
@@ -128,6 +128,13 @@ hale build ./agent && hale build ./tui && hale build ./legs
 `~/.hale/bin` (`$HALE_INSTALL/bin`) holds another, and changes nothing
 else. Any patches in `vendor-patches/` go over the fetched deps, as
 [its README](vendor-patches/README.md) says.
+
+A build is tuned to the CPU it is built on, so it may not run on another
+machine: one built where there is AVX-512 dies with SIGILL where there is
+none. For a binary to take elsewhere, build with `--target-cpu portable`
+(`hale build --target-cpu portable ./tui`, and the same for the agent and
+legs), as the released ones are: x86-64-v3 (AVX2) on x86_64, generic on
+arm64.
 
 Or take a build: every [release](https://github.com/hale-lang/wand/releases)
 (`v*`) and every nightly (`nightly-YYYY-MM-DD`, the newest fourteen kept)
