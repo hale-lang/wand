@@ -1,0 +1,186 @@
+// `:ui`: the screen's theme, layout and side, a layout of your own, and
+// saved profiles of all of them. What each ask changes in the settings and
+// what it answers are worked out here; the screen saves and says them.
+
+/// What `:ui` asks. Alone it shows the screen's settings.
+@wire_case(snake)
+type UiVerb = enum {
+    Show,
+    /// A layout for this screen alone, unsaved.
+    Here,
+    /// A layout of your own, saved; alone it shows the one in force.
+    Spec,
+    Profiles,
+    Save,
+    Load,
+    Theme,
+    Layout,
+    Side,
+    Other(String) `json:",other"`,
+};
+
+const UI_USAGE: String = "ui theme <name> · ui layout side|stack · ui side left|right · ui save|load <name> · ui profiles";
+
+fn ui_verb(word: String) -> UiVerb {
+    return if len(word) == 0 { UiVerb::Show } else { UiVerb::parse(word) };
+}
+
+/// What an ask of `:ui` comes to.
+type UiChange {
+    /// The settings to save, when `changed`.
+    settings: core::Settings = core::Settings { };
+    changed: Bool = false;
+    /// What to say: the answer, or why not.
+    said: String = "";
+    /// The divider's width a loaded profile brings; -1 leaves it.
+    side_w: Int = -1;
+    /// The agent reads the settings again: a layout is the agent's to report too.
+    agent_reads: Bool = false;
+}
+
+/// The themes there are: the shipped ones and the person's.
+fn theme_names(s: core::Settings) -> String {
+    let mut out = core::SHIPPED_THEMES;
+    for t in s.themes {
+        out = out + " " + t.name;
+    }
+    return out;
+}
+
+/// The screen's settings in one line.
+fn ui_summary(u: core::UiSettings) -> String {
+    return "ui: theme " + u.theme + " · layout " + u.layout + " · side " + u.orientation;
+}
+
+fn ui_said(said: String) -> UiChange {
+    return UiChange { said: said };
+}
+
+fn ui_saved(next: core::Settings, said: String) -> UiChange {
+    return UiChange { settings: next, changed: true, said: said };
+}
+
+/// What an ask changes and answers. `side_w` is the divider's width now,
+/// kept in a profile that is saved. `Here` is the screen's own and changes
+/// no settings.
+fn ui_change(s: core::Settings, verb: UiVerb, v: String, side_w: Int) -> UiChange {
+    let u = s.ui;
+    return match verb {
+        .Show -> ui_said(ui_summary(u) + "   (themes: " + theme_names(s) + ")"),
+        .Here -> ui_said(""),
+        .Spec -> ui_spec(s, v),
+        .Profiles -> {
+            let names = core::profile_names(s);
+            ui_said(
+                if len(names) == 0 {
+                    "no saved profiles; `/ui save <name>` keeps the screen as it is"
+                } else {
+                    "profiles: " + names
+                },
+            )
+        },
+        .Save -> {
+            if len(v) == 0 || v.contains(" ") {
+                ui_said("a profile name is one word: /ui save <name>")
+            } else {
+                let next = core::with_profile(s, core::UiProfile {
+                    name: v,
+                    layout: u.layout,
+                    orientation: u.orientation,
+                    theme: u.theme,
+                    side_w: side_w,
+                    spec: u.spec,
+                });
+                ui_saved(
+                    next,
+                    "saved profile " + v + ": theme " + u.theme + " · layout " + u.layout
+                        + " · side " + u.orientation
+                        + (if side_w > 0 { " · width " + to_string(side_w) } else { "" }),
+                )
+            }
+        },
+        .Load -> {
+            let pr = core::profile_named(s, v);
+            let names = core::profile_names(s);
+            if len(pr.name) == 0 {
+                ui_said(
+                    "no profile named " + v
+                        + (if len(names) > 0 { "; profiles: " + names } else { "" }),
+                )
+            } else {
+                let mut out = ui_saved(
+                    core::with_profile_applied(s, pr),
+                    "profile " + pr.name + ": theme " + pr.theme + " · layout " + pr.layout
+                        + " · side " + pr.orientation,
+                );
+                out.side_w = pr.side_w;
+                out
+            }
+        },
+        .Theme -> {
+            if len(v) == 0 {
+                ui_said(
+                    "theme: " + u.theme + "   themes: " + theme_names(s) + "   (:ui theme <name>)",
+                )
+            } else if !core::theme_known(s, v) {
+                ui_said("no theme named " + v + "; themes: " + theme_names(s))
+            } else {
+                ui_set(core::with_ui(s, "", "", v))
+            }
+        },
+        .Layout -> {
+            if len(v) == 0 {
+                ui_said("layout: " + u.layout + "   layouts: side stack")
+            } else if v != "side" && v != "stack" {
+                ui_said("layout is side or stack")
+            } else {
+                ui_set(core::with_ui(s, v, "", ""))
+            }
+        },
+        .Side -> {
+            if len(v) == 0 {
+                ui_said("side: " + u.orientation + "   sides: left right")
+            } else if v != "left" && v != "right" {
+                ui_said("side is left or right")
+            } else {
+                ui_set(core::with_ui(s, "", v, ""))
+            }
+        },
+        .Other(_) -> ui_said(UI_USAGE),
+    };
+}
+
+fn ui_set(next: core::Settings) -> UiChange {
+    return ui_saved(next, ui_summary(next.ui));
+}
+
+/// A layout of your own: alone, the one in force; `default`, the shipped one again.
+fn ui_spec(s: core::Settings, v: String) -> UiChange {
+    if len(v) == 0 {
+        return ui_said(
+            "layout spec: "
+                + (
+                    if len(s.ui.spec) > 0 {
+                        s.ui.spec
+                    } else {
+                        core::preset_layout(s.ui.layout, s.ui.orientation) + "  (the shipped one)"
+                    }
+                ),
+        );
+    }
+    let spec = if v == "default" { "" } else { v };
+    if len(spec) > 0 {
+        let parsed = core::parse_layout(spec);
+        if len(parsed.why) > 0 {
+            return ui_said(parsed.why);
+        }
+    }
+    let mut next = core::copy_settings(s);
+    next.ui.spec = spec;
+    let mut out = ui_saved(
+        next,
+        if len(spec) > 0 { "layout set" } else { "the shipped layout again" },
+    );
+    out.agent_reads = true;
+    return out;
+}
