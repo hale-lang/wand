@@ -114,7 +114,7 @@ locus Wand {
         admin_tools: core::Tools = core::Tools { };
         event_row: Int = 0;
         /// Which pane of the conversation view has the keys: ask | log | turns | tools
-        focus: String = "ask";
+        focus: ui::Focus = ui::Focus::Ask;
         /// A call waiting for your yes or no; its mailbox path is "" when none is.
         pending: core::ToolCalled = core::ToolCalled { };
         /// Asks behind the pending one, oldest first.
@@ -231,7 +231,7 @@ locus Wand {
         drag_end: Int = 0;
         sep_x: Int = -1;
         sep_left: Bool = false;
-        focus_order: String = "";
+        focus_order: bounded[ui::Focus; 16];
         /// The files the file and watch panes show, read again every few seconds.
         file_paths: bounded[String; 6];
         file_texts: bounded[String; 6];
@@ -1018,7 +1018,10 @@ locus Wand {
                 self.close_prompt();
                 return false;
             }
-            if self.view == View::Conversation && self.focus == "ask" && len(self.ask.value) > 0 {
+            if self.view == View::Conversation
+                && self.focus == ui::Focus::Ask
+                && len(self.ask.value) > 0
+            {
                 self.ask.set_value("");
                 self.hist_pos = -1;
                 return false;
@@ -1036,7 +1039,7 @@ locus Wand {
             return false;
         }
         let mid_sentence = self.view == View::Conversation
-            && self.focus == "ask"
+            && self.focus == ui::Focus::Ask
             && len(self.ask.value) > 0
             || len(self.prompt) > 0 || self.editing;
         if len(self.pending.ask_path) > 0
@@ -1149,7 +1152,7 @@ locus Wand {
         let x0 = e.x - 1;
         let y0 = e.y - 1;
         if y0 >= self.ask_row && y0 < self.ask_row + self.ask_rows {
-            self.focus = "ask";
+            self.focus = ui::Focus::Ask;
             self.ask.set_focus(true);
             return;
         }
@@ -1162,7 +1165,7 @@ locus Wand {
                 return;
             }
             let was = self.focus;
-            self.focus = "tools";
+            self.focus = ui::Focus::Tools;
             self.ask.set_focus(false);
             if e.shift {
                 let from = if self.tool_anchor < 0 { self.tool_sel } else { self.tool_anchor };
@@ -1178,7 +1181,7 @@ locus Wand {
                 self.tool_anchor = -1;
                 return;
             }
-            if was == "tools" && self.tool_sel == idx {
+            if was == ui::Focus::Tools && self.tool_sel == idx {
                 let _ = self.tools_pane_key(tui::Event { kind: "key", key: "enter" });
                 return;
             }
@@ -1193,15 +1196,15 @@ locus Wand {
                 return;
             }
             let was = self.focus;
-            self.focus = "events";
+            self.focus = ui::Focus::Events;
             self.ask.set_focus(false);
-            if was == "events" && self.ev_sel == idx {
+            if was == ui::Focus::Events && self.ev_sel == idx {
                 let _ = self.events_pane_key(tui::Event { kind: "key", key: "enter" });
                 return;
             }
             self.ev_sel = idx;
         }
-        self.focus = "log";
+        self.focus = ui::Focus::Transcript;
         self.ask.set_focus(false);
     }
 
@@ -1624,7 +1627,7 @@ locus Wand {
             if len(self.current) > 0 && self.record.index_of(self.current) >= 0 {
                 // back to the session that was open
                 self.view = View::Conversation;
-                self.focus = "ask";
+                self.focus = ui::Focus::Ask;
                 self.ask.set_focus(true);
                 return false;
             }
@@ -1653,7 +1656,7 @@ locus Wand {
             }
             return false;
         }
-        if e.key == "tab" && self.focus == "ask" && len(self.ask.value) == 0 {
+        if e.key == "tab" && self.focus == ui::Focus::Ask && len(self.ask.value) == 0 {
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
@@ -1668,15 +1671,15 @@ locus Wand {
         if e.key == "char" && e.ctrl && e.ch == 119 {
             self.focus = self.next_focus();
             self.pane_scroll = 0;
-            self.ask.set_focus(self.focus == "ask");
+            self.ask.set_focus(self.focus == ui::Focus::Ask);
             return false;
         }
         if e.key == "esc" {
-            if self.focus != "ask" {
-                if self.focus == "events" {
+            if self.focus != ui::Focus::Ask {
+                if self.focus == ui::Focus::Events {
                     self.ev_sel = -1; // leaving the pane lets it follow the tail again
                 }
-                self.focus = "ask";
+                self.focus = ui::Focus::Ask;
                 self.ask.set_focus(true);
                 return false;
             }
@@ -1689,17 +1692,14 @@ locus Wand {
             return false;
         }
         return match self.focus {
-            "events" -> self.events_pane_key(e),
-            "tools" -> self.tools_pane_key(e),
-            "flow" -> self.flow_pane_key(e),
-            "people" -> self.people_key(e),
-            "hat" -> self.hat_pane_key(e),
-            "log" -> self.log_pane_key(e, s),
-            _ -> if std::str::starts_with(self.focus, "x:") {
-                self.extra_pane_key(e)
-            } else {
-                self.ask_key(e, s)
-            },
+            .Events -> self.events_pane_key(e),
+            .Tools -> self.tools_pane_key(e),
+            .Flow -> self.flow_pane_key(e),
+            .People -> self.people_key(e),
+            .Hat -> self.hat_pane_key(e),
+            .Transcript -> self.log_pane_key(e, s),
+            .Pane(_) -> self.extra_pane_key(e),
+            .Ask -> self.ask_key(e, s),
         };
     }
 
@@ -1953,7 +1953,7 @@ locus Wand {
         let n = self.conv_event_count(self.current);
         if e.key == "esc" {
             self.view = View::Conversation;
-            self.focus = "events";
+            self.focus = ui::Focus::Events;
             self.ev_sel = self.open_event;
             return false;
         }
@@ -3220,12 +3220,12 @@ locus Wand {
             }
             if self.view == View::Person {
                 self.view = self.back;
-                self.focus = "people";
+                self.focus = ui::Focus::People;
                 return false;
             }
             self.view = self.back;
             if self.back == View::Conversation {
-                self.focus = "ask";
+                self.focus = ui::Focus::Ask;
                 self.ask.set_focus(true);
             }
             self.back = View::Conversations;
@@ -3322,7 +3322,7 @@ locus Wand {
             if e.key == "char" && e.ch == 100 && !q.builtin {
                 self.send(self.target_id(), "meta drop " + q.name);
                 self.view = self.back;
-                self.focus = "people";
+                self.focus = ui::Focus::People;
                 return false;
             }
         }
@@ -3644,7 +3644,7 @@ locus Wand {
                 // opened by its command: back to where the person was
                 self.view = self.list_from;
                 if self.view == View::Conversation {
-                    self.focus = "ask";
+                    self.focus = ui::Focus::Ask;
                     self.ask.set_focus(true);
                 }
                 return false;
@@ -4148,7 +4148,7 @@ locus Wand {
         self.tools_x0 = 0;
         self.tools_x1 = 0;
         self.sep_x = -1;
-        self.focus_order = "";
+        self.focus_order.clear();
         self.b_axis.clear();
         self.b_pos.clear();
         self.b_lo.clear();
@@ -4180,7 +4180,7 @@ locus Wand {
                 1,
                 ask_y,
                 prefix,
-                if self.focus == "ask" { self.pal.prompt } else { -1 },
+                if self.focus == ui::Focus::Ask { self.pal.prompt } else { -1 },
                     -1,
                 BOLD,
             );
@@ -4297,7 +4297,7 @@ locus Wand {
     fn draw_flow_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
         let flow = self.record.workflow_of(self.current);
         let r = self.record.run_of(self.current);
-        self.draw_pane_title(s, x, y, w, ui::flow_title(flow, r), self.focus == "flow");
+        self.draw_pane_title(s, x, y, w, ui::flow_title(flow, r), self.focus == ui::Focus::Flow);
         ui::draw_flow(s, x, y + 1, w, h - 1, flow, r, self.pal_of("flow"));
     }
 
@@ -4379,7 +4379,7 @@ locus Wand {
         if h <= 0 {
             return;
         }
-        let focused = self.focus == "hat";
+        let focused = self.focus == ui::Focus::Hat;
         self.draw_pane_title(s, x, y, w, "Hats", focused);
         let worn = self.main_worn();
         ui::draw_hats(
@@ -4464,7 +4464,7 @@ locus Wand {
         }
         let list = self.people(self.current);
         let n = list.count();
-        self.draw_pane_title(s, x, y, w, "Participants", self.focus == "people");
+        self.draw_pane_title(s, x, y, w, "Participants", self.focus == ui::Focus::People);
         let sel = if self.people_sel >= n { n - 1 } else { self.people_sel };
         let busy = if self.agent_down {
             ","
@@ -4540,7 +4540,7 @@ locus Wand {
             w,
             h - 1,
             lines,
-            if self.focus == "people" { sel } else { -1 },
+            if self.focus == ui::Focus::People { sel } else { -1 },
             now,
             pal,
         );
@@ -5094,15 +5094,8 @@ locus Wand {
         if h < 2 || w < 8 {
             return;
         }
-        let focus = match n.name {
-            "transcript" -> "log",
-            "events" | "tools" | "flow" | "people" | "hat" -> n.name,
-            _ -> "x:" + n.name + ":" + n.arg, // a log, file or watch pane: focus scrolls it
-        };
-        if len(focus) > 0 && !std::str::contains("," + self.focus_order + ",", "," + focus + ",") {
-            self.focus_order = self.focus_order + (if len(self.focus_order) > 0 { "," } else { "" })
-                + focus;
-        }
+        let focus = ui::focus_of_leaf(n.name, n.arg);
+        self.focus_order = ui::with_focus(self.focus_order, focus);
         if n.name == "transcript" {
             self.log_x = x;
             self.draw_pane_title(
@@ -5115,7 +5108,7 @@ locus Wand {
                 } else {
                     "Transcript"
                 },
-                self.focus == "log",
+                self.focus == ui::Focus::Transcript,
             );
             self.draw_transcript(s, y + 1, w, h - 1);
         } else if n.name == "events" {
@@ -5149,24 +5142,23 @@ locus Wand {
     }
 
     /// The pane after the focused one, in the layout's order; the prompt closes the ring.
-    fn next_focus() -> String {
-        let mut take = self.focus == "ask";
-        for name in std::str::split(self.focus_order, ",") {
-            if take && len(name) > 0 {
-                return name;
-            }
-            if name == self.focus {
-                take = true;
-            }
-        }
-        return "ask";
+    fn next_focus() -> ui::Focus {
+        return ui::next_focus(self.focus_order, self.focus);
     }
 
     /// A view of the event log: the events whose kind, thread, purpose or status
     /// holds one of the words, latest at the bottom.
     // @unbounded: a walk back over the session's events until the pane is full
     @unbounded
-    fn draw_log_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int, words: String, focus: String) {
+    fn draw_log_pane(
+        s: tui::Screen,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        words: String,
+        focus: ui::Focus
+    ) {
         let here = self.focus == focus;
         let back = if here { self.pane_scroll } else { 0 };
         self.draw_pane_title(s, x, y, w, "Log[" + words + "]" + ui::scroll_hint(here, back), here);
@@ -5232,7 +5224,7 @@ locus Wand {
         h: Int,
         path: String,
         title: String,
-        focus: String
+        focus: ui::Focus
     ) {
         let here = self.focus == focus;
         let back = if here { self.pane_scroll } else { 0 };
@@ -5402,7 +5394,7 @@ locus Wand {
         } else {
             "Events[" + to_string(n) + "]" + whose
         };
-        self.draw_pane_title(s, x, y, w, title, self.focus == "events" || pinned);
+        self.draw_pane_title(s, x, y, w, title, self.focus == ui::Focus::Events || pinned);
         if n == 0 {
             s.put(x, y + 1, "nothing yet", -1, -1, DIM);
             return;
@@ -5420,7 +5412,7 @@ locus Wand {
         let mut i = first;
         while i < n && i - first < rows {
             let e = self.conv_event_at(self.current, i);
-            let selected = self.focus == "events" && self.ev_sel == i;
+            let selected = self.focus == ui::Focus::Events && self.ev_sel == i;
             ui::draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
             i = i + 1;
         }
@@ -5432,7 +5424,7 @@ locus Wand {
         let n = self.shown_len();
         let marked = self.marked_count();
         let to = self.pov_person();
-        let focused = self.focus == "tools";
+        let focused = self.focus == ui::Focus::Tools;
         let title = ui::tools_title(n, marked, admin, self.settings.approve, to, focused);
         self.draw_pane_title(s, x, y, w, title, focused);
         // the scoreboard: this session's calls per hand, which are in flight, and when each last ran
@@ -5597,7 +5589,7 @@ locus Wand {
         s.fill(0, y, w, 1, -1);
         if len(self.pending.ask_path) > 0 {
             let typing = self.view == View::Conversation
-                && self.focus == "ask"
+                && self.focus == ui::Focus::Ask
                 && len(self.ask.value) > 0;
             s.put(
                 1,

@@ -1,0 +1,58 @@
+// Which part of the conversation view has the keys: the prompt, or one of
+// the panes the layout shows. ctrl-w goes round them in the layout's order.
+
+type Focus = enum {
+    /// The prompt line.
+    Ask,
+    Transcript,
+    Events,
+    Tools,
+    Flow,
+    People,
+    Hat,
+    /// A log, file or watch pane of the layout, by its leaf (`log[ops guard]`): keys scroll it.
+    Pane(String),
+};
+
+/// The focus a pane of the layout takes; a pane that takes none (the strip) is the prompt's.
+fn focus_of_leaf(name: String, arg: String) -> Focus {
+    return match name {
+        "transcript" -> Focus::Transcript,
+        "events" -> Focus::Events,
+        "tools" -> Focus::Tools,
+        "flow" -> Focus::Flow,
+        "people" -> Focus::People,
+        "hat" -> Focus::Hat,
+        "strip" -> Focus::Ask,
+        _ -> Focus::Pane(name + "[" + arg + "]"),
+    };
+}
+
+/// The focus after `now` in the layout's order; after the last, the prompt.
+fn next_focus(order: bounded[Focus; 16], now: Focus) -> Focus {
+    let mut take = now == Focus::Ask;
+    for f in order {
+        if take {
+            return f;
+        }
+        if f == now {
+            take = true;
+        }
+    }
+    return Focus::Ask;
+}
+
+/// The order with a focus added once, in the order panes are drawn.
+fn with_focus(order: bounded[Focus; 16], f: Focus) -> bounded[Focus; 16] {
+    let mut out = order;
+    if f == Focus::Ask {
+        return out;
+    }
+    for have in order {
+        if have == f {
+            return out;
+        }
+    }
+    out.push(f) or discard;
+    return out;
+}
