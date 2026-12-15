@@ -35,7 +35,7 @@ jobs:
       - name: The fleet's claims hold
         run: hale fleet check
       - name: Test the shared seeds
-        run: hale test ./core && hale test ./hands && hale test ./model && hale test ./ui
+        run: hale test ./core && hale test ./hands && hale test ./model && hale test ./ui && hale test ./loop
       - name: The generated files are their sources'
         run: |
           bash hands/tools.sh >/dev/null
