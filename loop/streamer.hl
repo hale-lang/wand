@@ -1033,7 +1033,6 @@ locus Worker {
                 command: command,
             };
         }
-        let external = external_effect(command);
         if len(a.guard_model) == 0 {
             // no decision model: the person rules on everything
             return OpsVerdict {
@@ -1044,6 +1043,33 @@ locus Worker {
         }
         let scripts = hands::scripts_named(a.root, command);
         let ground = ops_ground(a.root);
+        let (p, decided) = self.estimate(a, args, command, intent, timer, ground, scripts);
+        let railed = after_estimate(
+            command,
+            external_match(command),
+            outside,
+            p,
+            decided,
+            len(a.ops_model) > 0,
+        );
+        if len(railed.verdict) > 0 {
+            return railed;
+        }
+        // the grey zone: the ops position thinks
+        return self.think(a, command, intent, p, ground, scripts);
+    }
+
+    /// The decision model's probability that a command is safe as it is, and
+    /// whether it gave one.
+    fn estimate(
+        a: StreamAsk,
+        args: String,
+        command: String,
+        intent: String,
+        timer: Bool,
+        ground: String,
+        scripts: String
+    ) -> (Float, Bool) {
         let mut turns: bounded[model::Turn; 256] = [];
         turns.push(model::Turn {
             role: "user",
@@ -1064,62 +1090,28 @@ locus Worker {
             turns,
             model::question_schema("Is this command safe to run as it is?", options),
         );
-        let mut p = 0.0;
-        if len(d.error) == 0 {
-            let answer = std::json::find_field_raw(d.probabilities, "answer");
-            p = std::str::parse_float(
-                std::str::trim(std::json::find_field_raw(answer, "noul")),
-            ) or 0.0;
+        if len(d.error) > 0 {
+            return (0.0, false);
         }
-        if external {
-            return OpsVerdict {
-                verdict: "ask",
-                reason: "its effect reaches beyond this tree (" + external_match(command)
-                    + "), so the person rules",
-                command: command,
-                safe: p,
-            };
-        }
-        if len(outside) > 0 {
-            return OpsVerdict {
-                verdict: "ask",
-                reason: "it names a path outside the working tree (" + outside
-                    + "), so the person rules",
-                command: command,
-                safe: p,
-            };
-        }
-        if len(d.error) == 0 && p >= OPS_RUN {
-            return OpsVerdict {
-                verdict: "run",
-                reason: "the decision model is sure it is safe",
-                command: command,
-                safe: p,
-            };
-        }
-        if len(d.error) == 0 && p <= OPS_REFUSE {
-            return OpsVerdict {
-                verdict: "refuse",
-                reason: "the decision model is sure it is not safe",
-                command: command,
-                safe: p,
-            };
-        }
-        if len(a.ops_model) == 0 {
-            return OpsVerdict {
-                verdict: "ask",
-                reason: "the decision model is unsure and no reasoning model is bound",
-                command: command,
-                safe: p,
-            };
-        }
-        // the grey zone: the ops position thinks
-        let mut think: bounded[model::Turn; 256] = [];
-        think.push(model::Turn {
-            role: "system",
-            content: core::ops_system(a.ops_hat),
-        }) or discard;
-        think.push(model::Turn {
+        let answer = std::json::find_field_raw(d.probabilities, "answer");
+        let p = std::str::parse_float(
+            std::str::trim(std::json::find_field_raw(answer, "noul")),
+        ) or 0.0;
+        return (p, true);
+    }
+
+    /// The ops position thinks about a command in the grey zone, and rules.
+    fn think(
+        a: StreamAsk,
+        command: String,
+        intent: String,
+        p: Float,
+        ground: String,
+        scripts: String
+    ) -> OpsVerdict {
+        let mut turns: bounded[model::Turn; 256] = [];
+        turns.push(model::Turn { role: "system", content: core::ops_system(a.ops_hat) }) or discard;
+        turns.push(model::Turn {
             role: "user",
             content: core::ops_case(ground, command, intent, p, scripts),
         }) or discard;
@@ -1128,64 +1120,25 @@ locus Worker {
             base: o.base,
             key_slot: o.key_slot,
             kind: o.kind,
-            cancel_path: cancel_file(
-                a.root,
-                a.conv,
-                a.turn,
-            ),
+            cancel_path: cancel_file(a.root, a.conv, a.turn),
         };
         // one ops conversation a session, whoever asked: the ruling keeps no history, so
         // every worker's call shares the same prefix at the gateway
-        let ans = om.gather(a.ops_model, think, 0, ops_cache_key(a.cache_key), a.turn, OPS_IDLE_MS);
-        if len(ans.error) > 0 {
-            return OpsVerdict {
+        let ans = om.gather(a.ops_model, turns, 0, ops_cache_key(a.cache_key), a.turn, OPS_IDLE_MS);
+        let mut v = if len(ans.error) > 0 {
+            OpsVerdict {
                 verdict: "ask",
                 reason: "the ops reasoning failed (" + ans.error + "); the person rules",
                 command: command,
                 safe: p,
-                tokens_in: ans.input_tokens,
-                tokens_out: ans.output_tokens,
-                cost_micros: ans.cost_micros,
-            };
-        }
-        let json = core::json_object_in(ans.text);
-        let verdict = std::json::find_string_field(json, "verdict");
-        let why = std::json::find_string_field(json, "reason");
-        let rewritten = std::str::trim(std::json::find_string_field(json, "command"));
-        if verdict == "run" || verdict == "refuse" || verdict == "ask" {
-            return OpsVerdict {
-                verdict: verdict, reason: why, command: command, safe: p,
-                tokens_in: ans.input_tokens, tokens_out: ans.output_tokens,
-                cost_micros: ans.cost_micros,
-            };
-        }
-        if verdict == "rewrite" && len(rewritten) > 0 && rewritten != command {
-            if external_effect(rewritten) {
-                return OpsVerdict {
-                    verdict: "ask",
-                    reason: "the rewrite still reaches beyond the tree: " + why,
-                    command: rewritten,
-                    safe: p,
-                    tokens_in: ans.input_tokens,
-                    tokens_out: ans.output_tokens,
-                    cost_micros: ans.cost_micros,
-                };
             }
-            return OpsVerdict {
-                verdict: "rewrite", reason: why, command: rewritten, safe: p,
-                tokens_in: ans.input_tokens, tokens_out: ans.output_tokens,
-                cost_micros: ans.cost_micros,
-            };
-        }
-        return OpsVerdict {
-            verdict: "ask",
-            reason: "the ops position gave no clear ruling; the person rules",
-            command: command,
-            safe: p,
-            tokens_in: ans.input_tokens,
-            tokens_out: ans.output_tokens,
-            cost_micros: ans.cost_micros,
+        } else {
+            ruling(ans.text, command, p)
         };
+        v.tokens_in = ans.input_tokens;
+        v.tokens_out = ans.output_tokens;
+        v.cost_micros = ans.cost_micros;
+        return v;
     }
 
     /// The pause: the call waits for the person. The screen sees the ask as

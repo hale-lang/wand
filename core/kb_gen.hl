@@ -412,7 +412,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/gate.hl",
       "title": "module loop/gate.hl",
-      "text": "What becomes of a tool call between the model's asking and the hand's\nrunning: whether it may run, whether the person is asked, what the\nmodel is told when it does not run, and how what it printed is handed\nback.\n\nDeclares: Gate, Asking, asking, refusal, delivered, Performed, receipt_status"
+      "text": "What becomes of a tool call between the model's asking and the hand's\nrunning: whether it may run, whether the person is asked, what the\nmodel is told when it does not run, and how what it printed is handed\nback.\n\nDeclares: Gate, Asking, asking, refusal, delivered, Performed, receipt_status, after_estimate, ruling"
      },
      {
       "topic": "module/loop/mcp.hl",
