@@ -1,0 +1,115 @@
+// Status: a thread keeps its own record with the Status hands; the harness
+// keeps what it measures; the person answers a need and sets a goal; a cap
+// pushes out the least urgent; every thread reads the organization each turn.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "status" };
+    let _ = w.new_session();
+    let me = w.agent_id();
+    std::test::assert(len(me) > 0, "the agent is registered");
+
+    // a thread declares what it is doing and what it needs
+    w.script(
+        e2e::call(
+            "look at main.txt",
+            1,
+            "Status__set",
+            r#"{"key":"now","text":"reading main.txt"}"#,
+        )
+            + e2e::call(
+                "look at main.txt",
+                1,
+                "Status__set",
+                r#"{"key":"needs","text":"may I rewrite main.txt?"}"#,
+            )
+            + e2e::say("look at main.txt", "Waiting on you."),
+    );
+    let first = w.prompt("look at main.txt");
+    std::test::assert_eq_str(
+        w.calls(first),
+        "Status::set:ok Status::set:ok",
+        "the status hands run without asking anyone",
+    );
+    let mine = w.status_of(me, "needs");
+    std::test::assert_eq_str(core::field_of(mine, "now").text, "reading main.txt", "now is kept");
+    let need = core::field_of(mine, "needs");
+    std::test::assert(
+        need.kind == core::FieldKind::Gate && need.to == "person",
+        "the need asks the person",
+    );
+    std::test::assert_eq_str(mine.parent, "person", "a person's agent is the person's child");
+    std::test::assert(
+        len(core::field_of(mine, "state").text) > 0,
+        "the harness keeps the session's state",
+    );
+
+    // the person answers: the gate goes, and main hears the answer as a prompt
+    w.script(e2e::say("answers your need", "Rewriting it, then."));
+    w.command("status answer " + me + " yes, go ahead");
+    let answered = w.settle();
+    std::test::assert(answered > first, "the answer is a turn of its own");
+    std::test::assert(
+        len(
+            w.request_with("The person answers your need (may I rewrite main.txt?): yes, go ahead"),
+        ) > 0,
+        "main reads the question and the answer",
+    );
+    std::test::assert(
+        !core::has_field(w.status_of(me, "now"), "needs"),
+        "the need is gone once answered",
+    );
+
+    // the person's goal for the agent, read by main in its next turn
+    w.command("status goal keep main.txt short");
+    let person = w.status_of("person", "goals");
+    let goal = core::field_of(person, "goals").items.at(0) or core::Item { };
+    std::test::assert(
+        goal.to == me && goal.text == "keep main.txt short",
+        "the goal is bound to the agent",
+    );
+
+    // a list past its cap pushes out the least urgent; an entry that is not there is refused
+    let mut rules = "";
+    let mut k = 0;
+    while k < 4 {
+        rules = rules + e2e::call(
+            "raise concerns",
+            1,
+            "Status__entry",
+            "{\"key\":\"concerns\",\"text\":\"concern " + to_string(k) + "\",\"pri\":"
+                + to_string(if k == 0 { 3 } else { 1 }) + "}",
+        );
+        k = k + 1;
+    }
+    rules = rules
+        + e2e::call(
+            "raise concerns",
+            1,
+            "Status__entry",
+            r#"{"key":"concerns","op":"drop","id":"C-99"}"#,
+        )
+        + e2e::say("raise concerns", "Raised.");
+    w.script(rules);
+    let raised = w.prompt("raise concerns");
+    let after = w.status_of(me, "refused");
+    std::test::assert_eq_int(
+        core::field_of(after, "concerns").items.count(),
+        core::CONCERNS_CAP,
+        "concerns are capped",
+    );
+    let dropped = after.dropped.at(0) or core::Dropped { };
+    std::test::assert_eq_str(dropped.item.text, "concern 0", "the least urgent was pushed out");
+    std::test::assert(
+        core::field_of(after, "refused").text.contains("no entry C-99"),
+        "a drop of an entry that is not there is kept as refused: "
+            + core::field_of(after, "refused").text,
+    );
+    let asked = w.asked("raise concerns");
+    std::test::assert(
+        asked.contains("goal for you [G-1]"),
+        "main reads the person's goal each turn",
+    );
+    std::test::assert(raised > answered, "and the turn ran");
+}

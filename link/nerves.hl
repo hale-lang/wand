@@ -11,6 +11,9 @@ import "vendor/pond/realtime/nats" as nats;
 /// The stream the legs keep rows and presence in.
 const STREAM: String = "WAND";
 
+/// The stream that keeps each status record's latest copy.
+const STATUS_STREAM: String = "WAND_STATUS";
+
 locus NervesEar {
     params {
         url: String = "";
@@ -140,6 +143,38 @@ locus NervesEar {
             };
         }
         core::AgentsListed <- l;
+        self.statuses();
+    }
+
+    /// Every status record's latest copy on the nerves, carried to the sayer as
+    /// each agent's own frames are: what the screen's organization shows.
+    fn statuses() {
+        self.made = self.made + 1;
+        let name = "wand-screen-" + to_string(std::process::pid()) + "-" + to_string(self.made);
+        nats::js_consumer_create(
+            self.client,
+            STATUS_STREAM,
+            nats::ConsumerSpec {
+                durable: name,
+                filter: self.root + ".*.*.wand.status.*",
+                deliver: "last_per_subject",
+            },
+        ) or {
+            return; // no status stream on these nerves: the legs there are older
+        };
+        let mut more = true;
+        while more {
+            let m = nats::js_next(self.client, STATUS_STREAM, name, 300) or {
+                more = false;
+                continue;
+            };
+            nats::js_ack(self.client, m) or discard;
+            Carried <- Frame {
+                agent: "",
+                subject: "wand.status",
+                payload: std::str::from_bytes(m.data),
+            };
+        }
     }
 
     /// The agent's rows from the stream, then its live frames.
@@ -227,9 +262,11 @@ locus NervesEar {
         if !std::str::starts_with(m.subject, self.pre) {
             return;
         }
+        let sub = m.subject[len(self.pre)..len(m.subject)];
         Carried <- Frame {
             agent: "",
-            subject: m.subject[len(self.pre)..len(m.subject)],
+            // a record's own subject, `wand.status.<thread>`, is said as the status it is
+            subject: if std::str::starts_with(sub, "wand.status.") { "wand.status" } else { sub },
             payload: std::str::from_bytes(m.data),
         };
     }

@@ -1,0 +1,250 @@
+// A record of status: what a writer declares, what the harness keeps for
+// itself, the caps on the organization's lists and what they push out, and
+// what each writer reads of the others.
+import ".." as core;
+
+fn at(sec: Int) -> Time {
+    return `2026-12-15T12:00:00Z` + sec * 1s;
+}
+
+fn set(s: core::Status, key: String, text: String) -> core::Status {
+    let e = core::declare(s, core::Declare { key: key, text: text }, at(1));
+    std::test::assert(len(e.why) == 0, "set " + key + ": " + e.why);
+    return e.status;
+}
+
+fn add(s: core::Status, key: String, text: String, pri: Int, to: String) -> core::StatusEdit {
+    return core::declare(
+        s,
+        core::Declare { op: "add", key: key, text: text, pri: pri, to: to },
+        at(2),
+    );
+}
+
+fn main() {
+    let s0 = core::Status { id: "a1", bar: "now,load,needs" };
+
+    // declaring
+    let s1 = set(s0, "now", "reading the plan");
+    std::test::assert(
+        s1.seq == 1 && s1.at == at(1),
+        "a change raises the sequence and stamps the time",
+    );
+    std::test::assert(core::field_of(s1, "now").kind == core::FieldKind::Text, "now is words");
+    let g = core::declare(
+        s1,
+        core::Declare { key: "load", n: 2, of: 3 },
+        at(1),
+    );
+    std::test::assert(
+        core::field_phrase(core::field_of(g.status, "load")) == "load 2/3",
+        "a gauge",
+    );
+    let bad = core::declare(s1, core::Declare { key: "load", n: 2 }, at(1));
+    std::test::assert(len(bad.why) > 0, "a gauge needs its whole");
+    let n = core::declare(
+        g.status,
+        core::Declare { key: "needs", text: "widen the read roots?" },
+        at(1),
+    );
+    let need = core::field_of(n.status, "needs");
+    std::test::assert(
+        need.kind == core::FieldKind::Gate && need.to == "person",
+        "a need asks the person",
+    );
+    std::test::assert(
+        core::bar_line(n.status) == "reading the plan · load 2/3 · ⚑ widen the read roots?",
+        "the bar, in its keys' order: " + core::bar_line(n.status),
+    );
+    let mine = core::declare(
+        n.status,
+        core::Declare { key: "p95_ms", kind: "count", n: 140 },
+        at(1),
+    );
+    std::test::assert(
+        core::field_of(mine.status, "p95_ms").kind == core::FieldKind::Count,
+        "a free key takes the kind it names",
+    );
+    std::test::assert(
+        len(core::declare(s1, core::Declare { key: "turn", text: "9" }, at(1)).why) > 0,
+        "the harness's keys are refused",
+    );
+    std::test::assert(
+        len(core::declare(s1, core::Declare { key: "Now!", text: "x" }, at(1)).why) > 0,
+        "a key is lowercase words",
+    );
+    let cleared = core::declare(n.status, core::Declare { op: "clear", key: "needs" }, at(3));
+    std::test::assert(!core::has_field(cleared.status, "needs"), "clearing takes the field away");
+
+    // the harness
+    let h = core::harness_set(
+        s1,
+        core::Field { key: "turn", kind: core::FieldKind::Count, n: 4 },
+        at(5),
+    );
+    std::test::assert(
+        core::field_of(h, "turn").harness && h.seq == 2,
+        "the harness writes its own",
+    );
+    let same = core::harness_set(
+        h,
+        core::Field { key: "turn", kind: core::FieldKind::Count, n: 4 },
+        at(9),
+    );
+    std::test::assert(same.seq == h.seq, "writing what is there already changes nothing");
+
+    // the organization's lists
+    let p0 = core::Status { id: "w", bar: "now" };
+    let e1 = add(p0, "goals", "ship the status record", 1, "w/ops");
+    std::test::assert(len(e1.why) == 0, e1.why);
+    let it = core::field_of(e1.status, "goals").items.at(0) or core::Item { };
+    std::test::assert(it.id == "G-1" && it.to == "w/ops", "a goal is bound to a child, with an id");
+    std::test::assert(len(add(p0, "goals", "unbound", 1, "").why) > 0, "a goal names its child");
+    let e2 = add(e1.status, "goals", "two", 2, "w/ops");
+    let e3 = add(e2.status, "goals", "three", 3, "w/ops");
+    let other = add(e3.status, "goals", "for the planner", 3, "w/planner");
+    std::test::assert(len(other.dropped) == 0, "the cap is counted per child");
+    let e4 = add(other.status, "goals", "four", 0, "w/ops");
+    std::test::assert(
+        std::str::contains(e4.dropped, "three"),
+        "a fourth goal for one child pushes out its least urgent: " + e4.dropped,
+    );
+    let goals = core::field_of(e4.status, "goals").items;
+    std::test::assert(goals.count() == 4, "three for ops, one for the planner");
+    let d = e4.status.dropped.at(0) or core::Dropped { };
+    std::test::assert(
+        d.key == "goals" && d.item.text == "three",
+        "the drop is kept for others to see",
+    );
+    let tie = add(e4.status, "goals", "five", 2, "w/ops");
+    std::test::assert(
+        std::str::contains(tie.dropped, "two"),
+        "of two as urgent the older goes: " + tie.dropped,
+    );
+    let mut c = core::Status { id: "w/ops", parent: "w" };
+    let mut k = 0;
+    while k < 4 {
+        c = add(c, "concerns", "concern " + to_string(k), 1, "w").status;
+        k = k + 1;
+    }
+    std::test::assert(
+        core::field_of(c, "concerns").items.count() == core::CONCERNS_CAP,
+        "concerns are capped",
+    );
+    let changed = core::declare(
+        c,
+        core::Declare { op: "add", key: "concerns", id: "C-4", state: "accepted", pri: 1 },
+        at(6),
+    );
+    std::test::assert(
+        (
+            core::field_of(changed.status, "concerns").items.at(2) or core::Item { }
+        ).state == "accepted",
+        "an entry named by its id is changed in place",
+    );
+    let dropped = core::declare(c, core::Declare { op: "drop", key: "concerns", id: "C-4" }, at(7));
+    std::test::assert(
+        core::field_of(dropped.status, "concerns").items.count() == 2,
+        "an entry dropped by its id",
+    );
+    std::test::assert(
+        len(core::declare(s1, core::Declare { op: "add", key: "now", text: "x" }, at(1)).why) > 0,
+        "now is not a list",
+    );
+
+    // reading one level each way
+    let mut records: bounded[core::Status; 64] = [];
+    records.push(core::Status { id: "root", bar: "now" }) or discard;
+    records.push(tie.status) or discard;
+    let mut ops = set(core::Status { id: "w/ops", parent: "w", bar: "now" }, "now", "judging");
+    ops = add(ops, "concerns", "main reaches outside the tree", 1, "w").status;
+    records.push(ops) or discard;
+    records.push(set(core::Status { id: "w/planner", parent: "w" }, "now", "planning")) or discard;
+    let parent = core::Status { id: "w", parent: "root" };
+    records = core::taken(records, core::Status { id: "w", parent: "root", seq: 0 });
+    std::test::assert(
+        core::record_of(records, "w").seq == tie.status.seq,
+        "an older copy does not replace a newer one",
+    );
+    let view = core::org_view(ops, records);
+    std::test::assert(std::str::contains(view, "goal for you [G-"), "ops reads its goals: " + view);
+    std::test::assert(!std::str::contains(view, "for the planner"), "but not its sibling's");
+    std::test::assert(!std::str::contains(view, "planning"), "nor its sibling's record");
+    std::test::assert(
+        std::str::contains(view, "dropped goal for you"),
+        "and what was dropped from it",
+    );
+    let top = core::org_view(core::record_of(records, "w"), records);
+    std::test::assert(
+        std::str::contains(top, "w/ops: judging"),
+        "a parent reads its children: " + top,
+    );
+    std::test::assert(std::str::contains(top, "concern [C-1]"), "and their concerns");
+    std::test::assert(
+        core::sees("w/ops", "w", parent)
+            && !core::sees("w/ops", "w", records.at(3) or core::Status { }),
+        "visibility",
+    );
+
+    // what waits on the person
+    let asking = core::declare(ops, core::Declare { key: "needs", text: "may I?" }, at(8)).status;
+    records = core::taken(records, asking);
+    let needs = core::needs_of(records, "person");
+    std::test::assert(
+        needs.count() == 1 && (needs.at(0) or core::Need { }).from == "w/ops",
+        "one need",
+    );
+
+    // liveness
+    std::test::assert(core::liveness(s1, at(30)) == "live", "spoke a moment ago");
+    std::test::assert(core::liveness(s1, at(600)) == "quiet", "ten minutes");
+    std::test::assert(core::liveness(s1, at(7200)) == "stale", "two hours");
+    std::test::assert(core::liveness(core::Status { }, at(1)) == "never", "never spoke");
+
+    // the book survives its codec
+    let mut book = core::StatusBook { };
+    book.records.push(asking) or discard;
+    let back = core::StatusBook::api_decode(
+        core::StatusBook::api_encode(book),
+    ) or core::StatusBook { };
+    let r = back.records.at(0) or core::Status { };
+    std::test::assert(
+        r.id == "w/ops"
+            && core::field_of(r, "needs").text == "may I?"
+            && core::field_of(r, "concerns").items.count() == 1,
+        "encoded and read back whole",
+    );
+    external();
+    let kept = core::copy_settings(
+        core::Settings { ui: core::UiSettings { sync_dir: "/srv/sync" } },
+    );
+    std::test::assert_eq_str(
+        kept.ui.sync_dir,
+        "/srv/sync",
+        "the shared folder survives a copy of the settings",
+    );
+}
+
+fn external() {
+    let text = "heartbeat: 2026-12-15 16:16 UTC\nwand-eval-20261213 — upstream — W-17.3 shipped — [W-6]\nhale-x — client — needs-user: pick a tag\nnow: main merged\n";
+    let s = core::external_status("wand", text, `2026-12-15T10:00:00Z`);
+    std::test::assert(
+        s.at == `2026-12-15T16:16:00Z`,
+        "the heartbeat is the time: " + std::time::iso8601(s.at),
+    );
+    std::test::assert(core::field_of(s, "now").text == "main merged", "now");
+    std::test::assert(core::field_of(s, "threads").items.count() == 2, "one entry per thread");
+    std::test::assert(
+        core::field_of(s, "needs").text == "hale-x: pick a tag",
+        "a gate: " + core::field_of(s, "needs").text,
+    );
+    let odd = core::external_status(
+        "eval",
+        "heartbeat: 2026-12-15 09:11 CST\nnow: x\n",
+        `2026-12-15T15:11:00Z`,
+    );
+    std::test::assert(
+        odd.at == `2026-12-15T15:11:00Z`,
+        "a heartbeat that does not parse leaves the file's time",
+    );
+}

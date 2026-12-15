@@ -19,7 +19,7 @@ type UiVerb = enum {
     Other(String) `json:",other"`,
 };
 
-const UI_USAGE: String = "ui theme <name> · ui layout side|stack · ui side left|right · ui spec <layout> · ui here <layout> · ui save|load <name> · ui profiles";
+const UI_USAGE: String = "ui theme <name> · ui layout side|stack|deck · ui side left|right · ui spec <layout> · ui here <layout> · ui save|load <name> · ui profiles";
 
 fn ui_verb(word: String) -> UiVerb {
     return if len(word) == 0 { UiVerb::Show } else { UiVerb::parse(word) };
@@ -130,9 +130,9 @@ fn ui_change(s: core::Settings, verb: UiVerb, v: String, side_w: Int) -> UiChang
         },
         .Layout -> {
             if len(v) == 0 {
-                ui_said("layout: " + u.layout + "   layouts: side stack")
-            } else if v != "side" && v != "stack" {
-                ui_said("layout is side or stack")
+                ui_said("layout: " + u.layout + "   layouts: side stack deck")
+            } else if v != "side" && v != "stack" && v != "deck" {
+                ui_said("layout is side, stack or deck")
             } else {
                 ui_set(core::with_ui(s, v, "", ""))
             }

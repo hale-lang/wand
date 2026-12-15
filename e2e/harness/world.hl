@@ -155,6 +155,34 @@ locus World {
         self.start_agent();
     }
 
+    /// The agent's id in this world's registry.
+    fn agent_id() -> String {
+        for id in core::registered(self.root + "/agents") {
+            if core::read_record(self.root + "/agents", id).pid == self.agent.pid {
+                return id;
+            }
+        }
+        return "";
+    }
+
+    /// A status record the agent wrote, as its directory keeps it; an empty
+    /// one until it is there. Waited for a moment, since the book is written
+    /// as the record changes.
+    fn status_of(id: String, has_key: String) -> core::Status {
+        let me = self.agent_id();
+        let mut tries = 0;
+        while tries < 60 {
+            for st in core::read_status_book(self.root + "/agents", me).records {
+                if st.id == id && (len(has_key) == 0 || core::has_field(st, has_key)) {
+                    return st;
+                }
+            }
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        return core::Status { };
+    }
+
     /// The settings this world's agent reads.
     fn settings() -> core::Settings {
         let path = self.root + "/config/wand/settings.json";

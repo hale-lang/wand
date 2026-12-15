@@ -458,6 +458,9 @@ chat, `goal >` a running goal, `admin >` the admin position.
 | ctrl-e | this session's config |
 | ctrl-z | suspend to the shell; `fg` returns |
 | ctrl-c | clear the line; twice on an empty line quits |
+| ctrl-g | the organization pane, at the first question waiting on you |
+| [ / ] | in a pane of a deck: open the deck's previous or next pane |
+| z | in a pane of a column: fold it to its bar, or open it again |
 
 `:resume` and `:open` with no id show the list; enter opens the one you
 pick, `d` twice deletes it (the first press arms, the flash says so).
@@ -498,8 +501,16 @@ replaces them: a tree of splits whose leaves are panes.
 row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)
 ```
 
-`row(…)` lays its children side by side, `col(…)` one under another. The
-panes are `transcript`, `events`, `tools`, `flow`, `people`, `hat`, `strip`
+`row(…)` lays its children side by side, `col(…)` one under another, and
+`deck(…)` one under another with one open and every other folded to a bar:
+one row with the pane's name and what it says now, lit when that changed
+since you last had the pane open, `⚑` when something in it waits on you.
+`[` and `]` page through a deck, and a click on a bar opens it. In a column,
+`z` folds the focused pane to its bar, and a pane there is no room for
+shows as its bar rather than vanishing. The shipped `deck` layout (`:ui
+layout deck`) is the transcript beside one deck of every pane. The
+panes are `transcript`, `events`, `tools`, `flow`, `people`, `hat`, `org`
+(every status record heard, below), `strip`
 (the workflow as a two-row strip, `strip:2`), and some
 that take an argument: `log[words]`, a view of the event log holding only
 the events whose kind, thread, purpose or status has one of the words
@@ -617,6 +628,7 @@ such server, so a session can read or steer another.
 | `Sources::search` | declared | keyless search of GitHub, Wikipedia, Hacker News, Stack Overflow, MDN, arXiv |
 | `Ops::exec` | ask | a shell command, after the ops position has ruled on it |
 | `Work::done` `Work::fail` | declared | how a thread settles its step in goal mode |
+| `Status::set` `Status::clear` `Status::entry` | declared | the thread's own status record: what it is doing, what it needs, its goals, concerns and initiatives (below) |
 | `Admin::*` | admin only | the harness's record, configuration, screen and knowledge base; writes follow the approve mode, except a change of scope, which always asks you; steering another session needs the manage ring |
 
 Every subprocess runs with the working tree as its directory, with the key
@@ -667,6 +679,50 @@ that CI checks, tests and verifies, so what a thread is shown is what the
 compiler takes; the hat and the topics come from the Hale handbook, which
 was measured against a raw reference on the same task before it shipped.
 The setting `language_layer` is `auto` or `off`.
+
+## Status and the organization
+
+Every agent keeps a status record, and so does each participant of its
+session: a set of typed fields that anyone can draw. A field is a line, a
+count, a gauge (`2/3`), a state, a gate (a question someone must answer
+before the writer can go on), a pointer elsewhere, or a short list. Each
+record has one writer. The harness keeps what it measures (the session's
+title, state, mode and turns, whether a thread is busy, the calls waiting
+for your yes or no, as gates on you); the thread declares the rest with the
+`Status` hands: `now` as its work changes, `needs` when it cannot go on
+without an answer, `load`, `waiting_on`, or keys of its own. A record ends
+with its agent, and a reader reads how alive it is from when it last spoke:
+live, quiet, stale.
+
+The organization runs on reading these records rather than on asking. A
+record's parent is the agent that spawned it, or you; a participant's is
+its agent. A parent writes **goals** in its own record, each bound to one
+child; a child writes **concerns** in its own, raised to its parent; anyone
+writes **initiatives** about itself. Each list has a cap (3 goals for each
+child, 3 concerns, 5 initiatives); a new entry past it pushes out the least
+urgent, the older of two as urgent, and the drop stays in the record where
+the parent and the child both see it. Every thread reads, at the end of its
+system prompt each turn, one level each way: the goals bound to it and its
+parent's line, its own record, and each child's line and concerns; never a
+sibling's. `/status` lists the records, `/status answer <record> <words>`
+answers a record's question (the gate goes, and the thread that asked hears
+the answer as you speaking to it), and `/status goal <words>` binds a goal of
+yours to the agent.
+
+The records travel as far as the agent does. In the session they are a
+topic; a screen hears its agent's as they change. Each agent's directory in
+the registry keeps them beside its record (`status.json`), so the screen
+lists every agent on the host, and a parent reads its children's. Under an
+organism, the legs put each record on the nerves under a subject of its own
+in a stream that keeps only the latest (`WAND_STATUS`), so a screen on any
+host lists them all. Agents outside wand can join read-only: set
+`ui.sync_dir` to a folder where they keep plain `<name>.status` files
+(`heartbeat: <UTC time>`, a line per thread, `now: <words>`, `needs-user:`
+for a question), and the screen reads those too.
+
+The `org` pane shows them as a tree under you, with what waits on you at
+the top; enter opens a record to its fields, and enter on a question readies
+`/status answer` at the prompt. ctrl-g goes there from anywhere.
 
 ## Under an organization
 

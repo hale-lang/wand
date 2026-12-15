@@ -192,6 +192,53 @@ type WorkOut {
     noted: Bool = true;
 }
 
+/// A field of your status record set: what every other agent reads of you.
+type StatusSet {
+    /// The field: `now` (what you are doing, in a line), `load` (a gauge of how full you are),
+    /// `needs` (a question someone must answer before you can go on), `waiting_on` (what you
+    /// wait for, by name), or a key of your own in lowercase words joined by `_`.
+    key: String;
+    /// The words: for `now`, `needs`, `waiting_on` and a text field.
+    text: String = "";
+    /// A count, or a gauge's part.
+    n: Int = 0;
+    /// A gauge's whole, that `n` is part of.
+    of: Int = 0;
+    /// For a key of your own: text, count, gauge, state, gate or ref. A named key takes its own.
+    kind: String = "";
+    /// Whom a gate (`needs`) asks: `person`, the default, or an agent's id.
+    to: String = "";
+}
+
+/// A field of your status record taken away.
+type StatusClear {
+    /// The field, as you set it.
+    key: String;
+}
+
+/// One entry of a list in your status record added, changed or dropped.
+type StatusEntry {
+    /// The list: `goals` (each bound to one of your children, at most 3 for each),
+    /// `concerns` (raised to your parent, at most 3), `initiatives` (your own, at most 5), or
+    /// a list of your own. Past a cap the least urgent entry is dropped, and the drop is shown.
+    key: String;
+    /// add (the default; with an `id` already there it changes that entry) or drop.
+    op: String = "add";
+    /// The entry's id (`C-2`) to change or drop; "" on add makes a new one.
+    id: String = "";
+    text: String = "";
+    /// 0 is the most urgent, 3 the least.
+    pri: Int = 2;
+    /// Its state in a word: open, accepted, fixed, verified, declined.
+    state: String = "";
+    /// Whom it is bound to: a goal's child, by id.
+    to: String = "";
+}
+
+type StatusOut {
+    noted: Bool = true;
+}
+
 /// A shell command kept fresh on a timer, for a `watch[name]` pane: run in
 /// the tree every so many seconds, what it printed kept under `.wand/watch/`.
 type ShellWatch {

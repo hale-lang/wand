@@ -26,6 +26,8 @@ type AgentRecord {
     state: String = "";
     identity: String = "";
     backend: String = "local";
+    /// The agent that spawned this one; `person` for one a person started.
+    parent: String = "person";
     started: Time = `1970-01-01T00:00:00Z`;
     changed: Time = `1970-01-01T00:00:00Z`;
     /// Set when the agent exits in order; a missing process says the rest.

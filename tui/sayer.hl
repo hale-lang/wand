@@ -28,6 +28,7 @@ locus Sayer {
         publish core::ModelsListed;
         publish core::AdminActed;
         publish core::AgentsListed;
+        publish core::StatusSaid;
     }
 
     fn on_frame(f: link::Frame) {
@@ -59,6 +60,9 @@ locus Sayer {
         } else if f.subject == "wand.hands" {
             let v = core::Offered::api_decode(f.payload) or { return; };
             core::HandsOffered <- v;
+        } else if f.subject == "wand.status" {
+            let v = core::Status::api_decode(payload) or { return; };
+            core::StatusSaid <- v;
         } else if f.subject == "wand.agents" {
             let v = core::AgentsListing::api_decode(payload) or { return; };
             core::AgentsListed <- v;

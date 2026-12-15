@@ -50,6 +50,16 @@ type View = enum {
     Person,
 };
 
+/// Where a bar was drawn this frame, for a click to open its pane.
+type BarHit {
+    y: Int = 0;
+    x0: Int = 0;
+    x1: Int = 0;
+    /// The pane's node in the layout, and its deck's (-1 when it is folded in a column).
+    node: Int = 0;
+    deck: Int = -1;
+}
+
 const SESSION_KEYS: String = """
     type and enter        send a prompt; up and down recall earlier prompts
     /                     a command for this session (goal, admin, compact, title, …); tab completes
@@ -68,6 +78,9 @@ const SESSION_KEYS: String = """
     toolset pane          space marks, shift-arrows mark a range; a ask  d declared  x denied  backspace default
     participants pane     the session's participants; enter asks the selected one to check in now, space turns an added one on or off (/meta adds them)
     ctrl-z                suspend to the shell; fg comes back
+    [  ]                  in a pane of a deck: the deck's previous or next pane opens; a click on a bar opens it
+    z                     in a pane of a column: fold it to its bar, or open it again
+    ctrl-g                the organization pane, at what waits on you; enter there answers a question (/status answer)
     """;
 
 const LIST_KEYS: String = """
@@ -271,6 +284,24 @@ locus Wand {
         hist_draft: String = "";
         ticks: Int = 0;
         dragging: Bool = false;
+        /// Every status record heard: the agent's own threads' as they speak, the
+        /// host's agents' from the registry, the nerves', and the shared folder's.
+        statuses: core::StatusRecords = core::StatusRecords { };
+        /// The organization pane: the row selected, and the record open to its fields.
+        org_sel: Int = 0;
+        org_open: String = "";
+        /// When the registry's books and the shared folder were last read.
+        org_read: Time = `1970-01-01T00:00:00Z`;
+        /// The child open in each deck, by node (-1: the first that shows), and the
+        /// panes the person folded in a column, by node.
+        deck_open: bounded[Int; 48];
+        folded: bounded[Bool; 48];
+        /// What each pane's bar said when the pane was last open, by node: a bar
+        /// that says something else now is lit.
+        bar_seen: bounded[String; 48];
+        bar_hits: bounded[BarHit; 24];
+        /// The panes this frame placed open, by node: the one with the focus is among them.
+        placed: bounded[Int; 24];
     }
 
     bus {
@@ -286,6 +317,7 @@ locus Wand {
         subscribe core::AgentsListed as on_agents;
         subscribe core::HandsOffered as on_offered;
         subscribe link::Followed as on_followed;
+        subscribe core::StatusSaid as on_status;
         publish link::Retarget;
     }
 
@@ -982,6 +1014,9 @@ locus Wand {
         }
         if e.kind == "tick" {
             self.ticks = self.ticks + 1;
+            if core::clock() - self.org_read > 5s {
+                self.read_org();
+            }
             if len(self.flash) > 0 && core::clock() > self.flash_until {
                 self.flash = "";
             }
@@ -1141,6 +1176,12 @@ locus Wand {
     fn click(e: tui::Event, sep: Int, side: Int) {
         let x0 = e.x - 1;
         let y0 = e.y - 1;
+        for b in self.bar_hits {
+            if b.y == y0 && x0 >= b.x0 && x0 < b.x1 {
+                self.open_bar(b);
+                return;
+            }
+        }
         if y0 >= self.ask_row && y0 < self.ask_row + self.ask_rows {
             self.focus = ui::Focus::Ask;
             self.ask.set_focus(true);
@@ -1392,6 +1433,7 @@ locus Wand {
                 | .Cancel
                 | .Title
                 | .Amend
+                | .Status
                 | .Step -> {
                     // the agent's own word for what to do in the session
                     self.send(self.target_id(), core::Verb::name(cmd.verb) + " " + rest);
@@ -1662,7 +1704,24 @@ locus Wand {
             self.offset = -1;
             return false;
         }
+        if e.key == "char" && e.ctrl && e.ch == 103 {
+            self.go_to_needs();
+            return false;
+        }
+        if self.focus != ui::Focus::Ask
+            && e.key == "char"
+            && !e.ctrl
+            && (e.ch == 91 || e.ch == 93)
+        {
+            self.page_deck(e.ch == 93);
+            return false;
+        }
+        if self.focus != ui::Focus::Ask && e.key == "char" && !e.ctrl && e.ch == 122 {
+            self.fold_focused();
+            return false;
+        }
         return match self.focus {
+            .Org -> self.org_key(e),
             .Events -> self.events_pane_key(e),
             .Tools -> self.tools_pane_key(e),
             .Flow -> self.flow_pane_key(e),
@@ -4001,9 +4060,15 @@ locus Wand {
             };
             self.lay_src = src;
             self.size_over.clear();
+            self.deck_open.clear();
+            self.folded.clear();
+            self.bar_seen.clear();
             let mut z = 0;
             while z < 48 {
                 self.size_over.push(0 - 1) or discard;
+                self.deck_open.push(0 - 1) or discard;
+                self.folded.push(false) or discard;
+                self.bar_seen.push("") or discard;
                 z = z + 1;
             }
         }
@@ -4019,6 +4084,8 @@ locus Wand {
         self.sep_x = -1;
         self.focus_order.clear();
         self.bounds.clear();
+        self.bar_hits.clear();
+        self.placed.clear();
     }
 
     /// The prompt at the foot of the view: the prefix says which thread is
@@ -4757,6 +4824,386 @@ locus Wand {
     }
 
     /// Whether a layout node shows now.
+    // ---- the organization, decks and bars --------------------------------------
+
+    /// A status record heard: kept over an older copy of itself.
+    fn on_status(st: core::Status) {
+        self.take_status(st);
+    }
+
+    // @unbounded: one record per thread and agent heard, kept as each comes again
+    @unbounded
+    fn take_status(st: core::Status) {
+        if len(st.id) == 0 {
+            return;
+        }
+        let n = self.statuses.len();
+        let mut i = 0;
+        while i < n {
+            let r = self.statuses.get(i) or core::Status { };
+            if r.id == st.id {
+                if core::newer(st, r) || st.at > r.at {
+                    self.statuses.set(i, st) or discard;
+                }
+                return;
+            }
+            i = i + 1;
+        }
+        self.statuses.push(st);
+    }
+
+    /// Every record heard, as the pane and the bars read them.
+    fn org_records() -> bounded[core::Status; 64] {
+        let mut out: bounded[core::Status; 64] = [];
+        let n = self.statuses.len();
+        let mut i = 0;
+        while i < n {
+            out.push(self.statuses.get(i) or core::Status { }) or { return out; };
+            i = i + 1;
+        }
+        return out;
+    }
+
+    /// The host's agents' books from the registry, and the shared folder's
+    /// plain status files when the settings name one: read every few seconds.
+    // @unbounded: one book per agent registered, one record per file in the folder
+    @unbounded
+    fn read_org() {
+        self.org_read = core::clock();
+        if !self.nerves && len(self.agents_root) > 0 {
+            for id in core::registered(self.agents_root) {
+                for st in core::read_status_book(self.agents_root, id).records {
+                    self.take_status(st);
+                }
+            }
+        }
+        let dir = std::str::trim(self.settings.ui.sync_dir);
+        if len(dir) > 0 {
+            for st in core::shared_statuses(dir) {
+                self.take_status(st);
+            }
+        }
+    }
+
+    /// The pane's leaf as one word: `people`, `log[ops guard]`.
+    fn leaf_key(n: core::LayoutNode) -> String {
+        return n.name + (if len(n.arg) > 0 { "[" + n.arg + "]" } else { "" });
+    }
+
+    fn is_folded(node: Int) -> Bool {
+        return self.folded.at(node) or false;
+    }
+
+    /// A pane's bar: its name and what it says now.
+    fn bar_text(n: core::LayoutNode) -> String {
+        return match n.name {
+            "org" -> {
+                let all = self.org_records();
+                let needs = core::needs_of(all, "person").count();
+                let mut agents = 0;
+                let mut live = 0;
+                for r in all {
+                    if r.kind == "agent" || r.kind == "external" {
+                        agents = agents + 1;
+                        if core::liveness(r, core::clock()) == "live" {
+                            live = live + 1;
+                        }
+                    }
+                }
+                (if needs > 0 { to_string(needs) + " waiting on you · " } else { "" })
+                    + to_string(agents) + " agents, " + to_string(live) + " live"
+            },
+            "people" -> {
+                let busy = self.record.threads_in_flight(self.current);
+                let n_people = self.people(self.current).count();
+                to_string(n_people)
+                    + (if len(busy) > 0 { " · busy: " + busy } else { " · all idle" })
+            },
+            "events" -> to_string(self.conv_event_count(self.current)) + " events",
+            "tools" -> to_string(self.shown_len()) + " hands",
+            "flow" -> {
+                let wf = self.record.workflow_of(self.current);
+                if wf.steps.count() == 0 {
+                    "no plan"
+                } else {
+                    to_string(wf.steps.count()) + " steps"
+                }
+            },
+            "hat" -> {
+                let worn = self.main_worn();
+                if len(worn) > 0 { "wears " + worn } else { "no hat" }
+            },
+            "transcript" -> {
+                let c = self.record.conversation(self.current);
+                c.title + " · " + core::SessionState::name(c.state)
+            },
+            _ -> n.arg,
+        };
+    }
+
+    /// A pane's bar is flagged when something in it waits on the person.
+    fn bar_flagged(n: core::LayoutNode) -> Bool {
+        if n.name == "org" {
+            return core::needs_of(self.org_records(), "person").count() > 0;
+        }
+        if n.name == "people" {
+            for r in self.org_records() {
+                if r.parent == self.agent_id && ui::waits_on_person(r) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    fn bar_name(n: core::LayoutNode) -> String {
+        return match n.name {
+            "org" -> "Organization",
+            "people" -> "Participants",
+            "events" -> "Events",
+            "tools" -> "Toolset",
+            "flow" -> "Flow",
+            "hat" -> "Hats",
+            "transcript" -> "Transcript",
+            "strip" -> "Workflow",
+            "graph" -> "Graph",
+            _ -> self.leaf_key(n),
+        };
+    }
+
+    /// A pane drawn as its bar, and noted where a click opens it.
+    fn bar(s: tui::Screen, node: Int, deck: Int, x: Int, y: Int, w: Int) {
+        let n = self.lay.nodes.at(node) or core::LayoutNode { };
+        let text = self.bar_text(n);
+        let seen = self.bar_seen.at(node) or "";
+        ui::draw_bar(
+            s,
+            x + 1,
+            y,
+            w - 2,
+            self.bar_name(n),
+            text,
+            len(seen) > 0 && seen != text,
+            self.bar_flagged(n),
+            false,
+            self.pal,
+        );
+        self.bar_hits.push(BarHit { y: y, x0: x, x1: x + w, node: node, deck: deck }) or discard;
+    }
+
+    /// The children of a deck that show, in order.
+    fn deck_kids(i: Int, total_w: Int, goal: Bool) -> bounded[Int; 16] {
+        let mut kids: bounded[Int; 16] = [];
+        let count = self.lay.nodes.count();
+        let mut k = i + 1;
+        while k < count {
+            let ch = self.lay.nodes.at(k) or core::LayoutNode { };
+            if ch.parent == i && self.node_shown(ch, total_w, goal) {
+                kids.push(k) or discard;
+            }
+            k = k + 1;
+        }
+        return kids;
+    }
+
+    /// The child open in a deck: the one picked, if it shows, else the first.
+    fn deck_pick(i: Int, kids: bounded[Int; 16]) -> Int {
+        let want = self.deck_open.at(i) or - 1;
+        for k in kids {
+            if k == want {
+                return k;
+            }
+        }
+        return kids.at(0) or - 1;
+    }
+
+    /// A deck: one child open, the rest one row each as bars, in their order.
+    // @unbounded: one pass per child of a deck of at most sixteen
+    @unbounded
+    fn place_deck(
+        s: tui::Screen,
+        i: Int,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        total_w: Int,
+        goal: Bool,
+        depth: Int
+    ) {
+        let kids = self.deck_kids(i, total_w, goal);
+        let nk = kids.count();
+        if nk == 0 || depth > 7 {
+            return;
+        }
+        let open = self.deck_pick(i, kids);
+        let open_rows = h - (nk - 1);
+        let mut at = 0;
+        for k in kids {
+            if at >= h {
+                return;
+            }
+            if k == open && open_rows >= 2 {
+                self.place(s, k, x, y + at, w, open_rows, total_w, goal, depth + 1);
+                at = at + open_rows;
+            } else {
+                self.bar(s, k, i, x, y + at, w);
+                at = at + 1;
+            }
+        }
+    }
+
+    /// The leaf of the layout that has the focus, by node; -1 when none does.
+    fn focused_node() -> Int {
+        for k in self.placed {
+            let n = self.lay.nodes.at(k) or core::LayoutNode { };
+            if ui::focus_of_leaf(n.name, n.arg) == self.focus {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    /// `[` and `]`: the deck the focused pane is in opens its previous or next
+    /// pane, which takes the focus.
+    fn page_deck(forward: Bool) {
+        let at = self.focused_node();
+        let n = self.lay.nodes.at(at) or core::LayoutNode { };
+        let deck = self.lay.nodes.at(n.parent) or core::LayoutNode { };
+        if at < 0 || deck.kind != "deck" {
+            self.say_flash("[ and ] page a deck; this pane is not in one (:ui layout deck)");
+            return;
+        }
+        let goal = self.record.conversation(self.current).mode == core::Mode::Goal;
+        let kids = self.deck_kids(n.parent, 200, goal);
+        let nk = kids.count();
+        let mut idx = 0;
+        let mut q = 0;
+        while q < nk {
+            if (kids.at(q) or - 1) == at {
+                idx = q;
+            }
+            q = q + 1;
+        }
+        let next = kids.at((idx + (if forward { 1 } else { nk - 1 })) % nk) or at;
+        self.open_node(n.parent, next);
+    }
+
+    /// A deck's child opened, with the focus on it when it takes one.
+    fn open_node(deck: Int, node: Int) {
+        self.deck_open.set(deck, node) or discard;
+        let p = self.lay.nodes.at(node) or core::LayoutNode { };
+        let f = ui::focus_of_leaf(p.name, p.arg);
+        if f != ui::Focus::Ask {
+            self.focus = f;
+            self.ask.set_focus(false);
+        }
+    }
+
+    /// `z`: the focused pane folds to its bar, in a column; folded, it opens again.
+    fn fold_focused() {
+        let at = self.focused_node();
+        let n = self.lay.nodes.at(at) or core::LayoutNode { };
+        let parent = self.lay.nodes.at(n.parent) or core::LayoutNode { };
+        if at < 0 || parent.kind != "col" {
+            self.say_flash("z folds a pane of a column; in a deck, [ and ] page");
+            return;
+        }
+        self.toggle_fold(at);
+        self.focus = ui::Focus::Ask;
+        self.ask.set_focus(true);
+    }
+
+    fn toggle_fold(node: Int) {
+        // bound first: `set(node, !self.is_folded(node))` loses the write on v0.45.0 (FRICTION.md)
+        let next = !self.is_folded(node);
+        self.folded.set(node, next) or discard;
+    }
+
+    /// A click on a bar: a deck's opens it; a folded one unfolds.
+    fn open_bar(b: BarHit) {
+        if b.deck >= 0 {
+            self.open_node(b.deck, b.node);
+            return;
+        }
+        let n = self.lay.nodes.at(b.node) or core::LayoutNode { };
+        if self.is_folded(b.node) {
+            self.toggle_fold(b.node);
+            return;
+        }
+        self.say_flash("no room to open " + self.bar_name(n) + " here: fold another pane with z");
+    }
+
+    /// ctrl-g: the organization pane, opened where it is, at the first question for the person.
+    fn go_to_needs() {
+        let count = self.lay.nodes.count();
+        let mut k = 0;
+        while k < count {
+            let n = self.lay.nodes.at(k) or core::LayoutNode { };
+            if n.kind == "pane" && n.name == "org" {
+                let parent = self.lay.nodes.at(n.parent) or core::LayoutNode { };
+                if parent.kind == "deck" {
+                    self.deck_open.set(n.parent, k) or discard;
+                } else if self.is_folded(k) {
+                    self.toggle_fold(k);
+                }
+                self.focus = ui::Focus::Org;
+                self.ask.set_focus(false);
+                self.org_sel = if core::needs_of(self.org_records(), "person").count() > 0 {
+                    1
+                } else {
+                    0
+                };
+                return;
+            }
+            k = k + 1;
+        }
+        self.say_flash(
+            "no organization pane in this layout: :ui layout deck has one, or add `org` to yours",
+        );
+    }
+
+    /// In the organization pane: move, open a record, answer a question.
+    fn org_key(e: tui::Event) -> Bool {
+        let rows = ui::org_rows(self.org_records(), core::clock(), self.org_open);
+        let n = rows.count();
+        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+            self.org_sel = if self.org_sel + 1 < n { self.org_sel + 1 } else { self.org_sel };
+        } else if e.key == "up" || (e.key == "char" && e.ch == 107) {
+            self.org_sel = if self.org_sel > 0 { self.org_sel - 1 } else { 0 };
+        } else if e.key == "enter" || (e.key == "char" && e.ch == 97) {
+            let row = rows.at(self.org_sel) or ui::OrgRow { };
+            if row.kind == "need" || (e.key == "char" && row.flagged) {
+                // the answer is the person's to type: the prompt is readied for it
+                self.ask.set_value("/status answer " + row.id + " ");
+                self.focus = ui::Focus::Ask;
+                self.ask.set_focus(true);
+            } else if len(row.id) > 0 {
+                self.org_open = if self.org_open == row.id { "" } else { row.id };
+            }
+        }
+        return false;
+    }
+
+    fn draw_org_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let focused = self.focus == ui::Focus::Org;
+        let all = self.org_records();
+        let needs = core::needs_of(all, "person").count();
+        self.draw_pane_title(
+            s,
+            x,
+            y,
+            w,
+            "Organization" + (if needs > 0 { " · ⚑ " + to_string(needs) } else { "" }),
+            focused,
+        );
+        let rows = ui::org_rows(all, core::clock(), self.org_open);
+        if self.org_sel >= rows.count() {
+            self.org_sel = if rows.count() > 0 { rows.count() - 1 } else { 0 };
+        }
+        ui::draw_org(s, x, y + 1, w, h - 1, rows, self.org_sel, focused, self.pal);
+    }
+
     fn node_shown(n: core::LayoutNode, total_w: Int, goal: Bool) -> Bool {
         return match n.when {
             "goal" -> goal,
@@ -4796,7 +5243,17 @@ locus Wand {
     ) {
         let n = self.lay.nodes.at(i) or core::LayoutNode { };
         if n.kind == "pane" {
+            if self.is_folded(i) {
+                self.bar(s, i, -1, x, y, w);
+                return;
+            }
             self.place_pane(s, n, x, y, w, h);
+            self.placed.push(i) or discard;
+            self.bar_seen.set(i, self.bar_text(n)) or discard;
+            return;
+        }
+        if n.kind == "deck" {
+            self.place_deck(s, i, x, y, w, h, total_w, goal, depth);
             return;
         }
         if depth > 7 {
@@ -4828,10 +5285,14 @@ locus Wand {
                 } else if len(ch.size) > 0 {
                     want = std::str::parse_int(ch.size) or - 1;
                 }
+                let folded = !across && ch.kind == "pane" && self.is_folded(k);
+                if folded {
+                    want = 1; // a pane folded in a column keeps one row, its bar
+                }
                 if want != 0 {
                     kids.push(k) or discard;
                     sizes.push(want) or discard;
-                    autos.push(ch.size == "auto") or discard;
+                    autos.push(ch.size == "auto" && !folded) or discard;
                 }
             }
             k = k + 1;
@@ -4840,7 +5301,28 @@ locus Wand {
         if nk == 0 {
             return;
         }
-        let placed = core::split_sizes(sizes, autos, extent, across);
+        // a column too short for a pane that gave its rows away keeps a row for its bar
+        let first = core::split_sizes(sizes, autos, extent, across);
+        let mut barred: bounded[Bool; 16] = [];
+        let mut rows_wanted = sizes;
+        let mut flexes = autos;
+        let mut any_barred = false;
+        let mut q = 0;
+        while q < nk {
+            let gone = !across && (first.at(q) or 0) == core::GONE;
+            barred.push(gone) or discard;
+            if gone {
+                rows_wanted.set(q, 1) or discard;
+                flexes.set(q, false) or discard;
+                any_barred = true;
+            }
+            q = q + 1;
+        }
+        let placed = if any_barred {
+            core::split_sizes(rows_wanted, flexes, extent, across)
+        } else {
+            first
+        };
         let mut at = 0;
         let mut j = 0;
         let mut prev_kid = 0 - 1;
@@ -4849,6 +5331,12 @@ locus Wand {
             let child = kids.at(j) or 0;
             let size = placed.at(j) or 0;
             if size == core::GONE {
+                j = j + 1;
+                continue;
+            }
+            if barred.at(j) or false {
+                self.bar(s, child, -1, x, y + at, w);
+                at = at + size;
                 j = j + 1;
                 continue;
             }
@@ -4936,6 +5424,8 @@ locus Wand {
             self.draw_people_pane(s, x, y, w, h);
         } else if n.name == "hat" {
             self.draw_hat_pane(s, x, y, w, h);
+        } else if n.name == "org" {
+            self.draw_org_pane(s, x, y, w, h);
         } else if n.name == "log" {
             self.draw_log_pane(s, x, y, w, h, n.arg, focus);
         } else if n.name == "file" {

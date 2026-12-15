@@ -661,6 +661,7 @@ locus Worker {
             };
             core::ToolHappened <- core::ToolCalled {
                 conv: a.conv,
+                thread: a.thread,
                 turn: a.turn,
                 round: round,
                 index: index,
@@ -714,6 +715,7 @@ locus Worker {
             let content = delivered(r.content, done.guard, g);
             core::ToolHappened <- core::ToolCalled {
                 conv: a.conv,
+                thread: a.thread,
                 turn: a.turn,
                 round: round,
                 index: index,
@@ -799,8 +801,9 @@ locus Worker {
                 judge_cost: v.cost_micros,
             };
         }
-        if name.starts_with("Work::") {
-            return Gate { allow: "off", args: args }; // a verdict hand runs nothing: there is nothing to judge
+        if name.starts_with("Work::") || name.starts_with("Status::") {
+            // a verdict, or a thread's word about itself, runs nothing: there is nothing to judge
+            return Gate { allow: "off", args: args };
         }
         if name.starts_with("Admin::") {
             // the harness's own rows are the person's authority: the guard does not sit
@@ -1200,6 +1203,7 @@ locus Worker {
         }
         if name == "Files::write" || name == "Files::edit" || name == "Git::commit"
             || std::str::starts_with(name, "Work::")
+            || std::str::starts_with(name, "Status::")
         {
             return ("off", 0.0); // the receipt of a write is wand's own words, not text from anywhere
         }

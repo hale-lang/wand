@@ -2,7 +2,10 @@
 //
 //   row(transcript, col(events:50%, people:auto, hat:auto, tools):side)
 //
-// `row(…)` lays its children side by side, `col(…)` one under another. A
+// `row(…)` lays its children side by side, `col(…)` one under another, and
+// `deck(…)` one under another with only one open: the rest fold to a bar of
+// one row each, and the person pages through them. In a column, a pane the
+// person folds (or one there is no room for) is a bar too. A
 // leaf is a pane's name, with an argument in brackets where the pane takes
 // one (`log[ops guard]`, `file[notes.md]`). After a leaf or a `)`: `:size`
 // along the parent's axis (cells `12`, a share `40%`, `auto` for the rows the
@@ -12,7 +15,7 @@
 // in the settings replaces them.
 
 /// The panes a layout may place.
-const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,strip,log,file,watch,graph";
+const LAYOUT_PANES: String = "transcript,events,tools,flow,people,hat,strip,log,file,watch,graph,org";
 
 /// When a node shows: always, under a goal or not, on a wide screen or not.
 const LAYOUT_WHENS: String = "goal,chat,wide,narrow";
@@ -37,6 +40,14 @@ type Layout {
 fn preset_layout(layout: String, orientation: String) -> String {
     if layout == "stack" {
         return "col(strip:2?goal, transcript, row(events, col(people:auto, hat), tools):40%)";
+    }
+    if layout == "deck" {
+        let deck = "deck(org, events, flow?goal, people, hat, tools):side";
+        return if orientation == "left" {
+            "row(" + deck + ", transcript)"
+        } else {
+            "row(transcript, " + deck + ")"
+        };
     }
     let narrow = "col(events:40%?goal, events:50%?chat, flow:30%?goal, people:auto, hat:auto, tools):side?narrow";
     let wide = "col(events, flow:45%?goal):27%?wide, col(people:auto, hat:auto, tools):27%?wide";
@@ -154,8 +165,11 @@ fn parse_layout(text: String) -> Layout {
         if ch == "(" {
             let kind = std::str::trim(token);
             token = "";
-            if kind != "row" && kind != "col" {
-                return layout_fail(out, "a split is row(…) or col(…), not `" + kind + "(`");
+            if kind != "row" && kind != "col" && kind != "deck" {
+                return layout_fail(
+                    out,
+                    "a split is row(…), col(…) or deck(…), not `" + kind + "(`",
+                );
             }
             if top >= 7 {
                 return layout_fail(out, "splits nest at most seven deep");
@@ -249,7 +263,7 @@ fn parse_layout(text: String) -> Layout {
 }
 
 /// The grammar in a paragraph, for a row's description and a refusal.
-const LAYOUT_HELP: String = "a tree of splits: row(a, b) side by side, col(a, b) one under another; a leaf is a pane (transcript, events, tools, flow, people, hat, log[words], file[path], watch[name], graph (the workflow as it runs), graph[name] (one posted with Admin::graph_set)); after a leaf or a `)`: `:size` (cells 12, share 40%, auto, side; none shares what is left) and `?when` (goal, chat, wide, narrow). Example: row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)";
+const LAYOUT_HELP: String = "a tree of splits: row(a, b) side by side, col(a, b) one under another, deck(a, b) one under another with one open and the rest folded to bars; a leaf is a pane (transcript, events, tools, flow, people, hat, org (every agent's status, and what waits on you), log[words], file[path], watch[name], graph (the workflow as it runs), graph[name] (one posted with Admin::graph_set)); after a leaf or a `)`: `:size` (cells 12, share 40%, auto, side; none shares what is left) and `?when` (goal, chat, wide, narrow). Example: row(transcript, col(events:50%, people:auto, hat:auto, log[ops guard]:8, tools):side)";
 
 /// A layout written back in the grammar, with the sizes in `over` (cells, by
 /// node; negative for none) in place of the ones it was parsed with: what a

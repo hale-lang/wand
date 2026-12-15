@@ -101,7 +101,7 @@ type LayoutReq {
 
 /// The screen's layout, orientation and theme; "" leaves a field as it is.
 type UiReq {
-    /// side or stack.
+    /// side, stack or deck.
     layout: String = "";
     /// With side: left or right.
     orientation: String = "";
