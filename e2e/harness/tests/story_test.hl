@@ -1,0 +1,78 @@
+// The story a recorded session tells, as the records test reads it: a hat
+// with a source, a tool call and its answer, a participant with a narrowed
+// toolset spoken to, two proposals (one approved), and a goal through a flow
+// whose step settles. Run against a release's agent (`WAND_AGENT`) with
+// `WAND_E2E_KEEP=1`, the world's `.wand` is that release's fixture under
+// `e2e/fixtures/`.
+import ".." as e2e;
+import "../../../core" as core;
+
+const HAT: String = "# conventions\n<!-- source: file:docs/rules.md -->\n";
+
+fn team(conv: String, changes: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("conv", conv);
+    b.string_field("summary", "a change to the team");
+    b.string_field("changes", changes);
+    b.end_object();
+    return b.result();
+}
+
+fn main() {
+    let w = e2e::World { name: "story" };
+    w.write_at(w.root + "/config/wand/hats/backend.md", HAT);
+    w.write("docs/rules.md", "Tabs, never spaces.");
+    w.write("main.txt", "one\ntwo\nthree\n");
+    let mut s = w.settings();
+    s.flows.push(core::Flow { name: "one", text: "Do @{main} work: do the thing" }) or discard;
+    w.use_settings(s);
+    let conv = w.new_session();
+    w.tell("hat backend");
+
+    // a question, answered after a tool call
+    w.script(
+        e2e::call("read the file", 1, "Files__read", "{\"path\":\"main.txt\"}")
+            + e2e::say("read the file", "It holds three lines."),
+    );
+    let read = w.prompt("read the file and say what it holds");
+    std::test::assert_eq_str(w.calls(read), "Files::read:ok", "the file is read");
+    std::test::assert_eq_str(
+        w.exit_of(read).detail,
+        "It holds three lines.",
+        "and the answer given",
+    );
+
+    // a participant, narrowed and wearing the hat, spoken to
+    w.tell("meta add scout: looks around");
+    w.tell("meta tools scout reads");
+    w.tell("meta hat scout backend");
+    w.script(e2e::say("", "I am scout."));
+    let spoken = w.prompt("@scout who are you?");
+    std::test::assert_eq_str(w.exit_of(spoken).thread, "scout", "the participant answers");
+
+    // two proposals: one approved, one left waiting
+    let _ = w.admin("propose_team", team(conv, "add builder: builds\nrole builder do.standard"));
+    std::time::sleep(300ms);
+    w.tell("decide 1 approve");
+    let _ = w.admin("propose_team", team(conv, "add critic: reviews"));
+    std::time::sleep(300ms); // the session files a proposal a moment after the call returns
+    let _ = w.load();
+    std::test::assert_eq_str(w.proposal_line(1), "team approved mcp", "the first is approved");
+    std::test::assert_eq_str(w.proposal_line(2), "team pending mcp", "the second waits");
+
+    // a goal through a flow, its one step settled
+    w.command("flow use one");
+    w.script(
+        e2e::call("performing one step", 1, "Work__done", r#"{"summary":"the thing is done"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.command("goal get the thing done");
+    let _ = w.settle();
+    std::test::assert_eq_str(w.steps(), "done", "the step is done");
+    std::test::assert_eq_str(
+        core::Mode::name(w.conversation().mode),
+        "chat",
+        "and the goal met, the session is back in chat",
+    );
+}
