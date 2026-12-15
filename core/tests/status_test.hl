@@ -216,7 +216,9 @@ fn main() {
     );
     external();
     std::test::assert_eq_str(
-        core::field_phrase(core::Field { key: "spend", kind: core::FieldKind::Count, n: 5, text: "tokens" }),
+        core::field_phrase(
+            core::Field { key: "spend", kind: core::FieldKind::Count, n: 5, text: "tokens" },
+        ),
         "spend 5 tokens",
         "a count names its unit",
     );
