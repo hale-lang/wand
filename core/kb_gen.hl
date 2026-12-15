@@ -502,7 +502,7 @@ const KB_JSON: String = """
      {
       "topic": "module/ui/graph.hl",
       "title": "module ui/graph.hl",
-      "text": "A graph, drawn: each node a small card, the ranks side by side with\narrows between them when the width allows, one under another when it\ndoes not. Pure drawing over a screen: it keeps nothing, and what it\ndraws for a given graph and size is always the same.\n\nDeclares: CARD_ROWS, CARD_MIN, CARD_MAX, GAP, GAP_ROWS, BESIDE, draw_graph, card_width, draw_across, draw_down, draw_card, tone_color, rail, line, clip, screen_text"
+      "text": "A graph, drawn: each node a small card, the ranks side by side with\narrows between them when the width allows, one under another when it\ndoes not. Pure drawing over a screen: it keeps nothing, and what it\ndraws for a given graph and size is always the same.\n\nDeclares: CARD_ROWS, CARD_MIN, CARD_MAX, GAP, GAP_ROWS, BESIDE, draw_graph, card_width, card_rows, widest_card, draw_across, draw_down, draw_card, tone_color, rail, line, clip, screen_text"
      },
      {
       "topic": "module/ui/hat_page.hl",

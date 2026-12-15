@@ -37,10 +37,10 @@ fn main() {
     std::test::assert_eq_str(
         drawn(40, 30, PLAN, "Design @main work: d"),
         "16\n"
-            + "╭──────────╮\n"
-            + "│ ● Design │\n"
-            + "│ @{main}  │\n"
-            + "╰──────────╯\n"
+            + "╭───────────╮\n"
+            + "│ ● Design  │\n"
+            + "│ @{main}   │\n"
+            + "╰───────────╯\n"
             + "      ├──────────────┐\n"
             + "      ▾              ▾\n"
             + "╭─ new ─────╮  ╭─ new ─────╮\n"
@@ -49,11 +49,11 @@ fn main() {
             + "╰───────────╯  ╰───────────╯\n"
             + "      ├──────────────┘\n"
             + "      ▾\n"
-            + "╭─ new ────╮\n"
-            + "│ ✓ Check  │\n"
-            + "│ @{lead}  │\n"
-            + "╰──────────╯\n",
-        "one under another",
+            + "╭─ new ─────╮\n"
+            + "│ ✓ Check   │\n"
+            + "│ @{lead}   │\n"
+            + "╰───────────╯\n",
+        "one under another, every card as wide as the widest",
     );
 
     // not tall enough for every stage: what fits, and how much does not
@@ -71,4 +71,41 @@ fn main() {
     let long = drawn(80, 4, "A step with a very long name indeed and then some @main work: x", "");
     std::test::assert(long.contains("…"), "a label wider than a card is cut");
     std::test::assert(!long.contains("indeed and then some"), "and the cut is at the card's edge");
+
+    // one under another, cards of different labels still meet in a straight rail
+    let chain = drawn(
+        30,
+        40,
+        "Seed check @main work: a; Survey @main work: b; Amend the plan @main work: c",
+        "",
+    );
+    std::test::assert(chain.contains("          │\n          ▾\n"), "a rail runs straight down: " + chain);
+    std::test::assert(
+        !chain.contains("┘")
+            && !chain.contains("┌")
+            && !chain.contains("└")
+            && !chain.contains("┐"),
+        "with no jog in it",
+    );
+
+    // a graph whose nodes have no line under them draws its cards a row shorter
+    let mut bare = core::Graph { };
+    bare.nodes.push(core::GraphNode { id: "a", label: "fetch", rank: 0 }) or discard;
+    bare.nodes.push(core::GraphNode { id: "b", label: "build", rank: 1 }) or discard;
+    bare.edges.push(core::GraphEdge { from: "a", to: "b" }) or discard;
+    let s = tui::Screen { };
+    s.resize(40, 6);
+    s.clear();
+    std::test::assert_eq_int(
+        ui::draw_graph(s, 0, 0, 40, 6, bare, core::Palette { }),
+        3,
+        "three rows",
+    );
+    std::test::assert_eq_str(
+        ui::screen_text(s).trim_end(),
+        "╭──────────╮     ╭──────────╮\n"
+            + "│ fetch    │────▸│ build    │\n"
+            + "╰──────────╯     ╰──────────╯",
+        "a card of a label alone",
+    );
 }
