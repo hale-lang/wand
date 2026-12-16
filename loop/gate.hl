@@ -35,11 +35,12 @@ type Gate {
 /// - A write or an edit: confinement holds the path inside the tree, and the
 ///   content is the assistant's own work. The question is the path. A model
 ///   asked about bytes it cannot see doubts every write.
-/// - A search: it runs nothing, confinement holds it to the tree and the
-///   granted roots, and ripgrep skips hidden and ignored files. Its pattern is
-///   a regular expression, which a model reads as shell, so `a|b(` looks like
-///   a pipe into a subshell. Only a search aimed at a place secrets live goes
-///   to the model; vendored and generated code is as readable as any.
+/// - A search, a read or a listing: it runs nothing, and confinement holds it
+///   to the tree and the granted roots. A model asked about one doubts what it
+///   cannot judge (a search's regex read as shell, `a|b(` as a pipe into a
+///   subshell; a lockfile read as a secret). Only one aimed at a place secrets
+///   live goes to the model; vendored, generated and lock files are as
+///   readable as any. What comes back is still read by the guard.
 /// - The tree's own toolchain and a commit of the tree: the approve policy is
 ///   the gate.
 fn guard_rule(name: String, args: String) -> core::Allow {
@@ -51,7 +52,7 @@ fn guard_rule(name: String, args: String) -> core::Allow {
             core::Allow::Allow
         };
     }
-    if name == "Files::search" {
+    if name == "Files::search" || name == "Files::read" || name == "Files::list" {
         return if len(hands::secret_path(path)) > 0 {
             core::Allow::Other("")
         } else {
