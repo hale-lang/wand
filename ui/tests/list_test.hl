@@ -12,12 +12,14 @@ fn main() {
     s.endpoints.push(
         core::Endpoint {
             name: "voice",
-            backend: "voice",
+            backend: core::Backend::Voice,
             base: "http://gateway",
             key_slot: "voice-key",
         },
     ) or discard;
-    s.endpoints.push(core::Endpoint { name: "cc", backend: "cli", base: "claude -p" }) or discard;
+    s.endpoints.push(
+        core::Endpoint { name: "cc", backend: core::Backend::Cli, base: "claude -p" },
+    ) or discard;
     s.hats.push(core::Hat { name: "auditor", text: "# Stance\nDoubt every claim." }) or discard;
     s.participants.push(
         core::SavedParticipant {

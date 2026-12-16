@@ -73,7 +73,7 @@ fn setup_options(step: SetupStep, themes: String) -> String {
 fn setup_pick(s: Settings, step: SetupStep, themes: String) -> Int {
     let options = setup_options(step, themes);
     return match step {
-        .Backend -> word_index(options, s.backend),
+        .Backend -> word_index(options, Backend::name(s.backend)),
         .Approve -> word_index(options, Approve::name(s.approve)),
         .Theme -> word_index(options, s.ui.theme),
         .Layout -> word_index(options, s.ui.layout),
@@ -215,9 +215,6 @@ fn vault_slot_present(slot: String) -> Bool {
 }
 
 /// Whether a backend's key is a placeholder a local server ignores.
-fn local_backend(name: String) -> Bool {
-    return name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp";
-}
 
 /// The settings with a role's model turned to the next model the gateway
 /// listed, or the previous one; one it did not list turns to the first, or

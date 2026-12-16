@@ -3,11 +3,11 @@ import ".." as ui;
 import "../../core" as core;
 
 fn settings() -> core::Settings {
-    let mut s = core::Settings { gateway: "voice", backend: "voice" };
+    let mut s = core::Settings { gateway: "voice", backend: core::Backend::Voice };
     s.endpoints.push(
         core::Endpoint {
             name: "voice",
-            backend: "voice",
+            backend: core::Backend::Voice,
             base: "http://gateway",
             key_slot: "voice-key",
         },
@@ -46,7 +46,7 @@ fn main() {
     // its backend, its address, its key
     let cli = ui::gateway_edited(named.settings, "claude", ui::GatewayRow::Backend, "cli");
     std::test::assert_eq_str(
-        core::endpoint_named(cli.settings, "claude").backend,
+        core::Backend::name(core::endpoint_named(cli.settings, "claude").backend),
         "cli",
         "a backend wand knows is taken",
     );
@@ -82,11 +82,11 @@ fn main() {
     let forward = ui::gateway_backend_cycled(named.settings, "claude", false);
     let back = ui::gateway_backend_cycled(forward.settings, "claude", true);
     std::test::assert(
-        core::endpoint_named(forward.settings, "claude").backend != "voice",
+        core::endpoint_named(forward.settings, "claude").backend != core::Backend::Voice,
         "space moves to the next backend",
     );
     std::test::assert_eq_str(
-        core::endpoint_named(back.settings, "claude").backend,
+        core::Backend::name(core::endpoint_named(back.settings, "claude").backend),
         "voice",
         "and back again",
     );
@@ -95,7 +95,7 @@ fn main() {
     let renamed = ui::gateway_edited(command.settings, "claude", ui::GatewayRow::Name, "cc");
     std::test::assert_eq_str(renamed.name, "cc", "a gateway may be renamed");
     std::test::assert_eq_str(
-        core::endpoint_named(renamed.settings, "cc").backend,
+        core::Backend::name(core::endpoint_named(renamed.settings, "cc").backend),
         "cli",
         "and is what it was under its new name",
     );

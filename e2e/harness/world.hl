@@ -15,7 +15,7 @@ import "../../core" as core;
 fn base_settings(gateway: String) -> core::Settings {
     let mut s = core::Settings {
         gateway: "test",
-        backend: "openai",
+        backend: core::Backend::Openai,
         base: gateway,
         key_slot: "test-key",
         model: "m1",
@@ -23,7 +23,7 @@ fn base_settings(gateway: String) -> core::Settings {
         approve: core::Approve::All,
     };
     s.endpoints.push(core::Endpoint {
-        name: "test", backend: "openai", base: gateway, key_slot: "test-key",
+        name: "test", backend: core::Backend::Openai, base: gateway, key_slot: "test-key",
     }) or discard;
     for role in "do.standard think.deep think.quick".split(" ") {
         s.roles.push(core::RoleModel { role: role, model: "m1" }) or discard;

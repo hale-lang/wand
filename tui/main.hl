@@ -347,7 +347,7 @@ locus Wand {
             );
             return;
         }
-        if self.settings.backend == "none" {
+        if self.settings.backend == core::Backend::None {
             self.open_setup(false);
         }
     }
@@ -661,7 +661,7 @@ locus Wand {
         if len(waiting.ask_path) > 0 {
             self.pending = waiting;
         }
-        if a.again || self.settings.backend == "none" {
+        if a.again || self.settings.backend == core::Backend::None {
             return;
         }
         if len(self.wanted) > 0 {
@@ -754,7 +754,7 @@ locus Wand {
     fn target(role: String) -> String {
         let ep = core::endpoint_for(self.settings, role);
         let m = core::model_for(self.settings, role);
-        return ep.backend + "/" + (if len(m) > 0 { m } else { ep.name });
+        return core::Backend::name(ep.backend) + "/" + (if len(m) > 0 { m } else { ep.name });
     }
 
     /// The screen wrote the settings file: the session reads it again.
@@ -2582,7 +2582,10 @@ locus Wand {
 
     fn open_setup(reconfigure: Bool) {
         self.setup = core::Setup { reconfigure: reconfigure };
-        self.setup.pick = core::word_index(core::SETUP_BACKENDS, self.settings.backend);
+        self.setup.pick = core::word_index(
+            core::SETUP_BACKENDS,
+            core::Backend::name(self.settings.backend),
+        );
         self.editing = false;
         self.edit.set_focus(false);
         self.back = if reconfigure { self.view } else { View::Conversations };
@@ -2694,7 +2697,7 @@ locus Wand {
         if st == core::SetupStep::Backend
             || (self.setup.reconfigure && st == core::SetupStep::Address)
         {
-            if self.settings.backend == "none" {
+            if self.settings.backend == core::Backend::None {
                 self.say_flash("wand needs a backend before it can do anything; pick one");
                 return;
             }
@@ -2781,7 +2784,7 @@ locus Wand {
             // the gateway page's test: what the gateway serves, nothing bound
             self.gw_test = if len(l.error) > 0 {
                 l.error
-            } else if self.gateway_edit().backend == "cli" {
+            } else if self.gateway_edit().backend == core::Backend::Cli {
                 let (first, _) = std::str::cut(l.lines, "\t") or { (l.lines, "") };
                 "ok: the command answered: " + first
             } else {
@@ -3393,7 +3396,7 @@ locus Wand {
         let mut form = ui::gateway_form(self.settings, self.open_gateway, self.gw_test);
         // whether the key it names is in the vault is the machine's to say, not the page's
         let g = self.gateway_edit();
-        if len(g.key_slot) > 0 && g.backend != "cli" {
+        if len(g.key_slot) > 0 && g.backend != core::Backend::Cli {
             let path = core::vault_slot_path(g.key_slot);
             form.notes.push(if core::vault_slot_present(g.key_slot) {
                 "key: the vault holds " + path
@@ -3469,7 +3472,7 @@ locus Wand {
             return;
         }
         self.gw_test = "asking…";
-        if g.backend == "cli" {
+        if g.backend == core::Backend::Cli {
             // the model a role row names for this gateway rides along; none means the command's default
             self.send("", "probe " + core::model_bound_to(self.settings, g.name) + "\t" + g.base);
         } else {

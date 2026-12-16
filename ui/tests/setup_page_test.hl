@@ -54,7 +54,7 @@ fn main() {
     // a step that is a choice starts on what is set now
     let settings = core::Settings {
         gateway: "voice",
-        backend: "openrouter",
+        backend: core::Backend::Openrouter,
         base: "https://openrouter.ai/api/v1",
         key_slot: "or-key",
         approve: core::Approve::Auto,

@@ -87,7 +87,8 @@ fn draw_setup_page(
         0,
         y,
         w,
-        f"Setup   step {at} of {of}: " + core::SetupStep::name(step) + "   (" + settings.backend
+        f"Setup   step {at} of {of}: " + core::SetupStep::name(step) + "   ("
+            + core::Backend::name(settings.backend)
             + ")",
     );
     let mut row = y + 2;
