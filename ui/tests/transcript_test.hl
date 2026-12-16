@@ -146,7 +146,7 @@ fn main() {
     // the header
     let mut settings = core::Settings {
         gateway: "voice",
-        backend: "voice",
+        backend: core::Backend::Voice,
         base: "http://gateway",
     };
     std::test::assert_eq_str(
@@ -155,7 +155,7 @@ fn main() {
         "the backend line names the roles' gateway",
     );
     std::test::assert_eq_str(
-        ui::backend_text(core::Settings { backend: "none" }),
+        ui::backend_text(core::Settings { backend: core::Backend::None }),
         "none  (:settings)",
         "or where to set one",
     );

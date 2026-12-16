@@ -4,10 +4,14 @@ import ".." as core;
 fn main() {
     let mut s = core::Settings { gateway: "voice" };
     s.endpoints.push(
-        core::Endpoint { name: "voice", backend: "voice", base: "http://gateway" },
+        core::Endpoint { name: "voice", backend: core::Backend::Voice, base: "http://gateway" },
     ) or discard;
     s.endpoints.push(
-        core::Endpoint { name: "claude", backend: "cli", base: "claude -p --model {model}" },
+        core::Endpoint {
+            name: "claude",
+            backend: core::Backend::Cli,
+            base: "claude -p --model {model}",
+        },
     ) or discard;
 
     std::test::assert_eq_str(

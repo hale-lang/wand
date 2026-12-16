@@ -4,9 +4,23 @@ import ".." as core;
 fn main() {
     let s = core::Settings { };
 
+    // a settings file names its backends by their words, as it did when they were strings
+    let read = core::Settings::api_decode(
+        "{\"backend\":\"vllm\",\"endpoints\":{\"box\":{\"backend\":\"llamacpp\",\"base\":\"http://b:8080\"}}}",
+    ) or core::Settings { };
+    std::test::assert(read.backend == core::Backend::Vllm, "a backend's word reads as the backend");
+    std::test::assert(
+        core::Settings::api_encode(read).contains("\"backend\":\"vllm\""),
+        "and writes back as the same word",
+    );
+    std::test::assert(core::has_decisions(core::Backend::Voice), "voice decides");
+    std::test::assert(!core::has_decisions(core::Backend::Vllm), "a local server does not");
+    std::test::assert(core::local_backend(core::Backend::Vllm), "vLLM is a server one runs");
+    std::test::assert(!core::backend_known("deepseek"), "a word that is no backend");
+
     // picking a backend: a typed address stays for a local server, a default follows the backend
     let remote = core::endpoint_defaults(
-        core::Endpoint { name: "box", backend: "vllm", base: "http://10.0.0.7:8000" },
+        core::Endpoint { name: "box", backend: core::Backend::Vllm, base: "http://10.0.0.7:8000" },
     );
     std::test::assert_eq_str(
         remote.base,
@@ -15,33 +29,35 @@ fn main() {
     );
     std::test::assert_eq_str(remote.key_slot, "local-key", "with the placeholder key");
     std::test::assert_eq_str(
-        core::endpoint_defaults(core::Endpoint { backend: "vllm" }).base,
+        core::endpoint_defaults(core::Endpoint { backend: core::Backend::Vllm }).base,
         "http://127.0.0.1:8000",
         "an empty address takes vLLM's usual port",
     );
     std::test::assert_eq_str(
         core::endpoint_defaults(
-            core::Endpoint { backend: "vllm", base: "http://127.0.0.1:11434" },
+            core::Endpoint { backend: core::Backend::Vllm, base: "http://127.0.0.1:11434" },
         ).base,
         "http://127.0.0.1:8000",
         "another server's default follows the backend",
     );
     std::test::assert_eq_str(
         core::endpoint_defaults(
-            core::Endpoint { backend: "openrouter", base: "http://10.0.0.7:8000" },
+            core::Endpoint { backend: core::Backend::Openrouter, base: "http://10.0.0.7:8000" },
         ).base,
         "https://openrouter.ai/api",
         "a hosted service is at its own address",
     );
     std::test::assert_eq_str(
         core::endpoint_defaults(
-            core::Endpoint { backend: "voice", base: "https://openrouter.ai/api" },
+            core::Endpoint { backend: core::Backend::Voice, base: "https://openrouter.ai/api" },
         ).base,
         "",
         "voice drops a hosted default",
     );
     std::test::assert_eq_str(
-        core::endpoint_defaults(core::Endpoint { backend: "voice", base: "http://gw:7000" }).base,
+        core::endpoint_defaults(
+            core::Endpoint { backend: core::Backend::Voice, base: "http://gw:7000" },
+        ).base,
         "http://gw:7000",
         "and keeps a typed one",
     );
@@ -109,7 +125,7 @@ fn main() {
         "a theme from the list shown",
     );
     std::test::assert_eq_str(
-        core::setup_chosen(s, core::SetupStep::Backend, 3, "").backend,
+        core::Backend::name(core::setup_chosen(s, core::SetupStep::Backend, 3, "").backend),
         "ollama",
         "a backend, with its defaults",
     );

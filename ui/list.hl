@@ -205,7 +205,10 @@ fn gateways_listing(s: core::Settings, w: Int) -> Listing {
     }
     for g in s.endpoints {
         let roles = if g.name == s.gateway { " ◂ roles" } else { "" };
-        list.rows.push(g.name + roles + "\t" + g.backend + "\t" + g.base + "\t" + g.key_slot) or {
+        list.rows.push(
+            g.name + roles + "\t" + core::Backend::name(g.backend) + "\t" + g.base + "\t"
+                + g.key_slot,
+        ) or {
             break;
         };
         list.names.push(g.name) or discard;

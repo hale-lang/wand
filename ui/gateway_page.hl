@@ -36,14 +36,14 @@ fn gateway_open(s: core::Settings, name: String) -> core::Endpoint {
     if len(name) > 0 {
         return core::endpoint_named(s, name);
     }
-    return core::endpoint_defaults(core::Endpoint { name: "", backend: "voice" });
+    return core::endpoint_defaults(core::Endpoint { name: "", backend: core::Backend::Voice });
 }
 
 /// A row's value alone, as it is typed.
 fn gateway_raw(g: core::Endpoint, row: GatewayRow) -> String {
     return match row {
         .Name -> g.name,
-        .Backend -> g.backend,
+        .Backend -> core::Backend::name(g.backend),
         .Address -> g.base,
         .KeySlot -> g.key_slot,
         _ -> "",
@@ -53,7 +53,7 @@ fn gateway_raw(g: core::Endpoint, row: GatewayRow) -> String {
 /// A gateway's page as a form. `test` is what the last test said, "" for none yet.
 fn gateway_form(s: core::Settings, name: String, test: String) -> Form {
     let g = gateway_open(s, name);
-    let cli = g.backend == "cli";
+    let cli = g.backend == core::Backend::Cli;
     let mut form = Form {
         keys: "d removes this gateway",
         title: "Gateway(" + (if len(name) > 0 { name } else { "new" })
@@ -70,7 +70,7 @@ fn gateway_form(s: core::Settings, name: String, test: String) -> Form {
         };
         let shown = match row {
             .Name -> if len(g.name) > 0 { g.name } else { "(enter to name it)" },
-            .Backend -> g.backend,
+            .Backend -> core::Backend::name(g.backend),
             .Address -> if len(g.base) > 0 { g.base } else { "(enter to set it)" },
             .KeySlot -> if cli { "(none: the command holds its own)" } else { g.key_slot },
             .Roles -> if len(g.name) > 0 && g.name == s.gateway {
@@ -142,14 +142,18 @@ fn gateway_edited(s: core::Settings, name: String, row: GatewayRow, typed: Strin
                     "backends: " + core::SETUP_BACKENDS + "   (space cycles them)",
                 );
             }
-            g.backend = value;
+            g.backend = core::Backend::parse(value);
             g = core::endpoint_defaults(g);
         },
         .Address -> {
-            g.base = if g.backend == "cli" { value } else { core::gateway_base(value) };
+            g.base = if g.backend == core::Backend::Cli {
+                value
+            } else {
+                core::gateway_base(value)
+            };
         },
         .KeySlot -> {
-            if g.backend == "cli" {
+            if g.backend == core::Backend::Cli {
                 return refused("a cli gateway holds its own key; wand sends none");
             }
             g.key_slot = value;
@@ -172,9 +176,11 @@ fn gateway_backend_cycled(s: core::Settings, name: String, back: Bool) -> Edited
     }
     let mut g = gateway_open(s, name);
     let total = core::word_count(core::SETUP_BACKENDS);
-    let at = core::word_index(core::SETUP_BACKENDS, g.backend);
+    let at = core::word_index(core::SETUP_BACKENDS, core::Backend::name(g.backend));
     let step = if back { at + total - 1 } else { at + 1 };
-    g.backend = core::word_at(core::SETUP_BACKENDS, step - (step / total) * total);
+    g.backend = core::Backend::parse(
+        core::word_at(core::SETUP_BACKENDS, step - (step / total) * total),
+    );
     g = core::endpoint_defaults(g);
     return Edited {
         settings: core::normalize_settings(core::with_endpoint(s, g)),

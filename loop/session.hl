@@ -1421,7 +1421,7 @@ locus Session {
     // @unbounded: one turn's history, as long as the record it reads
     @unbounded
     fn check_in(conv: String, p0: core::Participant, said: String) {
-        if self.settings.backend == "none" {
+        if self.settings.backend == core::Backend::None {
             self.say("no backend is set; :settings");
             return;
         }
@@ -1972,7 +1972,7 @@ locus Session {
         let n = self.begin_turn(id, "you", "you", purpose, prompt);
         let now = core::clock();
         let turn_at = self.record.turn_index(id, n);
-        if self.settings.backend == "none" {
+        if self.settings.backend == core::Backend::None {
             let skipped = core::TurnEvent {
                 conv: id,
                 turn: n,
@@ -2159,7 +2159,9 @@ locus Session {
         } else {
             "admin off: prompts go to the main thread again"
         });
-        if on && self.settings.backend != "none" && self.settings.admin_hello != core::Switch::Off
+        if on
+            && self.settings.backend != core::Backend::None
+            && self.settings.admin_hello != core::Switch::Off
             && !self.turn_running(conv)
         {
             // the admin says hello: what it sees and can do from here (a setting turns it off)
@@ -2377,7 +2379,7 @@ locus Session {
             self.say("goal stopped; prompts go to the main thread again");
             return;
         }
-        if self.settings.backend == "none" {
+        if self.settings.backend == core::Backend::None {
             self.say("no backend is set; :settings");
             return;
         }
@@ -2749,7 +2751,7 @@ locus Session {
     @unbounded
 
     fn start_compact(id: String, by: String) {
-        if len(id) == 0 || self.settings.backend == "none" {
+        if len(id) == 0 || self.settings.backend == core::Backend::None {
             return;
         }
         let i = self.record.index_of(id);
@@ -2841,7 +2843,7 @@ locus Session {
 
     /// Whether a session's role answers from a model.
     fn uses_model(c: core::Conversation, model: String) -> Bool {
-        return self.target(c.role) == self.settings.backend + "/" + model
+        return self.target(c.role) == core::Backend::name(self.settings.backend) + "/" + model
             || core::model_for(self.settings, c.role) == model;
     }
 
@@ -3790,7 +3792,7 @@ locus Session {
         let ep = core::endpoint_for(self.settings, role);
         let m = core::model_for(self.settings, role);
         // a cli gateway with no model named shows its name: the command's own default answers
-        return ep.backend + "/" + (if len(m) > 0 { m } else { ep.name });
+        return core::Backend::name(ep.backend) + "/" + (if len(m) > 0 { m } else { ep.name });
     }
 
     /// Under the dynamic workflow, the Plan step is still open: the planner
@@ -3855,7 +3857,7 @@ locus Session {
     /// else the planner's reasoning role.
 
     fn analyze_label() -> String {
-        if core::endpoint_for(self.settings, "decision").backend == "voice" {
+        if core::has_decisions(core::endpoint_for(self.settings, "decision").backend) {
             return "decision → " + self.target("decision");
         }
         return "think.deep → " + self.target("think.deep");
@@ -3960,7 +3962,7 @@ locus Session {
             root: self.root,
             guard_model: if self.bare(id) {
                 ""
-            } else if gp.backend == "voice" {
+            } else if core::has_decisions(gp.backend) {
                 core::model_for(self.settings, "decision")
             } else {
                 ""
@@ -4038,7 +4040,9 @@ locus Session {
                 core::note_usage(core::UsageRow {
                     at: core::clock(),
                     gateway: t.judge_gateway,
-                    backend: core::endpoint_named(self.settings, t.judge_gateway).backend,
+                    backend: core::Backend::name(
+                        core::endpoint_named(self.settings, t.judge_gateway).backend,
+                    ),
                     model: t.judge_model,
                     thread: "ops",
                     purpose: "ops",
@@ -4352,7 +4356,7 @@ locus Session {
         core::note_usage(core::UsageRow {
             at: core::clock(),
             gateway: d.gateway,
-            backend: core::endpoint_named(self.settings, d.gateway).backend,
+            backend: core::Backend::name(core::endpoint_named(self.settings, d.gateway).backend),
             model: d.model,
             thread: d.thread,
             purpose: model::Purpose::name(d.purpose),

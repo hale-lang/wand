@@ -131,11 +131,11 @@ const AGENT_GONE: String = "AGENT GONE: its connection closed and it does not an
 /// The backend line: the gateway bare roles answer from, its backend and
 /// its address, or where to set one.
 fn backend_text(s: core::Settings) -> String {
-    if s.backend == "none" {
+    if s.backend == core::Backend::None {
         return "none  (:settings)";
     }
     let gateway = if len(s.gateway) > 0 && s.gateway != "cli" { s.gateway + ": " } else { "" };
-    return gateway + s.backend + "  " + s.base;
+    return gateway + core::Backend::name(s.backend) + "  " + s.base;
 }
 
 /// Draw the header's two rows: the tree and the backend at the left, cut
@@ -165,7 +165,7 @@ fn draw_header(
         fit(backend_text(settings) + note, room),
             -1,
             -1,
-        if settings.backend == "none" { DIM } else { 0 },
+        if settings.backend == core::Backend::None { DIM } else { 0 },
     );
     if keys {
         s.put(keys_x, 0, HEADER_KEYS_1, -1, -1, DIM);

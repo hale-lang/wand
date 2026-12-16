@@ -12,7 +12,7 @@ type Settings {
     /// gateway's own words, kept for older readers and the flags, and a file
     /// holding only them is read as one gateway named after its backend.
     gateway: String = "";
-    backend: String = "none"; // none | voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp
+    backend: Backend = Backend::None;
     base: String = "";
     key_slot: String = "";
     /// The model id the backend serves; "" takes the backend's default.
@@ -310,7 +310,7 @@ fn model_for(s: Settings, role: String) -> String {
             return m;
         }
     }
-    if s.backend == "voice" {
+    if s.backend == Backend::Voice {
         if role == "decision" {
             return "decision";
         }
@@ -377,14 +377,57 @@ fn default_model(s: Settings) -> String {
         return s.model;
     }
     return match s.backend {
-        "voice" -> "coder",
-        "openai" -> "gpt-4o-mini",
-        "cli" -> "cli",
+        .Voice -> "coder",
+        .Openai -> "gpt-4o-mini",
+        .Cli -> "cli",
         _ -> "",
     };
 }
 
+/// What answers on a gateway. Every backend but `cli` speaks the OpenAI
+/// wire; they differ in where they usually are, which key they take, the
+/// model they answer with when none is named, and what they offer beyond
+/// the wire. Those differences are the functions below, and nowhere else.
+@wire_case(snake)
+type Backend = enum {
+    /// None chosen yet: nothing can be asked.
+    None,
+    /// A voice gateway: its listing names contracts, and it has a decision model.
+    Voice,
+    Openrouter,
+    Openai,
+    /// The local servers: the same wire, a placeholder key.
+    Ollama,
+    Lmstudio,
+    Vllm,
+    Llamacpp,
+    /// A command-line coding tool standing in for a gateway.
+    Cli,
+    Other(String) `json:",other"`,
+};
+
 const BACKENDS: String = "none voice openrouter openai ollama lmstudio vllm llamacpp cli";
+
+/// Whether a backend has a decision model: one that answers a question with
+/// probabilities, which the guard, the ops position and the planner's pick
+/// of a workflow need. Only voice offers one.
+fn has_decisions(b: Backend) -> Bool {
+    return b == Backend::Voice;
+}
+
+/// A chosen backend's word, or "" when none is chosen.
+fn backend_word(b: Backend) -> String {
+    return if b == Backend::None { "" } else { Backend::name(b) };
+}
+
+/// Whether a backend is a server of the kind one runs oneself, which takes a
+/// placeholder key and may be at any address.
+fn local_backend(b: Backend) -> Bool {
+    return match b {
+        .Ollama | .Lmstudio | .Vllm | .Llamacpp -> true,
+        _ -> false,
+    };
+}
 
 /// A gateway's address as the client wants it: the client appends `/v1/…`
 /// itself, so a trailing `/v1` (as most providers print their base) or `/`
@@ -395,30 +438,29 @@ fn gateway_base(base: String) -> String {
 }
 
 /// How a gateway is reached: `http` on the OpenAI wire, `cli` as a command line.
-fn gateway_kind(backend: String) -> String {
-    return if backend == "cli" { "cli" } else { "http" };
+fn gateway_kind(backend: Backend) -> String {
+    return if backend == Backend::Cli { "cli" } else { "http" };
 }
 
+/// Whether a word names a backend wand knows.
 fn backend_known(name: String) -> Bool {
-    for b in std::str::words(BACKENDS) {
-        if b == name {
-            return true;
-        }
-    }
-    return false;
+    return match Backend::parse(name) {
+        .Other(_) -> false,
+        _ -> true,
+    };
 }
 
 /// The address a backend answers at when nothing else is said: a hosted
 /// service's own, a local server's usual port on this machine, or "" for one
 /// with no usual address (voice, cli).
-fn backend_base(backend: String) -> String {
+fn backend_base(backend: Backend) -> String {
     return match backend {
-        "openrouter" -> "https://openrouter.ai/api",
-        "openai" -> "https://api.openai.com",
-        "ollama" -> "http://127.0.0.1:11434",
-        "lmstudio" -> "http://127.0.0.1:1234",
-        "vllm" -> "http://127.0.0.1:8000",
-        "llamacpp" -> "http://127.0.0.1:8080",
+        .Openrouter -> "https://openrouter.ai/api",
+        .Openai -> "https://api.openai.com",
+        .Ollama -> "http://127.0.0.1:11434",
+        .Lmstudio -> "http://127.0.0.1:1234",
+        .Vllm -> "http://127.0.0.1:8000",
+        .Llamacpp -> "http://127.0.0.1:8080",
         _ -> "",
     };
 }
@@ -430,7 +472,7 @@ fn base_typed(base: String) -> Bool {
         return false;
     }
     for b in std::str::words(BACKENDS) {
-        if base == backend_base(b) {
+        if base == backend_base(Backend::parse(b)) {
             return false;
         }
     }
@@ -443,45 +485,44 @@ fn base_typed(base: String) -> Bool {
 /// port here; voice keeps a typed one and drops another backend's default.
 fn endpoint_defaults(given: Endpoint) -> Endpoint {
     let mut e = given;
-    let name = e.backend;
-    if name == "voice" {
-        if len(e.key_slot) == 0 || e.key_slot == "openrouter-key" {
-            e.key_slot = "voice-key";
-        }
-        if !base_typed(e.base) {
+    // a key slot another backend put there by default is not the person's choice
+    let slot_defaulted = len(e.key_slot) == 0 || e.key_slot == "voice-key"
+        || e.key_slot == "openrouter-key"
+        || e.key_slot == "openai-key";
+    match e.backend {
+        .Voice -> {
+            if len(e.key_slot) == 0 || e.key_slot == "openrouter-key" {
+                e.key_slot = "voice-key";
+            }
+            if !base_typed(e.base) {
+                e.base = "";
+            }
+        },
+        .Openrouter -> {
+            e.base = backend_base(e.backend);
+            e.key_slot = "openrouter-key";
+        },
+        .Openai -> {
+            e.base = backend_base(e.backend);
+            if len(e.key_slot) == 0 || e.key_slot == "voice-key" || e.key_slot == "openrouter-key" {
+                e.key_slot = "openai-key";
+            }
+        },
+        .Ollama | .Lmstudio | .Vllm | .Llamacpp -> {
+            // local servers on the same wire; the key is a placeholder they ignore
+            if !base_typed(e.base) {
+                e.base = backend_base(e.backend);
+            }
+            if slot_defaulted {
+                e.key_slot = "local-key";
+            }
+        },
+        .None | .Cli -> {
+            // a cli gateway's base is the command line, and it holds its own key
             e.base = "";
-        }
-    }
-    if name == "openrouter" {
-        e.base = backend_base(name);
-        e.key_slot = "openrouter-key";
-    }
-    if name == "openai" {
-        e.base = backend_base(name);
-        if len(e.key_slot) == 0
-            || e.key_slot == "voice-key"
-            || e.key_slot == "openrouter-key"
-        {
-            e.key_slot = "openai-key";
-        }
-    }
-    if name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp" {
-        // local servers on the same wire; the key is a placeholder they ignore
-        if !base_typed(e.base) {
-            e.base = backend_base(name);
-        }
-        if len(e.key_slot) == 0
-            || e.key_slot == "voice-key"
-            || e.key_slot == "openrouter-key"
-            || e.key_slot == "openai-key"
-        {
-            e.key_slot = "local-key";
-        }
-    }
-    if name == "none" || name == "cli" {
-        // a cli gateway's base is the command line, and it holds its own key
-        e.base = "";
-        e.key_slot = "";
+            e.key_slot = "";
+        },
+        _ -> { },
     }
     return e;
 }
@@ -492,7 +533,7 @@ fn backend_defaults(name: String, s: Settings) -> Settings {
     let g = default_endpoint(s);
     let gname = if len(g.name) > 0 && g.name != "cli" { g.name } else { name };
     let e = endpoint_defaults(
-        Endpoint { name: gname, backend: name, base: g.base, key_slot: g.key_slot },
+        Endpoint { name: gname, backend: Backend::parse(name), base: g.base, key_slot: g.key_slot },
     );
     let mut out = with_endpoint(s, e);
     out.gateway = gname;
@@ -503,7 +544,7 @@ fn backend_defaults(name: String, s: Settings) -> Settings {
 fn with_gateway_base(s: Settings, base: String) -> Settings {
     let mut e = default_endpoint(s);
     if len(e.name) == 0 || e.name == "cli" {
-        e.name = if len(e.backend) > 0 && e.backend != "none" { e.backend } else { "gateway" };
+        e.name = if len(backend_word(e.backend)) > 0 { backend_word(e.backend) } else { "gateway" };
     }
     e.base = gateway_base(base);
     let mut out = with_endpoint(s, e);
@@ -515,7 +556,7 @@ fn with_gateway_base(s: Settings, base: String) -> Settings {
 fn with_gateway_key_slot(s: Settings, slot: String) -> Settings {
     let mut e = default_endpoint(s);
     if len(e.name) == 0 || e.name == "cli" {
-        e.name = if len(e.backend) > 0 && e.backend != "none" { e.backend } else { "gateway" };
+        e.name = if len(backend_word(e.backend)) > 0 { backend_word(e.backend) } else { "gateway" };
     }
     e.key_slot = slot;
     let mut out = with_endpoint(s, e);
@@ -581,19 +622,20 @@ fn normalize_settings(s: Settings) -> Settings {
         return out;
     }
     if out.endpoints.count() == 0 {
-        if out.backend == "none" || len(out.backend) == 0 {
+        let word = backend_word(out.backend);
+        if len(word) == 0 {
             return out;
         }
         out = with_endpoint(
             out,
             Endpoint {
-                name: out.backend,
+                name: word,
                 backend: out.backend,
                 base: out.base,
                 key_slot: out.key_slot,
             },
         );
-        out.gateway = out.backend;
+        out.gateway = word;
     }
     if len(out.gateway) == 0 || !has_endpoint(out, out.gateway) {
         out.gateway = (out.endpoints.at(0) or Endpoint { }).name;
@@ -1167,13 +1209,19 @@ fn with_mcp(s: Settings, m: McpServer) -> Settings {
 type Endpoint {
     name: String = "";
     /// voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp
-    backend: String = "voice";
+    backend: Backend = Backend::Voice;
     base: String = "";
     key_slot: String = "";
 }
 
 fn endpoint_copy(e: Endpoint) -> Endpoint {
-    return Endpoint { name: e.name, backend: e.backend, base: e.base, key_slot: e.key_slot };
+    // the backend from its word, so an `Other` carries no text of the argument's
+    return Endpoint {
+        name: e.name,
+        backend: Backend::parse(Backend::name(e.backend)),
+        base: e.base,
+        key_slot: e.key_slot,
+    };
 }
 
 /// The gateway roles use when they name none: the one `gateway` names, else
@@ -1268,8 +1316,8 @@ fn without_endpoint(s: Settings, name: String) -> Settings {
 /// the words do not read. The key slot defaults as the backend's does.
 fn endpoint_from_words(text: String) -> Endpoint {
     let n = word_count(text);
-    let backend = word_at(text, 1);
-    if n < 3 || !backend_known(backend) || backend == "none" {
+    let backend = Backend::parse(word_at(text, 1));
+    if n < 3 || !backend_known(word_at(text, 1)) || backend == Backend::None {
         return Endpoint { name: "" };
     }
     let mut e = Endpoint {
@@ -1277,7 +1325,7 @@ fn endpoint_from_words(text: String) -> Endpoint {
         backend: backend,
         base: gateway_base(word_at(text, 2)),
     };
-    if backend == "cli" {
+    if backend == Backend::Cli {
         // the rest of the words are the command line
         let mut cmd = "";
         let mut i = 2;
@@ -1294,7 +1342,7 @@ fn endpoint_from_words(text: String) -> Endpoint {
 
 /// An endpoint as one line: `backend base key_slot`.
 fn endpoint_words(e: Endpoint) -> String {
-    return e.backend + " " + e.base + " " + e.key_slot;
+    return Backend::name(e.backend) + " " + e.base + " " + e.key_slot;
 }
 
 /// The settings without the MCP server named.

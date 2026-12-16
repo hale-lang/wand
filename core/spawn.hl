@@ -172,7 +172,7 @@ fn apply_flags(sp: Spawn) -> Spawn {
             key_slot: g.key_slot,
         };
         if len(v_backend) > 0 {
-            e.backend = v_backend;
+            e.backend = Backend::parse(v_backend);
             e = endpoint_defaults(e);
         }
         if len(v_base) > 0 {

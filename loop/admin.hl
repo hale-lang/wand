@@ -1186,7 +1186,7 @@ fn failed_admin(e: hands::HandError, t0: Duration) -> hands::Receipt {
 /// A setting's current value as text, for the ledger's before → after.
 fn setting_text(s: core::Settings, f: String) -> String {
     return match f {
-        "backend" -> s.backend,
+        "backend" -> core::Backend::name(s.backend),
         "base" -> s.base,
         "key_slot" -> s.key_slot,
         "model" -> s.model,

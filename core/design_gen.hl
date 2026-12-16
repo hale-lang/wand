@@ -975,7 +975,7 @@ const DESIGN: String = """
     ## The settings, with their defaults
 
     - `gateway` (default ""): The gateway roles use when their row names none, by its name in `endpoints`; "" takes the first. The three fields below are that gateway's own words, kept for older readers and the flags, and a file holding only them is read as one gateway named after its backend.
-    - `backend` (default "none")
+    - `backend` (default Backend::None)
     - `base` (default "")
     - `key_slot` (default "")
     - `model` (default ""): The model id the backend serves; "" takes the backend's default.
