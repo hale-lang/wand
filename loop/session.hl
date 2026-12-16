@@ -2120,10 +2120,13 @@ locus Session {
         self.ask_thread(id, n, "planner", model::Purpose::Title, "think.quick", history);
     }
 
-    fn on_title_delta(d: model::StreamDelta) {
-        let at = self.record.event_index(d.tag, d.turn, 6);
+    /// A side call's answer gathered into its event, `seq` in its turn: the
+    /// call's words are added when it closes, and the event comes back once
+    /// the call is done. Until then, or when the event is gone, `at` is -1.
+    fn gathered(d: model::StreamDelta, seq: Int) -> Gathered {
+        let at = self.record.event_index(d.tag, d.turn, seq);
         if at < 0 {
-            return;
+            return Gathered { };
         }
         let mut ev = self.record.events.get(at) or core::TurnEvent { };
         if d.closes && len(d.said) > 0 {
@@ -2133,22 +2136,19 @@ locus Session {
             if d.closes {
                 self.record.events.set(at, ev) or discard;
             }
+            return Gathered { };
+        }
+        return Gathered { at: at, ev: ev };
+    }
+
+    fn on_title_delta(d: model::StreamDelta) {
+        let g = self.gathered(d, 6);
+        if g.at < 0 {
             return;
         }
-        let json = core::json_object_in(ev.detail);
-        let mut title = std::str::trim(std::json::find_string_field(json, "title"));
-        if len(title) == 0 {
-            // a model that answered in prose: its first line, when short enough to be a name
-            let (first, _) = std::str::cut(std::str::trim(ev.detail), "\n") or {
-                (std::str::trim(ev.detail), "")
-            };
-            if len(first) > 0 && len(first) <= 48 && !std::str::contains(first, "{") {
-                title = first;
-            }
-        }
-        if std::str::contains(title, "<") || std::str::contains(title, ">") {
-            title = ""; // a model that made a tool call of the ask: markup is no name
-        }
+        let at = g.at;
+        let mut ev = g.ev;
+        let title = core::read_title(ev.detail);
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         if len(d.error) > 0 || len(title) == 0 {
@@ -2611,20 +2611,12 @@ locus Session {
     /// The summary arrived: it stands in for the turns it covers from now on.
 
     fn on_compact_delta(d: model::StreamDelta) {
-        let at = self.record.event_index(d.tag, d.turn, 12);
-        if at < 0 {
+        let g = self.gathered(d, 12);
+        if g.at < 0 {
             return;
         }
-        let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if d.closes && len(d.said) > 0 {
-            ev.detail = ev.detail + d.said; // the call's words, whole, once
-        }
-        if !d.done {
-            if d.closes {
-                self.record.events.set(at, ev) or discard;
-            }
-            return;
-        }
+        let at = g.at;
+        let mut ev = g.ev;
         if len(d.error) > 0 || len(std::str::trim(ev.detail)) == 0 {
             ev.status = "failed";
             ev.detail = if len(d.error) > 0 { d.error } else { "(empty summary)" };
@@ -2766,23 +2758,15 @@ locus Session {
     /// The plan or a replan came back.
 
     fn on_plan_delta(d: model::StreamDelta) {
-        let at = self.record.event_index(d.tag, d.turn, 2);
-        if at < 0 {
-            return;
-        }
-        let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if d.closes && len(d.said) > 0 {
-            ev.detail = ev.detail + d.said; // the call's words, whole, once
-        }
         if d.closes && len(d.thought) > 0 {
             let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.thought);
         }
-        if !d.done {
-            if d.closes {
-                self.record.events.set(at, ev) or discard;
-            }
+        let g = self.gathered(d, 2);
+        if g.at < 0 {
             return;
         }
+        let at = g.at;
+        let mut ev = g.ev;
         self.close_reasoning(d.tag, d.turn, 9);
         self.note_usage(d);
         self.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
@@ -3916,20 +3900,12 @@ locus Session {
     /// The planner's analysis is in: install its pick and start the answer.
 
     fn on_analyze_delta(d: model::StreamDelta) {
-        let at = self.record.event_index(d.tag, d.turn, 2);
-        if at < 0 {
+        let g = self.gathered(d, 2);
+        if g.at < 0 {
             return;
         }
-        let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if d.closes && len(d.said) > 0 {
-            ev.detail = ev.detail + d.said; // the call's words, whole, once
-        }
-        if !d.done {
-            if d.closes {
-                self.record.events.set(at, ev) or discard;
-            }
-            return;
-        }
+        let at = g.at;
+        let mut ev = g.ev;
         let mut pick = "answer";
         let mut why = "";
         if len(d.error) > 0 {
@@ -4420,23 +4396,15 @@ locus Session {
     }
 
     fn on_planner_delta(d: model::StreamDelta) {
-        let at = self.record.event_index(d.tag, d.turn, 5);
-        if at < 0 {
-            return;
-        }
-        let mut ev = self.record.events.get(at) or core::TurnEvent { };
-        if d.closes && len(d.said) > 0 {
-            ev.detail = ev.detail + d.said; // the call's words, whole, once
-        }
         if d.closes && len(d.thought) > 0 {
             let _ = self.add_reasoning(d.tag, d.turn, 9, "planner", d.thought);
         }
-        if !d.done {
-            if d.closes {
-                self.record.events.set(at, ev) or discard;
-            }
+        let g = self.gathered(d, 5);
+        if g.at < 0 {
             return;
         }
+        let at = g.at;
+        let mut ev = g.ev;
         self.close_reasoning(d.tag, d.turn, 9);
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
@@ -4808,4 +4776,11 @@ fn reach_of(ep: core::Endpoint) -> Reach {
         kind: wire_of(ep.backend),
         gateway: ep.name,
     };
+}
+
+/// A side call's answer once it is done, and where its event is; `at` is -1
+/// while the call runs.
+type Gathered {
+    at: Int = -1;
+    ev: core::TurnEvent = core::TurnEvent { };
 }

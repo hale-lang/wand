@@ -2,6 +2,24 @@
 import ".." as core;
 
 fn main() {
+    // a session's title, as the planner named it
+    std::test::assert_eq_str(
+        core::read_title("{\"title\": \"Depot split\"}"),
+        "Depot split",
+        "the JSON's title",
+    );
+    std::test::assert_eq_str(
+        core::read_title("Depot split\nmore words"),
+        "Depot split",
+        "else a short first line",
+    );
+    std::test::assert_eq_str(
+        core::read_title("<tool_call><function=Bash>pwd</function></tool_call>"),
+        "",
+        "a tool call is no name",
+    );
+    std::test::assert_eq_str(core::read_title(""), "", "nothing said, no name");
+
     // a plan
     let plan = core::read_plan(
         "Here it is: {\"title\": \"Fix the parser\", \"steps\": [{\"name\": \"Read\", \"brief\": \"read the parser\"}, {\"name\": \"Fix\", \"brief\": \"fix it\"}]} done",
