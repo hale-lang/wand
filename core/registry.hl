@@ -19,6 +19,8 @@ type AgentRecord {
     /// The Admin and the Control surfaces as MCP servers, `http://127.0.0.1:<port>/mcp`, under the same bearer.
     mcp: String = "";
     mcp_control: String = "";
+    /// The Org surface as an MCP server: what the agent is to whatever is above it.
+    mcp_org: String = "";
     /// The session the agent runs, and what the record says about it.
     session: String = "";
     title: String = "";
@@ -238,17 +240,19 @@ fn fresh_agent_id() -> String {
 }
 
 /// Where agents listen on loopback: below the range the system hands out
-/// for outgoing connections, a block of four ports to a pid.
+/// for outgoing connections (49152 up), a block of eight ports to a pid.
 const PORT_BASE: Int = 30000;
-const PORT_SLOTS: Int = 4500;
+const PORT_SLOTS: Int = 2300;
+const PORT_BLOCK: Int = 8;
 
 /// A loopback port nobody listens on, from a range of this program's own.
 fn free_port() -> Int {
-    // an agent takes three ports (the hub and its two MCP surfaces, the next free
-    // ones above it), so each pid starts a block of four of its own: agents born
-    // in the same instant, whose pids are neighbours, never probe the same port
+    // an agent takes five ports (the hub and the next, and its three MCP surfaces:
+    // Admin, Control and Org, the next free ones above them), so each pid starts a
+    // block of eight of its own: agents born in the same instant, whose pids are
+    // neighbours, never probe the same port
     let slot = std::process::pid() - (std::process::pid() / PORT_SLOTS) * PORT_SLOTS;
-    let mut p = PORT_BASE + slot * 4;
+    let mut p = PORT_BASE + slot * PORT_BLOCK;
     let mut tries = 0;
     while tries < 200 {
         let fd = std::io::tcp::listen_socket("127.0.0.1", p) or {

@@ -48,6 +48,10 @@ locus Session {
         agent: String = "";
         parent_agent: String = "";
         /// The status records this agent writes, and its copies of its parent's and children's.
+        /// The goals the parent agent holds for this one, as last taken up; and
+        /// whether they have been read once (those an agent is born with are its brief).
+        goals_taken: String = "";
+        goals_read: Bool = false;
         statuses: Statuses = Statuses {
             agent: self.agent,
             parent: self.parent_agent,
@@ -74,6 +78,7 @@ locus Session {
         publish core::HandsOffered;
         subscribe ContextKnown as on_context;
         subscribe core::AdminActed as on_admin;
+        subscribe OrgAsked as on_org;
         subscribe core::Command as on_command;
         publish core::StatusSaid;
     }
@@ -1229,6 +1234,17 @@ locus Session {
         if len(e.dropped) > 0 {
             self.plan_event(t.conv, "status", e.status.id + " " + e.dropped);
         }
+        // a goal main sets one of its participants is taken up by it at once
+        if d.op == "add" && d.key == "goals" && len(e.why) == 0
+            && std::str::starts_with(d.to, self.agent + "/")
+        {
+            let name = d.to[(len(self.agent) + 1)..len(d.to)];
+            let i = self.record.participant_index(t.conv, name);
+            let p = self.record.participants.get(i) or core::Participant { };
+            if i >= 0 && !p.builtin && !p.gone {
+                check_in(self, t.conv, p, thread + " set you a goal (" + e.id + "): " + d.text);
+            }
+        }
     }
 
     /// A thread's model call began or ended: its record says busy or idle.
@@ -1275,6 +1291,66 @@ locus Session {
         }
         if n % 10 == 0 {
             self.statuses.read_copies(self.agents_root);
+            self.take_up_parent_goals();
+        }
+    }
+
+    /// What is asked of this agent from above, over the Org surface: a goal
+    /// taken up at once, one dropped, or a need answered.
+    fn on_org(a: OrgAsk) {
+        if len(self.agent) == 0 {
+            return;
+        }
+        if a.verb == "answer" {
+            self.answer_need(self.current, a.id, a.text);
+            return;
+        }
+        let now = core::clock();
+        let e = self.statuses.goal_from_above(
+            if a.verb == "drop" { "drop " + a.id } else { a.text },
+            a.pri,
+            now,
+        );
+        if len(e.why) > 0 {
+            self.say("org: " + e.why);
+            return;
+        }
+        self.status_tell(e.status);
+        if a.verb == "drop" {
+            self.plan_event(self.current, "status", "the goal " + a.id + " was dropped from above");
+            return;
+        }
+        self.take_up("A goal for you from above (" + e.id + "): " + a.text);
+    }
+
+    /// Goals the parent agent set for this one since they were last read,
+    /// taken up at once; those it was born with are its brief already.
+    fn take_up_parent_goals() {
+        let now_held = self.statuses.goals_from_parent();
+        if !self.goals_read {
+            self.goals_read = true;
+            self.goals_taken = now_held;
+            return;
+        }
+        let mut fresh = "";
+        for line in std::str::lines(now_held) {
+            if len(line) > 0 && !std::str::contains(self.goals_taken, line) {
+                let (id, text) = std::str::cut(line, " ") or { (line, "") };
+                fresh = fresh + (if len(fresh) > 0 { "; " } else { "" }) + "(" + id + ") " + text;
+            }
+        }
+        self.goals_taken = now_held;
+        if len(fresh) > 0 {
+            self.take_up("Your parent " + self.parent_agent + " set you a goal " + fresh);
+        }
+    }
+
+    /// Words from above taken up: a turn now, or the next when one is running.
+    fn take_up(said: String) {
+        if turn_running(self, self.current) {
+            enqueue(self, said);
+        } else {
+            make_turn(self, said);
         }
     }
 

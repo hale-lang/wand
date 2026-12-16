@@ -762,6 +762,31 @@ The `org` pane shows them as a tree under you, with what waits on you at
 the top; enter opens a record to its fields, and enter on a question readies
 `/status answer` at the prompt. ctrl-g goes there from anywhere.
 
+A goal set from above is taken up at once, wherever it comes from: a goal
+main binds to one of its participants starts that participant's check-in,
+and one a parent agent binds to an agent it started starts a turn in the
+child the next time it reads its parent (every ten seconds). A status hand
+answers with what it did: the entry's id, the rank it holds, and anything a
+cap pushed out, so a thread knows at once.
+
+### Wand as a member of any organization
+
+An agent is a member of whatever is above it, and an organization to what
+is under it: the person at a screen, the agent that started it, a DNA head,
+or an upstream that knows nothing about wand. Its `Org` surface is that one
+contract, served over MCP (its address is `mcp_org` in the agent's registry
+record, under the same bearer as the others) and on the hub:
+
+| Row | What it does |
+|---|---|
+| `Org::identity` | who the agent is: its id, host, tree and parent, its position and charter, and its members (the participants of its session and the agents it started), each with its position, how alive it is, and its bar |
+| `Org::status` | the records it can see: its own and its participants', and its members' own |
+| `Org::goal` | a goal for the agent from above (`text`, `pri`), or `drop` one; the agent takes it up at once |
+| `Org::answer` | an answer to what the agent needs (`id` of the record, `words`); the one who asked hears it at once |
+
+So anything that speaks MCP can start a wand agent, give it goals, watch its
+records and answer its questions, without knowing anything else about it.
+
 ## Under an organization
 
 Everything above runs on its own. wand also plugs into a Hale

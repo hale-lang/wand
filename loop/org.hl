@@ -1,0 +1,197 @@
+// What a wand agent is to the organization around it, whoever that is: a
+// person at a screen, the agent that started it, a DNA head, or an upstream
+// it knows nothing about. One contract at every edge. Upward, the agent says
+// who it is and what it holds, and takes goals and answers; downward, its
+// participants and the agents it started are its members, each with a
+// position and a record. Served over MCP and the hub, described like every
+// other surface, so anything that speaks MCP can treat a wand agent as a
+// member of its organization.
+
+api Org {
+    /// Who this agent is: its id, host, tree and parent, the position it works and its charter, and its members (the participants of its session and the agents it started), each with its position, how alive it is, and its record's bar.
+    rpc Org::identity;
+    /// The status records this agent can see: its own and its participants', and its members' own; each with its fields (what it is doing, what it needs, what waits on a person, its goals, concerns and initiatives) and what its caps pushed out.
+    rpc Org::status;
+    /// A goal for this agent from above: `text` and `pri` (1 most urgent, to 3), or `drop` with the goal's `id`. It is kept in the record of whoever is above, capped at three; the agent takes it up at once.
+    rpc Org::goal;
+    /// An answer to what this agent needs: `id` is the record whose `needs` asks (the agent's own, or a participant's), `words` the answer. The question is cleared and the one who asked hears it at once.
+    rpc Org::answer;
+}
+
+/// Who an agent is, to whatever is above it.
+type OrgSelf {
+    id: String = "";
+    host: String = "";
+    /// The tree it works in.
+    workspace: String = "";
+    /// What is above it: `person`, or the agent that started it.
+    parent: String = "";
+    /// The position it works: what it was started as, `agent` when nothing said.
+    position: String = "";
+    /// What it is for, as it was started with it; "" when nothing said.
+    charter: String = "";
+    /// Its participants and the agents it started.
+    members: bounded[OrgMember; 48];
+}
+
+/// One under an agent: a participant of its session, or an agent it started.
+type OrgMember {
+    id: String = "";
+    /// `participant` or `agent`.
+    kind: String = "";
+    position: String = "";
+    /// live, quiet, stale, ended, or never.
+    live: String = "";
+    /// The record's bar: what it is doing and what it needs, in a line.
+    bar: String = "";
+}
+
+/// No question: the whole of what there is to read.
+type OrgRead {
+}
+
+/// A goal from above.
+type OrgGoal {
+    /// The goal, in a sentence.
+    text: String = "";
+    /// 1 most urgent, to 3; past the cap of three the least urgent goes.
+    pri: Int = 1;
+    /// To drop a goal instead: its id, `G-2`.
+    drop: String = "";
+}
+
+/// An answer to a need.
+type OrgAnswer {
+    /// The record whose `needs` asks: the agent's id, or `<agent>/<participant>`.
+    id: String = "";
+    words: String = "";
+}
+
+/// What a write did: taken, and when the agent has acted on it, the record shows it.
+type OrgTaken {
+    taken: Bool = true;
+    /// What happens now, in a line.
+    then: String = "";
+}
+
+/// What was asked of the agent from above, for its session to act on.
+type OrgAsk {
+    /// goal, drop, or answer.
+    verb: String = "";
+    text: String = "";
+    pri: Int = 1;
+    id: String = "";
+}
+
+topic OrgAsked {
+    payload: OrgAsk;
+    subject: "wand.org.ask";
+}
+
+/// The Org surface's receiver: it reads the registry and the records, and
+/// hands what is asked of the agent to its session.
+locus Org {
+    params {
+        /// Where agents register, and this agent's id there.
+        root: String = "";
+        agent: String = "";
+    }
+
+    bus {
+        publish OrgAsked;
+    }
+
+    fn identity(req: OrgRead) -> OrgSelf fallible(hands::HandError) {
+        if len(self.agent) == 0 {
+            fail hands::HandError { kind: "refused", reason: "this agent is in no registry" };
+        }
+        let r = core::read_record(self.root, self.agent);
+        let mut out = OrgSelf {
+            id: r.id,
+            host: r.host,
+            workspace: r.workspace,
+            parent: r.parent,
+            position: if len(r.identity) > 0 { r.identity } else { "agent" },
+            charter: std::str::trim(
+                std::io::fs::read_file(core::agent_dir(self.root, self.agent) + "/brief.txt") or "",
+            ),
+        };
+        let now = core::clock();
+        // its participants: the records it writes under its id
+        for s in core::read_status_book(self.root, self.agent).records {
+            if s.id != self.agent && std::str::starts_with(s.id, self.agent + "/") {
+                out.members.push(OrgMember {
+                    id: s.id,
+                    kind: "participant",
+                    position: s.id[(len(self.agent) + 1)..len(s.id)],
+                    live: core::liveness(s, now),
+                    bar: core::bar_line(s),
+                }) or { break; };
+            }
+        }
+        // the agents it started
+        for id in core::registered(self.root) {
+            let c = core::read_record(self.root, id);
+            if c.parent != self.agent {
+                continue;
+            }
+            let own = core::status_book_record(self.root, id);
+            out.members.push(OrgMember {
+                id: id,
+                kind: "agent",
+                position: if len(c.identity) > 0 { c.identity } else { "agent" },
+                live: core::liveness(own, now),
+                bar: core::bar_line(own),
+            }) or { break; };
+        }
+        return out;
+    }
+
+    fn status(req: OrgRead) -> core::StatusBook fallible(hands::HandError) {
+        if len(self.agent) == 0 {
+            fail hands::HandError { kind: "refused", reason: "this agent is in no registry" };
+        }
+        let mut out = core::read_status_book(self.root, self.agent);
+        for id in core::registered(self.root) {
+            if core::read_record(self.root, id).parent == self.agent {
+                let own = core::status_book_record(self.root, id);
+                if len(own.id) > 0 {
+                    out.records.push(own) or { break; };
+                }
+            }
+        }
+        return out;
+    }
+
+    fn goal(req: OrgGoal) -> OrgTaken fallible(hands::HandError) {
+        let drop = std::str::trim(req.drop);
+        let text = std::str::trim(req.text);
+        if len(drop) == 0 && len(text) == 0 {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "a goal is its text, or `drop` and its id",
+            };
+        }
+        if len(drop) > 0 {
+            OrgAsked <- OrgAsk { verb: "drop", id: drop };
+            return OrgTaken { then: "the goal " + drop + " is dropped" };
+        }
+        OrgAsked <- OrgAsk { verb: "goal", text: text, pri: req.pri };
+        return OrgTaken { then: "the agent takes it up now; its record holds it" };
+    }
+
+    fn answer(req: OrgAnswer) -> OrgTaken fallible(hands::HandError) {
+        if len(std::str::trim(req.id)) == 0 || len(std::str::trim(req.words)) == 0 {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "an answer names the record (`id`) and says `words`",
+            };
+        }
+        OrgAsked <- OrgAsk {
+            verb: "answer",
+            id: std::str::trim(req.id),
+            text: std::str::trim(req.words),
+        };
+        return OrgTaken { then: "the one who asked hears it now" };
+    }
+}

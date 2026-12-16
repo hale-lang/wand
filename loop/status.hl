@@ -260,6 +260,13 @@ locus Statuses {
     /// A goal the person binds to this agent (`drop <id>` takes one away), in
     /// the record the person writes: the record kept, or why not.
     fn person_goal(words: String, now: Time) -> core::StatusEdit {
+        return self.goal_from_above(words, 1, now);
+    }
+
+    /// A goal from above (the person, or an upstream that knows this agent
+    /// only as a member): `drop <id>` takes one away. It is kept in the
+    /// `person` record, the one above this agent, bound to the agent.
+    fn goal_from_above(words: String, pri: Int, now: Time) -> core::StatusEdit {
         let written = self.written("person");
         let person = if len(written.id) > 0 {
             written
@@ -270,13 +277,30 @@ locus Statuses {
         let d = if first == "drop" {
             core::Declare { op: "drop", key: "goals", id: std::str::trim(rest) }
         } else {
-            core::Declare { op: "add", key: "goals", text: words, pri: 1, to: self.agent }
+            core::Declare { op: "add", key: "goals", text: words, pri: pri, to: self.agent }
         };
         let e = core::declare(person, d, now);
         if len(e.why) == 0 {
             self.keep(e.status);
         }
         return e;
+    }
+
+    /// The goals the parent agent holds for this one, as `id text` lines, as
+    /// last read: what a running agent takes up when they change.
+    fn goals_from_parent() -> String {
+        let mut out = "";
+        for s in self.copies.items {
+            if s.id != self.parent {
+                continue;
+            }
+            for it in core::field_of(s, "goals").items {
+                if it.to == self.agent {
+                    out = out + it.id + " " + it.text + "\n";
+                }
+            }
+        }
+        return out;
     }
 
     /// The parent's and the children's records read again from the registry:

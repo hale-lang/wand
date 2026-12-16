@@ -45,6 +45,7 @@ locus World {
         conv: String = "";
         /// The agent's two MCP surfaces and the bearer both take.
         admin_url: String = "";
+        org_url: String = "";
         control_url: String = "";
         token: String = "";
         gateway: std::process::Child = std::process::Child { };
@@ -124,6 +125,7 @@ locus World {
                 let r = core::read_record(self.root + "/agents", id);
                 if r.pid == self.agent.pid && len(r.mcp_control) > 0 {
                     self.admin_url = r.mcp;
+                    self.org_url = r.mcp_org;
                     self.control_url = r.mcp_control;
                     self.token = (std::io::fs::read_file(r.token_file) or "").trim();
                 }
@@ -323,7 +325,18 @@ locus World {
     /// A row of the Admin surface: what it answered, as JSON. A refusal comes
     /// back as `{"refused": "<why>"}`.
     fn admin(row: String, arguments: String) -> String {
-        let reply = self.rpc(self.admin_url, "Admin__" + row, arguments);
+        return self.surface(self.admin_url, "Admin__" + row, arguments);
+    }
+
+    /// A row of the agent's Org surface, as an upstream that knows nothing of
+    /// wand calls it: what came back, or `{"refused": why}`.
+    fn org(row: String, arguments: String) -> String {
+        return self.surface(self.org_url, "Org__" + row, arguments);
+    }
+
+    /// A row of one of the agent's MCP surfaces, its result decoded.
+    fn surface(url: String, tool: String, arguments: String) -> String {
+        let reply = self.rpc(url, tool, arguments);
         let result = std::json::find_field_raw(reply, "result");
         // a refusal is an error of the call, or a result marked as one
         let failure = std::json::find_field_raw(reply, "error");
