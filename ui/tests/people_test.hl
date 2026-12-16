@@ -1,0 +1,73 @@
+// The participants pane: who takes part, and the tally of who spoke and when.
+import ".." as ui;
+import "../../core" as core;
+import "vendor/pond/tui" as tui;
+
+fn main() {
+    let r = core::Record { };
+    r.put_participant(core::Participant { conv: "c1", name: "main" });
+    r.put_participant(core::Participant { conv: "c1", name: "meta", hat: "skeptic" });
+    r.put_participant(core::Participant { conv: "c1", name: "gone", gone: true });
+    r.put_participant(core::Participant { conv: "c2", name: "elsewhere" });
+    let t0 = `2026-12-16T10:00:00Z`;
+    r.put_event(
+        core::TurnEvent {
+            conv: "c1",
+            turn: 1,
+            seq: 1,
+            kind: core::EventKind::Exit,
+            thread: "main",
+            at: t0,
+        },
+    );
+    r.put_event(
+        core::TurnEvent {
+            conv: "c1",
+            turn: 2,
+            seq: 1,
+            kind: core::EventKind::Exit,
+            thread: "main",
+            at: t0 + 60s,
+        },
+    );
+    r.put_event(
+        core::TurnEvent {
+            conv: "c1",
+            turn: 2,
+            seq: 2,
+            kind: core::EventKind::Planner,
+            thread: "meta",
+            at: t0 + 90s,
+        },
+    );
+    r.put_event(
+        core::TurnEvent {
+            conv: "c2",
+            turn: 1,
+            seq: 1,
+            kind: core::EventKind::Exit,
+            thread: "elsewhere",
+            at: t0,
+        },
+    );
+
+    let list = ui::session_people(r, "c1");
+    std::test::assert(list.count() == 2, "the session's participants, the gone one left out");
+
+    let pane = ui::PeoplePane { };
+    let lines = pane.lines(r, "c1", list, "position:lead", ",meta,");
+    let main = lines.at(0) or ui::PersonLine { };
+    let meta = lines.at(1) or ui::PersonLine { };
+    std::test::assert(
+        main.spoke == 2 && main.last == t0 + 60s,
+        "main spoke twice, last at its second turn",
+    );
+    std::test::assert_eq_str(main.worn, "position:lead", "main wears what the session acts as");
+    std::test::assert(meta.spoke == 1 && meta.busy && !main.busy, "meta spoke once and is at work");
+    std::test::assert_eq_str(meta.worn, "skeptic", "an added participant wears its own hat");
+
+    // the selection stays within the list
+    std::test::assert(pane.moved(tui::Event { kind: "key", key: "down" }, 2), "down moves");
+    std::test::assert(!pane.moved(tui::Event { kind: "key", key: "down" }, 2), "not past the last");
+    std::test::assert_eq_str(pane.selected(list).name, "meta", "the second is selected");
+}

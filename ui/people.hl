@@ -1,0 +1,129 @@
+// The participants pane: who takes part in the session, each with what it
+// wears, whether its thread is at work, how many times it has spoken and
+// when it last did. Its tally is counted over the record and kept until the
+// record grows or another session shows.
+
+/// The participants of a session, present and not gone, in the record's
+/// order. A bare session shows the threads it uses: main, admin, and what
+/// the person added.
+fn session_people(record: core::Record, conv: String) -> bounded[core::Participant; 16] {
+    let mut out: bounded[core::Participant; 16] = [];
+    let bare = core::is_bare(record.workflow_of(conv).id);
+    let n = record.participants.len();
+    let mut i = 0;
+    while i < n {
+        let p = record.participants.get(i) or core::Participant { };
+        i = i + 1;
+        if p.conv != conv || p.gone {
+            continue;
+        }
+        if bare && (p.name == "planner" || p.name == "guard" || p.name == "ops") {
+            continue;
+        }
+        out.push(p) or { break; };
+    }
+    return out;
+}
+
+locus PeoplePane {
+    params {
+        /// The participant selected.
+        sel: Int = 0;
+        /// The tally as last counted: turns each spoke and when each last did,
+        /// over how many events of which session.
+        counts: bounded[Int; 16];
+        last: bounded[Time; 16];
+        seen: Int = -1;
+        conv: String = "";
+    }
+
+    /// The selected participant, kept within the list.
+    fn selected(list: bounded[core::Participant; 16]) -> core::Participant {
+        let n = list.count();
+        return list.at(if self.sel >= n { n - 1 } else { self.sel }) or core::Participant { };
+    }
+
+    /// Up or down within `n` participants; whether the key moved the selection.
+    fn moved(e: tui::Event, n: Int) -> Bool {
+        if pressed(e, Key::Up) && self.sel > 0 {
+            self.sel = self.sel - 1;
+            return true;
+        }
+        if pressed(e, Key::Down) && self.sel + 1 < n {
+            self.sel = self.sel + 1;
+            return true;
+        }
+        return false;
+    }
+
+    /// Each participant's line: what it wears (`main_worn` for main), whether its
+    /// thread is in `busy` (`,name,` among commas), and its tally, counted again
+    /// only when the record grew or another session shows.
+    fn lines(
+        record: core::Record,
+        conv: String,
+        list: bounded[core::Participant; 16],
+        main_worn: String,
+        busy: String
+    ) -> bounded[PersonLine; 16] {
+        self.tally(record, conv, list);
+        let mut out: bounded[PersonLine; 16] = [];
+        for k in 0..list.count() {
+            let p = list.at(k) or core::Participant { };
+            out.push(PersonLine {
+                who: p,
+                worn: if p.name == "main" { main_worn } else { p.hat },
+                busy: busy.contains("," + p.name + ","),
+                spoke: self.counts.at(k) or 0,
+                last: self.last.at(k) or core::EPOCH,
+            }) or { break; };
+        }
+        return out;
+    }
+
+    /// The tally of turns spoken (an exit, or a judge's or the planner's word)
+    /// and the last time each participant spoke, counted from the newest event
+    /// back over the whole record.
+    // @unbounded: one pass over the record when it grew, a row per event
+    @unbounded
+    fn tally(record: core::Record, conv: String, list: bounded[core::Participant; 16]) {
+        let total = record.events.len();
+        let n = list.count();
+        if total == self.seen && self.conv == conv && self.counts.count() == n {
+            return;
+        }
+        let mut counts: bounded[Int; 16] = [];
+        let mut last: bounded[Time; 16] = [];
+        for _ in 0..n {
+            counts.push(0) or discard;
+            last.push(core::EPOCH) or discard;
+        }
+        let mut at = total;
+        while at > 0 {
+            at = at - 1;
+            let e = record.events.get(at) or core::TurnEvent { };
+            if e.conv != conv || e.kind == core::EventKind::Entry || len(e.thread) == 0 {
+                continue;
+            }
+            for j in 0..n {
+                let q = list.at(j) or core::Participant { };
+                if q.name != e.thread {
+                    continue;
+                }
+                if e.kind == core::EventKind::Exit || e.kind == core::EventKind::Guard
+                    || e.kind == core::EventKind::Ops
+                    || e.kind == core::EventKind::Planner
+                {
+                    counts.set(j, (counts.at(j) or 0) + 1) or discard;
+                }
+                if e.at > (last.at(j) or core::EPOCH) {
+                    last.set(j, e.at) or discard;
+                }
+            }
+        }
+        self.counts = counts;
+        self.last = last;
+        self.seen = total;
+        self.conv = conv;
+    }
+}
