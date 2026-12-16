@@ -7,6 +7,7 @@
 
 import "vendor/pond/tui" as tui;
 import "../core" as core;
+import "../ui" as ui;
 
 locus WandProgram {
     params {
@@ -52,7 +53,7 @@ locus WandProgram {
                 if e.kind == "eof" {
                     self.quit = true;
                 }
-                if e.kind == "key" && e.key == "char" && e.ctrl && e.ch == 122 {
+                if e.kind == "key" && ui::ctrl(e, b'z') {
                     self.suspend(); // ctrl-z: raw mode ate the signal, so we do the job's work
                 } else if e.kind == "key" || e.kind == "mouse" || e.kind == "paste" {
                     if self.app.update(e, self.screen) {

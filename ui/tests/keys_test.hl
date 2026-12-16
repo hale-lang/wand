@@ -1,0 +1,30 @@
+// The keys the screen reads: the terminal's names as words the compiler knows.
+import ".." as ui;
+import "vendor/pond/tui" as tui;
+
+fn main() {
+    // every name the terminal library gives a key reads as that key
+    let names = "char enter tab backspace esc up down left right home end pgup pgdn insert delete";
+    for name in std::str::words(names) {
+        std::test::assert(
+            ui::Key::name(ui::Key::parse(name)) == name,
+            "the key " + name + " reads as itself",
+        );
+    }
+    std::test::assert(
+        ui::pressed(tui::Event { kind: "key", key: "pgdn" }, ui::Key::Pgdn),
+        "page down is pressed",
+    );
+    std::test::assert(
+        !ui::pressed(tui::Event { kind: "key", key: "f1" }, ui::Key::Enter),
+        "a function key is no named key",
+    );
+
+    // a character, a control chord, and the movers
+    let j = tui::Event { kind: "key", key: "char", ch: b'j' };
+    std::test::assert(ui::typed(j, b'j') && ui::down(j) && !ui::up(j), "j is typed, and is down");
+    std::test::assert(!ui::ctrl(j, b'j'), "but no control chord");
+    let g = tui::Event { kind: "key", key: "char", ch: b'g', ctrl: true };
+    std::test::assert(ui::ctrl(g, b'g'), "ctrl-g is a chord");
+    std::test::assert(ui::up(tui::Event { kind: "key", key: "up" }), "the up arrow is up");
+}

@@ -452,7 +452,7 @@ locus Wand {
 
     fn everywhere_key(e: tui::Event) -> Bool {
         let n = self.host_order.len();
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = if self.back == View::Everywhere {
                 View::Conversations
             } else {
@@ -460,16 +460,16 @@ locus Wand {
             };
             return false;
         }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.host_sel + 1 < n {
+        if ui::down(e) && self.host_sel + 1 < n {
             self.host_sel = self.host_sel + 1;
         }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.host_sel > 0 {
+        if ui::up(e) && self.host_sel > 0 {
             self.host_sel = self.host_sel - 1;
         }
-        if e.key == "char" && e.ch == 114 {
+        if ui::typed(e, b'r') {
             self.open_everywhere();
         }
-        if e.key == "enter" && n > 0 {
+        if ui::pressed(e, ui::Key::Enter) && n > 0 {
             let c = self.host_row(self.host_sel);
             if c.tree == core::tree_canon(self.workspace) && !self.offline {
                 self.send("", "open " + c.id);
@@ -576,11 +576,11 @@ locus Wand {
 
     /// Enter follows a live agent, or opens a gone one's record in place.
     fn usage_key(e: tui::Event) -> Bool {
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = self.back;
             return false;
         }
-        if e.key == "char" && e.ch == 114 {
+        if ui::typed(e, b'r') {
             self.usage = core::week_usage(core::clock());
         }
         return false;
@@ -594,20 +594,20 @@ locus Wand {
 
     fn agents_key(e: tui::Event) -> Bool {
         let n = self.agents.len();
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = self.back;
             return false;
         }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.agent_sel + 1 < n {
+        if ui::down(e) && self.agent_sel + 1 < n {
             self.agent_sel = self.agent_sel + 1;
         }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.agent_sel > 0 {
+        if ui::up(e) && self.agent_sel > 0 {
             self.agent_sel = self.agent_sel - 1;
         }
-        if e.key == "char" && e.ch == 114 {
+        if ui::typed(e, b'r') {
             self.load_agents();
         }
-        if e.key == "enter" && n > 0 {
+        if ui::pressed(e, ui::Key::Enter) && n > 0 {
             let r = self.agents.get(self.agent_sel) or core::AgentRecord { };
             if r.live {
                 self.attach(r);
@@ -1037,7 +1037,7 @@ locus Wand {
         if e.kind != "key" {
             return false;
         }
-        if e.key == "char" && e.ctrl && e.ch == 99 {
+        if ui::ctrl(e, b'c') {
             // ctrl-c: close a prompt, clear the line, and only then arm quitting
             if self.line != ui::CommandLine::Closed {
                 self.close_prompt();
@@ -1069,11 +1069,11 @@ locus Wand {
             || self.line != ui::CommandLine::Closed || self.editing;
         if len(self.pending.ask_path) > 0
             && !mid_sentence
-            && e.key == "char"
+            && ui::pressed(e, ui::Key::Char)
             && !e.ctrl
-            && (e.ch == 121 || e.ch == 110)
+            && (e.ch == b'y' || e.ch == b'n')
         {
-            self.answer_ask(if e.ch == 121 { "yes" } else { "no" });
+            self.answer_ask(if e.ch == b'y' { "yes" } else { "no" });
             if self.ask.value == "y" || self.ask.value == "n" {
                 self.ask.set_value(""); // the key answered; it is not a prompt
             }
@@ -1083,13 +1083,13 @@ locus Wand {
             return self.prompt_key(e);
         }
         let typing = self.view == View::Conversation && len(self.ask.value) > 0 || self.editing;
-        if e.key == "char" && !e.ctrl && e.ch == 58 && !typing {
+        if ui::typed(e, b':') && !e.ctrl && !typing {
             return self.open_prompt(ui::CommandLine::Wand);
         }
-        if e.key == "char" && !e.ctrl && e.ch == 47 && !typing {
+        if ui::typed(e, b'/') && !e.ctrl && !typing {
             return self.open_prompt(ui::CommandLine::Session);
         }
-        if e.key == "char" && !e.ctrl && e.ch == 63 && self.view == View::Conversations {
+        if ui::typed(e, b'?') && !e.ctrl && self.view == View::Conversations {
             self.back = self.view;
             self.view = View::Help;
             return false;
@@ -1269,14 +1269,14 @@ locus Wand {
     }
 
     fn prompt_key(e: tui::Event) -> Bool {
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             if self.line == ui::CommandLine::Filter {
                 self.filter = "";
             }
             self.close_prompt();
             return false;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             let text = std::str::trim(self.prompt_input.value);
             let kind = self.line;
             self.close_prompt();
@@ -1300,7 +1300,7 @@ locus Wand {
                 .Closed -> false,
             };
         }
-        if e.key == "tab" && ui::takes_command(self.line) {
+        if ui::pressed(e, ui::Key::Tab) && ui::takes_command(self.line) {
             // complete the one command the typed prefix matches
             let only = core::command_completion(
                 self.scope_commands(),
@@ -1574,45 +1574,45 @@ locus Wand {
 
     fn list_key(e: tui::Event, s: tui::Screen) -> Bool {
         let n = self.visible_count();
-        if len(self.confirm_delete) > 0 && !(e.key == "char" && e.ch == 100) && e.key != "esc" {
+        if len(self.confirm_delete) > 0 && !ui::typed(e, b'd') && !ui::pressed(e, ui::Key::Esc) {
             self.confirm_delete = "";
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if self.selected + 1 < n {
                 self.selected = self.selected + 1;
             }
             return false;
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.selected > 0 {
                 self.selected = self.selected - 1;
             }
             return false;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             let id = self.visible_id(self.selected);
             if len(id) > 0 {
                 self.send("", "open " + id);
             }
             return false;
         }
-        if e.key == "char" && e.ch == 110 {
+        if ui::typed(e, b'n') {
             self.send("", "new");
             return false;
         }
-        if e.key == "char" && e.ch == 101 {
+        if ui::typed(e, b'e') {
             self.open_config(self.visible_id(self.selected));
             return false;
         }
-        if e.key == "char" && e.ch == 102 {
+        if ui::typed(e, b'f') {
             return self.open_prompt(ui::CommandLine::Filter);
         }
-        if e.key == "char" && e.ch == 97 {
+        if ui::typed(e, b'a') {
             // a: every session on this host, whatever tree it lives in
             self.open_everywhere();
             return false;
         }
-        if e.key == "char" && e.ch == 100 {
+        if ui::typed(e, b'd') {
             let id = self.visible_id(self.selected);
             if len(id) == 0 {
                 return false;
@@ -1626,7 +1626,7 @@ locus Wand {
             }
             return false;
         }
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             if len(self.confirm_delete) > 0 {
                 self.confirm_delete = "";
                 self.flash = "";
@@ -1655,11 +1655,11 @@ locus Wand {
     }
 
     fn conversation_key(e: tui::Event, s: tui::Screen) -> Bool {
-        if e.key == "char" && e.ctrl && e.ch == 101 {
+        if ui::ctrl(e, b'e') {
             self.open_config(self.current);
             return false;
         }
-        if e.key == "char" && e.ctrl && e.ch == 97 {
+        if ui::ctrl(e, b'a') {
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
@@ -1669,7 +1669,10 @@ locus Wand {
             }
             return false;
         }
-        if e.key == "tab" && self.focus == ui::Focus::Ask && len(self.ask.value) == 0 {
+        if ui::pressed(e, ui::Key::Tab)
+            && self.focus == ui::Focus::Ask
+            && len(self.ask.value) == 0
+        {
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
@@ -1678,16 +1681,16 @@ locus Wand {
                 return false;
             }
         }
-        if e.key == "tab" {
+        if ui::pressed(e, ui::Key::Tab) {
             return false; // in the prompt, tab is completion: nothing to complete means nothing happens
         }
-        if e.key == "char" && e.ctrl && e.ch == 119 {
+        if ui::ctrl(e, b'w') {
             self.focus = self.next_focus();
             self.pane_scroll = 0;
             self.ask.set_focus(self.focus == ui::Focus::Ask);
             return false;
         }
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             if self.focus != ui::Focus::Ask {
                 if self.focus == ui::Focus::Events {
                     self.ev_sel = -1; // leaving the pane lets it follow the tail again
@@ -1704,19 +1707,19 @@ locus Wand {
             self.offset = -1;
             return false;
         }
-        if e.key == "char" && e.ctrl && e.ch == 103 {
+        if ui::ctrl(e, b'g') {
             self.go_to_needs();
             return false;
         }
         if self.focus != ui::Focus::Ask
-            && e.key == "char"
+            && ui::pressed(e, ui::Key::Char)
             && !e.ctrl
-            && (e.ch == 91 || e.ch == 93)
+            && (e.ch == b'[' || e.ch == b']')
         {
-            self.page_deck(e.ch == 93);
+            self.page_deck(e.ch == b']');
             return false;
         }
-        if self.focus != ui::Focus::Ask && e.key == "char" && !e.ctrl && e.ch == 122 {
+        if self.focus != ui::Focus::Ask && ui::typed(e, b'z') && !e.ctrl {
             self.fold_focused();
             return false;
         }
@@ -1734,7 +1737,7 @@ locus Wand {
     }
 
     fn ask_key(e: tui::Event, s: tui::Screen) -> Bool {
-        if e.key == "right" && len(self.ask.value) == 0 {
+        if ui::pressed(e, ui::Key::Right) && len(self.ask.value) == 0 {
             let c = self.record.conversations.get(
                 self.record.index_of(self.current),
             ) or core::Conversation { };
@@ -1743,20 +1746,20 @@ locus Wand {
             }
             return false;
         }
-        if e.key == "up" || e.key == "down" {
+        if ui::pressed(e, ui::Key::Up) || ui::pressed(e, ui::Key::Down) {
             // up and down recall earlier prompts, as a shell does; page keys and the wheel scroll
-            self.recall(if e.key == "up" { 1 } else { -1 });
+            self.recall(if ui::pressed(e, ui::Key::Up) { 1 } else { -1 });
             return false;
         }
-        if e.key == "pgup" {
+        if ui::pressed(e, ui::Key::Pgup) {
             self.scroll(-(self.log_rows(s) - 1), s);
             return false;
         }
-        if e.key == "pgdn" {
+        if ui::pressed(e, ui::Key::Pgdn) {
             self.scroll(self.log_rows(s) - 1, s);
             return false;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             let line = std::str::trim(self.ask.value);
             if len(line) == 0 {
                 return false;
@@ -1799,7 +1802,7 @@ locus Wand {
             );
             return false;
         }
-        if e.key == "char" || e.key == "backspace" {
+        if ui::pressed(e, ui::Key::Char) || ui::pressed(e, ui::Key::Backspace) {
             self.hist_pos = -1; // typing leaves history
         }
         if clears(e) {
@@ -1886,7 +1889,7 @@ locus Wand {
     // ---- help ----------------------------------------------------------------------
 
     fn help_key(e: tui::Event) -> Bool {
-        if e.key == "esc" || (e.key == "char" && (e.ch == 113 || e.ch == 63)) {
+        if ui::pressed(e, ui::Key::Esc) || ((ui::typed(e, b'q') || ui::typed(e, b'?'))) {
             self.view = if self.back == View::Help { View::Conversations } else { self.back };
             self.back = View::Conversations;
         }
@@ -1936,10 +1939,10 @@ locus Wand {
     }
 
     fn log_pane_key(e: tui::Event, s: tui::Screen) -> Bool {
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             self.scroll(-1, s);
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             self.scroll(1, s);
         }
         return false;
@@ -1947,28 +1950,28 @@ locus Wand {
 
     fn events_pane_key(e: tui::Event) -> Bool {
         let n = self.conv_event_count(self.current);
-        if e.key == "end" || (e.key == "char" && e.ch == 71) {
+        if ui::pressed(e, ui::Key::End) || ui::typed(e, b'G') {
             self.ev_sel = -1; // follow the tail again
             return false;
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if self.ev_sel >= 0 && self.ev_sel + 1 < n {
                 self.ev_sel = self.ev_sel + 1;
             } else if self.ev_sel >= 0 {
                 self.ev_sel = -1; // past the end: follow the tail again
             }
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.ev_sel < 0 {
                 self.ev_sel = if n > 1 { n - 2 } else { 0 };
             } else if self.ev_sel > 0 {
                 self.ev_sel = self.ev_sel - 1;
             }
         }
-        if e.key == "end" || (e.key == "char" && e.ch == 71) {
+        if ui::pressed(e, ui::Key::End) || ui::typed(e, b'G') {
             self.ev_sel = -1;
         }
-        if e.key == "enter" && n > 0 {
+        if ui::pressed(e, ui::Key::Enter) && n > 0 {
             self.open_event = if self.ev_sel < 0 { n - 1 } else { self.ev_sel };
             self.event_scroll = 0;
             self.back = View::Conversation;
@@ -1981,27 +1984,27 @@ locus Wand {
 
     fn event_view_key(e: tui::Event) -> Bool {
         let n = self.conv_event_count(self.current);
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = View::Conversation;
             self.focus = ui::Focus::Events;
             self.ev_sel = self.open_event;
             return false;
         }
-        if (e.key == "down" || (e.key == "char" && e.ch == 106)) && self.open_event + 1 < n {
+        if ui::down(e) && self.open_event + 1 < n {
             self.open_event = self.open_event + 1;
             self.event_scroll = 0;
         }
-        if (e.key == "up" || (e.key == "char" && e.ch == 107)) && self.open_event > 0 {
+        if ui::up(e) && self.open_event > 0 {
             self.open_event = self.open_event - 1;
             self.event_scroll = 0;
         }
-        if e.key == "pgdn" || (e.key == "char" && e.ch == 32) {
+        if ui::pressed(e, ui::Key::Pgdn) || ui::typed(e, b' ') {
             self.event_scroll = self.event_scroll + 10;
         }
-        if e.key == "pgup" || (e.key == "char" && e.ch == 98) {
+        if ui::pressed(e, ui::Key::Pgup) || ui::typed(e, b'b') {
             self.event_scroll = if self.event_scroll > 10 { self.event_scroll - 10 } else { 0 };
         }
-        if e.key == "char" && e.ch == 116 {
+        if ui::typed(e, b't') {
             let ev = self.conv_event_at(self.current, self.open_event);
             if ev.turn > 0 {
                 self.open_turn = ev.turn;
@@ -2114,7 +2117,7 @@ locus Wand {
         if n == 0 {
             return false;
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             let from = self.tool_sel;
             if self.tool_sel + 1 < n {
                 self.tool_sel = self.tool_sel + 1;
@@ -2122,7 +2125,7 @@ locus Wand {
             self.extend_or_drop(e.shift, from);
             return false;
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             let from = self.tool_sel;
             if self.tool_sel > 0 {
                 self.tool_sel = self.tool_sel - 1;
@@ -2130,37 +2133,37 @@ locus Wand {
             self.extend_or_drop(e.shift, from);
             return false;
         }
-        if e.key == "char" && e.ch == 32 {
+        if ui::typed(e, b' ') {
             self.toggle_mark(self.tool_sel);
             self.tool_anchor = -1;
             return false;
         }
-        if e.key == "char" && e.ch == 42 {
+        if ui::typed(e, b'*') {
             self.mark_range(0, n - 1);
             return false;
         }
-        if e.key == "char" && e.ch == 117 {
+        if ui::typed(e, b'u') {
             self.tool_marks = "";
             self.tool_anchor = -1;
             return false;
         }
-        if e.key == "char" && e.ch == 97 {
+        if ui::typed(e, b'a') {
             self.set_policy_here("ask");
             return false;
         }
-        if e.key == "char" && e.ch == 100 {
+        if ui::typed(e, b'd') {
             self.set_policy_here("declared");
             return false;
         }
-        if e.key == "char" && e.ch == 120 {
+        if ui::typed(e, b'x') {
             self.set_policy_here("denied");
             return false;
         }
-        if e.key == "backspace" {
+        if ui::pressed(e, ui::Key::Backspace) {
             self.set_policy_here("");
             return false;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             if self.showing_admin() {
                 let t = self.shown_tool(self.tool_sel);
                 self.say_flash(t.name + ": " + t.about);
@@ -2328,18 +2331,18 @@ locus Wand {
     }
 
     fn turn_key(e: tui::Event, s: tui::Screen) -> Bool {
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = if self.back == View::Events { View::Events } else { View::Conversation };
             self.back = View::Conversations;
             return false;
         }
         let n = self.record.event_count(self.current, self.open_turn);
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if self.event_sel + 1 < n {
                 self.event_sel = self.event_sel + 1;
             }
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.event_sel > 0 {
                 self.event_sel = self.event_sel - 1;
             }
@@ -2352,7 +2355,7 @@ locus Wand {
     /// A session's workflow at its latest revision.
 
     fn workflow_key(e: tui::Event) -> Bool {
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = self.back;
             self.back = View::Conversations;
             return false;
@@ -2375,7 +2378,7 @@ locus Wand {
 
     fn review_key(e: tui::Event) -> Bool {
         let n = self.record.amendments.len();
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             if self.open_amendment > 0 {
                 self.open_amendment = 0;
                 return false;
@@ -2385,15 +2388,15 @@ locus Wand {
             return false;
         }
         if self.open_amendment > 0 {
-            if e.key == "char" && e.ch == 97 {
+            if ui::typed(e, b'a') {
                 self.send("", "decide " + to_string(self.open_amendment) + " approve");
                 self.open_amendment = 0;
             }
-            if e.key == "char" && e.ch == 120 {
+            if ui::typed(e, b'x') {
                 self.send("", "decide " + to_string(self.open_amendment) + " reject");
                 self.open_amendment = 0;
             }
-            if e.key == "char" && e.ch == 101 {
+            if ui::typed(e, b'e') {
                 // e: rewrite it on one line before approving, a line break written \n
                 let a = self.record.amendments.get(
                     self.record.amendment_index(self.open_amendment),
@@ -2412,17 +2415,17 @@ locus Wand {
             }
             return false;
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if self.amend_sel + 1 < n {
                 self.amend_sel = self.amend_sel + 1;
             }
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.amend_sel > 0 {
                 self.amend_sel = self.amend_sel - 1;
             }
         }
-        if e.key == "enter" && n > 0 {
+        if ui::pressed(e, ui::Key::Enter) && n > 0 {
             let a = self.record.amendments.get(self.amend_sel) or core::Amendment { };
             self.open_amendment = a.id;
             self.current = a.conv;
@@ -2466,21 +2469,21 @@ locus Wand {
 
     fn events_key(e: tui::Event) -> Bool {
         let n = self.record.events.len();
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.view = View::Conversations;
             return false;
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if self.event_row + 1 < n {
                 self.event_row = self.event_row + 1;
             }
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.event_row > 0 {
                 self.event_row = self.event_row - 1;
             }
         }
-        if e.key == "enter" && n > 0 {
+        if ui::pressed(e, ui::Key::Enter) && n > 0 {
             let ev = self.record.events.get(self.event_row) or core::TurnEvent { };
             self.current = ev.conv;
             self.open_turn = ev.turn;
@@ -2623,18 +2626,18 @@ locus Wand {
             self.setup_edit_key(e, st);
             return false;
         }
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.setup_back(st);
             return false;
         }
         let n = core::word_count(self.setup_options());
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if n > 0 && self.setup.pick + 1 < n {
                 self.setup.pick = self.setup.pick + 1;
             }
             return false;
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.setup.pick > 0 {
                 self.setup.pick = self.setup.pick - 1;
             }
@@ -2647,23 +2650,23 @@ locus Wand {
                     self.settings,
                     self.setup.models,
                     self.setup.pick,
-                    e.key == "left",
+                    ui::pressed(e, ui::Key::Left),
                 ),
             );
             return false;
         }
-        if e.key == "char"
-            && e.ch == 101
+        if ui::pressed(e, ui::Key::Char)
+            && e.ch == b'e'
             && (st == core::SetupStep::Address || st == core::SetupStep::Key)
         {
             self.setup_edit(st);
             return false;
         }
-        if e.key == "char" && e.ch == 114 && st == core::SetupStep::Test {
+        if ui::typed(e, b'r') && st == core::SetupStep::Test {
             self.setup_test();
             return false;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             self.setup_enter(st);
         }
         return false;
@@ -2672,12 +2675,12 @@ locus Wand {
     /// A key while the address or the key slot is typed: enter keeps it and
     /// goes on, esc leaves it.
     fn setup_edit_key(e: tui::Event, st: core::SetupStep) {
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.editing = false;
             self.edit.set_focus(false);
             return;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             let typed = std::str::trim(self.edit.value);
             self.editing = false;
             self.edit.set_focus(false);
@@ -3064,7 +3067,7 @@ locus Wand {
             self.edit_key(e);
             return false;
         }
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.page_back();
             return false;
         }
@@ -3085,12 +3088,12 @@ locus Wand {
 
     /// A key while a row's value is being typed: enter saves it, esc leaves it.
     fn edit_key(e: tui::Event) {
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             self.editing = false;
             self.edit.set_focus(false);
             return;
         }
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             self.save_field(std::str::trim(self.edit.value));
             self.editing = false;
             self.edit.set_focus(false);
@@ -3144,12 +3147,12 @@ locus Wand {
     fn settings_page_key(e: tui::Event) -> Bool {
         let row = ui::setting_row(self.config_field);
         let press = ui::setting_press(row);
-        let space = e.key == "char" && e.ch == 32;
-        if press == ui::Press::Cycle && (e.key == "enter" || space) {
+        let space = ui::typed(e, b' ');
+        if press == ui::Press::Cycle && (ui::pressed(e, ui::Key::Enter) || space) {
             self.save_and_adopt(ui::setting_cycled(self.settings, row));
             return true;
         }
-        if press == ui::Press::Open && e.key == "enter" {
+        if press == ui::Press::Open && ui::pressed(e, ui::Key::Enter) {
             // a row that stands for a page of its own: its list opens
             self.open_listing(match row {
                 .Gateways -> View::Gateways,
@@ -3165,11 +3168,11 @@ locus Wand {
     /// A hat's page: wear it, let its sources in, show its file; `d` removes it.
     fn hat_page_key(e: tui::Event) -> Bool {
         let row = self.hat_row();
-        if e.key == "enter" && row == ui::HatRow::Wear {
+        if ui::pressed(e, ui::Key::Enter) && row == ui::HatRow::Wear {
             self.wear_hat(self.open_hat);
             return true;
         }
-        if e.key == "enter" && row == ui::HatRow::Sources {
+        if ui::pressed(e, ui::Key::Enter) && row == ui::HatRow::Sources {
             if len(
                 core::sources_waiting(
                     self.settings,
@@ -3182,7 +3185,7 @@ locus Wand {
             }
             return true;
         }
-        if e.key == "enter" && row == ui::HatRow::File {
+        if ui::pressed(e, ui::Key::Enter) && row == ui::HatRow::File {
             self.say_flash(core::hat_path(self.open_hat));
             return true;
         }
@@ -3200,12 +3203,16 @@ locus Wand {
         if row == ui::RosterRow::Hat && cycles(e) {
             if len(self.open_rostered) > 0 {
                 let _ = self.rostered_done(
-                    ui::roster_hat_cycled(self.settings, self.open_rostered, e.key == "left"),
+                    ui::roster_hat_cycled(
+                        self.settings,
+                        self.open_rostered,
+                        ui::pressed(e, ui::Key::Left),
+                    ),
                 );
             }
             return true;
         }
-        if e.key == "enter" && row == ui::RosterRow::Add {
+        if ui::pressed(e, ui::Key::Enter) && row == ui::RosterRow::Add {
             if len(self.open_rostered) > 0 {
                 self.send(self.target_id(), "meta add " + self.open_rostered);
                 self.say_flash(self.open_rostered + " joins this session");
@@ -3227,11 +3234,11 @@ locus Wand {
         if row == ui::PersonRow::Hat && cycles(e) {
             self.send(
                 self.target_id(),
-                ui::person_hat_line(q, self.next_hat(q.hat, e.key == "left")),
+                ui::person_hat_line(q, self.next_hat(q.hat, ui::pressed(e, ui::Key::Left))),
             );
             return true;
         }
-        if e.key == "enter" && ui::person_press(row) == ui::Press::Act {
+        if ui::pressed(e, ui::Key::Enter) && ui::person_press(row) == ui::Press::Act {
             self.send(self.target_id(), ui::person_pressed(q, row));
             if row == ui::PersonRow::CheckIn {
                 self.say_flash("asked " + q.name + " to check in");
@@ -3250,7 +3257,7 @@ locus Wand {
     /// An MCP server's page: enter on its tools asks the agent for them
     /// again; `d` removes it.
     fn mcp_page_key(e: tui::Event) -> Bool {
-        if e.key == "enter" && ui::mcp_row(self.config_field) == ui::McpRow::Tools {
+        if ui::pressed(e, ui::Key::Enter) && ui::mcp_row(self.config_field) == ui::McpRow::Tools {
             if len(self.open_mcp) == 0 {
                 self.say_flash("name the server first");
             } else {
@@ -3272,19 +3279,23 @@ locus Wand {
         let row = ui::gateway_row(self.config_field);
         if row == ui::GatewayRow::Backend && cycles(e) {
             let _ = self.gateway_done(
-                ui::gateway_backend_cycled(self.settings, self.open_gateway, e.key == "left"),
+                ui::gateway_backend_cycled(
+                    self.settings,
+                    self.open_gateway,
+                    ui::pressed(e, ui::Key::Left),
+                ),
                 "",
             );
             return true;
         }
-        if e.key == "enter" && row == ui::GatewayRow::Roles {
+        if ui::pressed(e, ui::Key::Enter) && row == ui::GatewayRow::Roles {
             let _ = self.gateway_done(
                 ui::gateway_for_roles(self.settings, self.open_gateway),
                 "bare roles now answer from " + self.open_gateway,
             );
             return true;
         }
-        if e.key == "enter" && row == ui::GatewayRow::Test {
+        if ui::pressed(e, ui::Key::Enter) && row == ui::GatewayRow::Test {
             self.gateway_test();
             return true;
         }
@@ -3297,7 +3308,7 @@ locus Wand {
 
     /// The keys every page shares: enter edits the row, up and down (or k, j) move.
     fn form_key(e: tui::Event) {
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             // the editor opens on the value itself, never on a placeholder
             self.edit.set_value(
                 (self.page_form().rows.at(self.config_field) or ui::FormRow { }).raw,
@@ -3306,13 +3317,13 @@ locus Wand {
             self.editing = true;
             return;
         }
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             if self.config_field + 1 < self.form_fields() {
                 self.config_field = self.config_field + 1;
             }
             return;
         }
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             if self.config_field > 0 {
                 self.config_field = self.config_field - 1;
             }
@@ -3568,7 +3579,7 @@ locus Wand {
     /// page its command was typed on.
     fn listing_key(e: tui::Event) -> Bool {
         let list = self.listing(0);
-        if e.key == "esc" {
+        if ui::pressed(e, ui::Key::Esc) {
             if self.list_from != View::Settings {
                 // opened by its command: back to where the person was
                 self.view = self.list_from;
@@ -3590,7 +3601,7 @@ locus Wand {
         }
         self.set_listing_sel(ui::moved(self.listing_sel(), list.names.count(), e));
         let name = ui::listing_name(list, self.listing_sel());
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             match self.view {
                 .Mcps -> {
                     self.open_mcp_page(name);
@@ -3607,10 +3618,10 @@ locus Wand {
             }
             return false;
         }
-        if e.key != "char" || len(name) == 0 {
+        if !ui::pressed(e, ui::Key::Char) || len(name) == 0 {
             return false;
         }
-        if e.ch == 100 {
+        if e.ch == b'd' {
             match self.view {
                 .Mcps -> {
                     self.remove_mcp(name);
@@ -3626,10 +3637,10 @@ locus Wand {
                 },
             }
         }
-        if e.ch == 119 && self.view == View::Hats {
+        if e.ch == b'w' && self.view == View::Hats {
             self.wear_hat(name);
         }
-        if e.ch == 97 && self.view == View::Roster {
+        if e.ch == b'a' && self.view == View::Roster {
             self.send(self.target_id(), "meta add " + name);
             self.say_flash(name + " joins this session");
         }
@@ -4381,10 +4392,10 @@ locus Wand {
 
     /// In the hats pane: space cycles main's hat, enter opens the hats kept.
     fn hat_pane_key(e: tui::Event) -> Bool {
-        if e.key == "char" && e.ch == 32 || e.key == "right" || e.key == "left" {
-            let next = self.next_hat(self.main_hat(), e.key == "left");
+        if ui::typed(e, b' ') || ui::pressed(e, ui::Key::Right) || ui::pressed(e, ui::Key::Left) {
+            let next = self.next_hat(self.main_hat(), ui::pressed(e, ui::Key::Left));
             self.send(self.target_id(), "hat " + (if len(next) > 0 { next } else { "off" }));
-        } else if e.key == "enter" {
+        } else if ui::pressed(e, ui::Key::Enter) {
             self.adopt(core::load_settings());
             self.back = self.view;
             self.view = View::Hats;
@@ -4493,15 +4504,15 @@ locus Wand {
         if n == 0 {
             return false;
         }
-        if e.key == "up" && self.people_sel > 0 {
+        if ui::pressed(e, ui::Key::Up) && self.people_sel > 0 {
             self.people_sel = self.people_sel - 1;
-        } else if e.key == "down" && self.people_sel + 1 < n {
+        } else if ui::pressed(e, ui::Key::Down) && self.people_sel + 1 < n {
             self.people_sel = self.people_sel + 1;
-        } else if e.key == "char" && (e.ch == 118 || e.ch == 86) {
+        } else if (ui::typed(e, b'v') || ui::typed(e, b'V')) {
             // v: see the session as this participant does; again, the whole session
             let p = list.at(self.people_sel) or core::Participant { };
             self.set_pov(if self.pov == p.name { "" } else { p.name });
-        } else if e.key == "enter" {
+        } else if ui::pressed(e, ui::Key::Enter) {
             // the participant's page: its hat, role, brief and cadence
             let p = list.at(self.people_sel) or core::Participant { };
             self.adopt(core::load_settings());
@@ -4509,7 +4520,7 @@ locus Wand {
             self.back = self.view;
             self.view = View::Person;
             self.config_field = 0;
-        } else if e.key == "char" && e.ch == 32 {
+        } else if ui::typed(e, b' ') {
             let p = list.at(self.people_sel) or core::Participant { };
             if p.builtin {
                 self.say_flash(p.name + " is built in: " + p.brief);
@@ -4773,7 +4784,7 @@ locus Wand {
     }
 
     fn flow_pane_key(e: tui::Event) -> Bool {
-        if e.key == "enter" {
+        if ui::pressed(e, ui::Key::Enter) {
             self.back = self.view;
             self.view = View::Workflow;
         }
@@ -5170,14 +5181,14 @@ locus Wand {
     fn org_key(e: tui::Event) -> Bool {
         let rows = ui::org_rows(self.org_records(), core::clock(), self.org_open);
         let n = rows.count();
-        if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        if ui::down(e) {
             self.org_sel = if self.org_sel + 1 < n { self.org_sel + 1 } else { self.org_sel };
-        } else if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        } else if ui::up(e) {
             self.org_sel = if self.org_sel > 0 { self.org_sel - 1 } else { 0 };
-        } else if e.key == "enter" || (e.key == "char" && e.ch == 97) {
+        } else if ui::pressed(e, ui::Key::Enter) || ui::typed(e, b'a') {
             let row = rows.at(self.org_sel) or ui::OrgRow { };
             let (owner, _) = std::str::cut(row.id, "/") or { (row.id, "") };
-            let asks = row.kind == "need" || (e.key == "char" && row.flagged);
+            let asks = row.kind == "need" || (ui::pressed(e, ui::Key::Char) && row.flagged);
             if asks && owner != self.agent_id {
                 // another agent's question is answered where it was asked: the screen follows it first
                 self.ask.set_value(":attach " + owner);
@@ -5588,15 +5599,15 @@ locus Wand {
 
     /// In a focused log, file or watch pane: the arrows and the page keys scroll it.
     fn extra_pane_key(e: tui::Event) -> Bool {
-        if e.key == "up" || (e.key == "char" && e.ch == 107) {
+        if ui::up(e) {
             self.pane_scroll = self.pane_scroll + 1;
-        } else if e.key == "down" || (e.key == "char" && e.ch == 106) {
+        } else if ui::down(e) {
             self.pane_scroll = if self.pane_scroll > 0 { self.pane_scroll - 1 } else { 0 };
-        } else if e.key == "pgup" {
+        } else if ui::pressed(e, ui::Key::Pgup) {
             self.pane_scroll = self.pane_scroll + 10;
-        } else if e.key == "pgdn" {
+        } else if ui::pressed(e, ui::Key::Pgdn) {
             self.pane_scroll = if self.pane_scroll > 10 { self.pane_scroll - 10 } else { 0 };
-        } else if e.key == "end" || e.key == "enter" {
+        } else if ui::pressed(e, ui::Key::End) || ui::pressed(e, ui::Key::Enter) {
             self.pane_scroll = 0;
         }
         return false;
@@ -6407,15 +6418,15 @@ fn main() {
 
 /// Whether a key turns a row's value over: space, or left and right.
 fn cycles(e: tui::Event) -> Bool {
-    return (e.key == "char" && e.ch == 32) || e.key == "right" || e.key == "left";
+    return ui::typed(e, b' ') || ui::pressed(e, ui::Key::Right) || ui::pressed(e, ui::Key::Left);
 }
 
 /// Whether a key removes what a page is about: `d`.
 fn deletes(e: tui::Event) -> Bool {
-    return e.key == "char" && e.ch == 100;
+    return ui::typed(e, b'd');
 }
 
 /// Whether a key clears the line being typed: ctrl-u or ctrl-k.
 fn clears(e: tui::Event) -> Bool {
-    return e.key == "char" && e.ctrl && (e.ch == 117 || e.ch == 107);
+    return ui::pressed(e, ui::Key::Char) && e.ctrl && (e.ch == b'u' || e.ch == b'k');
 }

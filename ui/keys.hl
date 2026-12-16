@@ -1,0 +1,53 @@
+// The keys the screen reads. The terminal library names a key with a word
+// (`enter`, `pgup`, `char`); these make that word one the compiler knows,
+// and a character a byte literal (`b'j'`), so a key handler says which key
+// it means.
+
+/// A key the terminal reports, by its name.
+@wire_case(snake)
+type Key = enum {
+    /// A character: which one is the event's `ch`.
+    Char,
+    Enter,
+    Tab,
+    Backspace,
+    Esc,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    Pgup,
+    Pgdn,
+    Insert,
+    Delete,
+    /// A function key (`f1`…`f12`), or a name the library adds later.
+    Other(String) `json:",other"`,
+};
+
+/// Whether an event pressed `k`.
+fn pressed(e: tui::Event, k: Key) -> Bool {
+    return Key::parse(e.key) == k;
+}
+
+/// Whether an event typed the character `c`, a codepoint such as `b'j'`,
+/// with or without a modifier held.
+fn typed(e: tui::Event, c: Int) -> Bool {
+    return e.key == "char" && e.ch == c;
+}
+
+/// Whether an event is control and the character `c`: `ctrl(e, b'g')`.
+fn ctrl(e: tui::Event, c: Int) -> Bool {
+    return e.key == "char" && e.ctrl && e.ch == c;
+}
+
+/// Down: the arrow, or `j`.
+fn down(e: tui::Event) -> Bool {
+    return pressed(e, Key::Down) || typed(e, b'j');
+}
+
+/// Up: the arrow, or `k`.
+fn up(e: tui::Event) -> Bool {
+    return pressed(e, Key::Up) || typed(e, b'k');
+}
