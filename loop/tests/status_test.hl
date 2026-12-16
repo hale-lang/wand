@@ -4,6 +4,78 @@ import ".." as loop;
 import "../../core" as core;
 
 fn main() {
+    // the records an agent keeps, as the beat and the hands change them
+    let now = `2026-12-16T10:00:00Z`;
+    let st = loop::Statuses { agent: "a1", parent: "person" };
+    let c = core::Conversation { id: "c1", title: "Depot split", turns: 3 };
+    let first = st.session_fields(c, now);
+    std::test::assert(first.count() == 5, "the first beat sets the five session fields");
+    std::test::assert(
+        st.session_fields(c, now + 1s).count() == 0,
+        "an unchanged session tells nothing",
+    );
+    std::test::assert(
+        len(st.harness("main", core::Field { key: "title", text: "Depot split" }, now).id) == 0,
+        "nor an unchanged field",
+    );
+
+    // a call waiting on the person is a gate in the record of the thread that made it
+    let mut waiting: bounded[core::ToolCalled; 9] = [];
+    waiting.push(core::ToolCalled { name: "Ops::exec", ask_path: "p1", thread: "main" }) or discard;
+    let gated = st.ask_gates(waiting, now);
+    std::test::assert(gated.count() == 1, "main's record gains a gate");
+    std::test::assert_eq_str(
+        core::field_of(st.of("main"), "asks").text,
+        "Ops::exec waits for your yes or no",
+        "naming the call",
+    );
+    let none: bounded[core::ToolCalled; 9] = [];
+    std::test::assert(
+        st.ask_gates(none, now).count() == 1
+            && len(core::field_of(st.of("main"), "asks").text) == 0,
+        "answered, the gate goes",
+    );
+
+    // a Status hand, and one the record refuses
+    let set = st.took(
+        "main",
+        "Status::set",
+        core::Declare { op: "set", key: "now", text: "reading" },
+        now,
+    );
+    std::test::assert(
+        len(set.why) == 0 && core::field_of(set.status, "now").text == "reading",
+        "a declaration is kept",
+    );
+    let refused = st.took(
+        "main",
+        "Status::set",
+        core::Declare { op: "set", key: "busy", text: "x" },
+        now,
+    );
+    std::test::assert(len(refused.why) > 0, "a harness field is refused to a thread");
+    std::test::assert(
+        core::field_of(st.of("main"), "refused").text.starts_with("Status::set busy: "),
+        "and the refusal is kept for its next turn",
+    );
+
+    // the person's goals for the agent, and a heartbeat over every record
+    let g = st.person_goal("ship the split", now);
+    std::test::assert(
+        len(g.why) == 0 && g.status.id == "person",
+        "the person's goal is kept in their record",
+    );
+    std::test::assert(
+        st.heartbeat(now + 15s).count() >= 1,
+        "a heartbeat tells every record of the agent's",
+    );
+    std::test::assert_eq_str(
+        st.thread_of("a1/meta"),
+        "meta",
+        "a participant's record is its thread's",
+    );
+    std::test::assert(st.listing(now).contains("a1  "), "status lists the agent's record");
+
     let d = loop::declaration("Status::set", r#"{"key":"now","text":"reading"}"#);
     std::test::assert(d.op == "set" && d.key == "now" && d.text == "reading", "a set");
     std::test::assert_eq_str(

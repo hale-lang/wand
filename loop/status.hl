@@ -100,6 +100,185 @@ locus Statuses {
         return out;
     }
 
+    /// The thread whose record an id is: `main` for the agent's own.
+    fn thread_of(id: String) -> String {
+        return if id == self.agent { "main" } else { id[(len(self.agent) + 1)..len(id)] };
+    }
+
+    /// Whether an id is one of this agent's records.
+    fn mine(id: String) -> Bool {
+        return id == self.agent || std::str::starts_with(id, self.agent + "/");
+    }
+
+    /// A field the harness keeps in a thread's record: the record changed,
+    /// kept and to be told, or an empty one when nothing changed.
+    fn harness(thread: String, f: core::Field, now: Time) -> core::Status {
+        let s = self.of(thread);
+        let next = core::harness_set(s, f, now);
+        if next.seq == s.seq {
+            return core::Status { };
+        }
+        self.keep(next);
+        return next;
+    }
+
+    /// A field the harness keeps taken away, as `harness` says it.
+    fn unharness(thread: String, key: String, now: Time) -> core::Status {
+        let s = self.of(thread);
+        let next = core::harness_clear(s, key, now);
+        if next.seq == s.seq {
+            return core::Status { };
+        }
+        self.keep(next);
+        return next;
+    }
+
+    /// A thread's Status hand applied to its record. The record it leaves is
+    /// kept: with the declaration, or with what the record refused as its
+    /// `refused`, which the thread reads in its next turn.
+    fn took(thread: String, hand: String, d: core::Declare, now: Time) -> core::StatusEdit {
+        let e = core::declare(self.of(thread), d, now);
+        if len(e.why) > 0 {
+            let refused = self.harness(
+                thread,
+                core::Field { key: "refused", text: hand + " " + d.key + ": " + e.why },
+                now,
+            );
+            return core::StatusEdit { status: refused, why: e.why };
+        }
+        let kept = core::harness_clear(e.status, "refused", now);
+        self.keep(kept);
+        return core::StatusEdit { status: kept, dropped: e.dropped };
+    }
+
+    /// The fields the harness keeps of the session main works in (title,
+    /// state, mode, turns and tokens spent), each record that changed.
+    fn session_fields(c: core::Conversation, now: Time) -> bounded[core::Status; 8] {
+        let mut out: bounded[core::Status; 8] = [];
+        if len(c.id) == 0 {
+            return out;
+        }
+        let fields: [core::Field; 5] = [
+            core::Field { key: "title", text: c.title },
+            core::Field {
+                key: "state",
+                kind: core::FieldKind::State,
+                text: core::SessionState::name(c.state),
+            },
+            core::Field {
+                key: "mode",
+                kind: core::FieldKind::State,
+                text: core::Mode::name(c.mode),
+            },
+            core::Field { key: "turn", kind: core::FieldKind::Count, n: c.turns },
+            core::Field {
+                key: "spend",
+                kind: core::FieldKind::Count,
+                n: self.tokens,
+                text: "tokens",
+            },
+        ];
+        for f in fields {
+            let changed = self.harness("main", f, now);
+            if len(changed.id) > 0 {
+                out.push(changed) or discard;
+            }
+        }
+        return out;
+    }
+
+    /// The calls waiting on the person, as a gate in the record of each
+    /// thread that made one, taken away once none of its calls wait: each
+    /// record that changed.
+    fn ask_gates(waiting: bounded[core::ToolCalled; 9], now: Time) -> bounded[core::Status; 16] {
+        let mut out: bounded[core::Status; 16] = [];
+        for s in self.all() {
+            if !self.mine(s.id) {
+                continue;
+            }
+            let thread = self.thread_of(s.id);
+            let mut first = "";
+            let mut count = 0;
+            for q in waiting {
+                if (if len(q.thread) > 0 { q.thread } else { "main" }) == thread {
+                    count = count + 1;
+                    if len(first) == 0 {
+                        first = q.name;
+                    }
+                }
+            }
+            let changed = if count == 0 {
+                self.unharness(thread, "asks", now)
+            } else {
+                self.harness(
+                    thread,
+                    core::Field {
+                        key: "asks",
+                        kind: core::FieldKind::Gate,
+                        to: "person",
+                        text: first + " waits for your yes or no"
+                            + (
+                                if count > 1 {
+                                    " (and " + to_string(count - 1) + " more)"
+                                } else {
+                                    ""
+                                }
+                            ),
+                    },
+                    now,
+                )
+            };
+            if len(changed.id) > 0 {
+                out.push(changed) or { break; };
+            }
+        }
+        return out;
+    }
+
+    /// Every record of this agent's, stamped as alive at `now`: a heartbeat.
+    fn heartbeat(now: Time) -> bounded[core::Status; 16] {
+        let mut out: bounded[core::Status; 16] = [];
+        for i in 0..self.own.len() {
+            let mut beat = self.own.get(i) or core::Status { };
+            beat.at = now;
+            self.own.set(i, beat) or discard;
+            out.push(beat) or { break; };
+        }
+        return out;
+    }
+
+    /// Each record as `status` lists it: its id, how alive it is, and its bar.
+    fn listing(now: Time) -> String {
+        let mut lines = "";
+        for s in self.all() {
+            lines = lines + (if len(lines) > 0 { "\n" } else { "" }) + s.id + "  "
+                + core::liveness(s, now) + "  " + core::bar_line(s);
+        }
+        return lines;
+    }
+
+    /// A goal the person binds to this agent (`drop <id>` takes one away), in
+    /// the record the person writes: the record kept, or why not.
+    fn person_goal(words: String, now: Time) -> core::StatusEdit {
+        let written = self.written("person");
+        let person = if len(written.id) > 0 {
+            written
+        } else {
+            core::Status { id: "person", kind: "person", bar: "goals" }
+        };
+        let (first, rest) = std::str::cut(words, " ") or { (words, "") };
+        let d = if first == "drop" {
+            core::Declare { op: "drop", key: "goals", id: std::str::trim(rest) }
+        } else {
+            core::Declare { op: "add", key: "goals", text: words, pri: 1, to: self.agent }
+        };
+        let e = core::declare(person, d, now);
+        if len(e.why) == 0 {
+            self.keep(e.status);
+        }
+        return e;
+    }
+
     /// The parent's and the children's records read again from the registry:
     /// each agent's directory holds its book, and of it this agent reads only
     /// the agent's own record, one level away.

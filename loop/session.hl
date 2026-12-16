@@ -3131,21 +3131,15 @@ locus Session {
         core::StatusSaid <- s;
     }
 
-    /// A field the harness keeps in a thread's record, told only when it changed.
-    fn status_harness(thread: String, f: core::Field) {
-        let s = self.statuses.of(thread);
-        let next = core::harness_set(s, f, core::clock());
-        if next.seq != s.seq {
-            self.status_put(next);
+    /// Records that changed, told; an empty one changed nothing.
+    fn status_tell(s: core::Status) {
+        if len(s.id) > 0 {
+            core::StatusSaid <- s;
         }
     }
 
-    fn status_unset(thread: String, key: String) {
-        let s = self.statuses.of(thread);
-        let next = core::harness_clear(s, key, core::clock());
-        if next.seq != s.seq {
-            self.status_put(next);
-        }
+    fn status_harness(thread: String, f: core::Field) {
+        self.status_tell(self.statuses.harness(thread, f, core::clock()));
     }
 
     /// Whether a thread keeps a record: main, and the session's participants.
@@ -3154,29 +3148,15 @@ locus Session {
             && (thread == "main" || self.record.participant_index(conv, thread) >= 0);
     }
 
-    /// A thread's Status hand applied to its record. What the record refuses
-    /// (an entry that is not there, a list where a field is) is kept as its
-    /// `refused`, which the thread reads in its next turn; what a cap pushed
-    /// out is in the record's drops and in the session's events.
+    /// A thread's Status hand applied to its record; what a cap pushed out is
+    /// in the record's drops and in the session's events.
     fn took_status(thread: String, t: core::ToolCalled) {
-        if !self.keeps_status(t.conv, thread) {
-            return;
-        }
         let d = declaration(t.name, t.args);
-        if len(d.op) == 0 {
+        if !self.keeps_status(t.conv, thread) || len(d.op) == 0 {
             return;
         }
-        let now = core::clock();
-        let s = self.statuses.of(thread);
-        let e = core::declare(s, d, now);
-        if len(e.why) > 0 {
-            self.status_harness(
-                thread,
-                core::Field { key: "refused", text: t.name + " " + d.key + ": " + e.why },
-            );
-            return;
-        }
-        self.status_put(core::harness_clear(e.status, "refused", now));
+        let e = self.statuses.took(thread, t.name, d, core::clock());
+        self.status_tell(e.status);
         if len(e.dropped) > 0 {
             self.plan_event(t.conv, "status", e.status.id + " " + e.dropped);
         }
@@ -3205,108 +3185,27 @@ locus Session {
         return org_layer(self.statuses.of(wearer), self.statuses.all());
     }
 
-    /// The beat's share of status: the fields the harness keeps, a heartbeat
-    /// every fifteen seconds, and the parent's and children's copies read
-    /// again every ten.
+    /// The beat's share of status: the fields the harness keeps, the gates of
+    /// calls waiting on the person, a heartbeat every fifteen seconds, and the
+    /// parent's and children's copies read again every ten.
     fn status_beat(n: Int) {
         if len(self.agent) == 0 {
             return;
         }
-        let c = self.record.conversation(self.current);
-        if len(c.id) > 0 {
-            self.status_harness("main", core::Field { key: "title", text: c.title });
-            self.status_harness(
-                "main",
-                core::Field {
-                    key: "state",
-                    kind: core::FieldKind::State,
-                    text: core::SessionState::name(c.state),
-                },
-            );
-            self.status_harness(
-                "main",
-                core::Field {
-                    key: "mode",
-                    kind: core::FieldKind::State,
-                    text: core::Mode::name(c.mode),
-                },
-            );
-            self.status_harness(
-                "main",
-                core::Field { key: "turn", kind: core::FieldKind::Count, n: c.turns },
-            );
-            self.status_harness(
-                "main",
-                core::Field {
-                    key: "spend",
-                    kind: core::FieldKind::Count,
-                    n: self.statuses.tokens,
-                    text: "tokens",
-                },
-            );
-        }
-        self.status_asks();
         let now = core::clock();
+        for s in self.statuses.session_fields(self.record.conversation(self.current), now) {
+            core::StatusSaid <- s;
+        }
+        for s in self.statuses.ask_gates(self.asks.all(), now) {
+            core::StatusSaid <- s;
+        }
         if n % 15 == 0 {
-            let count = self.statuses.own.len();
-            let mut i = 0;
-            while i < count {
-                let mut beat = self.statuses.own.get(i) or core::Status { };
-                beat.at = now;
-                self.statuses.own.set(i, beat) or discard;
-                core::StatusSaid <- beat;
-                i = i + 1;
+            for s in self.statuses.heartbeat(now) {
+                core::StatusSaid <- s;
             }
         }
         if n % 10 == 0 {
             self.statuses.read_copies(self.agents_root);
-        }
-    }
-
-    /// The calls waiting on the person, as a gate in the record of each
-    /// thread that made one; taken away once none of its calls wait.
-    fn status_asks() {
-        let waiting = self.asks.all();
-        for s in self.statuses.all() {
-            if s.id != self.agent && !std::str::starts_with(s.id, self.agent + "/") {
-                continue;
-            }
-            let thread = if s.id == self.agent {
-                "main"
-            } else {
-                s.id[(len(self.agent) + 1)..len(s.id)]
-            };
-            let mut first = "";
-            let mut count = 0;
-            for q in waiting {
-                let qt = if len(q.thread) > 0 { q.thread } else { "main" };
-                if qt == thread {
-                    count = count + 1;
-                    if len(first) == 0 {
-                        first = q.name;
-                    }
-                }
-            }
-            if count == 0 {
-                self.status_unset(thread, "asks");
-            } else {
-                self.status_harness(
-                    thread,
-                    core::Field {
-                        key: "asks",
-                        kind: core::FieldKind::Gate,
-                        to: "person",
-                        text: first + " waits for your yes or no"
-                            + (
-                                if count > 1 {
-                                    " (and " + to_string(count - 1) + " more)"
-                                } else {
-                                    ""
-                                }
-                            ),
-                    },
-                );
-            }
         }
     }
 
@@ -3318,33 +3217,35 @@ locus Session {
         let (verb, more) = std::str::cut(std::str::trim(rest), " ") or {
             (std::str::trim(rest), "")
         };
-        if len(verb) == 0 {
-            if len(self.agent) == 0 {
-                self.say("status: this session is not in a registry, so it keeps no records");
-                return;
-            }
-            let mut lines = "";
-            for s in self.statuses.all() {
-                lines = lines + (if len(lines) > 0 { "\n" } else { "" }) + s.id + "  "
-                    + core::liveness(s, core::clock()) + "  " + core::bar_line(s);
-            }
-            self.say(if len(lines) > 0 { lines } else { "status: no records yet" });
+        if len(self.agent) == 0 && (len(verb) == 0 || verb == "goal") {
+            self.say("status: this session is not in a registry, so it keeps no records");
             return;
         }
-        if verb == "answer" {
+        if len(verb) == 0 {
+            let lines = self.statuses.listing(core::clock());
+            self.say(if len(lines) > 0 { lines } else { "status: no records yet" });
+        } else if verb == "answer" {
             let (id, words) = std::str::cut(std::str::trim(more), " ") or {
                 (std::str::trim(more), "")
             };
             self.answer_need(conv, std::str::trim(id), std::str::trim(words));
-            return;
+        } else if verb == "goal" {
+            let e = self.statuses.person_goal(std::str::trim(more), core::clock());
+            if len(e.why) > 0 {
+                self.say("status: " + e.why);
+                return;
+            }
+            core::StatusSaid <- e.status;
+            self.say(
+                "status: your goals for this agent: "
+                    + core::bar_line(core::Status { fields: e.status.fields, bar: "goals" })
+                    + (if len(e.dropped) > 0 { "; " + e.dropped } else { "" }),
+            );
+        } else {
+            self.say(
+                "status, status answer <record> <words>, status goal <words>, status goal drop <id>",
+            );
         }
-        if verb == "goal" {
-            self.person_goal(std::str::trim(more));
-            return;
-        }
-        self.say(
-            "status, status answer <record> <words>, status goal <words>, status goal drop <id>",
-        );
     }
 
     /// The person's answer to a record's question: the gate taken away, and
@@ -3360,7 +3261,7 @@ locus Session {
             self.say("status: " + id + " asks nothing of you");
             return;
         }
-        let thread = if id == self.agent { "main" } else { id[(len(self.agent) + 1)..len(id)] };
+        let thread = self.statuses.thread_of(id);
         self.status_put(core::harness_clear(found, "needs", core::clock()));
         let said = "The person answers your need (" + need.text + "): " + words;
         let i = self.record.participant_index(conv, thread);
@@ -3372,36 +3273,6 @@ locus Session {
         } else {
             self.make_turn(said);
         }
-    }
-
-    /// A goal the person binds to this agent, in the record the person writes.
-    fn person_goal(words: String) {
-        if len(self.agent) == 0 {
-            self.say("status: this session is not in a registry, so it keeps no records");
-            return;
-        }
-        let written = self.statuses.written("person");
-        let person = if len(written.id) > 0 {
-            written
-        } else {
-            core::Status { id: "person", kind: "person", bar: "goals" }
-        };
-        let (first, rest) = std::str::cut(words, " ") or { (words, "") };
-        let d = if first == "drop" {
-            core::Declare { op: "drop", key: "goals", id: std::str::trim(rest) }
-        } else {
-            core::Declare { op: "add", key: "goals", text: words, pri: 1, to: self.agent }
-        };
-        let e = core::declare(person, d, core::clock());
-        if len(e.why) > 0 {
-            self.say("status: " + e.why);
-            return;
-        }
-        self.status_put(e.status);
-        self.say(
-            "status: your goals for this agent: "
-                + core::bar_line(core::Status { fields: e.status.fields, bar: "goals" })
-                + (if len(e.dropped) > 0 { "; " + e.dropped } else { "" }));
     }
 
     /// The clock's beat: every member delegated to a child agent is looked at,

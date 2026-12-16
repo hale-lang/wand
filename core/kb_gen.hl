@@ -595,6 +595,11 @@ const KB_JSON: String = """
       "text": "The panes beside a conversation that keep score: who is in the session\nand when each last spoke, which hands it holds and when each last ran.\nThe screen counts; these say what a row reads and draw it.\n\nDeclares: draw_pane_title, RULE_FG, BUSY_FG, SPINNER, spinner, PersonLine, person_text, person_score, draw_people, ToolLine, shown_policy, tools_title, draw_tools, draw_hats, HAT_WORDS_ROWS, DONE_FG, kind_mark, flow_title, step_text, step_tail, draw_flow, draw_strip, scroll_hint, path_in_tree, FILE_LINES, draw_file, event_matches, draw_log"
      },
      {
+      "topic": "module/ui/people.hl",
+      "title": "module ui/people.hl",
+      "text": "The participants pane: who takes part in the session, each with what it\nwears, whether its thread is at work, how many times it has spoken and\nwhen it last did. Its tally is counted over the record and kept until the\nrecord grows or another session shows.\n\nDeclares: session_people, PeoplePane"
+     },
+     {
       "topic": "module/ui/person_page.hl",
       "title": "module ui/person_page.hl",
       "text": "A session participant's page. A participant belongs to its session, so\nnothing here edits the settings: an edit is a line said to the agent, the\nsame `/hat` or `/meta` line a person could type at the prompt.\n\nDeclares: PersonRow, person_row, person_press, person_raw, person_form, person_hat_line, person_typed, person_pressed"
