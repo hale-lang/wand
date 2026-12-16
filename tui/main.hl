@@ -128,10 +128,8 @@ locus Wand {
         event_row: Int = 0;
         /// Which pane of the conversation view has the keys: ask | log | turns | tools
         focus: ui::Focus = ui::Focus::Ask;
-        /// A call waiting for your yes or no; its mailbox path is "" when none is.
-        pending: core::ToolCalled = core::ToolCalled { };
-        /// Asks behind the pending one, oldest first.
-        asks: bounded[core::ToolCalled; 8];
+        /// The calls waiting for your yes or no.
+        asks: core::Asks = core::Asks { };
         /// The participant selected in its pane.
         people_sel: Int = 0;
         /// The participants pane's scoreboard as last counted, and what it was counted over.
@@ -537,7 +535,7 @@ locus Wand {
         self.workspace = r.workspace;
         self.offline = false;
         self.owns_agent = false; // the agent this screen started keeps running; :agents lists it
-        self.pending = core::ToolCalled { };
+        self.asks.clear();
         self.queued = 0;
         if self.nerves {
             link::Retarget <- link::Target { nerves: true, host: r.host, agent: r.id };
@@ -659,7 +657,7 @@ locus Wand {
         // an ask the agent is waiting on goes back in the status bar
         let waiting = core::waiting_ask(self.record.events, self.record.turns, self.wanted);
         if len(waiting.ask_path) > 0 {
-            self.pending = waiting;
+            let _ = self.asks.add(waiting);
         }
         if a.again || self.settings.backend == core::Backend::None {
             return;
@@ -959,38 +957,19 @@ locus Wand {
     /// An ask waits, or was answered: what the status bar shows.
     fn on_tool(t: core::ToolCalled) {
         if t.status == "asking" {
-            if len(self.pending.ask_path) == 0 {
-                self.pending = t;
-            } else {
-                self.asks.push(t) or discard; // members running side by side may ask at once
-            }
+            let _ = self.asks.add(t);
             return;
         }
         if len(t.ask_path) > 0 {
-            self.asks = core::asks_without(self.asks, t.ask_path);
-            if self.pending.ask_path == t.ask_path {
-                self.pending = core::ToolCalled { };
-                self.next_ask();
-            }
+            let _ = self.asks.settle(t.ask_path);
         }
     }
 
     /// Your yes or no to the call that waits, naming it: the session may hold others.
     fn answer_ask(answer: String) {
-        let t = self.pending;
-        self.pending = core::ToolCalled { };
+        let t = self.asks.pending;
+        let _ = self.asks.settle(t.ask_path);
         self.send(t.conv, "answer " + answer + " " + t.ask_path);
-        self.next_ask();
-    }
-
-    /// The oldest waiting ask is shown next.
-    fn next_ask() {
-        if self.asks.count() == 0 {
-            return;
-        }
-        let t = self.asks.at(0) or core::ToolCalled { };
-        self.asks = core::asks_without(self.asks, t.ask_path);
-        self.pending = t;
     }
 
     fn turn_running(id: String) -> Bool {
@@ -1067,7 +1046,7 @@ locus Wand {
             && self.focus == ui::Focus::Ask
             && len(self.ask.value) > 0
             || self.line != ui::CommandLine::Closed || self.editing;
-        if len(self.pending.ask_path) > 0
+        if self.asks.waiting()
             && !mid_sentence
             && ui::pressed(e, ui::Key::Char)
             && !e.ctrl
@@ -3858,7 +3837,7 @@ locus Wand {
             w,
             HEADER_ROWS - 1,
             ui::alert_text(
-                if len(self.pending.ask_path) > 0 { self.pending.name } else { "" },
+                if self.asks.waiting() { self.asks.pending.name } else { "" },
                 self.record.pending_amendments(""),
             ),
             (self.ticks / 5) % 2 == 0,
@@ -5948,14 +5927,14 @@ locus Wand {
 
     fn draw_crumbs(s: tui::Screen, y: Int, w: Int) {
         s.fill(0, y, w, 1, -1);
-        if len(self.pending.ask_path) > 0 {
+        if self.asks.waiting() {
             let typing = self.view == View::Conversation
                 && self.focus == ui::Focus::Ask
                 && len(self.ask.value) > 0;
             s.put(
                 1,
                 y,
-                ui::fit(ui::ask_text(self.pending, typing), w - 2),
+                ui::fit(ui::ask_text(self.asks.pending, typing), w - 2),
                 self.pal.prompt,
                     -1,
                 BOLD,

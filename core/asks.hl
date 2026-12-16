@@ -1,0 +1,115 @@
+// The calls waiting for the person's yes or no. One is pending, shown and
+// answered first; the others queue behind it, oldest first (members of a
+// stage running side by side may ask at once). The session keeps one, to
+// answer by its approve mode; each screen keeps one, to show.
+
+locus Asks {
+    params {
+        /// The call shown to the person; its mailbox path is "" when none waits.
+        pending: ToolCalled = ToolCalled { };
+        /// The calls behind it, oldest first.
+        queue: bounded[ToolCalled; 8];
+    }
+
+    /// Whether a call waits.
+    fn waiting() -> Bool {
+        return len(self.pending.ask_path) > 0;
+    }
+
+    /// A call that asks: pending when none is, else queued. True when it is
+    /// the pending one now.
+    fn add(t: ToolCalled) -> Bool {
+        if !self.waiting() {
+            self.pending = t;
+            return true;
+        }
+        self.queue.push(t) or discard;
+        return false;
+    }
+
+    /// The waiting call whose mailbox is `path`, pending or queued; an empty
+    /// call when none is.
+    fn named(path: String) -> ToolCalled {
+        if self.pending.ask_path == path {
+            return self.pending;
+        }
+        for q in self.queue {
+            if q.ask_path == path {
+                return q;
+            }
+        }
+        return ToolCalled { };
+    }
+
+    /// A call answered, or gone: off the queue, and when it was the pending
+    /// one, the oldest queued becomes pending. True when one did.
+    // @unbounded: at most eight calls, rebuilt when one is answered
+    @unbounded
+    fn settle(path: String) -> Bool {
+        self.queue = without(self.queue, path);
+        if self.pending.ask_path != path {
+            return false;
+        }
+        self.pending = ToolCalled { };
+        return self.promote();
+    }
+
+    /// Every call of turn `n` dropped, as when the turn is cancelled. True
+    /// when another became pending.
+    // @unbounded: at most eight calls, rebuilt when a turn is cancelled
+    @unbounded
+    fn drop_turn(n: Int) -> Bool {
+        let mut keep: bounded[ToolCalled; 8] = [];
+        for q in self.queue {
+            if q.turn != n {
+                keep.push(q) or discard;
+            }
+        }
+        self.queue = keep;
+        if self.pending.turn == n {
+            self.pending = ToolCalled { };
+        }
+        return self.promote();
+    }
+
+    /// Nothing waits: the oldest queued call becomes pending. True when one did.
+    // @unbounded: at most eight calls, rebuilt when one moves up
+    @unbounded
+    fn promote() -> Bool {
+        if self.waiting() || self.queue.count() == 0 {
+            return false;
+        }
+        self.pending = self.queue.at(0) or ToolCalled { };
+        self.queue = without(self.queue, self.pending.ask_path);
+        return true;
+    }
+
+    /// Every waiting call, the pending one first.
+    fn all() -> bounded[ToolCalled; 9] {
+        let mut out: bounded[ToolCalled; 9] = [];
+        if self.waiting() {
+            out.push(self.pending) or discard;
+        }
+        for q in self.queue {
+            out.push(q) or { break; };
+        }
+        return out;
+    }
+
+    /// No call waits any more, as when a screen follows another agent.
+    fn clear() {
+        self.pending = ToolCalled { };
+        self.queue.clear();
+    }
+}
+
+/// The calls without the one whose mailbox is `path`.
+fn without(list: bounded[ToolCalled; 8], path: String) -> bounded[ToolCalled; 8] {
+    let mut out: bounded[ToolCalled; 8] = [];
+    for t in list {
+        if t.ask_path != path {
+            out.push(t) or { break; };
+        }
+    }
+    return out;
+}

@@ -30,8 +30,8 @@ locus Session {
         probed: Bool = false;
         /// The watches kept fresh for `watch[name]` panes.
         watches: Watches = Watches { root: self.root };
-        /// A call waiting for a yes or no; its mailbox path is "" when none is.
-        pending: core::ToolCalled = core::ToolCalled { };
+        /// The calls waiting for a yes or no.
+        asks: core::Asks = core::Asks { };
         /// The MCP servers' tools as the wire wants them, once listed.
         mcp_tools: String = "";
         /// Whether the servers' tools have been asked for since the settings last changed.
@@ -39,8 +39,6 @@ locus Session {
         /// What each model holds, as the gateway said, for the sessions born or
         /// rebound after it said so.
         known: bounded[ModelFact; 16];
-        /// Asks behind the pending one, oldest first.
-        asks: bounded[core::ToolCalled; 8];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
         queue: String = "";
         started: Time = `1970-01-01T00:00:00Z`;
@@ -2361,19 +2359,9 @@ locus Session {
             self.say("cannot cancel: " + err.kind);
             return;
         };
-        if self.pending.turn == n {
-            self.pending = core::ToolCalled { };
+        if self.asks.drop_turn(n) {
+            self.answer_by_mode();
         }
-        let mut i = 0;
-        while i < self.asks.count() {
-            let q = self.asks.at(i) or core::ToolCalled { };
-            if q.turn == n {
-                self.asks = core::asks_without(self.asks, q.ask_path);
-            } else {
-                i = i + 1;
-            }
-        }
-        self.next_ask();
         self.say("cancelling turn " + to_string(n) + "…");
     }
 
@@ -3322,13 +3310,7 @@ locus Session {
     /// The calls waiting on the person, as a gate in the record of each
     /// thread that made one; taken away once none of its calls wait.
     fn status_asks() {
-        let mut waiting: bounded[core::ToolCalled; 9] = [];
-        if len(self.pending.ask_path) > 0 {
-            waiting.push(self.pending) or discard;
-        }
-        for q in self.asks {
-            waiting.push(q) or { break; };
-        }
+        let waiting = self.asks.all();
         for s in self.statuses.all() {
             if s.id != self.agent && !std::str::starts_with(s.id, self.agent + "/") {
                 continue;
@@ -3898,14 +3880,9 @@ locus Session {
                 let q = core::approval_event(t, seq, core::clock());
                 self.record.events.push(q);
                 self.save_event(q);
-                if t.status == "asking" {
-                    if len(self.pending.ask_path) == 0 {
-                        self.pending = t;
-                        // the mode as it is now rules, not the mode the turn started under
-                        self.answer_by_mode();
-                    } else {
-                        self.asks.push(t) or discard; // a member running beside the asking one
-                    }
+                if t.status == "asking" && self.asks.add(t) {
+                    // the mode as it is now rules, not the mode the turn started under
+                    self.answer_by_mode();
                 }
             }
             if t.allow != core::Allow::Off && !core::ruled(t.verdict) {
@@ -3925,10 +3902,8 @@ locus Session {
                 self.record.events.set(qat, q) or discard;
                 self.save_event(q);
             }
-            self.asks = core::asks_without(self.asks, t.ask_path);
-            if self.pending.ask_path == t.ask_path {
-                self.pending = core::ToolCalled { };
-                self.next_ask();
+            if self.asks.settle(t.ask_path) {
+                self.answer_by_mode();
             }
         }
         if t.guard != core::Inspection::Off {
@@ -4126,17 +4101,13 @@ locus Session {
         }
     }
 
-    /// The read roots: `add <path>` grants a tree, `clear` revokes them all,
-    /// nothing lists them. A path may start with `~`.
-    // @unbounded: a handful of roots, joined once per command the person types
-    @unbounded
-
+    /// The pending call answered by the approve mode, when the mode answers it.
     fn answer_by_mode() {
-        if len(self.pending.ask_path) == 0 {
+        if !self.asks.waiting() {
             return;
         }
         let mode = self.settings.approve;
-        let t = self.pending;
+        let t = self.asks.pending;
         if core::mode_answers(mode, t.verdict, core::changes_scope(t.name, t.args)) {
             let name = t.name;
             self.answer_ask("yes");
@@ -4149,40 +4120,21 @@ locus Session {
 
     fn answer_ask(answer: String) {
         let (word, named) = std::str::cut(answer, " ") or { (answer, "") };
-        let mut t = self.pending;
-        if len(named) > 0 && named != t.ask_path {
-            // an ask behind the pending one, named by the screen
-            for q in self.asks {
-                if q.ask_path == named {
-                    t = q;
-                }
-            }
-            if t.ask_path != named {
-                self.say("that ask is no longer waiting");
-                return;
-            }
+        // the screen names the ask it answers; the session may hold others
+        let t = if len(named) > 0 { self.asks.named(named) } else { self.asks.pending };
+        if len(t.ask_path) == 0 {
+            self.say("that ask is no longer waiting");
+            return;
         }
         std::io::fs::write_file(t.ask_path + ".answer", word) or {
             self.say("cannot answer: " + err.kind);
             return;
         };
-        self.asks = core::asks_without(self.asks, t.ask_path);
-        if self.pending.ask_path == t.ask_path {
-            self.pending = core::ToolCalled { };
-        }
+        let promoted = self.asks.settle(t.ask_path);
         self.say((if word == "yes" { "allowed " } else { "declined " }) + t.name);
-        self.next_ask();
-    }
-
-    /// The oldest waiting ask becomes the pending one.
-    fn next_ask() {
-        if len(self.pending.ask_path) > 0 || self.asks.count() == 0 {
-            return;
+        if promoted {
+            self.answer_by_mode();
         }
-        let t = self.asks.at(0) or core::ToolCalled { };
-        self.asks = core::asks_without(self.asks, t.ask_path);
-        self.pending = t;
-        self.answer_by_mode();
     }
 
     /// A round's spend, added to its turn as it happens.

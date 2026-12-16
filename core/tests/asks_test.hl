@@ -1,0 +1,30 @@
+// The calls waiting for the person: one pending, the rest queued, oldest first.
+import ".." as core;
+
+fn call(path: String, turn: Int) -> core::ToolCalled {
+    return core::ToolCalled { ask_path: path, turn: turn, name: "Ops::exec" };
+}
+
+fn main() {
+    let a = core::Asks { };
+    std::test::assert(!a.waiting(), "nothing waits to begin with");
+    std::test::assert(a.add(call("a", 1)), "the first call is pending");
+    std::test::assert(!a.add(call("b", 1)) && !a.add(call("c", 2)), "the next ones queue");
+    std::test::assert_eq_str(a.named("c").ask_path, "c", "a queued call is found by its mailbox");
+    std::test::assert_eq_str(a.named("z").ask_path, "", "a call that is not waiting is none");
+    std::test::assert(a.all().count() == 3, "three wait, the pending one first");
+
+    // answering a queued call takes it off the queue and leaves the pending one
+    std::test::assert(!a.settle("b"), "a queued call answered promotes nothing");
+    std::test::assert_eq_str(a.pending.ask_path, "a", "the pending call stays");
+    // answering the pending one moves the oldest up
+    std::test::assert(a.settle("a"), "the pending call answered promotes the next");
+    std::test::assert_eq_str(a.pending.ask_path, "c", "which is the oldest left");
+
+    // a cancelled turn takes its calls with it
+    let _ = a.add(call("d", 3));
+    std::test::assert(a.drop_turn(2), "turn 2 cancelled: its pending call goes, the next moves up");
+    std::test::assert_eq_str(a.pending.ask_path, "d", "turn 3's call is pending");
+    a.clear();
+    std::test::assert(!a.waiting() && a.all().count() == 0, "cleared, nothing waits");
+}

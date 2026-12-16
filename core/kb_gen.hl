@@ -180,6 +180,11 @@ const KB_JSON: String = """
       "text": "The admin position: the hands a session has when it is switched to admin.\nThey read the harness's own record and write its configuration, never\ncode; every write goes through the same ask as any other hand and lands\nin the harness-wide ledger. The same surface is what the harness will\nserve over MCP: one set of rows, two transports.\n\nDeclares: SessionsReq, SessionsOut, EventsReq, EventsOut, NoReq, TextOut, FieldReq, ChangeOut, GraphSetReq, RoleReq, PolicyReq, LedgerReq, LayoutReq, UiReq, ThemeReq, TopicReq, SearchReq, SlotReq, ProfileReq, GoalReq, ProposePlanReq, ProposeTeamReq, ProposeFlowReq, HatRefreshReq, PlanReq, PlanAmendReq, ADMIN_WRITES, ADMIN_READS, PLAN_ROWS, PROPOSE_ROWS, admin_tools_only, admin_write, SCOPE_FIELDS, changes_scope, loosens, SCOPE_ASK"
      },
      {
+      "topic": "module/core/asks.hl",
+      "title": "module core/asks.hl",
+      "text": "The calls waiting for the person's yes or no. One is pending, shown and\nanswered first; the others queue behind it, oldest first (members of a\nstage running side by side may ask at once). The session keeps one, to\nanswer by its approve mode; each screen keeps one, to show.\n\nDeclares: Asks, without"
+     },
+     {
       "topic": "module/core/commands.hl",
       "title": "module core/commands.hl",
       "text": "A command line: a mark that says where it acts, a verb, and the rest. `/`\nacts on the session in view, `:` on wand itself. The verbs are one set,\nwith their short spellings; the two catalogs say which belong where and\nwhat each does, for the palette, completion and the help page.\n\nDeclares: Scope, scope_of, scope_mark, Verb, canon_verb, verb_of, CommandLine, parse_command, scope_refusal, SESSION_COMMANDS, WAND_COMMANDS, command_known, command_completion, DeskVerb, desk_verb"
@@ -307,7 +312,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/topics.hl",
       "title": "module core/topics.hl",
-      "text": "The vocabulary the loop and the screens share: what the streamer tells\nof tools, admin acts and model listings. What the loop says only to itself\nis declared in the loop.\n\nDeclares: Allow, Ruling, ruled, Inspection, ToolCalled, ToolHappened, asks_without, AdminAction, AdminActed, ModelsListing, ModelsListed, Offered, HandsOffered"
+      "text": "The vocabulary the loop and the screens share: what the streamer tells\nof tools, admin acts and model listings. What the loop says only to itself\nis declared in the loop.\n\nDeclares: Allow, Ruling, ruled, Inspection, ToolCalled, ToolHappened, AdminAction, AdminActed, ModelsListing, ModelsListed, Offered, HandsOffered"
      },
      {
       "topic": "module/core/turns.hl",
