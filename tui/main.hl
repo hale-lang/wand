@@ -130,13 +130,8 @@ locus Wand {
         focus: ui::Focus = ui::Focus::Ask;
         /// The calls waiting for your yes or no.
         asks: core::Asks = core::Asks { };
-        /// The participant selected in its pane.
-        people_sel: Int = 0;
-        /// The participants pane's scoreboard as last counted, and what it was counted over.
-        people_counts: bounded[Int; 16];
-        people_last: bounded[Time; 16];
-        people_seen: Int = -1;
-        people_conv: String = "";
+        /// The participants pane: its selection and its tally.
+        roster: ui::PeoplePane = ui::PeoplePane { };
         /// Prompts the screen sent while a turn was running, not yet started.
         queued: Int = 0;
         /// The colors of the theme in the settings.
@@ -2422,7 +2417,7 @@ locus Wand {
                 h,
                 a,
                 self.record.workflow_of(a.conv),
-                self.people(a.conv),
+                ui::session_people(self.record, a.conv),
                 self.pal,
             );
             return;
@@ -4230,30 +4225,9 @@ locus Wand {
         return self.pal;
     }
 
-    /// The participants of the session, present and not gone, in the record's order.
-    fn people(conv: String) -> bounded[core::Participant; 16] {
-        let mut out: bounded[core::Participant; 16] = [];
-        let bare = core::is_bare(self.record.workflow_of(conv).id);
-        let n = self.record.participants.len();
-        let mut i = 0;
-        while i < n {
-            let p = self.record.participants.get(i) or core::Participant { };
-            i = i + 1;
-            if p.conv != conv || p.gone {
-                continue;
-            }
-            // a bare session shows the threads it uses: main, admin, and what you added
-            if bare && (p.name == "planner" || p.name == "guard" || p.name == "ops") {
-                continue;
-            }
-            out.push(p) or { break; };
-        }
-        return out;
-    }
-
     /// Rows the participants pane takes: a title and a row each, at most eight.
     fn people_rows() -> Int {
-        let n = self.people(self.current).count();
+        let n = ui::session_people(self.record, self.current).count();
         if n == 0 {
             return 0;
         }
@@ -4269,7 +4243,7 @@ locus Wand {
             let lines = ui::wrapped_count(words, if w > 6 { w - 2 } else { 4 });
             n = n + (if lines > 3 { 3 } else { lines });
         }
-        for p in self.people(self.current) {
+        for p in ui::session_people(self.record, self.current) {
             if p.name != "main" && len(p.hat) > 0 && n < 7 {
                 n = n + 1;
             }
@@ -4306,7 +4280,7 @@ locus Wand {
             h - 1,
             worn,
             if len(worn) > 0 { self.main_hat_words() } else { "" },
-            self.people(self.current),
+            ui::session_people(self.record, self.current),
             focused,
             self.pal_of("hat"),
         );
@@ -4318,7 +4292,7 @@ locus Wand {
         if len(self.pov) == 0 {
             return core::Participant { };
         }
-        for q in self.people(self.current) {
+        for q in ui::session_people(self.record, self.current) {
             if q.name == self.pov && !q.builtin {
                 return q;
             }
@@ -4334,7 +4308,7 @@ locus Wand {
         let who = if name == "off" || name == "all" || name == "none" { "" } else { name };
         if len(who) > 0 {
             let mut known = false;
-            for p in self.people(self.current) {
+            for p in ui::session_people(self.record, self.current) {
                 if p.name == who {
                     known = true;
                 }
@@ -4374,120 +4348,57 @@ locus Wand {
     // @unbounded: two lists of at most sixteen a frame
     @unbounded
     fn draw_people_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let pal = self.pal_of("people");
         if h <= 0 {
             return;
         }
-        let list = self.people(self.current);
-        let n = list.count();
-        self.draw_pane_title(s, x, y, w, "Participants", self.focus == ui::Focus::People);
-        let sel = if self.people_sel >= n { n - 1 } else { self.people_sel };
+        let list = ui::session_people(self.record, self.current);
+        let focused = self.focus == ui::Focus::People;
+        self.draw_pane_title(s, x, y, w, "Participants", focused);
+        // lit while its thread has work in flight, as the toolset lights a call
         let busy = if self.agent_down {
             ","
         } else {
             "," + self.record.threads_in_flight(self.current) + ","
         };
-        // the scoreboard, as the toolset's: this session's turns per thread and when each last spoke
-        let now = core::clock();
-        // counted over the whole record, however long the session ran, and counted
-        // again only when the record grew or another session is shown
-        let total = self.record.events.len();
-        let fresh = total == self.people_seen && self.people_conv == self.current
-            && self.people_counts.count() == n;
-        let mut counts: bounded[Int; 16] = [];
-        let mut last: bounded[Time; 16] = [];
-        let mut k0 = 0;
-        while k0 < n {
-            counts.push(if fresh { self.people_counts.at(k0) or 0 } else { 0 }) or discard;
-            last.push(if fresh { self.people_last.at(k0) or core::EPOCH } else { core::EPOCH })
-            or discard;
-            k0 = k0 + 1;
-        }
-        let mut e_at = if fresh { 0 } else { total };
-        while e_at > 0 {
-            e_at = e_at - 1;
-            let e = self.record.events.get(e_at) or core::TurnEvent { };
-            if e.conv != self.current
-                || e.kind == core::EventKind::Entry
-                || len(e.thread) == 0
-            {
-                continue;
-            }
-            let mut j = 0;
-            while j < n {
-                let q = list.at(j) or core::Participant { };
-                if q.name == e.thread {
-                    if e.kind == core::EventKind::Exit
-                        || e.kind == core::EventKind::Guard
-                        || e.kind == core::EventKind::Ops
-                        || e.kind == core::EventKind::Planner
-                    {
-                        counts.set(j, (counts.at(j) or 0) + 1) or discard;
-                    }
-                    if e.at > (last.at(j) or core::EPOCH) {
-                        last.set(j, e.at) or discard;
-                    }
-                }
-                j = j + 1;
-            }
-        }
-        if !fresh {
-            self.people_counts = counts;
-            self.people_last = last;
-            self.people_seen = total;
-            self.people_conv = self.current;
-        }
-        let mut lines: bounded[ui::PersonLine; 16] = [];
-        for k in 0..n {
-            let p = list.at(k) or core::Participant { };
-            lines.push(ui::PersonLine {
-                who: p,
-                worn: if p.name == "main" { self.main_worn() } else { p.hat },
-                // lit while its thread has work in flight, as the toolset lights a call
-                busy: busy.contains("," + p.name + ","),
-                spoke: counts.at(k) or 0,
-                last: last.at(k) or core::EPOCH,
-            }) or { break; };
-        }
+        let n = list.count();
         ui::draw_people(
             s,
             x,
             y + 1,
             w,
             h - 1,
-            lines,
-            if self.focus == ui::Focus::People { sel } else { -1 },
-            now,
-            pal,
+            self.roster.lines(self.record, self.current, list, self.main_worn(), busy),
+            if focused { if self.roster.sel >= n { n - 1 } else { self.roster.sel } } else { -1 },
+            core::clock(),
+            self.pal_of("people"),
         );
     }
 
     /// In the participants pane: arrows select, enter asks the one selected to
     /// check in now, space turns an added one on or off.
     fn people_key(e: tui::Event) -> Bool {
-        let list = self.people(self.current);
+        let list = ui::session_people(self.record, self.current);
         let n = list.count();
         if n == 0 {
             return false;
         }
-        if ui::pressed(e, ui::Key::Up) && self.people_sel > 0 {
-            self.people_sel = self.people_sel - 1;
-        } else if ui::pressed(e, ui::Key::Down) && self.people_sel + 1 < n {
-            self.people_sel = self.people_sel + 1;
-        } else if (ui::typed(e, b'v') || ui::typed(e, b'V')) {
+        if self.roster.moved(e, n) {
+            return false;
+        }
+        if (ui::typed(e, b'v') || ui::typed(e, b'V')) {
             // v: see the session as this participant does; again, the whole session
-            let p = list.at(self.people_sel) or core::Participant { };
+            let p = self.roster.selected(list);
             self.set_pov(if self.pov == p.name { "" } else { p.name });
         } else if ui::pressed(e, ui::Key::Enter) {
             // the participant's page: its hat, role, brief and cadence
-            let p = list.at(self.people_sel) or core::Participant { };
+            let p = self.roster.selected(list);
             self.adopt(core::load_settings());
             self.open_person = p.name;
             self.back = self.view;
             self.view = View::Person;
             self.config_field = 0;
         } else if ui::typed(e, b' ') {
-            let p = list.at(self.people_sel) or core::Participant { };
+            let p = self.roster.selected(list);
             if p.builtin {
                 self.say_flash(p.name + " is built in: " + p.brief);
                 return false;
@@ -4535,7 +4446,7 @@ locus Wand {
 
     /// The participant open from the pane, as the session has it now.
     fn person() -> core::Participant {
-        for q in self.people(self.current) {
+        for q in ui::session_people(self.record, self.current) {
             if q.name == self.open_person {
                 return q;
             }
@@ -4891,7 +4802,7 @@ locus Wand {
             },
             "people" -> {
                 let busy = self.record.threads_in_flight(self.current);
-                let n_people = self.people(self.current).count();
+                let n_people = ui::session_people(self.record, self.current).count();
                 to_string(n_people)
                     + (if len(busy) > 0 { " · busy: " + busy } else { " · all idle" })
             },
