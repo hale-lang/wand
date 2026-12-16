@@ -1,0 +1,104 @@
+// An agent as a member of an organization it knows nothing about: an
+// upstream asks who it is over MCP, gives it a goal it takes up at once,
+// reads its records, and answers what it needs.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "org" };
+    let _ = w.new_session();
+    let me = w.agent_id();
+
+    // who it is
+    let who = w.org("identity", "{}");
+    std::test::assert_eq_str(
+        std::json::find_string_field(who, "id"),
+        me,
+        "the agent says who it is",
+    );
+    std::test::assert_eq_str(
+        std::json::find_string_field(who, "parent"),
+        "person",
+        "and what is above it",
+    );
+    std::test::assert(
+        len(std::json::find_string_field(who, "position")) > 0,
+        "and the position it works",
+    );
+
+    // a goal from above is taken up at once: a turn starts on it
+    w.script(
+        e2e::call(
+            "A goal for you from above",
+            1,
+            "Status__set",
+            r#"{"key":"needs","kind":"gate","text":"which parser should I keep?"}"#,
+        )
+            + e2e::say("A goal for you from above", "On it; I need to know which parser to keep.")
+            + e2e::say("The person answers your need", "Keeping the new one."),
+    );
+    let before = w.requests();
+    let taken = w.org("goal", r#"{"text":"ship the parser rewrite","pri":2}"#);
+    std::test::assert(
+        std::json::find_field_raw(taken, "taken").trim() == "true",
+        "the goal is taken: " + taken,
+    );
+    let mut tries = 0;
+    while len(w.request_with("A goal for you from above (G-1): ship the parser rewrite")) == 0
+        && tries < 100
+    {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        w.requests() > before,
+        "the agent took the goal up without anyone prompting it",
+    );
+    let _ = w.settle();
+
+    // its records: the goal held in the record above it, and what it needs
+    let mut book = w.org("status", "{}");
+    tries = 0;
+    while !book.contains("which parser should I keep?") && tries < 50 {
+        std::time::sleep(100ms);
+        book = w.org("status", "{}");
+        tries = tries + 1;
+    }
+    std::test::assert(
+        book.contains("ship the parser rewrite"),
+        "the goal is in the records it shows",
+    );
+    std::test::assert(book.contains("which parser should I keep?"), "and so is what it needs");
+
+    // an answer from above reaches the one who asked
+    let answered = w.org("answer", "{\"id\":\"" + me + "\",\"words\":\"keep the new one\"}");
+    std::test::assert(
+        std::json::find_field_raw(answered, "taken").trim() == "true",
+        "the answer is taken: " + answered,
+    );
+    tries = 0;
+    while len(
+        w.request_with(
+            "The person answers your need (which parser should I keep?): keep the new one",
+        ),
+    ) == 0
+        && tries < 100
+    {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        len(
+            w.request_with(
+                "The person answers your need (which parser should I keep?): keep the new one",
+            ),
+        ) > 0,
+        "the agent hears the answer as a turn",
+    );
+
+    // what an upstream may not do is refused with why
+    std::test::assert(
+        w.org("goal", "{}").contains("refused"),
+        "a goal with nothing in it is refused",
+    );
+}

@@ -4,6 +4,29 @@ import ".." as loop;
 import "../../core" as core;
 
 fn main() {
+    // the goals a parent agent holds for this one, as a running child reads them
+    {
+        let t = `2026-12-16T10:00:00Z`;
+        let child = loop::Statuses { agent: "kid", parent: "boss" };
+        let mut boss = core::Status { id: "boss" };
+        boss = core::declare(
+            boss,
+            core::Declare { op: "add", key: "goals", text: "map the tree", to: "kid" },
+            t,
+        ).status;
+        boss = core::declare(
+            boss,
+            core::Declare { op: "add", key: "goals", text: "not yours", to: "other" },
+            t,
+        ).status;
+        child.copies.push(boss);
+        let held = child.goals_from_parent();
+        std::test::assert(
+            held.contains("map the tree") && !held.contains("not yours"),
+            "only the goals bound to it",
+        );
+    }
+
     // the records an agent keeps, as the beat and the hands change them
     let now = `2026-12-16T10:00:00Z`;
     let st = loop::Statuses { agent: "a1", parent: "person" };
