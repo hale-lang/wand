@@ -7,8 +7,13 @@
 type Reach {
     base: String = "";
     key_slot: String = "";
-    kind: String = "http";
+    kind: model::Wire = model::Wire::Http;
     gateway: String = "";
+}
+
+/// How a gateway's backend is reached: a command line for `cli`, else the wire.
+fn wire_of(b: core::Backend) -> model::Wire {
+    return if b == core::Backend::Cli { model::Wire::Cli } else { model::Wire::Http };
 }
 
 /// One streamed call: which conversation turn, which thread, what for.
@@ -82,8 +87,8 @@ topic SideAsked {
 type SetupAsk {
     base: String = "";
     key_slot: String = "";
-    /// `http` lists the gateway's models; `cli` runs the command once on a probe.
-    kind: String = "http";
+    /// Over the wire it lists the gateway's models; a command line runs once on a probe.
+    kind: model::Wire = model::Wire::Http;
 }
 
 topic SetupAsked {

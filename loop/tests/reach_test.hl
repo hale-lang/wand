@@ -1,11 +1,12 @@
 // Where the judges' models answer: their roles' own endpoints, else the ask's.
 import ".." as loop;
+import "../../model" as model;
 
 fn main() {
     let ask = loop::Reach {
         base: "http://main",
         key_slot: "main-key",
-        kind: "http",
+        kind: model::Wire::Http,
         gateway: "main",
     };
     let own = loop::StreamAsk {
@@ -13,13 +14,13 @@ fn main() {
         guard: loop::Reach {
             base: "http://voice",
             key_slot: "voice-key",
-            kind: "http",
+            kind: model::Wire::Http,
             gateway: "voice",
         },
         ops: loop::Reach {
             base: "http://think",
             key_slot: "think-key",
-            kind: "http",
+            kind: model::Wire::Http,
             gateway: "think",
         },
     };
@@ -37,22 +38,25 @@ fn main() {
     // a judge whose role names no other endpoint answers at the ask's
     let shared = loop::StreamAsk {
         reach: ask,
-        guard: loop::Reach { kind: "cli", gateway: "voice" },
-        ops: loop::Reach { kind: "cli", gateway: "think" },
+        guard: loop::Reach { kind: model::Wire::Cli, gateway: "voice" },
+        ops: loop::Reach { kind: model::Wire::Cli, gateway: "think" },
     };
     let g = loop::guard_at(shared);
     std::test::assert(
         g.base == "http://main" && g.key_slot == "main-key",
         "the guard falls back to the ask's",
     );
-    std::test::assert_eq_str(g.kind, "http", "and speaks its wire, which follows the address");
+    std::test::assert(
+        g.kind == model::Wire::Http,
+        "and speaks its wire, which follows the address",
+    );
     std::test::assert_eq_str(g.gateway, "voice", "its gateway is named as its own, for the ledger");
     let o = loop::ops_at(shared);
     std::test::assert(
         o.base == "http://main" && o.key_slot == "main-key",
         "the ops position falls back too",
     );
-    std::test::assert_eq_str(o.kind, "cli", "but keeps its role's wire");
+    std::test::assert(o.kind == model::Wire::Cli, "but keeps its role's wire");
 
     // a key slot falls back on its own
     let half = loop::StreamAsk { reach: ask, guard: loop::Reach { base: "http://voice" } };

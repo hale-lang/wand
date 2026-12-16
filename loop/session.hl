@@ -199,7 +199,7 @@ locus Session {
                 SetupAsked <- SetupAsk {
                     base: std::str::trim(command),
                     key_slot: std::str::trim(model),
-                    kind: "cli",
+                    kind: model::Wire::Cli,
                 };
             },
             .Setup -> {
@@ -5017,7 +5017,7 @@ fn reach_of(ep: core::Endpoint) -> Reach {
     return Reach {
         base: ep.base,
         key_slot: ep.key_slot,
-        kind: core::gateway_kind(ep.backend),
+        kind: wire_of(ep.backend),
         gateway: ep.name,
     };
 }

@@ -198,9 +198,9 @@ locus Streamer {
     // @unbounded: one line per model the gateway lists
     @unbounded
     fn on_setup(a: SetupAsk) {
-        if a.kind == "cli" {
+        if a.kind == model::Wire::Cli {
             // the command run once on a probe: its first line of output is the proof
-            let m = model::Model { base: a.base, kind: "cli" };
+            let m = model::Model { base: a.base, kind: model::Wire::Cli };
             let mut turns: bounded[model::Turn; 256] = [];
             turns.push(
                 model::Turn { role: "user", content: core::probe_ask() },

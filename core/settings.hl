@@ -437,11 +437,6 @@ fn gateway_base(base: String) -> String {
     return std::str::trim_suffix(std::str::trim_suffix(b, "/v1"), "/");
 }
 
-/// How a gateway is reached: `http` on the OpenAI wire, `cli` as a command line.
-fn gateway_kind(backend: Backend) -> String {
-    return if backend == Backend::Cli { "cli" } else { "http" };
-}
-
 /// Whether a word names a backend wand knows.
 fn backend_known(name: String) -> Bool {
     return match Backend::parse(name) {

@@ -163,6 +163,11 @@ locus Calls {
 /// How long one streamed answer may take, head to `[DONE]`.
 const STREAM_TIMEOUT_MS: Int = 600000;
 
+/// How a gateway is reached: over HTTP on the OpenAI wire, or as a command
+/// line run once per answer.
+@wire_case(snake)
+type Wire = enum { Http, Cli, Other(String) `json:",other"` };
+
 locus Model {
     params {
         /// When this file appears, a stream in flight stops and reports `cancelled`.
@@ -173,7 +178,7 @@ locus Model {
         /// command line, run per call in the working tree with the
         /// conversation on its stdin; its stdout is the answer. A wrapped
         /// harness brings its own hands, so no tools go to it.
-        kind: String = "http";
+        kind: Wire = Wire::Http;
         /// The gateway's name in the settings, for the usage ledger.
         gateway: String = "";
         /// Hold back the end of a stream the gateway dropped (a refused dial, a
@@ -199,7 +204,7 @@ locus Model {
 
     /// The models this key may call, one id per line; or one line saying why not.
     fn models() -> String {
-        if self.kind == "cli" {
+        if self.kind == Wire::Cli {
             return "cli";
         }
         let typed = match self.voice.list_models() {
@@ -278,7 +283,7 @@ locus Model {
         cache_key: String,
         turn: Int
     ) -> Answer {
-        if self.kind == "cli" {
+        if self.kind == Wire::Cli {
             return run_cli(self.base, model, transcript_text(messages_json(turns)));
         }
         let mut req = VoiceChatCompletionRequest {
@@ -320,7 +325,7 @@ locus Model {
         turn: Int,
         idle_ms: Int
     ) -> Answer {
-        if self.kind == "cli" {
+        if self.kind == Wire::Cli {
             return run_cli(self.base, model, transcript_text(messages_json(turns)));
         }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
@@ -394,7 +399,7 @@ locus Model {
     /// smoke test's reader; the harness will hand deltas on instead), and
     /// the whole is returned once the stream ends.
     fn stream(model: String, turns: bounded[Turn; 256], max_tokens: Int) -> Answer {
-        if self.kind == "cli" {
+        if self.kind == Wire::Cli {
             return run_cli(self.base, model, transcript_text(messages_json(turns)));
         }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
@@ -474,7 +479,7 @@ locus Model {
     /// contract): no length, no sampling, no stream. `schema` is the JSON
     /// schema object whose every property is a question.
     fn decide(model: String, turns: bounded[Turn; 256], schema: String) -> Decision {
-        if self.kind == "cli" {
+        if self.kind == Wire::Cli {
             return Decision {
                 error: "a cli gateway decides nothing; bind the decision role to a voice gateway",
             };
@@ -516,7 +521,7 @@ locus Model {
         /// A file to keep the exchange in, request then response; "" keeps none.
         keep: String
     ) -> StreamEnd {
-        if self.kind == "cli" {
+        if self.kind == Wire::Cli {
             return self.cli_to_bus(model, messages, tag, turn, thread, purpose, keep);
         }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
