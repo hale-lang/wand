@@ -392,7 +392,7 @@ locus Admin {
         let m = model::Model {
             base: ep.base,
             key_slot: ep.key_slot,
-            kind: core::gateway_kind(ep.backend),
+            kind: wire_of(ep.backend),
             gateway: ep.name,
         };
         let mut out = "";
