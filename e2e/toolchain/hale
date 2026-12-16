@@ -1,0 +1,50 @@
+#!/bin/sh
+# A stand-in for the toolchain's thought verbs, for the end-to-end tests: it
+# answers `hale dna work concern|initiative|thought-drop|thoughts` in the
+# shapes the toolchain's leg prints them (dna/core/legs/verbs.hl), keeps the
+# chart in $STAND_IN_DIR, and writes each argv it was given there, one line a
+# call, so a test can see exactly what wand asked of the toolchain.
+D=${STAND_IN_DIR:?the stand-in keeps its chart in STAND_IN_DIR}
+printf '%s\n' "$*" >> "$D/argv.log"
+[ "$1" = dna ] && [ "$2" = work ] || { echo "the stand-in knows only dna work" >&2; exit 5; }
+verb=$3
+shift 3
+text=""; id=""; rank=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    --text) text=$2; shift 2 ;;
+    --id) id=$2; shift 2 ;;
+    --rank) rank=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+touch "$D/initiatives"
+case $verb in
+  concern|initiative)
+    if [ -z "$text" ]; then
+      printf '{"verb": "%s", "request_id": "", "state": "refused", "reason": "a thought says what it is", "id": "", "record_head": "h0"}\n' "$verb"
+      exit 1
+    fi
+    n=$(( $(cat "$D/n" 2>/dev/null || echo 0) + 1 ))
+    echo $n > "$D/n"
+    # a concern is filed with the position above; only this position's initiatives are listed here
+    [ "$verb" = initiative ] && printf 't%s\t%s\t%s\n' "$n" "$rank" "$text" >> "$D/initiatives"
+    printf '{"verb": "%s", "request_id": "r%s", "state": "saved", "reason": "", "id": "t%s", "record_head": "h%s"}\n' "$verb" "$n" "$n" "$n"
+    ;;
+  thought-drop)
+    if ! grep -q "^$id	" "$D/initiatives"; then
+      printf '{"verb": "thought-drop", "request_id": "", "state": "refused", "reason": "no thought %s", "id": "", "record_head": "h0"}\n' "$id"
+      exit 1
+    fi
+    grep -v "^$id	" "$D/initiatives" > "$D/kept"; mv "$D/kept" "$D/initiatives"
+    printf '{"verb": "thought-drop", "request_id": "u1", "state": "saved", "reason": "", "id": "%s", "record_head": "h9"}\n' "$id"
+    ;;
+  thoughts)
+    items=""
+    while IFS='	' read -r i r t; do
+      items="$items${items:+, }{\\\"id\\\": \\\"$i\\\", \\\"class\\\": \\\"initiative\\\", \\\"author\\\": \\\"web\\\", \\\"target\\\": \\\"web\\\", \\\"text\\\": \\\"$t\\\", \\\"rank\\\": $r, \\\"held\\\": true}"
+    done < "$D/initiatives"
+    printf '{"ok": true, "why": "", "position": "web", "goals": "[]", "concerns": "[]", "initiatives": "[%s]"}\n' "$items"
+    ;;
+  *) echo "the stand-in knows no $verb" >&2; exit 5 ;;
+esac
