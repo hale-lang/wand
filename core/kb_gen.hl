@@ -362,7 +362,7 @@ const KB_JSON: String = """
      {
       "topic": "module/hands/rules.hl",
       "title": "module hands/rules.hl",
-      "text": "The rules that are read off a call before any model is asked: which words\nof a shell command are paths and where they point, which typed hand already\ndoes a command's job, which scripts a command runs, and which paths in the\ntree are too touchy to write without the person. All of it is text in,\ntext out, so it is tested without a shell.\n\nDeclares: ShellWord, shell_break, shell_words, pathish, takes_pattern, outside_tree, outside_word, covered_by_hand, scripts_named, sensitive_path, secret_path"
+      "text": "The rules that are read off a call before any model is asked: which words\nof a shell command are paths and where they point, which typed hand already\ndoes a command's job, which scripts a command runs, and which paths in the\ntree are too touchy to write without the person. All of it is text in,\ntext out, so it is tested without a shell.\n\nDeclares: ShellWord, shell_break, shell_words, pathish, takes_pattern, outside_tree, outside_word, covered_by_hand, scripts_named, sensitive_path, holds_data, secret_path"
      },
      {
       "topic": "module/hands/shell.hl",

@@ -429,6 +429,24 @@ fn sensitive_path(path: String) -> String {
     return "";
 }
 
+/// Whether a file's name says it holds data or configuration (no extension,
+/// or JSON, YAML, TOML, an ini or env file, a property list, plain text):
+/// `secrets.yaml` and `credentials` hold secrets, while
+/// `systems-and-secrets.md` and `secret_store.rs` only talk about them.
+fn holds_data(name: String) -> Bool {
+    let dot = std::str::last_index_of(name, ".");
+    if dot <= 0 {
+        return true;
+    }
+    let ext = std::str::substring(name, dot + 1, len(name));
+    for e in std::str::words("json yaml yml toml ini conf cfg env properties plist xml txt") {
+        if ext == e {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Why a path is a place secrets live (a key, a credential file, `.ssh/`, a
 /// vault), or "" when it is not.
 fn secret_path(path: String) -> String {
@@ -443,8 +461,8 @@ fn secret_path(path: String) -> String {
         || std::str::ends_with(name, ".p12")
         || std::str::ends_with(name, ".pfx")
         || std::str::ends_with(name, ".keystore")
-        || std::str::contains(name, "secret")
-        || std::str::contains(name, "credential")
+        || ((std::str::contains(name, "secret") || std::str::contains(name, "credential"))
+                && holds_data(name))
     {
         return "a file where secrets live (" + name + ")";
     }
