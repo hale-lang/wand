@@ -257,7 +257,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/planner_reads.hl",
       "title": "module core/planner_reads.hl",
-      "text": "What the planner's answers say. It answers a goal with a plan (a title and\nits steps, as JSON), and after a step or a person's note with what to do\nnext. These read an answer; the session does what it says.\n\nDeclares: ReplanAction, PlanRead, read_plan, ReplanRead, read_replan, amended_steps"
+      "text": "What the planner's answers say. It answers a goal with a plan (a title and\nits steps, as JSON), and after a step or a person's note with what to do\nnext. These read an answer; the session does what it says.\n\nDeclares: ReplanAction, PlanRead, read_plan, ReplanRead, read_replan, amended_steps, read_title"
      },
      {
       "topic": "module/core/planning_prompt.hl",
@@ -457,7 +457,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/session.hl",
       "title": "module loop/session.hl",
-      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, with_language, reach_of"
+      "text": "The session: the loop, headless. It owns the record that is the truth,\nwrites every change as a row and tells the screens, runs the threads\nthrough the streamer and the sidecar, and takes what a screen asks as a\ncommand. Nothing here draws; a screen is a mirror of this.\n\nDeclares: Session, with_language, reach_of, Gathered"
      },
      {
       "topic": "module/loop/status.hl",

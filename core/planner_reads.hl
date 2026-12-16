@@ -112,3 +112,23 @@ fn amended_steps(w: Workflow, settled: Int, text: String) -> ParsedSteps {
     }
     return out;
 }
+
+/// The title the planner named a session with: the `title` of its JSON, else
+/// the first line of prose when it is short enough to be a name; "" when
+/// there is none. Markup is no name: a model that made a tool call of the
+/// message it was asked to name gave none.
+fn read_title(said: String) -> String {
+    let mut title = std::str::trim(std::json::find_string_field(json_object_in(said), "title"));
+    if len(title) == 0 {
+        let (first, _) = std::str::cut(std::str::trim(said), "\n") or {
+            (std::str::trim(said), "")
+        };
+        if len(first) > 0 && len(first) <= 48 && !std::str::contains(first, "{") {
+            title = first;
+        }
+    }
+    if std::str::contains(title, "<") || std::str::contains(title, ">") {
+        return "";
+    }
+    return title;
+}
