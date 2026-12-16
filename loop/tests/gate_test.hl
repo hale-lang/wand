@@ -6,6 +6,33 @@ import "../../core" as core;
 import "../../hands" as hands;
 
 fn main() {
+    // the decision model judges the person's ask, not the planner's instruction that follows it
+    let b = std::json::Builder { };
+    b.begin_array();
+    b.begin_object();
+    b.string_field("role", "user");
+    b.string_field("content", "Refactor the depot");
+    b.end_object();
+    b.begin_object();
+    b.string_field("role", "assistant");
+    b.string_field("content", "…");
+    b.end_object();
+    b.begin_object();
+    b.string_field("role", "user");
+    b.string_field("content", core::analyze_system());
+    b.end_object();
+    b.end_array();
+    std::test::assert_eq_str(
+        loop::person_ask(b.result()),
+        "Refactor the depot",
+        "the ask before the instruction",
+    );
+    std::test::assert_eq_str(
+        loop::person_ask("[{\"role\":\"user\",\"content\":\"hi\"}]"),
+        "hi",
+        "or the last user turn when no instruction follows",
+    );
+
     // the guard's rules: what a rule answers is never put to the model
     std::test::assert(
         loop::guard_rule(

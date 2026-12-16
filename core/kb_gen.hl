@@ -217,7 +217,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/judges.hl",
       "title": "module core/judges.hl",
-      "text": "What the judges are asked. The decision model rules at once on the kind\nof an ask, on a tool call, on a shell command and on a tool's output; the\nops position thinks about a command when the decision model is unsure.\n\nDeclares: kind_ask, guard_ask, ops_ask, ops_system, ops_case, inspect_ask"
+      "text": "What the judges are asked. The decision model rules at once on the kind\nof an ask, on a tool call, on a shell command and on a tool's output; the\nops position thinks about a command when the decision model is unsure.\n\nDeclares: WORKFLOW_KINDS, kind_ask, ask_excerpt, CHANGE_VERBS, kind_rail, guard_ask, ops_ask, ops_system, ops_case, inspect_ask"
      },
      {
       "topic": "module/core/layout.hl",
@@ -462,7 +462,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/streamer.hl",
       "title": "module loop/streamer.hl",
-      "text": "The streamer: model calls off the screen's thread, and the tool loop.\n\nThe screen publishes a `StreamAsked`. This locus, on its own pool, runs the\nstream; the model seed publishes each piece back as `model::DeltaArrived`.\nWhen the model asks for tools instead of answering, the loop dispatches\neach call through the hands, has the guard read every result before the\nmain thread does, appends the results as tool messages, and calls the\nmodel again, until it answers or the round budget ends. Every call and\nevery verdict is published as a `ToolHappened` for the screen and the log.\n\nDeclares: Sidecar, MAX_WAITS, MAX_DROPS, MAX_RETRY_WAIT_S, round_delta, end_delta, break_delta, wait_delta, HEAD_MAX, SUSPECT, EMPTY_ASKS, SUSPECT_LOCAL, INSPECT_MIN, OPS_IDLE_MS, SAFE, OPS_RUN, OPS_REFUSE, EXTERNAL, ASK_WAIT, Streamer, Shells, Worker, last_user_content, calls_in, OpsVerdict, ops_cache_key, ops_ground, external_effect, external_match, ops_args, cancel_file, ask_file, guard_at, ops_at, open_array, CallsOut"
+      "text": "The streamer: model calls off the screen's thread, and the tool loop.\n\nThe screen publishes a `StreamAsked`. This locus, on its own pool, runs the\nstream; the model seed publishes each piece back as `model::DeltaArrived`.\nWhen the model asks for tools instead of answering, the loop dispatches\neach call through the hands, has the guard read every result before the\nmain thread does, appends the results as tool messages, and calls the\nmodel again, until it answers or the round budget ends. Every call and\nevery verdict is published as a `ToolHappened` for the screen and the log.\n\nDeclares: Sidecar, MAX_WAITS, MAX_DROPS, MAX_RETRY_WAIT_S, round_delta, end_delta, break_delta, wait_delta, HEAD_MAX, SUSPECT, EMPTY_ASKS, SUSPECT_LOCAL, INSPECT_MIN, OPS_IDLE_MS, SAFE, OPS_RUN, OPS_REFUSE, EXTERNAL, ASK_WAIT, Streamer, Shells, Worker, last_user_content, person_ask, calls_in, OpsVerdict, ops_cache_key, ops_ground, external_effect, external_match, ops_args, cancel_file, ask_file, guard_at, ops_at, open_array, CallsOut"
      },
      {
       "topic": "module/loop/threads.hl",

@@ -890,7 +890,7 @@ locus Worker {
     /// as a choice among the catalog, with its probabilities kept as the
     /// reason. Published in the shape the analyze handler reads.
     fn classify(m: model::Model, a: StreamAsk) {
-        let ask = last_user_content(a.messages);
+        let ask = person_ask(a.messages);
         let mut turns: bounded[model::Turn; 256] = [];
         turns.push(model::Turn {
             role: "user",
@@ -918,13 +918,22 @@ locus Worker {
             };
             return;
         }
-        let pick = std::json::find_string_field(d.answer, "answer");
+        let picked = std::json::find_string_field(d.answer, "answer");
+        let railed = core::kind_rail(ask, picked);
+        let pick = if len(railed) > 0 { railed } else { picked };
         let answer = std::json::find_field_raw(d.probabilities, "answer");
         let conf = std::str::trim(std::json::find_field_raw(answer, "confidence"));
         let b = std::json::Builder { };
         b.begin_object();
         b.string_field("workflow", pick);
-        b.string_field("kind", "decision, confidence " + conf);
+        b.string_field(
+            "kind",
+            if len(railed) > 0 {
+                "decision said " + picked + ", but the ask tells the assistant to change code"
+            } else {
+                "decision, confidence " + conf
+            },
+        );
         b.string_field(
             "why",
             "the decision model's probabilities: "
@@ -1250,6 +1259,23 @@ fn last_user_content(messages: String) -> String {
         it = std::json::array_next(it);
     }
     return last;
+}
+
+/// The person's ask in an analyze call's messages: the last user turn
+/// before the planner's own instruction, which the session puts last. The
+/// decision model judges the ask, not the words that ask about it.
+fn person_ask(messages: String) -> String {
+    let mut last = "";
+    let mut before = "";
+    let mut it = std::json::array_first(messages);
+    while !it.done {
+        if std::json::find_string_field(it.element, "role") == "user" {
+            before = last;
+            last = std::json::find_string_field(it.element, "content");
+        }
+        it = std::json::array_next(it);
+    }
+    return if last == core::analyze_system() { before } else { last };
 }
 
 /// How many calls a `calls` JSON array holds.

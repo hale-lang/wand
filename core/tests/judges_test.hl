@@ -4,8 +4,52 @@ import ".." as core;
 
 fn main() {
     let kind = core::kind_ask("fix the parser");
-    std::test::assert(kind.ends_with("\n\nfix the parser"), "the kind of an ask ends with the ask");
-    std::test::assert(kind.contains("change-request:"), "and names the kinds there are");
+    std::test::assert(
+        kind.contains("<ask>\nfix the parser\n</ask>"),
+        "the kind of an ask shows the ask",
+    );
+    std::test::assert(kind.contains("change-request:"), "and names the kinds there are, after it");
+    std::test::assert(kind.ends_with("however long or detailed it is."), "the question comes last");
+
+    // a long spec is judged by its opening
+    let mut spec = "Refactor Depot to split the control plane from storage.\n";
+    let mut i = 0;
+    while i < 200 {
+        spec = spec + "- gate " + to_string(i) + ": a requirement the refactor must meet\n";
+        i = i + 1;
+    }
+    let cut = core::ask_excerpt(spec, 4000);
+    std::test::assert(len(cut) < 4100, "a long ask is cut");
+    std::test::assert(cut.starts_with("Refactor Depot"), "to its opening");
+    std::test::assert(cut.contains("more lines]"), "saying how much more there is");
+    std::test::assert(core::ask_excerpt("short", 4000) == "short", "a short ask is whole");
+
+    // an ask that tells the assistant to change code is not a question
+    std::test::assert_eq_str(
+        core::kind_rail(spec, "answer"),
+        "change-request",
+        "a spec is a change",
+    );
+    std::test::assert_eq_str(
+        core::kind_rail("Fix the flaky test", "answer"),
+        "bug",
+        "a fix is a bug",
+    );
+    std::test::assert_eq_str(
+        core::kind_rail("Implement: the parser", "answer"),
+        "change-request",
+        "a verb with a colon",
+    );
+    std::test::assert_eq_str(
+        core::kind_rail("what does refactor mean?", "answer"),
+        "",
+        "a question stays one",
+    );
+    std::test::assert_eq_str(
+        core::kind_rail("Refactor the loop", "spike"),
+        "",
+        "and a pick that is not answer stays",
+    );
 
     let guard = core::guard_ask("Files::read {\"path\":\".env\"}", "");
     std::test::assert(guard.contains("Files::read {\"path\":\".env\"}"), "a call is shown as made");
