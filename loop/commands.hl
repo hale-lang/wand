@@ -558,8 +558,8 @@ fn goal_command(session: Session, conv: String, text: String) {
     // the objective is the entry of a turn, so it is in the transcript and the history
     let n = begin_turn(session, conv, "you", "you", "goal", t);
     let w = session.record.workflow_of(conv);
-    if core::flow_chosen(w.id) {
-        // a flow was chosen (/flow use): it runs from its first step
+    if core::flow_chosen(w.id) || core::planned(w) {
+        // a flow was chosen (/flow use), or a plan approved: it runs from its first step
         let r = core::fresh_run(conv, w);
         session.save_run(r);
         session.plan_event(conv, "goal", "runs the flow " + w.id + "@" + to_string(w.revision));

@@ -1,0 +1,61 @@
+// A plan approved over the dynamic workflow is the person's: the next prompt
+// runs it as approved, never has the planner pick a workflow over it, and
+// /goal runs it from its first step (W-26).
+import ".." as e2e;
+import "../../../core" as core;
+
+fn analyses(w: e2e::World) -> Int {
+    let mut n = 0;
+    for ev in w.record.events.items {
+        if ev.conv == w.conv && ev.purpose == "analyze" {
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+fn first_step(w: e2e::World) -> String {
+    let wf = w.record.workflow_of(w.conv);
+    let st = wf.steps.at(0) or core::Step { };
+    return wf.id + "@" + to_string(wf.revision) + " " + st.name;
+}
+
+fn main() {
+    let w = e2e::World { name: "approved-plan" };
+    let mut s = w.settings();
+    s.default_workflow = "dynamic";
+    w.use_settings(s);
+    let conv = w.new_session();
+    let mut tries = 0;
+    while !first_step(w).starts_with("dynamic") && tries < 50 {
+        std::time::sleep(100ms);
+        let _ = w.load();
+        tries = tries + 1;
+    }
+    std::test::assert(
+        first_step(w).starts_with("dynamic@1 Plan"),
+        "a dynamic session starts at its Plan step: " + first_step(w),
+    );
+
+    let plan = w.admin(
+        "propose_plan",
+        f"{{\"conv\":\"{conv}\",\"summary\":\"build then check\",\"steps\":\"Build @main work: build it; Check @main verdict: check it\"}}",
+    );
+    std::test::assert(plan.contains("changed"), "a plan is proposed: " + plan);
+    std::time::sleep(300ms);
+    w.tell("decide 1 approve");
+    tries = 0;
+    while !first_step(w).contains("@2") && tries < 50 {
+        std::time::sleep(100ms);
+        let _ = w.load();
+        tries = tries + 1;
+    }
+    std::test::assert_eq_str(first_step(w), "dynamic@2 Build", "approved over the template");
+
+    // the next prompt runs it: no pick over it
+    w.script(e2e::call("", 1, "Work__done", r#"{"summary":"built"}"#) + e2e::say("", "Noted."));
+    let _ = w.prompt("Approved, proceed with the plan.");
+    let _ = w.settle();
+    std::test::assert_eq_int(analyses(w), 0, "the planner picks no workflow over an approved plan");
+    std::test::assert_eq_str(first_step(w), "dynamic@2 Build", "and the plan stands");
+}

@@ -3,6 +3,21 @@
 import ".." as core;
 
 fn main() {
+    // a dynamic workflow is planned once a plan is approved over it; the template is not
+    let mut fresh = core::Workflow { id: "dynamic" };
+    fresh.steps.push(core::Step { name: "Plan" }) or discard;
+    std::test::assert(!core::planned(fresh), "the template's Plan step is still to plan");
+    let mut approved = core::Workflow { id: "dynamic", revision: 2 };
+    approved.steps.push(core::Step { name: "Vendor" }) or discard;
+    std::test::assert(core::planned(approved), "an approved plan is planned");
+    let mut own = core::Workflow { id: "dynamic" };
+    own.steps.push(core::Step { name: "Contracts" }) or discard;
+    std::test::assert(core::planned(own), "and so are steps of its own in place of Plan");
+    std::test::assert(
+        !core::planned(core::Workflow { id: "change-request", revision: 3 }),
+        "a chosen flow is not a plan",
+    );
+
     // a large change request is the planner's to shape first; a small one, or any other kind, is not
     let mut s = core::Settings { };
     s.plan_large = 2000;
