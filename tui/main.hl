@@ -997,8 +997,6 @@ locus Wand {
         self.save_and_adopt(core::bind_roles(self.settings, l.lines));
     }
 
-    /// Whether a layout node shows now.
-
     /// A status record heard: kept over an older copy of itself.
     fn on_status(st: core::Status) {
         self.take_status(st);
@@ -2254,6 +2252,7 @@ locus Wand {
         self.say_flash("saved " + self.open_tool);
     }
 
+    /// Save, adopt, and say so only when the save failed.
     fn save_setting(value: String) {
         let edit = ui::setting_edited(self.settings, ui::setting_row(self.config_field), value);
         if len(edit.why) > 0 {
@@ -2902,12 +2901,6 @@ locus Wand {
         ui::draw_listing(s, y, w, h, list, self.amend_sel, self.pal);
     }
 
-    /// The workflow as a pipeline across the screen: every step in order with
-    /// its state, the active one lit, the performer under each.
-    ///
-    ///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
-    ///     planner      assignee         reviewer      lead
-
     /// Whether the layout in force shows the plan now: a `flow` or `strip` pane
     /// whose own condition, and every split's above it, holds.
     fn plan_in_layout(total_w: Int, goal: Bool) -> Bool {
@@ -2969,6 +2962,11 @@ locus Wand {
         );
     }
 
+    /// The workflow as a pipeline across the screen: every step in order with
+    /// its state, the active one lit, the performer under each.
+    ///
+    ///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
+    ///     planner      assignee         reviewer      lead
     fn draw_workflow_strip(s: tui::Screen, x0: Int, y: Int, w: Int) {
         ui::draw_strip(
             s,
@@ -3006,7 +3004,6 @@ locus Wand {
     /// stepping back past the start.
     // @unbounded: one walk per command the person types
     @unbounded
-
     fn open_setup(reconfigure: Bool) {
         self.setup = core::Setup { reconfigure: reconfigure };
         self.setup.pick = core::word_index(
@@ -3197,8 +3194,6 @@ locus Wand {
         self.reload_session();
         self.send("", "setup " + self.settings.base + " " + self.settings.key_slot);
     }
-
-    /// Save, adopt, and say so only when the save failed.
 
     /// A screen that asked its agent to quit waits, a few seconds at most, for
     /// the agent's record to say it ended, so the ask is not lost with the
@@ -5018,6 +5013,7 @@ locus Wand {
         self.save_and_adopt(next);
     }
 
+    /// Whether a layout node shows now.
     fn node_shown(n: core::LayoutNode, total_w: Int, goal: Bool) -> Bool {
         return match n.when {
             "goal" -> goal,
@@ -5427,9 +5423,6 @@ locus Wand {
         }
     }
 
-    /// Two lines of context on the left, key hints in the middle, the name
-    /// on the right, as k9s lays its header out.
-
     /// The spell: the wand rises from the lower left for a few frames, sparks
     /// fly off its tip, then draw in to the middle where the name appears a
     /// letter at a time, with a word under it; all from the tick count and
@@ -5442,6 +5435,8 @@ locus Wand {
         ui::draw_splash(s, w, h, self.ticks, since, self.splash_turn);
     }
 
+    /// Two lines of context on the left, key hints in the middle, the name
+    /// on the right, as k9s lays its header out.
     fn draw_header(s: tui::Screen, w: Int) {
         // the tree of the agent followed, which an attach changes
         let tree = if len(self.workspace) > 1 { self.workspace } else { std::env::var("PWD") };
@@ -5884,7 +5879,6 @@ locus Wand {
 
     // @unbounded: the index holds one Int per event of the session
     @unbounded
-
     fn put_int(list: core::Ints, i: Int, v: Int) {
         if i < list.len() {
             list.set(i, v) or discard;

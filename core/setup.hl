@@ -214,8 +214,6 @@ fn vault_slot_present(slot: String) -> Bool {
     return std::io::fs::file_exists(vault_slot_path(slot));
 }
 
-/// Whether a backend's key is a placeholder a local server ignores.
-
 /// The settings with a role's model turned to the next model the gateway
 /// listed, or the previous one; one it did not list turns to the first, or
 /// back to the last. The decision role may also have none (`-`).

@@ -1,0 +1,139 @@
+// Compaction and context: how much a session's model holds, and the summary
+// that stands in for its oldest turns once a session nears that.
+
+/// The summary that stands in for turns up to `n`, from its `compact` row.
+fn compact_summary(session: Session, id: String, n: Int) -> String {
+    let at = session.record.event_index(id, n, 12);
+    if at < 0 {
+        return "";
+    }
+    let e = session.record.events.get(at) or core::TurnEvent { };
+    return if e.status == "done" { e.detail } else { "" };
+}
+
+/// A quick thread summarizes the history so far; when it lands, the
+/// model reads the summary in place of those turns. The transcript keeps
+/// every word.
+// @unbounded: one compact event per compaction, a handful per session
+@unbounded
+fn start_compact(session: Session, id: String, by: String) {
+    if len(id) == 0 || session.settings.backend == core::Backend::None {
+        return;
+    }
+    let i = session.record.index_of(id);
+    let c = session.record.conversations.get(i) or core::Conversation { };
+    let n = session.record.turn_count(id);
+    if n == 0 || c.compacted >= n {
+        session.say("nothing new to compact");
+        return;
+    }
+    if session.record.event_index(id, n, 12) >= 0 {
+        return; // one in flight for this turn already
+    }
+    let ev = core::TurnEvent {
+        conv: id,
+        turn: n,
+        seq: 12,
+        kind: core::EventKind::Compact,
+        label: role_target(session, "think.quick"),
+        thread: "planner",
+        purpose: "compact", status: "summarizing", detail: "", at: core::clock(),
+    };
+    session.record.events.push(ev);
+    session.save_event(ev);
+    let mut history = conversation_history(session, id, n);
+    history.push(model::Turn {
+        role: "user",
+        content: core::compact_ask(),
+    }) or discard;
+    ask_thread(session, id, n, "planner", model::Purpose::Compact, "think.quick", history);
+    session.say("compacting the history (" + by + ")");
+}
+
+/// The summary arrived: it stands in for the turns it covers from now on.
+fn on_compact_delta(session: Session, d: model::StreamDelta) {
+    let g = gathered(session, d, 12);
+    if g.at < 0 {
+        return;
+    }
+    let at = g.at;
+    let mut ev = g.ev;
+    if len(d.error) > 0 || len(std::str::trim(ev.detail)) == 0 {
+        ev.status = "failed";
+        ev.detail = if len(d.error) > 0 { d.error } else { "(empty summary)" };
+        session.record.events.set(at, ev) or discard;
+        session.save_event(ev);
+        return;
+    }
+    ev.status = "done";
+    ev.detail = std::str::trim(ev.detail);
+    session.record.events.set(at, ev) or discard;
+    session.save_event(ev);
+    let i = session.record.index_of(d.tag);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    c.compacted = d.turn;
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.note_usage(d);
+    session.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+    session.say(
+        "compacted turns 1–" + to_string(d.turn) + " into " + core::size_text(len(ev.detail))
+            + " of summary",
+    );
+}
+
+/// Whether a session's role answers from a model.
+fn uses_model(session: Session, c: core::Conversation, model: String) -> Bool {
+    return role_target(session, c.role) == core::Backend::name(session.settings.backend) + "/"
+        + model
+        || core::model_for(session.settings, c.role) == model;
+}
+
+/// How much the model a session uses holds, as far as the gateway has said; 0 when it has not.
+fn context_known(session: Session, c: core::Conversation) -> Int {
+    for k in session.known {
+        if uses_model(session, c, k.model) {
+            return k.context_length;
+        }
+    }
+    return 0;
+}
+
+/// Every session's context length from what is known of its model. The
+/// screens learn a change now, not when the session is next written.
+fn fit_contexts(session: Session) {
+    for i in 0..session.record.conversations.len() {
+        let mut c = session.record.conversations.get(i) or core::Conversation { };
+        let n = context_known(session, c);
+        if n > 0 && n != c.context_length {
+            c.context_length = n;
+            session.record.conversations.set(i, c) or discard;
+            session.tell_row(core::Row {
+                kind: core::RowKind::Conversation,
+                at: core::clock(),
+                conversation: c,
+            });
+        }
+    }
+}
+
+/// After a turn: remember its prompt size, and compact when past the line.
+fn note_context(session: Session, id: String, n: Int, input_tokens: Int) {
+    let i = session.record.index_of(id);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    if input_tokens > 0 {
+        c.context_used = input_tokens;
+        session.record.conversations.set(i, c) or discard;
+    }
+    let pct = session.settings.compact_at;
+    if pct <= 0 || c.context_length <= 0 || input_tokens <= 0 {
+        return;
+    }
+    if input_tokens * 100 >= c.context_length * pct && c.compacted < n {
+        start_compact(session,
+            id,
+            "auto, past " + to_string(pct) + "% of " + core::count_text(c.context_length)
+                + " tokens",
+        );
+    }
+}

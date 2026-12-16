@@ -1,0 +1,408 @@
+// The planner thread's side calls: naming a session, picking its workflow,
+// writing and amending a plan, and suggesting the person's next prompt. Each
+// asks through the session and reads the answer back into its record.
+
+/// A command typed after `/` (this session) or `:` (wand): a verb of the
+/// other scope is named, not run, so the two never blur.
+fn install_workflow(session: Session, conv: String, id: String, text: String, by: String) -> Bool {
+    let parsed = core::parse_steps(text);
+    if len(parsed.why) > 0 {
+        session.say(parsed.why);
+        return false;
+    }
+    let prior = session.record.workflow_of(conv);
+    let mut w = core::Workflow {
+        conv: conv,
+        id: id,
+        revision: if len(prior.id) > 0 { prior.revision + 1 } else { 1 },
+        title: core::catalog_title(id),
+    };
+    w.steps = parsed.steps;
+    session.record.put_workflow(w);
+    session.save_row(core::Row { kind: core::RowKind::Workflow, at: core::clock(), workflow: w });
+    let r = if session.record.run_index(conv) < 0 {
+        core::fresh_run(conv, w)
+    } else {
+        core::reconcile_run(session.record.run_of(conv), prior, w)
+    };
+    session.save_run(r);
+    session.plan_event(
+        conv,
+        "workflow",
+        w.id + "@" + to_string(w.revision) + " set by " + by + ": " + core::steps_text(w.steps),
+    );
+    return true;
+}
+
+/// A turn of the planner in plan mode: it has read the conversation with
+/// main, holds the plan and the team to read and the proposals to make,
+/// and remembers what it and the person said in plan mode before.
+fn start_planning(session: Session, id: String, n: Int) {
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let now = core::clock();
+    let w = session.record.workflow_of(id);
+    let role = thread_role(session, id, "planner", "think.deep");
+    let said = quoted_history(session, id, n);
+    let mut history: bounded[model::Turn; 256] = [];
+    history.push(model::Turn {
+        role: "system",
+        content: core::planning_system(
+            c,
+            w,
+            planner_hat(session, id),
+        ),
+    }) or discard;
+    if len(said) > 0 {
+        history.push(model::Turn {
+            role: "user",
+            content: core::spoken_preamble("", said),
+        }) or discard;
+    }
+    // what the person and the planner have said in plan mode before
+    let total = session.record.events.len();
+    let mut k = 0;
+    let mut asked_turn = 0;
+    let mut asked = "";
+    while k < total {
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        k = k + 1;
+        if e.conv != id || e.turn > n || e.turn <= c.compacted {
+            continue;
+        }
+        if e.kind == core::EventKind::Entry && e.purpose == "planning" {
+            if e.turn == n {
+                history.push(model::Turn { role: "user", content: e.detail }) or discard;
+            } else {
+                asked_turn = e.turn;
+                asked = e.detail;
+            }
+        }
+        if e.kind == core::EventKind::Exit
+            && e.thread == "planner"
+            && e.status == "done"
+            && e.turn == asked_turn
+        {
+            history.push(model::Turn { role: "user", content: asked }) or { break; };
+            history.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+        }
+    }
+    session.post_event(
+        core::call_row(
+            id,
+            n,
+            role + " → " + role_target(session, role),
+            "planner",
+            "planning",
+            "plan mode, " + to_string(history.count()) + " messages",
+            now,
+        ),
+    );
+    session.post_event(core::answer_row(id, n, "planner", "planner", "reply", now));
+    ask_thread(session, id, n, "planner", model::Purpose::Planning, role, history);
+}
+
+/// Your prompt goes to the admin thread, which knows the harness's design
+/// and holds the Admin hands.
+fn start_admin(session: Session, id: String, n: Int) {
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let now = core::clock();
+    let mut history: bounded[model::Turn; 256] = [];
+    history.push(model::Turn {
+        role: "system",
+        content: core::admin_system(
+            c,
+            hat_layer(session, id, "admin", session.record.participant(id, "admin").hat),
+        ),
+    }) or discard;
+    for t in conversation_history(session, id, n) {
+        history.push(t) or discard;
+    }
+    session.post_event(core::call_row(id, n, thread_role(session, id, "admin", "think.deep") + " → "
+            + role_target(session, thread_role(session, id, "admin", "think.deep")),
+        "admin",
+        "admin",
+        "admin, " + to_string(history.count()) + " messages",
+        now));
+    session.post_event(core::answer_row(id, n, "admin", "admin", "reply", now));
+    ask_thread(session,
+        id,
+        n,
+        "admin",
+        model::Purpose::Admin,
+        thread_role(session, id, "admin", "think.deep"),
+        history,
+    );
+}
+
+/// The session is named from its first prompt by a quick thread on the
+/// sidecar, so the name lands seconds after the prompt, not after the
+/// reply. The suggestion call still names it if this one fails.
+// @unbounded: one event per session
+@unbounded
+fn start_title(session: Session, id: String, n: Int, prompt: String) {
+    let ev = core::TurnEvent {
+        conv: id,
+        turn: n,
+        seq: 6,
+        kind: core::EventKind::Planner,
+        label: role_target(session, "think.quick"),
+        thread: "planner",
+        purpose: "title", status: "naming", detail: "", at: core::clock(),
+    };
+    session.record.events.push(ev);
+    session.save_event(ev);
+    let mut history: bounded[model::Turn; 256] = [];
+    history.push(model::Turn {
+        role: "user",
+        content: core::title_ask(prompt),
+    }) or discard;
+    ask_thread(session, id, n, "planner", model::Purpose::Title, "think.quick", history);
+}
+
+/// A side call's answer gathered into its event, `seq` in its turn: the
+/// call's words are added when it closes, and the event comes back once
+/// the call is done. Until then, or when the event is gone, `at` is -1.
+fn gathered(session: Session, d: model::StreamDelta, seq: Int) -> Gathered {
+    let at = session.record.event_index(d.tag, d.turn, seq);
+    if at < 0 {
+        return Gathered { };
+    }
+    let mut ev = session.record.events.get(at) or core::TurnEvent { };
+    if d.closes && len(d.said) > 0 {
+        ev.detail = ev.detail + d.said; // the call's words, whole, once
+    }
+    if !d.done {
+        if d.closes {
+            session.record.events.set(at, ev) or discard;
+        }
+        return Gathered { };
+    }
+    return Gathered { at: at, ev: ev };
+}
+
+fn on_title_delta(session: Session, d: model::StreamDelta) {
+    let g = gathered(session, d, 6);
+    if g.at < 0 {
+        return;
+    }
+    let at = g.at;
+    let mut ev = g.ev;
+    let title = core::read_title(ev.detail);
+    let i = session.record.index_of(d.tag);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    if len(d.error) > 0 || len(title) == 0 {
+        ev.status = "unnamed";
+        ev.detail = if len(d.error) > 0 {
+            d.error
+        } else {
+            "no title in: " + core::head_text(ev.detail, 120)
+        };
+    } else if core::untitled(c.title) {
+        c.title = core::short_title(title);
+        session.record.conversations.set(i, c) or discard;
+        session.save_conversation(c);
+        ev.status = "named";
+        ev.detail = c.title;
+        session.plan_event(d.tag, "title", "named by the planner: " + c.title);
+    } else {
+        ev.status = "named already";
+        ev.detail = c.title;
+    }
+    session.record.events.set(at, ev) or discard;
+    session.save_event(ev);
+    session.note_usage(d);
+    session.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+}
+
+/// Under the dynamic workflow, the Plan step is still open: the planner
+/// reads the ask first and picks the workflow.
+fn needs_plan(session: Session, id: String) -> Bool {
+    let wf = session.record.workflow_of(id);
+    let r = session.record.run_of(id);
+    return wf.id == "dynamic" && r.step == 0;
+}
+
+/// Run 1 under dynamic: the planner analyzes the ask and picks a workflow
+/// from the catalog. Its pick is the Plan step's output and installs at
+/// once; later changes it wants are amendments for review.
+// @unbounded: one event per turn
+@unbounded
+fn start_analyze(session: Session, id: String, n: Int) {
+    let ev = core::TurnEvent {
+        conv: id,
+        turn: n,
+        seq: 2,
+        kind: core::EventKind::Planner,
+        label: analyze_label(session),
+        thread: "planner",
+        purpose: "analyze", status: "asking", detail: "", at: core::clock(),
+    };
+    session.record.events.push(ev);
+    session.save_event(ev);
+    let mut history = conversation_history(session, id, n);
+    history.push(model::Turn {
+        role: "user",
+        content: core::analyze_system(),
+    }) or discard;
+    ask_thread(session,
+        id,
+        n,
+        "planner",
+        model::Purpose::Analyze,
+        thread_role(session, id, "planner", "think.deep"),
+        history,
+    );
+}
+
+/// What the person asked in a turn: the last thing they said in it.
+fn asked_in(session: Session, id: String, n: Int) -> String {
+    let mut ask = "";
+    for t in conversation_history(session, id, n) {
+        if t.role == "user" {
+            ask = t.content;
+        }
+    }
+    return ask;
+}
+
+/// Who picks the workflow: the decision model when the backend has one,
+/// else the planner's reasoning role.
+fn analyze_label(session: Session) -> String {
+    if core::has_decisions(core::endpoint_for(session.settings, "decision").backend) {
+        return "decision → " + role_target(session, "decision");
+    }
+    return "think.deep → " + role_target(session, "think.deep");
+}
+
+/// The planner's analysis is in: install its pick and start the answer.
+fn on_analyze_delta(session: Session, d: model::StreamDelta) {
+    let g = gathered(session, d, 2);
+    if g.at < 0 {
+        return;
+    }
+    let at = g.at;
+    let mut ev = g.ev;
+    let mut pick = "answer";
+    let mut why = "";
+    if len(d.error) > 0 {
+        ev.status = "failed → answer";
+        why = "the planner failed (" + d.error + "); answering directly";
+    } else {
+        let json = core::json_object_in(ev.detail);
+        let wf = std::json::find_string_field(json, "workflow");
+        let kind = std::json::find_string_field(json, "kind");
+        why = std::json::find_string_field(json, "why");
+        if len(json) > 0 && len(core::catalog_steps(session.settings, wf)) > 0 && wf != "dynamic" {
+            let railed = core::kind_rail(asked_in(session, d.tag, d.turn), wf);
+            pick = if len(railed) > 0 { railed } else { wf };
+            ev.status = "picked " + pick + " (" + (
+                if len(railed) > 0 {
+                    "the planner said " + wf + ", but the ask changes code"
+                } else {
+                    kind
+                }
+            ) + ")";
+        } else {
+            ev.status = "unparsed → answer";
+            why = "the planner did not name a workflow; answering directly. It said: "
+                + ev.detail;
+        }
+    }
+    ev.detail = why;
+    session.record.events.set(at, ev) or discard;
+    session.save_event(ev);
+    session.note_usage(d);
+    session.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+    install_workflow(session,
+        d.tag,
+        pick,
+        core::catalog_steps(session.settings, pick),
+        "planner, closing the Plan step",
+    );
+    start_answer(session, d.tag, d.turn);
+}
+
+/// After an answer, the planner thread guesses the person's next prompt
+/// and says how sure it is. The guess lands as a `planner` event on the
+/// turn; a strong one becomes the input's ghost text.
+// @unbounded: one event per turn
+@unbounded
+fn ask_planner_for_next(session: Session, id: String, turn: Int) {
+    let target = role_target(session, "think.quick");
+    let ev = core::TurnEvent {
+        conv: id,
+        turn: turn,
+        seq: 5,
+        kind: core::EventKind::Planner,
+        label: "think.quick → " + target,
+        thread: "planner",
+        purpose: "suggest",
+        status: "asking",
+        detail: "", at: core::clock(),
+    };
+    session.record.events.push(ev);
+    let mut history = conversation_history(session, id, turn);
+    history.push(model::Turn {
+        role: "user",
+        content: core::suggest_system(),
+    }) or discard;
+    ask_thread(session, id, turn, "planner", model::Purpose::Suggest, "think.quick", history);
+}
+
+fn on_planner_delta(session: Session, d: model::StreamDelta) {
+    if d.closes && len(d.thought) > 0 {
+        let _ = add_reasoning(session, d.tag, d.turn, 9, "planner", d.thought);
+    }
+    let g = gathered(session, d, 5);
+    if g.at < 0 {
+        return;
+    }
+    let at = g.at;
+    let mut ev = g.ev;
+    close_reasoning(session, d.tag, d.turn, 9);
+    let i = session.record.index_of(d.tag);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    if len(d.error) > 0 {
+        ev.status = "failed";
+        ev.detail = d.error;
+    } else {
+        let raw = ev.detail;
+        let usage = "  finish=" + d.finish + " in=" + to_string(d.input_tokens) + " out="
+            + to_string(d.output_tokens);
+        let json = core::json_object_in(raw);
+        let suggestion = std::json::find_string_field(json, "suggestion");
+        let conf = std::str::parse_float(
+            std::str::trim(std::json::find_field_raw(json, "confidence")),
+        ) or
+            - 1.0;
+        if len(json) == 0 || len(suggestion) == 0 || conf < 0.0 {
+            ev.status = "unparsed" + usage;
+            ev.detail = "the planner did not answer in the shape asked (" + to_string(len(raw))
+                + " chars of text):\n" + raw;
+            c.suggestion = "";
+            c.confidence = 0.0;
+        } else {
+            c.suggestion = core::short_suggestion(suggestion);
+            c.confidence = conf;
+            let title = std::str::trim(std::json::find_string_field(json, "title"));
+            if core::untitled(c.title) && len(title) > 0 {
+                c.title = core::short_title(title);
+                session.plan_event(d.tag, "title", "named by the planner: " + c.title);
+            }
+            ev.status = (
+                if conf >= core::strong(session.settings) { "suggested " } else { "weak " }
+            )
+                + to_string(conf)
+                + "  in=" + to_string(d.input_tokens) + " out=" + to_string(d.output_tokens);
+            ev.detail = suggestion;
+        }
+    }
+    session.record.events.set(at, ev) or discard;
+    session.save_event(ev);
+    session.note_usage(d);
+    session.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    if c.id == session.current {
+    }
+}

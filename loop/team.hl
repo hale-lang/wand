@@ -1,0 +1,428 @@
+// A session's team: the hats its threads wear and the sections those hats
+// load, the participants who join it, and their check-ins.
+
+/// The role a thread speaks as: its participant row's, so `/meta role admin
+/// do.standard` moves the admin to another model; the default when none is set.
+fn thread_role(session: Session, conv: String, name: String, fallback: String) -> String {
+    let p = session.record.participant(conv, name);
+    return if len(p.role) > 0 && len(p.name) > 0 { p.role } else { fallback };
+}
+
+/// The main thread's layer: its own hat, else the position it acts as.
+fn main_hat_layer(session: Session, c: core::Conversation) -> String {
+    let own = hat_words(session, c.id, "main", c.hat);
+    let base = if len(own) > 0 { own } else { session.board().layer() };
+    return base + session.org_words("main");
+}
+
+/// The planner's hat in a session, as a layer; "" when it wears none.
+fn planner_hat(session: Session, conv: String) -> String {
+    return hat_layer(session, conv, "planner", session.record.participant(conv, "planner").hat);
+}
+
+/// A wearer's layer of a system prompt: its hat's text, then what it reads
+/// of the organization this turn. Nothing for the empty hat and no status.
+fn hat_layer(session: Session, conv: String, wearer: String, names: String) -> String {
+    return hat_words(session, conv, wearer, names) + session.org_words(wearer);
+}
+
+/// A hat's text as a layer of a system prompt; nothing for the empty hat.
+fn hat_words(session: Session, conv: String, wearer: String, names: String) -> String {
+    let mut stable = std::str::builder_new();
+    let mut live = std::str::builder_new();
+    for part in std::str::split(names, "+") {
+        let h = core::hat_live(session.settings, std::str::trim(part));
+        if len(h.name) == 0 || len(h.text) == 0 {
+            continue;
+        }
+        let mut words = std::str::builder_new();
+        for sec in core::parse_sections(h.text) {
+            let text = if len(sec.source) == 0 {
+                sec.body
+            } else {
+                section_words(session, conv, wearer, h.name, sec)
+            };
+            if len(text) == 0 {
+                continue;
+            }
+            let piece = (if len(sec.heading) > 0 { "# " + sec.heading + "\n" } else { "" })
+                + text;
+            if sec.every_turn && len(sec.source) > 0 {
+                // what changes by the turn goes last, so what does not stays cached
+                live = std::str::builder_append(live, "\n\n" + piece);
+            } else {
+                words = std::str::builder_append(
+                    words,
+                    (if std::str::builder_len(words) > 0 { "\n\n" } else { "" }) + piece,
+                );
+            }
+        }
+        if std::str::builder_len(words) > 0 {
+            stable = std::str::builder_append(
+                stable,
+                "\n\nYou wear the hat `" + h.name + "`: " + std::str::builder_finish(words),
+            );
+        }
+    }
+    let now = std::str::builder_finish(live);
+    return std::str::builder_finish(stable)
+        + (if len(now) > 0 { "\n\nFrom your hat, as of this turn:" + now } else { "" });
+}
+
+/// A sourced section's words for one wearer: loaded at its first turn and
+/// kept until a refresh, or loaded now when the section says every turn.
+/// "" when the source is not approved or gave nothing; the events say why, once.
+fn section_words(
+    session: Session,
+    conv: String,
+    wearer: String,
+    hat: String,
+    sec: core::Section
+) -> String {
+    let key = wearer + "|" + hat + "|" + sec.heading + "|" + sec.source;
+    let kept = session.record.load_of(conv, key);
+    if !core::source_ok(session.settings, sec.source) {
+        load_failed(session,
+            conv,
+            key,
+            kept,
+            wearer + "'s hat " + hat + ": `" + sec.source
+                + "` runs only once you allow it (/hat allow " + hat + ")",
+        );
+        return "";
+    }
+    if !sec.every_turn && !kept.dropped && len(kept.why) == 0 {
+        return kept.text;
+    }
+    let got = core::load_source(session.settings, sec.source, session.root);
+    if len(got.why) > 0 {
+        load_failed(session,
+            conv,
+            key,
+            kept,
+            wearer + "'s hat " + hat + ", "
+                + (if len(sec.heading) > 0 { "`" + sec.heading + "`" } else { "its section" })
+                + " (" + sec.source + "): " + got.why,
+        );
+        return "";
+    }
+    if !sec.every_turn {
+        let l = core::HatLoad { conv: conv, key: key, text: got.text, at: core::clock() };
+        session.record.put_load(l);
+        session.save_row(core::Row { kind: core::RowKind::Load, at: l.at, load: l });
+        session.plan_event(
+            conv,
+            "hat",
+            wearer + " loads "
+                + (if len(sec.heading) > 0 { "`" + sec.heading + "`" } else { "a section" })
+                + " of " + hat + " from " + sec.source + " (" + core::size_text(len(got.text))
+                + ")",
+        );
+    }
+    return got.text;
+}
+
+/// A source gave nothing: said in the events the first time, and when the reason changes.
+fn load_failed(session: Session, conv: String, key: String, kept: core::HatLoad, why: String) {
+    if !kept.dropped && kept.why == why {
+        return;
+    }
+    session.record.put_load(core::HatLoad { conv: conv, key: key, why: why, at: core::clock() });
+    session.plan_event(conv, "hat", why);
+}
+
+/// `/hat refresh [who]`: the sections a wearer loaded when it first turned
+/// are forgotten, and its next turn loads them again. Everyone, with no name.
+fn refresh_hats(session: Session, conv: String, who: String) -> Int {
+    let n = session.record.loads.len();
+    let mut count = 0;
+    let mut i = 0;
+    while i < n {
+        let mut l = session.record.loads.get(i) or core::HatLoad { };
+        if l.conv == conv && !l.dropped
+            && (len(who) == 0 || std::str::starts_with(l.key, who + "|"))
+        {
+            l.dropped = true;
+            l.text = "";
+            session.record.loads.set(i, l) or discard;
+            session.save_row(core::Row { kind: core::RowKind::Load, at: core::clock(), load: l });
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+/// What the wearers of a session have loaded, one line each.
+fn loads_text(session: Session, conv: String) -> String {
+    let mut out = std::str::builder_new();
+    let n = session.record.loads.len();
+    let now = core::clock();
+    let mut i = 0;
+    while i < n {
+        let l = session.record.loads.get(i) or core::HatLoad { };
+        i = i + 1;
+        if l.conv != conv || l.dropped {
+            continue;
+        }
+        out = std::str::builder_append(
+            out,
+            (if std::str::builder_len(out) > 0 { "; " } else { "" })
+                + std::str::replace(l.key, "|", " · ")
+                + (if len(l.why) > 0 {
+                    "  failed"
+                } else {
+                    "  " + core::size_text(len(l.text)) + ", " + core::ago_text(l.at, now)
+                        + " ago"
+                }),
+        );
+    }
+    let text = std::str::builder_finish(out);
+    return if len(text) > 0 {
+        text
+    } else {
+        "nothing loaded yet: a sourced section loads when its wearer first turns"
+    };
+}
+
+/// The role a speaker answers in under a hat: the hat's when it names one.
+fn role_under(session: Session, hat: String, role: String) -> String {
+    return core::hats_role(session.settings, hat, role);
+}
+
+/// The main thread's history under its hat: the hat as the system turn
+/// before everything, when one is worn.
+fn with_hat(session: Session,
+    c: core::Conversation,
+    history: bounded[model::Turn; 256]
+) -> bounded[model::Turn; 256] {
+    let layer = main_hat_layer(session, c);
+    if len(layer) == 0 {
+        return history;
+    }
+    let mut out: bounded[model::Turn; 256] = [];
+    out.push(model::Turn {
+        role: "system",
+        content: core::main_system(layer),
+    }) or discard;
+    for t in history {
+        out.push(t) or { break; };
+    }
+    return out;
+}
+
+/// `/meta add <name>[: <brief>]`: a participant joins the session, with
+/// the brief given, or as the roster keeps it.
+fn meta_add(session: Session, conv: String, name: String, brief: String) {
+    if len(name) == 0 || name.contains(" ") {
+        session.say("/meta add <name>: <brief>  (one word for the name)");
+        return;
+    }
+    if session.record.participant_index(conv, name) >= 0
+        && !(session.record.participant(conv, name)).gone
+    {
+        session.say(
+            name + " is already a participant; /meta every " + name
+                + " <turns> [<min>] shapes it",
+        );
+        return;
+    }
+    let mut p = core::meta_joining(
+        conv,
+        name,
+        brief,
+        core::participant_named(session.settings, name),
+    );
+    p.last_turn = session.record.turn_count(conv);
+    p.last_at = core::clock();
+    session.save_participant(p);
+    session.plan_event(conv, "meta", name + " joins, " + core::cadence_text(p) + ": " + p.brief);
+    session.say(name + " joins, " + core::cadence_text(p));
+}
+
+/// `/meta save <name>`: the participant is kept on the roster, for any session.
+fn meta_save(session: Session, p: core::Participant) {
+    if p.builtin {
+        session.say(p.name + " is built in; nothing to save");
+        return;
+    }
+    let full = core::no_room(session.settings, core::Kept::Participant, p.name);
+    if len(full) > 0 {
+        session.say(full);
+        return;
+    }
+    let why = core::save_settings(core::with_participant(session.settings, core::meta_kept(p)));
+    if len(why) > 0 {
+        session.say(why);
+        return;
+    }
+    session.adopt(core::load_layers().settings);
+    session.say(p.name + " saved; /meta add " + p.name + " brings it into any session");
+}
+
+/// The participants in one line: the builtins by name, the added ones with their state.
+fn participants_line(session: Session, conv: String) -> String {
+    let mut out = std::str::builder_new();
+    out = std::str::builder_append(out, "participants:");
+    let n = session.record.participants.len();
+    let mut i = 0;
+    while i < n {
+        let p = session.record.participants.get(i) or core::Participant { };
+        i = i + 1;
+        if p.conv != conv || p.gone {
+            continue;
+        }
+        out = std::str::builder_append(
+            out,
+            " " + p.name
+                + (if p.builtin {
+                    ""
+                } else {
+                    " (" + (if p.on { "on, " + core::cadence_text(p) } else { "off" }) + ")"
+                })
+                + (if len(p.hat) > 0 { " [" + p.hat + "]" } else { "" })
+                + (if len(p.tools) > 0 { " {" + session.held_text(p) + "}" } else { "" }),
+        );
+    }
+    out = std::str::builder_append(out, "  ·  /meta on adds a second perspective");
+    return std::str::builder_finish(out);
+}
+
+/// After a turn settles: the first added participant whose cadence is due checks in.
+fn check_in_if_due(session: Session, conv: String) {
+    if turn_running(session, conv) {
+        return;
+    }
+    let turns = session.record.turn_count(conv);
+    let now = core::clock();
+    let n = session.record.participants.len();
+    let mut i = 0;
+    while i < n {
+        let p = session.record.participants.get(i) or core::Participant { };
+        i = i + 1;
+        if p.conv != conv || p.builtin || !p.on || p.gone {
+            continue;
+        }
+        let by_turns = p.every_turns > 0 && turns - p.last_turn >= p.every_turns;
+        let by_time = p.every_min > 0 && now - p.last_at >= p.every_min * 1min;
+        if by_turns || by_time {
+            check_in(session, conv, p, "");
+            return;
+        }
+    }
+}
+
+/// The main conversation before turn `n`, quoted with the person and main
+/// named, for a thread that is to speak as itself and not as main going on.
+fn quoted_history(session: Session, conv: String, n: Int) -> String {
+    let mut quoted = std::str::builder_new();
+    for t in history_main(session, conv, n) {
+        quoted = std::str::builder_append(quoted, core::quoted_line(t.role, t.content));
+    }
+    return std::str::builder_finish(quoted);
+}
+
+/// What the person and a participant said to each other before turn
+/// `n`, since the last compaction: each ask and the answer that settled it.
+fn earlier_exchanges(session: Session,
+    conv: String,
+    n: Int,
+    name: String,
+    compacted: Int
+) -> bounded[model::Turn; 256] {
+    let mut out: bounded[model::Turn; 256] = [];
+    let mut asked_turn = 0;
+    let mut asked = "";
+    for k in 0..session.record.events.len() {
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        if e.conv != conv || e.turn >= n || e.turn <= compacted {
+            continue;
+        }
+        if e.kind == core::EventKind::Entry && e.thread == "you" && e.purpose == "meta" {
+            asked_turn = e.turn;
+            asked = e.detail;
+        }
+        if e.kind == core::EventKind::Exit && e.thread == name && e.status == "done"
+            && e.turn == asked_turn
+        {
+            out.push(model::Turn { role: "user", content: asked }) or { break; };
+            out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+        }
+    }
+    return out;
+}
+
+/// A participant's check-in: a turn of its own thread, reading the
+/// conversation the person has had with main, answering the person.
+fn check_in(session: Session, conv: String, p0: core::Participant, said: String) {
+    if session.settings.backend == core::Backend::None {
+        session.say("no backend is set; :settings");
+        return;
+    }
+    let mut p = p0;
+    // spoken to by the person, the turn is theirs to open; by itself, the participant's
+    let spoken = len(said) > 0;
+    let n = if spoken {
+        begin_turn(session, conv, "you", "you", "meta", "@" + p.name + " " + said)
+    } else {
+        begin_turn(session, conv, p.name, p.name, "meta", p.name + " checks in")
+    };
+    let held = session.hands_for(conv, n, p.name, model::Purpose::Meta);
+    let c = session.record.conversations.get(
+        session.record.index_of(conv),
+    ) or core::Conversation { };
+    let now = core::clock();
+    // the conversation goes in quoted, so the participant speaks as itself
+    let quoted = quoted_history(session, conv, n);
+    let mut history: bounded[model::Turn; 256] = [];
+    history.push(model::Turn {
+        role: "system",
+        content: core::participant_system(
+            p,
+            held,
+            spoken,
+            session.held_note(held),
+            hat_layer(session, conv, p.name, p.hat),
+        ),
+    }) or discard;
+    if spoken {
+        history.push(model::Turn {
+            role: "user",
+            content: core::spoken_preamble(c.goal, quoted),
+        }) or discard;
+        for t in earlier_exchanges(session, conv, n, p.name, c.compacted) {
+            history.push(t) or { break; };
+        }
+        history.push(model::Turn { role: "user", content: said }) or discard;
+    } else {
+        history.push(model::Turn {
+            role: "user",
+            content: core::checkin_ask(p.name, c.goal, quoted),
+        }) or discard;
+    }
+    session.post_event(
+        core::call_row(
+            conv,
+            n,
+            p.role + " → " + role_target(session, p.role),
+            p.name,
+            "meta",
+            p.name + ", " + to_string(history.count()) + " messages",
+            now,
+        ),
+    );
+    session.post_event(core::answer_row(conv, n, p.name, p.name, "meta", now));
+    if !spoken {
+        p.last_turn = n;
+        p.last_at = now;
+        session.save_participant(p);
+    }
+    ask_thread(session,
+        conv,
+        n,
+        p.name,
+        model::Purpose::Meta,
+        role_under(session, p.hat, p.role),
+        history,
+    );
+}

@@ -1,0 +1,651 @@
+// The session's commands: what a person or an agent says to the session
+// through the desk, one function a verb, each acting on the session it is
+// given. Session::on_command reads the verb and calls one of these; what
+// they change they change through the session's methods and its record's.
+
+/// `/parallel <n>`: this session's fan-out; alone it says what it is.
+fn parallel_command(session: Session, conv: String, rest: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let i = session.record.index_of(conv);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    let t = std::str::trim(rest);
+    if len(t) == 0 {
+        session.say(
+            "parallel: " + to_string(session.limit(c))
+                + (if c.parallel == 0 { " (the settings' default)" } else { "" }),
+        );
+        return;
+    }
+    let n = std::str::parse_int(t) or 0;
+    if n < 1 || n > 32 {
+        session.say("parallel takes 1..32");
+        return;
+    }
+    c.parallel = n;
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.say("parallel: " + to_string(n) + " members of a stage at once");
+}
+
+/// `/watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's
+/// answer fresh for a `watch[name]` pane; `/watch drop <name>`; alone it lists.
+fn watch_command(session: Session, rest: String) {
+    let ask = core::parse_watch(rest);
+    match ask.verb {
+        .List -> {
+            let out = session.watches.listing();
+            session.say(
+                (if len(out) > 0 { "watches: " + out } else { "no watches" }) + "  ·  "
+                    + core::WATCH_USAGE,
+            );
+        },
+        .Unclear -> {
+            session.say(
+                core::WATCH_USAGE + "; the rows a watch may ask are the admin's reads: "
+                    + core::WATCH_ROWS,
+            );
+        },
+        .Drop -> {
+            session.say_or(session.watches.forget(ask.name), "watch " + ask.name + " dropped");
+        },
+        .Row -> {
+            session.say_or(
+                session.watches.set_row(ask.name, ask.every_s, ask.row, ask.text),
+                f"watching {ask.row} as {ask.name} every {ask.every_s}s; a layout shows it as watch[{ask.name}]",
+            );
+        },
+        .Shell -> {
+            session.say_or(
+                session.watches.keep(
+                    hands::ShellWatch {
+                        name: ask.name,
+                        every_s: ask.every_s,
+                        command: ask.text,
+                        by: "you",
+                    },
+                    false,
+                ),
+                f"running `{ask.text}` as {ask.name} every {ask.every_s}s, kept in this tree; a layout shows it as watch[{ask.name}]",
+            );
+        },
+    }
+}
+
+/// `/cancel`: every command running in the session is stopped, with what it
+/// started; each turn goes on, told its command was cancelled. With no
+/// command running, the turn that is running is cancelled instead, so the
+/// word always stops what is happening. A person reaches it from the
+/// prompt, an agent driving this one through the desk.
+fn cancel_commands(session: Session, conv: String) {
+    let mut stopped = 0;
+    let mut turns = ",";
+    let n = session.record.events.len();
+    for at in 0..n {
+        let e = session.record.events.get(at) or core::TurnEvent { };
+        if e.conv == conv && e.kind == core::EventKind::Call && e.status == "running"
+            && !turns.contains(f",{e.turn},")
+        {
+            let why = hands::ask_stop(session.root, conv + "-" + to_string(e.turn));
+            if len(why) > 0 {
+                session.say(why);
+                return;
+            }
+            turns = turns + f"{e.turn},";
+            stopped = stopped + 1;
+        }
+    }
+    if stopped == 0 && turn_running(session, conv) {
+        cancel_turn(session, conv);
+        return;
+    }
+    session.say(
+        if stopped == 0 {
+            "nothing is running in this session; /watch drop <name> ends a watch"
+        } else if stopped == 1 {
+            "stopping the command that is running"
+        } else {
+            f"stopping the {stopped} commands that are running"
+        },
+    );
+}
+
+/// `/attach`: what the session is attached to; `on` probes again, `off`
+/// detaches, `as person:<name>` names who the session acts as.
+fn attach_command(session: Session, conv: String, rest: String) {
+    let t = std::str::trim(rest);
+    let (verb, arg0) = std::str::cut(t, " ") or { (t, "") };
+    let arg = std::str::trim(arg0);
+    if len(t) == 0 {
+        session.say(
+            session.board().said()
+                + (if session.board().on() {
+                    "  ·  /attach off detaches"
+                } else {
+                    "  ·  /attach on, /attach as person:<name>"
+                }),
+        );
+        return;
+    }
+    if verb == "off" {
+        session.attach(Attached { why: "turned off with /attach off" });
+        session.say("detached; goals stay off the board");
+        return;
+    }
+    let mut l = core::load_layers().launch;
+    l.attach = "on";
+    if verb == "as" {
+        l.person = arg;
+    } else if verb != "on" {
+        session.say("/attach [on | off | as person:<name>]");
+        return;
+    }
+    session.attach(probe_attach(session.root, l));
+    session.say(session.board().said());
+}
+
+/// `/hat`: the main thread's hat in this conversation, and the hats kept.
+fn hat_command(session: Session, conv: String, rest: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let ask = core::parse_hat(rest);
+    let name = ask.name;
+    let at = session.record.index_of(conv);
+    let mut c = session.record.conversations.get(at) or core::Conversation { };
+    // the asks that leave the hats kept as they are
+    match ask.verb {
+        .List -> {
+            session.say(core::hats_line(session.settings, c.hat));
+            return;
+        },
+        .Loads -> {
+            session.say(loads_text(session, conv));
+            return;
+        },
+        .Refresh -> {
+            let said = core::hat_refreshed(name, refresh_hats(session, conv, name));
+            session.plan_event(conv, "hat", said);
+            session.say(said);
+            return;
+        },
+        .Off -> {
+            c.hat = "";
+            session.record.conversations.set(at, c) or discard;
+            session.save_conversation(c);
+            session.plan_event(conv, "hat", "the main thread takes its hat off");
+            session.say("hat off");
+            return;
+        },
+        .Wear -> {
+            let missing = core::hats_unknown(session.settings, name);
+            if len(missing) > 0 {
+                session.say("no hat named " + missing + "; /hat define " + missing + ": <text>");
+                return;
+            }
+            c.hat = name;
+            session.record.conversations.set(at, c) or discard;
+            session.save_conversation(c);
+            session.plan_event(conv, "hat", core::hat_worn_noted(session.settings, name));
+            session.say(core::hat_worn_said(session.settings, name));
+            return;
+        },
+        _ -> {
+            // the rest change the hats kept
+        },
+    }
+    let done = match ask.verb {
+        .Define -> core::hat_defined(session.settings, name, ask.value),
+        .Role -> core::hat_roled(session.settings, name, ask.value),
+        .Allow -> core::hat_allowed(session.settings, name),
+        _ -> core::hat_dropped(session.settings, name, c.hat),
+    };
+    if len(done.why) > 0 {
+        session.say(done.why);
+        return;
+    }
+    if ask.verb == core::HatVerb::Drop {
+        core::drop_hat_file(name); // a hat is a file: it goes with it
+    }
+    let why = core::save_settings(done.settings);
+    if len(why) > 0 {
+        session.say(why);
+        return;
+    }
+    session.adopt(core::load_layers().settings);
+    if ask.verb == core::HatVerb::Allow {
+        session.plan_event(conv, "hat", done.said);
+    }
+    session.say(done.said);
+    if ask.verb == core::HatVerb::Drop && c.hat == name {
+        // dropped from under the main thread, which is bare again
+        c.hat = "";
+        session.record.conversations.set(at, c) or discard;
+        session.save_conversation(c);
+    }
+}
+
+/// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
+/// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
+/// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
+fn meta_command(session: Session, conv: String, rest: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let ask = core::parse_meta(rest);
+    let name = ask.name;
+    let at = session.record.participant_index(conv, name);
+    let found = session.record.participants.get(at) or core::Participant { };
+    // the asks that are about nobody yet, or that say for themselves who is missing
+    match ask.verb {
+        .List -> {
+            session.say(participants_line(session, conv));
+            return;
+        },
+        .Other(_) -> {
+            session.say(core::META_USAGE);
+            return;
+        },
+        .Add -> {
+            meta_add(session, conv, name, ask.value);
+            return;
+        },
+        .On -> {
+            if at < 0 && name == "meta" {
+                // the second perspective joins the first time it is turned on
+                let mut p = core::meta_default(conv);
+                p.last_turn = session.record.turn_count(conv);
+                p.last_at = core::clock();
+                session.save_participant(p);
+                session.plan_event(conv, "meta", "meta joins, " + core::cadence_text(p));
+                session.say(
+                    "meta joins: a second perspective, " + core::cadence_text(p)
+                        + "; /meta now asks it at once",
+                );
+                return;
+            }
+        },
+        _ -> {
+            // the rest are about a participant that is there
+        },
+    }
+    if at < 0 || (ask.verb == core::MetaVerb::Tools && found.gone) {
+        session.say("no participant named " + name + "; " + match ask.verb {
+            .On | .Off -> "/meta add <name>: <brief>",
+            .Every | .Role | .Drop | .Now -> "/meta lists them",
+            _ -> participants_line(session, conv),
+        });
+        return;
+    }
+    let done = match ask.verb {
+        .On -> core::meta_switched(found, true),
+        .Off -> core::meta_switched(found, false),
+        .Hat -> core::meta_hatted(session.settings, found, ask.value),
+        .Brief -> core::meta_briefed(found, ask.value),
+        .Every -> core::meta_paced(found, ask.value),
+        .Role -> core::meta_roled(found, ask.value, role_target(session, ask.value)),
+        .Drop -> core::meta_dropped(found),
+        .Tools -> {
+            if len(ask.value) == 0 {
+                session.say(name + " holds " + session.held_text(found));
+                return;
+            }
+            core::meta_tooled(found, ask.value)
+        },
+        .Save -> {
+            meta_save(session, found);
+            return;
+        },
+        _ -> {
+            // now: asked to check in at once
+            check_in(session, conv, found, "");
+            return;
+        },
+    };
+    if len(done.why) > 0 {
+        session.say(done.why);
+        return;
+    }
+    session.save_participant(done.who);
+    // what a participant holds depends on the session's own toolset: said here
+    let said = if ask.verb == core::MetaVerb::Tools {
+        name + " holds " + session.held_text(done.who)
+    } else {
+        done.said
+    };
+    if done.noted {
+        session.plan_event(conv, "meta", said);
+    }
+    session.say(said);
+}
+
+/// `/flow define <name>: <steps>` keeps a flow of the person's own;
+/// `/flow use <name>` installs one; `/flow list` names them all.
+fn flow_command(session: Session, conv: String, rest: String) {
+    let (what, arg) = std::str::cut(std::str::trim(rest), " ") or {
+        (std::str::trim(rest), "")
+    };
+    if what == "define" {
+        let (name, text) = std::str::cut(std::str::trim(arg), ":") or {
+            (std::str::trim(arg), "")
+        };
+        let parsed = core::parse_steps(text);
+        if len(std::str::trim(name)) == 0 || len(parsed.why) > 0 {
+            session.say(
+                if len(std::str::trim(name)) == 0 {
+                    "flow define <name>: <steps>"
+                } else {
+                    parsed.why
+                },
+            );
+            return;
+        }
+        let full = core::no_room(session.settings, core::Kept::Flow, std::str::trim(name));
+        if len(full) > 0 {
+            session.say(full);
+            return;
+        }
+        let s = core::with_flow(
+            session.settings,
+            core::Flow { name: std::str::trim(name), text: core::steps_text(parsed.steps) },
+        );
+        let why = core::save_settings(s);
+        if len(why) > 0 {
+            session.say(why);
+            return;
+        }
+        session.adopt(core::load_layers().settings);
+        session.say(
+            "flow " + std::str::trim(name) + " defined: " + to_string(parsed.steps.count())
+                + " steps; /flow use "
+                + std::str::trim(name),
+        );
+        return;
+    }
+    if what == "use" {
+        let name = std::str::trim(arg);
+        let text = core::catalog_steps(session.settings, name);
+        if len(text) == 0 {
+            session.say("no flow " + name + "; /flow list");
+            return;
+        }
+        let _ = install_workflow(session, conv, name, text, "you");
+        return;
+    }
+    let mut mine = "";
+    for f in session.settings.flows {
+        mine = mine + (if len(mine) > 0 { " " } else { "" }) + f.name;
+    }
+    session.say(
+        "flows: " + core::WORKFLOWS + (if len(mine) > 0 { "  yours: " + mine } else { "" })
+            + "   (/flow use <name>, /flow define <name>: <steps>)",
+    );
+}
+
+/// `:step done` or `:step fail`: the person, as the lead, settles the
+/// active step. The planner's hands will do the same.
+fn step_command(session: Session, conv: String, what: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let mut r = session.record.run_of(conv);
+    let w = session.record.workflow_of(conv);
+    let n = w.steps.count();
+    if r.step >= n {
+        session.say("every step is settled");
+        return;
+    }
+    let st = w.steps.at(r.step) or core::Step { };
+    if what == "done" {
+        r.states.set(r.step, core::StepState::Done) or discard;
+        r.step = r.step + 1;
+        if r.step < n {
+            r.states.set(r.step, core::StepState::Active) or discard;
+        }
+        session.plan_event(conv, "step", st.name + " done by you");
+    } else if what == "fail" {
+        r.states.set(r.step, core::StepState::Failed) or discard;
+        session.plan_event(conv, "step", st.name + " failed by you");
+    } else {
+        session.say(":step done | :step fail");
+        return;
+    }
+    session.save_run(r);
+}
+
+/// `/plan`, `/plan on`, `/plan off`: plan mode. Prompts go to the planner,
+/// which shapes the team and the workflow with the person and proposes
+/// what it would change; nothing it proposes takes effect unreviewed.
+fn plan_command(session: Session, conv: String, text: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let i = session.record.index_of(conv);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    let t = std::str::trim(text);
+    if t != "off" && t != "on" && len(t) > 0 {
+        session.say("/plan, /plan on, /plan off");
+        return;
+    }
+    let on = if len(t) == 0 { !c.plan } else { t == "on" };
+    if on == c.plan {
+        session.say(if on { "already in plan mode" } else { "not in plan mode" });
+        return;
+    }
+    c.plan = on;
+    if on {
+        c.admin = false;
+    }
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.plan_event(
+        conv,
+        "plan",
+        if on { "plan mode on, by you" } else { "plan mode off, by you" },
+    );
+    session.say(if on {
+        "plan mode: the prompt line reads `plan >` and you are talking to the planner; what it proposes waits in /review; /plan off returns"
+    } else {
+        "plan mode off: prompts go to the main thread again"
+    });
+}
+
+/// `/admin`, `/admin on`, `/admin off`: admin mode, where prompts go to
+/// the admin thread, which reconfigures the harness in conversation.
+/// Admin mode and plan mode exclude each other.
+fn admin_command(session: Session, conv: String, text: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let i = session.record.index_of(conv);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    let t = std::str::trim(text);
+    if t != "off" && t != "on" && len(t) > 0 {
+        session.say("/admin, /admin on, /admin off");
+        return;
+    }
+    let on = t != "off";
+    if on == c.admin {
+        session.say(if on { "already admin" } else { "not admin" });
+        return;
+    }
+    c.admin = on;
+    if on {
+        c.plan = false;
+    }
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.plan_event(
+        conv,
+        "admin",
+        if on { "switched on by you" } else { "switched off by you" },
+    );
+    session.say(if on {
+        "admin on: the prompt line reads `admin >`; ctrl-a or /admin off returns"
+    } else {
+        "admin off: prompts go to the main thread again"
+    });
+    if on
+        && session.settings.backend != core::Backend::None
+        && session.settings.admin_hello != core::Switch::Off
+        && !turn_running(session, conv)
+    {
+        // the admin says hello: what it sees and can do from here (a setting turns it off)
+        let n = begin_turn(session,
+            conv,
+            "wand",
+            "admin",
+            "hello",
+            "You were just switched on in this session. In two or three lines, say what you see here and what you can do, then wait.",
+        );
+        start_admin(session, conv, n);
+    }
+}
+
+/// `/goal <objective>` hands the session to the planner; `/goal stop`
+/// takes it back; `/goal` says where it is.
+fn goal_command(session: Session, conv: String, text: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let i = session.record.index_of(conv);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    let t = std::str::trim(text);
+    if len(t) == 0 {
+        if c.mode != core::Mode::Goal {
+            session.say("no goal; `/goal <objective>` sets one");
+        } else {
+            let r = session.record.run_of(conv);
+            let w = session.record.workflow_of(conv);
+            session.say(
+                "goal: " + core::head_text(c.goal, 80) + "  ·  step " + to_string(r.step + 1)
+                    + "/"
+                    + to_string(w.steps.count())
+                    + (if c.step_turn > 0 { " running" } else { "" }));
+        }
+        return;
+    }
+    if t == "stop" {
+        fence_run(session, conv);
+        c.mode = core::Mode::Chat;
+        c.step_turn = 0;
+        session.record.conversations.set(i, c) or discard;
+        session.save_conversation(c);
+        session.plan_event(conv, "goal", "stopped by you; back to chat");
+        session.hand_back_card(conv);
+        session.say("goal stopped; prompts go to the main thread again");
+        return;
+    }
+    if session.settings.backend == core::Backend::None {
+        session.say("no backend is set; :settings");
+        return;
+    }
+    c.mode = core::Mode::Goal;
+    c.goal = t;
+    c.step_turn = 0;
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.plan_event(conv, "goal", "set by you: " + t);
+    session.open_card_for(conv, t);
+    // the objective is the entry of a turn, so it is in the transcript and the history
+    let n = begin_turn(session, conv, "you", "you", "goal", t);
+    let w = session.record.workflow_of(conv);
+    if core::flow_chosen(w.id) {
+        // a flow was chosen (/flow use): it runs from its first step
+        let r = core::fresh_run(conv, w);
+        session.save_run(r);
+        session.plan_event(conv, "goal", "runs the flow " + w.id + "@" + to_string(w.revision));
+        end_turn(session,
+            session.record.turn_index(conv, n),
+            n,
+            core::TurnState::Done,
+            "runs the flow " + w.id + "@" + to_string(w.revision),
+            0,
+            0,
+        );
+        start_step(session, conv);
+        return;
+    }
+    start_plan(session, conv, n);
+}
+
+/// `status` says each record's line; `status answer <id> <words>` answers
+/// the question a record's `needs` asks, which clears it and tells the
+/// thread; `status goal <words>` and `status goal drop <id>` keep the
+/// person's goals for this agent, in the record the person writes.
+fn status_command(session: Session, conv: String, rest: String) {
+    let (verb, more) = std::str::cut(std::str::trim(rest), " ") or {
+        (std::str::trim(rest), "")
+    };
+    if len(session.agent) == 0 && (len(verb) == 0 || verb == "goal") {
+        session.say("status: this session is not in a registry, so it keeps no records");
+        return;
+    }
+    if len(verb) == 0 {
+        let lines = session.statuses.listing(core::clock());
+        session.say(if len(lines) > 0 { lines } else { "status: no records yet" });
+    } else if verb == "answer" {
+        let (id, words) = std::str::cut(std::str::trim(more), " ") or {
+            (std::str::trim(more), "")
+        };
+        session.answer_need(conv, std::str::trim(id), std::str::trim(words));
+    } else if verb == "goal" {
+        let e = session.statuses.person_goal(std::str::trim(more), core::clock());
+        if len(e.why) > 0 {
+            session.say("status: " + e.why);
+            return;
+        }
+        session.status_tell(e.status);
+        session.say(
+            "status: your goals for this agent: "
+                + core::bar_line(core::Status { fields: e.status.fields, bar: "goals" })
+                + (if len(e.dropped) > 0 { "; " + e.dropped } else { "" }),
+        );
+    } else {
+        session.say(
+            "status, status answer <record> <words>, status goal <words>, status goal drop <id>",
+        );
+    }
+}
+
+/// `:prune`: the sessions nobody used, untitled or without a turn, are
+/// deleted at once; `:prune all` deletes every session. The open one and
+/// any with a turn running stay either way.
+fn prune_command(session: Session, all: Bool) {
+    let n = session.record.conversations.len();
+    let mut gone = 0;
+    let mut i = 0;
+    while i < n {
+        let c = session.record.conversations.get(i) or core::Conversation { };
+        i = i + 1;
+        if len(c.id) == 0 || c.id == session.current || turn_running(session, c.id) {
+            continue;
+        }
+        if !all && !core::untitled(c.title) && session.record.turn_count(c.id) > 0 {
+            continue;
+        }
+        let why = core::remove_conversation(c.id);
+        if len(why) > 0 {
+            session.say(why);
+            continue;
+        }
+        gone = gone + 1;
+    }
+    session.record.reload();
+    // one word to the screens for the whole batch: each removal would make them reload the record
+    if gone > 0 {
+        session.tell_removed("");
+    }
+    session.say(
+        "pruned " + to_string(gone) + " session" + (if gone == 1 { "" } else { "s" })
+            + (if all { "; the open one stays" } else { ": the untitled and the empty" }),
+    );
+}
