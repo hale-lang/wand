@@ -138,13 +138,110 @@ fn probe_attach(tree: String, l: core::Launch) -> Attached {
     return a;
 }
 
-/// A card for the position, titled with the goal; its id comes back.
-fn open_card(a: Attached, title: String) -> HeadSaid {
-    return head_verb(
-        a,
-        "task\ncreate\n" + title + "\n--to\nposition:" + a.position + "\n--as\n" + a.person
-            + "\n--no-wait",
-    );
+/// Where a session's goals go as work. A session of its own keeps them to
+/// itself; a session in a grafted tree, attached to its organization, puts
+/// each goal on the board as a card at the position it acts as, settles the
+/// card when the goal is reached, and hands it back when the goal is stopped.
+interface Board {
+    /// Whether goals go to a board.
+    fn on() -> Bool;
+    /// Who the session acts as, in a line, or why it acts as no one.
+    fn said() -> String;
+    /// The position the session acts as; "" for none.
+    fn position() -> String;
+    /// The position as a layer of a hat; "" for none.
+    fn layer() -> String;
+    /// A card for a goal; its id is in what the board said.
+    fn open(title: String) -> HeadSaid;
+    /// A card settled, with the session's note.
+    fn close(card: String, note: String) -> HeadSaid;
+    /// A card handed back to the position's queue.
+    fn hand_back(card: String) -> HeadSaid;
+}
+
+/// A session of its own: goals stay in the session.
+locus OwnBoard {
+    params {
+        /// Why the session is not attached.
+        why: String = "this tree is not grafted onto an organization";
+    }
+
+    fn on() -> Bool {
+        return false;
+    }
+
+    fn said() -> String {
+        return "not attached: " + self.why;
+    }
+
+    fn position() -> String {
+        return "";
+    }
+
+    fn layer() -> String {
+        return "";
+    }
+
+    fn open(title: String) -> HeadSaid {
+        return HeadSaid { reason: "not attached" };
+    }
+
+    fn close(card: String, note: String) -> HeadSaid {
+        return HeadSaid { reason: "not attached" };
+    }
+
+    fn hand_back(card: String) -> HeadSaid {
+        return HeadSaid { reason: "not attached" };
+    }
+}
+
+/// A session attached to its organization: the head's verbs, run in the tree.
+locus OrgBoard {
+    params {
+        attached: Attached = Attached { };
+    }
+
+    fn on() -> Bool {
+        return self.attached.on;
+    }
+
+    fn said() -> String {
+        let a = self.attached;
+        return "attached to " + a.org + " as position " + a.position + " for " + a.person;
+    }
+
+    fn position() -> String {
+        return self.attached.position;
+    }
+
+    fn layer() -> String {
+        let a = self.attached;
+        return "\n\nYou act as the position `" + a.position + "`"
+            + (if len(a.org) > 0 { " of the organization `" + a.org + "`" } else { "" })
+            + ", for " + a.person + "." + (if len(a.charter) > 0 { " " + a.charter } else { "" });
+    }
+
+    fn open(title: String) -> HeadSaid {
+        let a = self.attached;
+        return head_verb(
+            a,
+            "task\ncreate\n" + title + "\n--to\nposition:" + a.position + "\n--as\n" + a.person
+                + "\n--no-wait",
+        );
+    }
+
+    fn close(card: String, note: String) -> HeadSaid {
+        let a = self.attached;
+        return head_verb(a, "task\ndone\n" + card + "\n--as\n" + a.person + "\n--note\n" + note);
+    }
+
+    fn hand_back(card: String) -> HeadSaid {
+        let a = self.attached;
+        return head_verb(
+            a,
+            "task\nreassign\n" + card + "\n--to\nposition:" + a.position + "\n--as\n" + a.person,
+        );
+    }
 }
 
 /// The card's id as the head names it.
@@ -155,29 +252,6 @@ fn card_id(said: HeadSaid) -> String {
     }
     let task = std::json::find_string_field(said.json, "task");
     return if len(task) > 0 { task } else { std::json::find_string_field(said.json, "card") };
-}
-
-/// The card settled, with the session's note.
-fn close_card(a: Attached, id: String, note: String) -> HeadSaid {
-    return head_verb(a, "task\ndone\n" + id + "\n--as\n" + a.person + "\n--note\n" + note);
-}
-
-/// The card handed back to the position's queue.
-fn hand_back(a: Attached, id: String) -> HeadSaid {
-    return head_verb(
-        a,
-        "task\nreassign\n" + id + "\n--to\nposition:" + a.position + "\n--as\n" + a.person,
-    );
-}
-
-/// The position as a hat layer, until the record renders hats for a position.
-fn position_layer(a: Attached) -> String {
-    if !a.on {
-        return "";
-    }
-    return "\n\nYou act as the position `" + a.position + "`"
-        + (if len(a.org) > 0 { " of the organization `" + a.org + "`" } else { "" })
-        + ", for " + a.person + "." + (if len(a.charter) > 0 { " " + a.charter } else { "" });
 }
 
 fn position_name(e: String) -> String {
