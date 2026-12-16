@@ -445,9 +445,24 @@ const KB_JSON: String = """
       "text": "Attached mode: a person's own session in a tree grafted into a Hale\norganization shows on that organization's board. The probe reads the\ntree (`vendor/dna`), the head's address and the org chart, and finds the\nposition the person holds; a goal opens a card for that position, settles\nit when every step has, or hands it back when the goal is stopped; and\nthe main thread wears the position as its hat unless it wears one of its\nown. Everything goes through the toolchain's verbs (`hale dna …`), run in\nthe tree; the signed-in session authenticates, as for a person.\n\nDeclares: Attached, HeadSaid, head_verb, grafted, head_api, person_named, probe_attach, OwnBoard, OrgBoard, card_id, position_name, holds, last_json_line"
      },
      {
+      "topic": "module/loop/commands.hl",
+      "title": "module loop/commands.hl",
+      "text": "The session's commands: what a person or an agent says to the session\nthrough the desk, one function a verb, each acting on the session it is\ngiven. Session::on_command reads the verb and calls one of these; what\nthey change they change through the session's methods and its record's.\n\nDeclares: parallel_command, watch_command, cancel_commands, attach_command, hat_command, meta_command, flow_command, step_command, plan_command, admin_command, goal_command, status_command, prune_command"
+     },
+     {
+      "topic": "module/loop/compaction.hl",
+      "title": "module loop/compaction.hl",
+      "text": "Compaction and context: how much a session's model holds, and the summary\nthat stands in for its oldest turns once a session nears that.\n\nDeclares: compact_summary, start_compact, on_compact_delta, uses_model, context_known, fit_contexts, note_context"
+     },
+     {
       "topic": "module/loop/gate.hl",
       "title": "module loop/gate.hl",
       "text": "What becomes of a tool call between the model's asking and the hand's\nrunning: whether it may run, whether the person is asked, what the\nmodel is told when it does not run, and how what it printed is handed\nback.\n\nDeclares: Gate, guard_rule, Asking, asking, refusal, delivered, Performed, receipt_status, after_estimate, ruling"
+     },
+     {
+      "topic": "module/loop/goals.hl",
+      "title": "module loop/goals.hl",
+      "text": "A session's goals: the plan the planner writes for one, its stages run\nstep by step (by the main thread, a participant, a hat, or a child agent),\na stage fenced when a member fails, and the planner asked again at each\nboundary. Each function acts on the session it is given.\n\nDeclares: resume_if_needed, fence_run, start_plan, start_replan, run_text, step_result, on_plan_delta, took_plan, took_replan, end_goal, start_step, step_actor, start_member, delegate, after_work, settle_step"
      },
      {
       "topic": "module/loop/mcp.hl",
@@ -458,6 +473,16 @@ const KB_JSON: String = """
       "topic": "module/loop/offer.hl",
       "title": "module loop/offer.hl",
       "text": "What a thread is offered when it asks a model: the hands it may call,\nwhether the tree's language layer is under its hat, and which streamer\ncarries the call. Decided by what the thread is for and the role it\nspeaks in; the session supplies what it holds.\n\nDeclares: works_tree, on_side, plan_rows_held, offered_tools"
+     },
+     {
+      "topic": "module/loop/planner.hl",
+      "title": "module loop/planner.hl",
+      "text": "The planner thread's side calls: naming a session, picking its workflow,\nwriting and amending a plan, and suggesting the person's next prompt. Each\nasks through the session and reads the answer back into its record.\n\nDeclares: install_workflow, start_planning, start_admin, start_title, gathered, on_title_delta, needs_plan, start_analyze, asked_in, analyze_label, on_analyze_delta, ask_planner_for_next, on_planner_delta"
+     },
+     {
+      "topic": "module/loop/proposals.hl",
+      "title": "module loop/proposals.hl",
+      "text": "Proposals: a change to the plan, the team or the flows that the planner\nor an agent puts to the person, kept until reviewed, applied when allowed.\n\nDeclares: propose_amendment, propose, apply_if_set, revise_proposal, decide_amendment"
      },
      {
       "topic": "module/loop/session.hl",
@@ -475,6 +500,11 @@ const KB_JSON: String = """
       "text": "The streamer: model calls off the screen's thread, and the tool loop.\n\nThe screen publishes a `StreamAsked`. This locus, on its own pool, runs the\nstream; the model seed publishes each piece back as `model::DeltaArrived`.\nWhen the model asks for tools instead of answering, the loop dispatches\neach call through the hands, has the guard read every result before the\nmain thread does, appends the results as tool messages, and calls the\nmodel again, until it answers or the round budget ends. Every call and\nevery verdict is published as a `ToolHappened` for the screen and the log.\n\nDeclares: Sidecar, MAX_WAITS, MAX_DROPS, MAX_RETRY_WAIT_S, round_delta, end_delta, break_delta, wait_delta, HEAD_MAX, SUSPECT, EMPTY_ASKS, SUSPECT_LOCAL, INSPECT_MIN, OPS_IDLE_MS, SAFE, OPS_RUN, OPS_REFUSE, EXTERNAL, ASK_WAIT, Streamer, Shells, Worker, last_user_content, person_ask, calls_in, OpsVerdict, ops_cache_key, ops_ground, external_effect, external_match, ops_args, cancel_file, ask_file, guard_at, ops_at, open_array, CallsOut"
      },
      {
+      "topic": "module/loop/team.hl",
+      "title": "module loop/team.hl",
+      "text": "A session's team: the hats its threads wear and the sections those hats\nload, the participants who join it, and their check-ins.\n\nDeclares: thread_role, main_hat_layer, planner_hat, hat_layer, hat_words, section_words, load_failed, refresh_hats, loads_text, role_under, with_hat, meta_add, meta_save, participants_line, check_in_if_due, quoted_history, earlier_exchanges, check_in"
+     },
+     {
       "topic": "module/loop/threads.hl",
       "title": "module loop/threads.hl",
       "text": "Threads: the model conversations a session runs behind its one transcript\nare its participants (core/participants.hl), each with a role and its own\nidentity at the gateway.\n\nDeclares: thread_cache_key"
@@ -483,6 +513,11 @@ const KB_JSON: String = """
       "topic": "module/loop/topics.hl",
       "title": "module loop/topics.hl",
       "text": "What the loop says only to itself: a session's asks of the streamer and\nthe sidecar, the setup walk's ask, and the facts a model call reveals.\n\nDeclares: Reach, wire_of, StreamAsk, StreamAsked, SideAsked, SetupAsk, SetupAsked, ModelFact, ContextKnown, Beat, Tick, McpAsk, McpAsked, McpTools, McpListed, Watch, ShellAsk, ShellAsked, ShellDone, StepActor"
+     },
+     {
+      "topic": "module/loop/turns.hl",
+      "title": "module loop/turns.hl",
+      "text": "A session's turns: a prompt begun as a turn, the call that answers it\nstreamed into its exit, the rounds of its tool loop, and the end that\nsettles it. The queue of prompts sent while one runs, and stopping one.\n\nDeclares: addressed, make_turn, turn_running, stop_turn, cancel_turn, enqueue, send_queued, begin_turn, history_main, earliest_kept, turn_is_admin, role_target, is_bare_session, start_answer, ask_thread, turn_thread, call_label, step_tag, on_round, show_progress, settle_rounds, on_turn_delta, heard_from, close_call, close_turn, after_turn, add_reasoning, close_reasoning, end_turn, conversation_history"
      },
      {
       "topic": "module/loop/watches.hl",

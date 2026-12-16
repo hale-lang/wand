@@ -1,0 +1,668 @@
+// A session's goals: the plan the planner writes for one, its stages run
+// step by step (by the main thread, a participant, a hat, or a child agent),
+// a stage fenced when a member fails, and the planner asked again at each
+// boundary. Each function acts on the session it is given.
+
+/// A turn that a quit interrupted is run again when the session is
+/// reopened soon enough: the same prompt, or the same step of a goal.
+fn resume_if_needed(session: Session, id: String) {
+    let n = session.record.turn_count(id);
+    if n == 0 || session.settings.resume_within <= 0 {
+        return;
+    }
+    let at = session.record.turn_index(id, n);
+    let mut t = session.record.turns.get(at) or core::Turn { };
+    if t.state != core::TurnState::Interrupted {
+        return;
+    }
+    let age = core::clock() - t.started;
+    let window = session.settings.resume_within * 1min;
+    if age > window {
+        session.say(
+            "turn " + to_string(n) + " was interrupted "
+                + core::dur_text(t.started, core::clock())
+                + " ago; send it again to redo it",
+        );
+        return;
+    }
+    t.state = core::TurnState::Resumed;
+    session.record.turns.set(at, t) or discard;
+    session.save_turn(t);
+    let i = session.record.index_of(id);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    session.plan_event(
+        id,
+        "resume",
+        "turn " + to_string(n) + " was interrupted " + core::dur_text(t.started, core::clock())
+            + " ago; running it again",
+    );
+    if c.mode == core::Mode::Goal && c.step_turn == n {
+        c.step_turn = 0;
+        session.record.conversations.set(i, c) or discard;
+        session.save_conversation(c);
+        let mut r = session.record.run_of(id);
+        let k = core::step_of_turn(r, n);
+        if k >= 0 {
+            r.turns.set(k, 0) or discard;
+            r.states.set(k, core::StepState::Pending) or discard;
+            session.save_run(r);
+        }
+        start_step(session, id);
+        return;
+    }
+    let eat = session.record.event_index(id, n, 1);
+    let entry = session.record.events.get(eat) or core::TurnEvent { };
+    if len(std::str::trim(entry.detail)) > 0 && entry.thread == "you" {
+        make_turn(session, entry.detail);
+    }
+}
+
+/// A stopped goal takes its members with it: every running member is
+/// cancelled, every child agent ended the way the legs end theirs, and the
+/// unstarted skipped, so nothing keeps working for a goal that is over.
+fn fence_run(session: Session, id: String) {
+    let mut r = session.record.run_of(id);
+    let w = session.record.workflow_of(id);
+    let mut j = 0;
+    for _ in w.steps {
+        let running = r.turns.at(j) or 0;
+        let child = r.children.at(j) or "";
+        if running > 0 {
+            stop_turn(session, id, running);
+            r.turns.set(j, 0) or discard;
+        }
+        if len(child) > 0 {
+            let rec = core::read_record(session.agents_root, child);
+            if rec.pid > 0 {
+                std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+            }
+            r.children.set(j, "") or discard;
+            r.states.set(j, core::StepState::Skipped) or discard;
+        } else if (r.states.at(j) or core::StepState::Pending) == core::StepState::Pending {
+            r.states.set(j, core::StepState::Skipped) or discard;
+        }
+        j = j + 1;
+    }
+    session.save_run(r);
+}
+
+/// The planner writes the plan for the goal.
+// @unbounded: one planner event per goal
+@unbounded
+fn start_plan(session: Session, id: String, n: Int) {
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let ev = core::TurnEvent {
+        conv: id,
+        turn: n,
+        seq: 2,
+        kind: core::EventKind::Planner,
+        label: role_target(session, "think.deep"),
+        thread: "planner",
+        purpose: "plan", status: "planning", detail: "", at: core::clock(),
+    };
+    session.record.events.push(ev);
+    session.save_event(ev);
+    let mut history = conversation_history(session, id, n);
+    history.push(model::Turn {
+        role: "user",
+        content: core::plan_ask(c, planner_hat(session, id)),
+    }) or discard;
+    ask_thread(session,
+        id,
+        n,
+        "planner",
+        model::Purpose::Plan,
+        thread_role(session, id, "planner", "think.deep"),
+        history,
+    );
+}
+
+/// The planner is called back: at a step boundary with the results so
+/// far, or with a note from the person. It continues, amends, or finishes.
+// @unbounded: one planner event per step boundary or note
+@unbounded
+fn start_replan(session: Session, id: String, n: Int, why: String) {
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let w = session.record.workflow_of(id);
+    let r = session.record.run_of(id);
+    let ev = core::TurnEvent {
+        conv: id,
+        turn: n,
+        seq: 2,
+        kind: core::EventKind::Planner,
+        label: role_target(session, "think.deep"),
+        thread: "planner",
+        purpose: "replan", status: if why == "note" {
+            "reading your note"
+        } else {
+            "reviewing the step"
+        }, detail: "", at: core::clock(),
+    };
+    session.record.events.push(ev);
+    session.save_event(ev);
+    let mut history = conversation_history(session, id, n);
+    let done = r.step >= w.steps.count();
+    history.push(model::Turn {
+        role: "user",
+        content: core::replan_ask(
+            c,
+            w,
+            r,
+            run_text(session, id),
+            why,
+            done,
+            planner_hat(session, id),
+        ),
+    }) or discard;
+    ask_thread(session,
+        id,
+        n,
+        "planner",
+        model::Purpose::Replan,
+        thread_role(session, id, "planner", "think.deep"),
+        history,
+    );
+}
+
+/// The run as a line: each step with its state and, when settled, its result.
+fn run_text(session: Session, id: String) -> String {
+    let w = session.record.workflow_of(id);
+    let r = session.record.run_of(id);
+    let mut out = "";
+    let n = w.steps.count();
+    let mut i = 0;
+    while i < n {
+        let st = w.steps.at(i) or core::Step { };
+        let state = r.states.at(i) or core::StepState::Pending;
+        out = out + "\n  " + to_string(i + 1) + ". " + st.name + " ["
+            + core::StepState::name(state) + "]";
+        let res = step_result(session, id, i);
+        if len(res) > 0 {
+            out = out + ": " + core::head_text(res, 400);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+/// What a settled step reported, from its `step` row; "" when none.
+fn step_result(session: Session, id: String, index: Int) -> String {
+    let total = session.record.events.len();
+    let mut found = "";
+    let mut k = 0;
+    while k < total {
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id
+            && e.kind == core::EventKind::Plan
+            && e.label == "step"
+            && std::str::starts_with(e.detail, to_string(index + 1) + ". ")
+        {
+            found = e.detail;
+        }
+        k = k + 1;
+    }
+    return found;
+}
+
+/// The plan or a replan came back.
+fn on_plan_delta(session: Session, d: model::StreamDelta) {
+    if d.closes && len(d.thought) > 0 {
+        let _ = add_reasoning(session, d.tag, d.turn, 9, "planner", d.thought);
+    }
+    let g = gathered(session, d, 2);
+    if g.at < 0 {
+        return;
+    }
+    let at = g.at;
+    let mut ev = g.ev;
+    close_reasoning(session, d.tag, d.turn, 9);
+    session.note_usage(d);
+    session.add_run(d.tag, d.turn, d.input_tokens, d.output_tokens);
+    let turn_at = session.record.turn_index(d.tag, d.turn);
+    if len(d.error) > 0 {
+        ev.status = "failed";
+        ev.detail = d.error;
+        session.record.events.set(at, ev) or discard;
+        session.save_event(ev);
+        end_turn(session,
+            turn_at,
+            d.turn,
+            core::TurnState::Failed,
+            "the planner failed: " + d.error,
+            d.input_tokens,
+            d.output_tokens,
+        );
+        return;
+    }
+    if d.purpose == model::Purpose::Plan {
+        took_plan(session, d, at, ev);
+    } else {
+        took_replan(session, d, at, ev);
+    }
+}
+
+/// The planner's plan for a goal: the session takes its title, and the
+/// plan is installed and its first step started, or proposed for review
+/// when the person approves changes.
+fn took_plan(session: Session, d: model::StreamDelta, at: Int, said: core::TurnEvent) {
+    let turn_at = session.record.turn_index(d.tag, d.turn);
+    let plan = core::read_plan(said.detail);
+    let mut ev = said;
+    ev.status = plan.status;
+    ev.detail = plan.detail;
+    session.record.events.set(at, ev) or discard;
+    session.save_event(ev);
+    if !plan.ok {
+        end_turn(session,
+            turn_at,
+            d.turn,
+            core::TurnState::Failed,
+            "no plan; try `/goal` again with more detail",
+            0,
+            0,
+        );
+        return;
+    }
+    let ci = session.record.index_of(d.tag);
+    let mut named = session.record.conversations.get(ci) or core::Conversation { };
+    if core::untitled(named.title) && len(plan.title.trim()) > 0 {
+        named.title = core::short_title(plan.title);
+        session.record.conversations.set(ci, named) or discard;
+        session.save_conversation(named);
+    }
+    end_turn(session,
+        turn_at,
+        d.turn,
+        core::TurnState::Done,
+        "Plan: " + plan.title + "\n" + core::numbered_steps(plan.steps.steps),
+        0,
+        0,
+    );
+    let steps = core::steps_text(plan.steps.steps);
+    if session.settings.approve == core::Approve::Ask {
+        propose_amendment(session, d.tag, "planner", steps);
+        session.say("the plan awaits your review (/review); the goal starts when you approve it");
+        return;
+    }
+    let _ = install_workflow(session, d.tag, "goal", steps, "planner, for the goal");
+    start_step(session, d.tag);
+}
+
+/// The planner's answer after a step, or to a note from the person: it
+/// amends the plan, finishes the goal, or lets it go on.
+fn took_replan(session: Session, d: model::StreamDelta, at: Int, said: core::TurnEvent) {
+    let next = core::read_replan(said.detail);
+    let mut ev = said;
+    ev.status = next.status;
+    ev.detail = next.detail;
+    session.record.events.set(at, ev) or discard;
+    session.save_event(ev);
+    let reply = next.reply;
+    end_turn(session,
+        session.record.turn_index(d.tag, d.turn),
+        d.turn,
+        core::TurnState::Done,
+        if len(reply) > 0 { reply } else { "(the planner gave no reply)" },
+        0,
+        0,
+    );
+    if next.action == core::ReplanAction::Amend && len(next.steps) > 0 {
+        let w = session.record.workflow_of(d.tag);
+        // settled steps stay; the planner's steps replace the rest
+        let amended = core::amended_steps(w, session.record.run_of(d.tag).step, next.steps);
+        if len(amended.why) > 0 {
+            session.plan_event(
+                d.tag,
+                "amendment",
+                "the planner's amendment did not parse: " + amended.why,
+            );
+        } else if session.settings.approve == core::Approve::Ask {
+            propose_amendment(session, d.tag, "planner", core::steps_text(amended.steps));
+            return;
+        } else {
+            let _ = install_workflow(session,
+                d.tag,
+                if core::flow_chosen(w.id) { w.id } else { "goal" },
+                core::steps_text(amended.steps),
+                "planner, amending",
+            );
+        }
+    }
+    if next.action == core::ReplanAction::Finish {
+        end_goal(session, d.tag, "finished by the planner: " + reply);
+        return;
+    }
+    let c = session.record.conversations.get(
+        session.record.index_of(d.tag),
+    ) or core::Conversation { };
+    if c.step_turn > 0 {
+        return; // a step is running; the note was answered and the plan goes on
+    }
+    if session.record.run_of(d.tag).step >= session.record.workflow_of(d.tag).steps.count() {
+        // every step has settled and the planner added none: the goal is over.
+        // Asking the planner again would ask forever when it has nothing to say
+        end_goal(session,
+            d.tag,
+            "every step settled"
+                + (
+                    if len(reply) > 0 {
+                        ": " + reply
+                    } else {
+                        "; the planner named nothing more"
+                    }
+                ),
+        );
+        return;
+    }
+    start_step(session, d.tag);
+}
+
+/// The goal is over: the session goes back to chat, and the plan says why.
+fn end_goal(session: Session, conv: String, why: String) {
+    let i = session.record.index_of(conv);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    c.mode = core::Mode::Chat;
+    c.step_turn = 0;
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.plan_event(conv, "goal", why);
+}
+
+/// The active step runs as a turn of the main thread with the brief as its prompt.
+/// Start the stage the run is at: every member of it not yet started, up
+/// to the session's fan-out, each as a turn of its own. Called again as
+/// members settle, until the stage has no member left to start.
+fn start_step(session: Session, id: String) {
+    let w = session.record.workflow_of(id);
+    let r = session.record.run_of(id);
+    let n = w.steps.count();
+    if r.step >= n {
+        // nothing left: the card settles, and the planner gets the last word
+        let c0 = session.record.conversations.get(
+            session.record.index_of(id),
+        ) or core::Conversation { };
+        session.close_card_for(
+            id,
+            "every step settled. goal: " + c0.goal + "; steps: " + core::steps_text(w.steps),
+        );
+        let m = begin_turn(session, id, "plan", "planner", "boundary", "every step has settled");
+        start_replan(session, id, m, "boundary");
+        return;
+    }
+    let stage = (w.steps.at(r.step) or core::Step { }).stage;
+    let i = session.record.index_of(id);
+    let c = session.record.conversations.get(i) or core::Conversation { };
+    let limit = session.limit(c);
+    let mut running = core::running_in_stage(w, r, stage);
+    let mut k = 0;
+    for st in w.steps {
+        // read again each time: starting a member rewrites the run
+        let now_r = session.record.run_of(id);
+        let state = now_r.states.at(k) or core::StepState::Pending;
+        let turn = now_r.turns.at(k) or 0;
+        if st.stage == stage
+            && turn == 0
+            && len(now_r.children.at(k) or "") == 0 // a member a child agent holds is running
+            && (state == core::StepState::Pending || state == core::StepState::Active)
+            && running < limit
+        {
+            start_member(session, id, k);
+            running = running + 1;
+        }
+        k = k + 1;
+    }
+}
+
+/// Who performs a step: `@{name}` naming a participant of the session, one
+/// kept in the roster (it joins), or a hat, is that speaker, with its
+/// brief, hat and role; anything else is the main thread.
+fn step_actor(session: Session, id: String, st: core::Step, c: core::Conversation) -> StepActor {
+    let name = std::str::trim_prefix(st.at, "position:");
+    let main = StepActor {
+        thread: "main",
+        role: role_under(session, c.hat, c.role),
+        intro: "You are the main thread of a coding harness",
+        layer: main_hat_layer(session, c),
+    };
+    if len(name) == 0
+        || name == "main"
+        || name == "$assignee"
+        || name == "assignee"
+        || name == "agent"
+    {
+        return main;
+    }
+    let at = session.record.participant_index(id, name);
+    if at < 0 {
+        let saved = core::participant_named(session.settings, name);
+        if len(saved.name) > 0 {
+            let mut p = core::meta_joining(id, saved.name, "", saved);
+            p.last_turn = session.record.turn_count(id);
+            p.last_at = core::clock();
+            session.save_participant(p);
+            session.plan_event(id, "meta", name + " joins from the roster, to perform " + st.name);
+        }
+    }
+    let i = session.record.participant_index(id, name);
+    if i >= 0 {
+        let p = session.record.participants.get(i) or core::Participant { };
+        if !p.builtin && !p.gone {
+            return StepActor {
+                thread: p.name,
+                role: role_under(session, p.hat, p.role),
+                intro: "You are " + p.name
+                    + ", a participant in a coding harness's session who " + p.brief,
+                layer: hat_layer(session, id, p.name, p.hat),
+            };
+        }
+        return main;
+    }
+    let h = core::hat_named(session.settings, name);
+    if len(h.name) > 0 {
+        return StepActor {
+            thread: h.name,
+            role: if len(h.role) > 0 { h.role } else { c.role },
+            intro: "You are a thread of a coding harness",
+            layer: hat_layer(session, id, h.name, h.name),
+        };
+    }
+    return main;
+}
+
+/// One member of the stage, as a turn of whoever performs it, with the step's brief.
+fn start_member(session: Session, id: String, k: Int) {
+    let w = session.record.workflow_of(id);
+    let mut r = session.record.run_of(id);
+    let st = w.steps.at(k) or core::Step { };
+    if core::delegated(st) {
+        delegate(session, id, k, st);
+        return;
+    }
+    let c0 = session.record.conversations.get(
+        session.record.index_of(id),
+    ) or core::Conversation { };
+    let actor = step_actor(session, id, st, c0);
+    let turn = begin_turn(session,
+        id,
+        "step " + to_string(k + 1),
+        "planner",
+        "step",
+        st.name + ": " + st.brief,
+    );
+    r.states.set(k, core::StepState::Active) or discard;
+    r.turns.set(k, turn) or discard;
+    session.save_run(r);
+    let i = session.record.index_of(id);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    c.step_turn = turn;
+    c.state = core::SessionState::Thinking;
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    let now = core::clock();
+    let mut history: bounded[model::Turn; 256] = [];
+    history.push(model::Turn {
+        role: "system",
+        content: core::work_system(
+            actor.intro,
+            c.goal,
+            w,
+            r,
+            st,
+            k,
+            session.held_note(session.hands_for(id, turn, actor.thread, model::Purpose::Work)),
+            actor.layer,
+        ),
+    }) or discard;
+    for t in history_main(session, id, turn) {
+        history.push(t) or discard;
+    }
+    session.post_event(
+        core::call_row(
+            id,
+            turn,
+            actor.role + " → " + role_target(session, actor.role),
+            actor.thread,
+            "work",
+            "step " + to_string(k + 1) + " " + st.name + ", " + to_string(history.count())
+                + " messages", now));
+    session.post_event(
+        core::answer_row(
+            id,
+            turn,
+            if actor.thread == "main" { "wand" } else { actor.thread },
+            actor.thread,
+            "reply",
+            now,
+        ),
+    );
+    ask_thread(session, id, turn, actor.thread, model::Purpose::Work, actor.role, history);
+}
+
+/// A member at `@agent`: a child agent started on the step's brief in this
+/// tree, with this session's hands and settings, approving on its own.
+/// The child is an ordinary agent, listed and attachable; its settle is
+/// read from its record on the clock's beat.
+fn delegate(session: Session, id: String, k: Int, st: core::Step) {
+    let mut r = session.record.run_of(id);
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let l = core::member_launch(
+        core::host_short(),
+        std::process::pid(),
+        id,
+        k,
+        st,
+        c.goal,
+        core::Launch {
+            workspace: session.root,
+            agents_dir: session.agents_root,
+            allowed: session.allowed,
+            parent: if len(session.agent) > 0 { session.agent } else { "person" },
+        },
+    );
+    let child = l.id;
+    let sp = core::Spawn { settings: session.settings, launch: l, has_settings: true };
+    let why = core::launch_agent(
+        std::env::arg(0),
+        session.agents_root,
+        child,
+        sp,
+        session.allowed,
+        session.root,
+    );
+    if len(why) > 0 {
+        session.plan_event(
+            id,
+            "step",
+            to_string(k + 1) + ". " + st.name + " could not be delegated: " + why,
+        );
+        settle_step(session, id, k, "work_failed", why);
+        return;
+    }
+    r.states.set(k, core::StepState::Active) or discard;
+    r.children.set(k, child) or discard;
+    session.save_run(r);
+    session.plan_event(id, "step", to_string(k + 1) + ". " + st.name + " delegated to " + child);
+}
+
+/// A step's turn ended: settle the step by how it ended, then call the planner back.
+fn after_work(session: Session, id: String, turn: Int, finish: String, text: String) {
+    let r = session.record.run_of(id);
+    let found = core::step_of_turn(r, turn);
+    if found < 0 {
+        // a turn no step of this run holds: a stale one, from a stopped goal or
+        // a fenced stage, exiting late; it settles nothing
+        return;
+    }
+    settle_step(session, id, found, finish, text);
+}
+
+/// Step `k` settled, by its own turn or by a child agent: its state and
+/// result kept, a failure fencing the stage, the next members started,
+/// and the planner asked once the stage is done.
+fn settle_step(session: Session, id: String, k: Int, finish: String, text: String) {
+    let w = session.record.workflow_of(id);
+    let mut r = session.record.run_of(id);
+    let n = w.steps.count();
+    if k >= n {
+        return;
+    }
+    let st = w.steps.at(k) or core::Step { };
+    let failed = core::step_failed(finish);
+    let state = if failed { core::StepState::Failed } else { core::StepState::Done };
+    let how = core::step_how(finish);
+    r.states.set(k, state) or discard;
+    r.results.set(k, std::str::trim(text)) or discard;
+    r.turns.set(k, 0) or discard;
+    session.plan_event(
+        id,
+        "step",
+        to_string(k + 1) + ". " + st.name + " " + how + ": " + std::str::trim(text),
+    );
+    let stage = st.stage;
+    if failed {
+        // the fence: the stage's running members are cancelled, the unstarted skipped,
+        // and a member delegated to a child agent stopped the way the legs stop theirs
+        let fence = core::fenced(w, r, k);
+        r = fence.run;
+        for turn in fence.cancel_turns {
+            stop_turn(session, id, turn);
+        }
+        for child in fence.stop_children {
+            let rec = core::read_record(session.agents_root, child);
+            if rec.pid > 0 {
+                std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+            }
+        }
+    }
+    let running = core::running_in_stage(w, r, stage);
+    let i = session.record.index_of(id);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    if running == 0 {
+        c.step_turn = 0;
+    }
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    session.save_run(r);
+    if !failed && core::members_in(w, r, stage, core::StepState::Pending) > 0 {
+        start_step(session, id); // the next members of the stage take the places freed
+        return;
+    }
+    if running > 0 {
+        return; // the stage waits for its other members
+    }
+    // the stage has settled: where the run goes next
+    let after = core::after_stage(w, r, k, text);
+    r = after.run;
+    if len(after.note) > 0 {
+        session.plan_event(id, "route", after.note);
+    }
+    session.save_run(r);
+    let m = begin_turn(session,
+        id,
+        "plan",
+        "planner",
+        "boundary",
+        "step " + to_string(k + 1) + " " + st.name + " " + how,
+    );
+    start_replan(session, id, m, "boundary");
+}

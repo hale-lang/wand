@@ -1,0 +1,817 @@
+// A session's turns: a prompt begun as a turn, the call that answers it
+// streamed into its exit, the rounds of its tool loop, and the end that
+// settles it. The queue of prompts sent while one runs, and stopping one.
+
+/// The participant a prompt speaks to: `@backend <text>` is a turn of
+/// the participant the person added, when it is there and something is
+/// said to it; else nobody.
+fn addressed(session: Session, id: String, prompt: String) -> core::Participant {
+    if !std::str::starts_with(prompt, "@") {
+        return core::Participant { };
+    }
+    let (name, said) = std::str::cut(prompt[1..len(prompt)], " ") or { ("", "") };
+    let i = session.record.participant_index(id, std::str::lower(std::str::trim(name)));
+    let p = session.record.participants.get(i) or core::Participant { };
+    if i < 0 || p.builtin || p.gone || len(std::str::trim(said)) == 0 {
+        return core::Participant { };
+    }
+    return p;
+}
+
+/// A person's prompt begins a turn: an entry, one streamed model call
+/// with the conversation so far, and an exit that fills as the deltas
+/// arrive. With no backend the turn says so.
+// @unbounded: one entry and one turn per prompt the person sends
+@unbounded
+fn make_turn(session: Session, prompt: String) {
+    let id = session.current;
+    let to = addressed(session, id, prompt);
+    if len(to.name) > 0 {
+        let (_, said) = std::str::cut(prompt, " ") or { ("", "") };
+        check_in(session, id, to, std::str::trim(said));
+        return;
+    }
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let purpose = if c.admin { "admin" } else if c.plan { "planning" } else { "ask" };
+    let n = begin_turn(session, id, "you", "you", purpose, prompt);
+    let now = core::clock();
+    let turn_at = session.record.turn_index(id, n);
+    if session.settings.backend == core::Backend::None {
+        let skipped = core::TurnEvent {
+            conv: id,
+            turn: n,
+            seq: 3,
+            kind: core::EventKind::Model,
+            label: c.role + " → none",
+            thread: "main",
+            purpose: "answer",
+            status: "skipped", detail: "no backend: set one with :settings", at: now,
+        };
+        session.record.events.push(skipped);
+        session.save_event(skipped);
+        end_turn(session,
+            turn_at,
+            n,
+            core::TurnState::Skipped,
+            "no backend is set; :settings",
+            0,
+            0,
+        );
+        return;
+    }
+    if n == 1 && core::untitled(c.title) && !c.admin && !c.plan && !is_bare_session(session, id) {
+        start_title(session, id, n, prompt);
+    }
+    if c.admin {
+        start_admin(session, id, n);
+        return;
+    }
+    if c.plan {
+        start_planning(session, id, n);
+        return;
+    }
+    if c.mode == core::Mode::Goal {
+        start_replan(session, id, n, "note");
+        return;
+    }
+    if needs_plan(session, id) {
+        start_analyze(session, id, n);
+    } else {
+        start_answer(session, id, n);
+    }
+}
+
+/// Whether the session's latest turn is still running.
+fn turn_running(session: Session, id: String) -> Bool {
+    let total = session.record.turns.len();
+    let mut k = total;
+    while k > 0 {
+        k = k - 1;
+        let t = session.record.turns.get(k) or core::Turn { };
+        if t.conv == id && t.state == core::TurnState::Running {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A turn of a fenced stage stopped: its cancel file written, or why it could not be said.
+fn stop_turn(session: Session, id: String, turn: Int) {
+    std::io::fs::write_file(cancel_file(session.root, id, turn), "cancel") or {
+        session.say("cannot stop turn " + to_string(turn) + ": " + err.kind);
+    };
+}
+
+/// Stop the running turn: a file the loop and the stream look for.
+fn cancel_turn(session: Session, id: String) {
+    let n = session.record.turn_count(id);
+    let path = cancel_file(session.root, id, n);
+    std::io::fs::write_file(path, "cancel") or {
+        session.say("cannot cancel: " + err.kind);
+        return;
+    };
+    if session.asks.drop_turn(n) {
+        session.answer_by_mode();
+    }
+    session.say("cancelling turn " + to_string(n) + "…");
+}
+
+/// A prompt typed while a turn runs waits its turn.
+// @unbounded: the queue is a few lines the person typed
+@unbounded
+fn enqueue(session: Session, line: String) {
+    session.queue = if len(session.queue) == 0 { line } else { session.queue + "\n" + line };
+    session.say("queued; it goes when this turn settles (esc cancels the turn)");
+}
+
+/// The next queued prompt goes, if any.
+fn send_queued(session: Session) {
+    if len(session.queue) == 0 || turn_running(session, session.current) {
+        return;
+    }
+    let (first, rest) = std::str::cut(session.queue, "\n") or { (session.queue, "") };
+    session.queue = rest;
+    make_turn(session, std::str::trim(first));
+}
+
+/// A turn's entry and record, without choosing who answers it.
+// @unbounded: one entry and one turn per turn the person or the planner starts
+@unbounded
+fn begin_turn(
+    session: Session,
+    id: String,
+    label: String,
+    thread: String,
+    purpose: String,
+    text: String
+) -> Int {
+    let n = session.record.turn_count(id) + 1;
+    let now = core::clock();
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let entry = core::TurnEvent {
+        conv: id,
+        turn: n,
+        seq: 1,
+        kind: core::EventKind::Entry,
+        label: label,
+        thread: thread,
+        purpose: purpose,
+        detail: text,
+        at: now,
+    };
+    session.record.events.push(entry);
+    session.save_event(entry);
+    let t = core::Turn {
+        conv: id,
+        n: n,
+        state: core::TurnState::Running,
+        role: c.role,
+        model: role_target(session, c.role),
+        started: now,
+    };
+    session.record.turns.push(t);
+    session.save_turn(t);
+    session.bump_turns(id);
+    return n;
+}
+
+/// The history as the main thread reads it: every turn but the admin's,
+/// which were a different conversation held in the same session.
+fn history_main(session: Session, id: String, upto: Int) -> bounded[model::Turn; 256] {
+    let mut out: bounded[model::Turn; 256] = [];
+    let total = session.record.events.len();
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    if c.compacted > 0 {
+        let summary = compact_summary(session, id, c.compacted);
+        if len(summary) > 0 {
+            out.push(model::Turn {
+                role: "system",
+                content: core::compacted_preamble(c.compacted, summary),
+            }) or discard;
+        }
+    }
+    let from = earliest_kept(session, id, upto, c.compacted, true);
+    if from > 0 {
+        out.push(model::Turn { role: "system", content: core::left_out(from) }) or discard;
+    }
+    let mut k = 0;
+    while k < total {
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        k = k + 1;
+        if e.conv != id || e.turn > upto || e.turn <= c.compacted || e.turn < from {
+            continue;
+        }
+        if turn_is_admin(session, id, e.turn) {
+            continue;
+        }
+        if e.kind == core::EventKind::Entry {
+            out.push(model::Turn { role: "user", content: e.detail }) or { break; };
+        }
+        if e.kind == core::EventKind::Exit && e.status == "done" {
+            out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+        }
+    }
+    return out;
+}
+
+/// The first turn a request can hold: the newest turns are kept, and when
+/// the messages since compaction outnumber what a request holds (less two,
+/// for the summary and the note of what is left out), the oldest go; 0
+/// when every one fits. `asides` leaves the admin's and check-in turns out
+/// of the count, as history_main leaves them out of the request.
+fn earliest_kept(session: Session, id: String, upto: Int, compacted: Int, asides: Bool) -> Int {
+    let room = 254;
+    let mut count = 0;
+    let mut k = session.record.events.len();
+    while k > 0 {
+        k = k - 1;
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        if e.conv != id || e.turn > upto || e.turn <= compacted {
+            continue;
+        }
+        let said = e.kind == core::EventKind::Entry
+            || (e.kind == core::EventKind::Exit && e.status == "done");
+        if !said || (asides && turn_is_admin(session, id, e.turn)) {
+            continue;
+        }
+        count = count + 1;
+        if count > room {
+            return e.turn + 1;
+        }
+    }
+    return 0;
+}
+
+/// Whether a turn was an aside from the main thread's conversation: the
+/// admin's (sent in admin mode, or answered by the admin thread), or a
+/// participant's check-in.
+fn turn_is_admin(session: Session, id: String, n: Int) -> Bool {
+    let eat = session.record.event_index(id, n, 1);
+    let entry = session.record.events.get(eat) or core::TurnEvent { };
+    if entry.purpose == "admin" || entry.thread == "admin" || entry.purpose == "meta"
+        || entry.purpose == "planning"
+    {
+        return true;
+    }
+    let xat = session.record.event_index(id, n, 4);
+    let exit = session.record.events.get(xat) or core::TurnEvent { };
+    return exit.thread == "admin";
+}
+
+/// `backend/model` for a role, as the labels spell the target.
+fn role_target(session: Session, role: String) -> String {
+    let ep = core::endpoint_for(session.settings, role);
+    let m = core::model_for(session.settings, role);
+    // a cli gateway with no model named shows its name: the command's own default answers
+    return core::Backend::name(ep.backend) + "/" + (if len(m) > 0 { m } else { ep.name });
+}
+
+/// A bare session: the main thread alone, nothing else asked.
+fn is_bare_session(session: Session, id: String) -> Bool {
+    return core::is_bare(session.record.workflow_of(id).id);
+}
+
+/// Run 2: the main thread answers inside the active step.
+fn start_answer(session: Session, id: String, n: Int) {
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    let now = core::clock();
+    let role = role_under(session, c.hat, c.role);
+    if session.board().on() && len(c.position) == 0 {
+        // the position shows on the pane from the first turn
+        let mut cc = c;
+        cc.position = session.board().position();
+        session.record.conversations.set(session.record.index_of(id), cc) or discard;
+        session.save_conversation(cc);
+        session.plan_event(
+            id,
+            "card",
+            session.board().said() + "; a goal opens a card on the board",
+        );
+    }
+    let history = with_hat(session, c, history_main(session, id, n));
+    session.post_event(core::call_row(
+        id,
+        n,
+        role + " → " + role_target(session, role),
+        "main",
+        "answer",
+        "chat completion, " + to_string(history.count()) + " messages, no tools yet",
+        now,
+    ));
+    session.post_event(core::answer_row(id, n, "wand", "main", "reply", now));
+    ask_thread(session, id, n, "main", model::Purpose::Answer, role, history);
+}
+
+/// One streamed call by a thread in a role, through the streamer's pool.
+fn ask_thread(session: Session,
+    id: String,
+    n: Int,
+    thread: String,
+    purpose: model::Purpose,
+    role: String,
+    history: bounded[model::Turn; 256]
+) {
+    let ep = core::endpoint_for(session.settings, role);
+    let gp = core::endpoint_for(session.settings, "decision");
+    let ops_role = session.ops_role(id);
+    let op = core::endpoint_for(session.settings, ops_role);
+    let held = session.hands_for(id, n, thread, purpose);
+    session.mark_busy(id, thread, true);
+    let ask = StreamAsk {
+        conv: id,
+        turn: n,
+        manage: session.manage,
+        model: core::model_for(session.settings, role),
+        reach: reach_of(ep),
+        guard: reach_of(gp),
+        ops: reach_of(op),
+        // a thread that holds the hands reads the tree's language under its hat
+        messages: model::messages_json(
+            if works_tree(purpose, role)
+            {
+                with_language(history, core::language_layer(session.settings, session.root))
+            } else {
+                history
+            },
+        ),
+        max_tokens: session.settings.max_tokens,
+        max_rounds: session.settings.max_rounds,
+        mcp: servers_json(session.settings.mcp),
+        tools: offered_tools(
+            purpose,
+            role,
+            held,
+            core::denied_tools(session.settings),
+            session.admin_allowed,
+            session.mcp_tools,
+        ),
+        denied: core::denied_tools(session.settings),
+        unheld: if len(held) > 0 { hands::names_except(held) } else { "" },
+        asked: session.asked_tools(),
+        ops_model: if is_bare_session(session, id) {
+            ""
+        } else {
+            core::model_for(session.settings, ops_role)
+        },
+        ops_hat: if is_bare_session(session, id) {
+            ""
+        } else {
+            hat_words(session, id, "ops", session.record.participant(id, "ops").hat)
+        },
+        auto: session.settings.approve,
+        read_roots: session.settings.read_roots,
+        web_deny: core::tool_option(session.settings, "Web::fetch", "deny"),
+        root: session.root,
+        guard_model: if is_bare_session(session, id) {
+            ""
+        } else if core::has_decisions(gp.backend) {
+            core::model_for(session.settings, "decision")
+        } else {
+            ""
+        },
+        cache_key: thread_cache_key(session.cache_key(id), thread),
+        thread: thread,
+        purpose: purpose,
+    };
+    session.send_ask(ask);
+}
+
+/// Whose turn it is: the thread of its exit, main when it has none yet.
+fn turn_thread(session: Session, conv: String, turn: Int) -> String {
+    let at = session.record.event_index(conv, turn, 4);
+    let exit = session.record.events.get(at) or core::TurnEvent { };
+    return if at >= 0 && len(exit.thread) > 0 { exit.thread } else { "main" };
+}
+
+/// The role and model a turn's call went to, as its call row says; the session's own when there is none.
+fn call_label(session: Session, conv: String, turn: Int, role: String) -> String {
+    let at = session.record.event_index(conv, turn, 3);
+    if at >= 0 {
+        let e = session.record.events.get(at) or core::TurnEvent { };
+        if len(e.label) > 0 {
+            return e.label;
+        }
+    }
+    return role + " → " + role_target(session, role);
+}
+
+/// ` · <step>` for a turn that performs a step, so side-by-side members read apart.
+fn step_tag(session: Session, conv: String, turn: Int) -> String {
+    let k = core::step_of_turn(session.record.run_of(conv), turn);
+    if k < 0 {
+        return "";
+    }
+    return " · " + (session.record.workflow_of(conv).steps.at(k) or core::Step { }).name;
+}
+
+/// One call to the model inside the tool loop, as a row of its own: it
+/// appears when the call starts and settles when the model asks for tools.
+/// The final round settles when the answer does.
+// @unbounded: one event per round of the tool loop
+@unbounded
+fn on_round(session: Session, d: model::StreamDelta) {
+    let seq = core::round_seq(d.round);
+    let at = session.record.event_index(d.tag, d.turn, seq);
+    let c = session.record.conversations.get(
+        session.record.index_of(d.tag),
+    ) or core::Conversation { };
+    if len(d.finish) == 0 {
+        // the round starts
+        if at < 0 {
+            let e = core::TurnEvent {
+                conv: d.tag,
+                turn: d.turn,
+                seq: seq,
+                kind: core::EventKind::Model,
+                thread: d.thread, // the admin's rounds are the admin's, not main's
+                purpose: "round " + to_string(d.round) + step_tag(session, d.tag, d.turn),
+                label: call_label(session, d.tag, d.turn, c.role), status: "calling…",
+                detail: if d.round == 1 {
+                    "the first call of the turn"
+                } else {
+                    "the model reads the tool results of round " + to_string(d.round - 1)
+                        + " and decides what comes next"
+                },
+                at: core::clock(),
+            };
+            session.record.events.push(e);
+            session.save_event(e);
+        }
+        // reasoning from here on belongs to this round
+        let rat = session.record.event_index(d.tag, d.turn, 7);
+        if rat >= 0 && d.round > 1 {
+            let mut r = session.record.events.get(rat) or core::TurnEvent { };
+            // a round that thought nothing leaves no heading of its own behind
+            let last = std::str::last_index_of(r.detail, "\n\n— round ");
+            if last >= 0 && std::str::ends_with(r.detail, " —\n") {
+                r.detail = std::str::substring(r.detail, 0, last);
+            }
+            r.detail = r.detail + "\n\n— round " + to_string(d.round) + " —\n";
+            session.record.events.set(rat, r) or discard;
+        }
+        return;
+    }
+    // the round ended asking for tools
+    if at < 0 {
+        return;
+    }
+    let mut e = session.record.events.get(at) or core::TurnEvent { };
+    e.status = "tool_calls (" + d.text + ")  in=" + to_string(d.input_tokens) + " out="
+        + to_string(d.output_tokens);
+    session.record.events.set(at, e) or discard;
+    session.save_event(e);
+    session.note_usage(d);
+    session.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
+    show_progress(session, d.tag, d.turn, d.input_tokens);
+}
+
+/// Tell the screens where a turn stands after a round: what it has spent
+/// and how full the context was on that call. Nothing is written: the
+/// turn and the session are written when the turn settles.
+fn show_progress(session: Session, id: String, n: Int, input_tokens: Int) {
+    let turn_at = session.record.turn_index(id, n);
+    if turn_at >= 0 {
+        let t = session.record.turns.get(turn_at) or core::Turn { };
+        session.tell_row(core::Row {
+            kind: core::RowKind::Turn,
+            at: core::clock(),
+            turn: t,
+        });
+    }
+    let i = session.record.index_of(id);
+    if i < 0 || input_tokens <= 0 {
+        return;
+    }
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    c.context_used = input_tokens;
+    session.record.conversations.set(i, c) or discard;
+    session.tell_row(core::Row {
+        kind: core::RowKind::Conversation,
+        at: core::clock(),
+        conversation: c,
+    });
+}
+
+/// The last open round of a turn settles with the answer.
+fn settle_rounds(session: Session, id: String, n: Int, status: String) {
+    let total = session.record.events.len();
+    let mut k = 0;
+    while k < total {
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id
+            && e.turn == n
+            && e.kind == core::EventKind::Model
+            && std::str::starts_with(e.purpose, "round ")
+            && e.status == "calling…"
+        {
+            let mut r = e;
+            r.status = status;
+            session.record.events.set(k, r) or discard;
+            session.save_event(r);
+        }
+        k = k + 1;
+    }
+}
+
+/// A delta of a thread's turn: a streamed piece goes into the turn's exit
+/// row; the last one closes the call and the turn, and what comes after.
+fn on_turn_delta(session: Session, d: model::StreamDelta) {
+    let exit_at = session.record.event_index(d.tag, d.turn, 4);
+    let call_at = session.record.event_index(d.tag, d.turn, 3);
+    if exit_at < 0 || call_at < 0 {
+        return;
+    }
+    let before = session.record.events.get(exit_at) or core::TurnEvent { };
+    let exit = heard_from(session, d, before);
+    if !d.done {
+        // only a call's end is kept: its words whole, once. A copy of the turn's
+        // text per streamed piece is what a long answer cannot afford.
+        if exit.status != before.status || exit.detail != before.detail {
+            session.record.events.set(exit_at, exit) or discard;
+        }
+        if d.input_tokens > 0 || d.output_tokens > 0 {
+            session.note_usage(d);
+            session.add_tokens(d.tag, d.turn, d.input_tokens, d.output_tokens);
+        }
+        return;
+    }
+    let outcome = core::turn_outcome(d.error, d.finish);
+    let said = close_call(session, d, outcome, exit_at, call_at, exit);
+    close_turn(session, d, outcome);
+    after_turn(session, d, outcome, said);
+}
+
+/// The exit row with a streamed piece taken in: the words of a call that
+/// closed, a wait the gateway asked for, a sign the model is thinking. A
+/// closed call's thought goes to the reasoning row.
+fn heard_from(session: Session, d: model::StreamDelta, before: core::TurnEvent) -> core::TurnEvent {
+    let mut exit = before;
+    if d.closes && len(d.said) > 0 {
+        exit.detail = core::said_after(exit.detail, d.said);
+        if exit.status.starts_with("thinking") {
+            exit.status = "streaming";
+        }
+    }
+    if len(d.note) > 0 {
+        // a wait the gateway asked for, not an error
+        exit.status = d.note + " " + to_string(d.wait_s) + "s";
+    }
+    if d.closes && len(d.thought) > 0 {
+        let _ = add_reasoning(session,
+            d.tag,
+            d.turn,
+            7,
+            if len(d.thread) > 0 { d.thread } else { "main" },
+            d.thought,
+        );
+    }
+    if len(d.reasoning) > 0 && len(exit.detail) == 0 && exit.status != "thinking…" {
+        exit.status = "thinking…"; // nothing to show yet
+    }
+    return exit;
+}
+
+/// The turn's model call is over: its call and exit rows say how it went,
+/// and are kept. Answers what the thread said, as the exit row now has it.
+fn close_call(session: Session,
+    d: model::StreamDelta,
+    outcome: core::Outcome,
+    exit_at: Int,
+    call_at: Int,
+    heard: core::TurnEvent
+) -> String {
+    close_reasoning(session, d.tag, d.turn, 7);
+    let now = core::clock();
+    let started = (
+        session.record.turns.get(session.record.turn_index(d.tag, d.turn)) or core::Turn { }
+    ).started;
+    let mut call = session.record.events.get(call_at) or core::TurnEvent { };
+    call.status = core::call_status(outcome, core::dur_text(started, now));
+    call.detail = core::call_detail(
+        outcome,
+        d.error,
+        d.input_tokens,
+        d.output_tokens,
+        d.finish,
+    );
+    settle_rounds(session,
+        d.tag,
+        d.turn,
+        core::rounds_status(outcome, d.input_tokens, d.output_tokens),
+    );
+    let mut exit = heard;
+    exit.status = core::outcome_word(outcome);
+    exit.detail = core::outcome_detail(outcome, heard.detail, d.error, d.output_tokens);
+    exit.at = now; // an exit is when the thread finished speaking, not when it began
+    session.record.events.set(exit_at, exit) or discard;
+    session.record.events.set(call_at, call) or discard;
+    session.save_event(call);
+    session.save_event(exit);
+    return exit.detail;
+}
+
+/// The turn and its session, once its call is over: the turn's state and
+/// counts, and the session's, which rests only when no other turn of its
+/// own is still running.
+fn close_turn(session: Session, d: model::StreamDelta, outcome: core::Outcome) {
+    let now = core::clock();
+    let turn_at = session.record.turn_index(d.tag, d.turn);
+    let mut t = session.record.turns.get(turn_at) or core::Turn { };
+    t.state = core::outcome_state(outcome);
+    session.note_usage(d); // the main thread's call, to the ledger
+    t.calls = t.calls + 1;
+    t.tokens_in = t.tokens_in + d.input_tokens;
+    t.tokens_out = t.tokens_out + d.output_tokens;
+    t.ended = now;
+    session.record.turns.set(turn_at, t) or discard;
+    session.save_turn(t);
+    let i = session.record.index_of(d.tag);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    c.state = if outcome == core::Outcome::Failed {
+        core::SessionState::Failed
+    } else if turn_running(session, d.tag) {
+        core::SessionState::Thinking
+    } else {
+        core::SessionState::Idle
+    };
+    if d.input_tokens > 0 {
+        c.context_used = d.input_tokens; // how full the context was on the turn's last call
+    }
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+    note_context(session, d.tag, d.turn, d.input_tokens);
+}
+
+/// What follows a turn: a goal's step settles, else the planner is asked
+/// what comes next; then a queued prompt goes, and a check-in if one is due.
+fn after_turn(session: Session, d: model::StreamDelta, outcome: core::Outcome, said: String) {
+    let goal_work = d.purpose == model::Purpose::Work
+        && (
+            session.record.conversations.get(
+                session.record.index_of(d.tag),
+            ) or core::Conversation { }
+        ).mode
+        == core::Mode::Goal;
+    if outcome == core::Outcome::Cancelled {
+        settle_rounds(session, d.tag, d.turn, "cancelled");
+        if goal_work {
+            after_work(session, d.tag, d.turn, "work_failed", "cancelled by you");
+        }
+        send_queued(session);
+        return;
+    }
+    let failed = outcome == core::Outcome::Failed;
+    if goal_work {
+        after_work(session,
+            d.tag,
+            d.turn,
+            if failed { "failed" } else { d.finish },
+            if failed && len(d.error) > 0 {
+                d.error // why it failed, never the preamble it had streamed before
+            } else if len(d.verdict) > 0 {
+                d.verdict
+            } else {
+                said
+            },
+        );
+        return;
+    }
+    if !failed
+        && outcome != core::Outcome::CutOff
+        && d.purpose != model::Purpose::Meta
+        && d.purpose != model::Purpose::Planning
+        && !is_bare_session(session, d.tag)
+        && !turn_running(session, d.tag)
+    {
+        ask_planner_for_next(session, d.tag, d.turn);
+    }
+    send_queued(session);
+    if d.purpose != model::Purpose::Meta {
+        check_in_if_due(session, d.tag);
+    }
+}
+
+/// The ghost text the input shows for the open conversation.
+// @unbounded: one short string per planner suggestion, one per turn
+@unbounded
+fn add_reasoning(
+    session: Session,
+    id: String,
+    turn: Int,
+    seq: Int,
+    thread: String,
+    piece: String
+) -> Int {
+    let at = session.record.event_index(id, turn, seq);
+    if at < 0 {
+        let e = core::TurnEvent {
+            conv: id,
+            turn: turn,
+            seq: seq,
+            kind: core::EventKind::Reasoning,
+            thread: thread,
+            purpose: "reasoning",
+            label: thread + " thinks",
+            status: to_string(len(piece)) + " chars…",
+            detail: piece,
+            at: core::clock(),
+        };
+        session.record.events.push(e);
+        return len(piece);
+    }
+    let mut e = session.record.events.get(at) or core::TurnEvent { };
+    e.detail = e.detail + piece;
+    e.status = to_string(len(e.detail)) + " chars…";
+    session.record.events.set(at, e) or discard;
+    return len(e.detail);
+}
+
+/// The reasoning event settles and is written when its run ends.
+fn close_reasoning(session: Session, id: String, turn: Int, seq: Int) {
+    let at = session.record.event_index(id, turn, seq);
+    if at < 0 {
+        return;
+    }
+    let mut e = session.record.events.get(at) or core::TurnEvent { };
+    e.status = to_string(len(e.detail)) + " chars";
+    session.record.events.set(at, e) or discard;
+    session.save_event(e);
+}
+
+/// The exit event and the turn's settled row, for a turn that made no call.
+// @unbounded: the log grows with the session, one row per thing that happened
+@unbounded
+fn end_turn(session: Session,
+    turn_at: Int,
+    n: Int,
+    state: core::TurnState,
+    answer: String,
+    tin: Int,
+    tout: Int
+) {
+    let now = core::clock();
+    let mut t = session.record.turns.get(turn_at) or core::Turn { };
+    t.state = state;
+    t.calls = 0;
+    t.tokens_in = tin;
+    t.tokens_out = tout;
+    t.ended = now;
+    session.record.turns.set(turn_at, t) or discard;
+    session.save_turn(t);
+    let exit = core::TurnEvent {
+        conv: t.conv,
+        turn: n,
+        seq: 4,
+        kind: core::EventKind::Exit,
+        label: "wand",
+        thread: "main",
+        purpose: "reply",
+        status: core::TurnState::name(state),
+        detail: answer,
+        at: now,
+    };
+    session.record.events.push(exit);
+    session.save_event(exit);
+    let i = session.record.index_of(t.conv);
+    let mut c = session.record.conversations.get(i) or core::Conversation { };
+    c.state = core::session_after(state);
+    session.record.conversations.set(i, c) or discard;
+    session.save_conversation(c);
+}
+
+/// The conversation so far as the wire wants it: every entry as the
+/// user, every answered exit as the assistant, up to and including the
+/// entry of turn `upto`.
+fn conversation_history(session: Session, id: String, upto: Int) -> bounded[model::Turn; 256] {
+    let mut out: bounded[model::Turn; 256] = [];
+    let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
+    if c.compacted > 0 {
+        let summary = compact_summary(session, id, c.compacted);
+        if len(summary) > 0 {
+            out.push(model::Turn {
+                role: "system",
+                content: core::compacted_preamble(c.compacted, summary),
+            }) or discard;
+        }
+    }
+    let from = earliest_kept(session, id, upto, c.compacted, false);
+    if from > 0 {
+        out.push(model::Turn { role: "system", content: core::left_out(from) }) or discard;
+    }
+    let total = session.record.events.len();
+    let mut k = 0;
+    while k < total {
+        let e = session.record.events.get(k) or core::TurnEvent { };
+        k = k + 1;
+        if e.conv != id || e.turn > upto || e.turn <= c.compacted || e.turn < from {
+            continue;
+        }
+        if e.kind == core::EventKind::Entry {
+            out.push(model::Turn { role: "user", content: e.detail }) or { break; };
+        }
+        if e.kind == core::EventKind::Exit && e.status == "done" {
+            out.push(model::Turn { role: "assistant", content: e.detail }) or { break; };
+        }
+    }
+    return out;
+}

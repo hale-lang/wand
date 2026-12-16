@@ -1,0 +1,215 @@
+// Proposals: a change to the plan, the team or the flows that the planner
+// or an agent puts to the person, kept until reviewed, applied when allowed.
+
+/// A change to the running workflow, proposed for the person's review.
+// @unbounded: one row per proposal
+@unbounded
+fn propose_amendment(session: Session, conv: String, from: String, text: String) {
+    if len(conv) == 0 {
+        session.say("no session selected");
+        return;
+    }
+    let parsed = core::parse_steps(text);
+    if len(parsed.why) > 0 {
+        session.say(parsed.why);
+        return;
+    }
+    let w = session.record.workflow_of(conv);
+    let a = core::Amendment {
+        id: session.record.amendments.len() + 1,
+        conv: conv,
+        from: from,
+        summary: to_string(parsed.steps.count()) + " steps, from " + w.id + "@"
+            + to_string(w.revision),
+        steps_text: core::steps_text(parsed.steps),
+        base_revision: w.revision,
+        at: core::clock(),
+    };
+    session.record.amendments.push(a);
+    session.save_row(
+        core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+    );
+    session.plan_event(
+        conv,
+        "amendment",
+        "#" + to_string(a.id) + " proposed by " + from + ": " + a.steps_text,
+    );
+    session.say("proposal #" + to_string(a.id) + " awaits your review (/review)");
+}
+
+/// A change to the team or to the flows kept, proposed for the person's
+/// review: `body` is one verb a line, run as written when it is approved.
+// @unbounded: one row per proposal
+@unbounded
+fn propose(session: Session,
+    conv: String,
+    from: String,
+    kind: core::ProposalKind,
+    summary: String,
+    body: String
+) {
+    if len(conv) == 0 || session.record.index_of(conv) < 0 {
+        return;
+    }
+    if kind == core::ProposalKind::Plan {
+        propose_amendment(session, conv, from, body);
+        let last = session.record.amendments.len();
+        if len(summary) > 0 && last > 0 {
+            let mut p = session.record.amendments.get(last - 1) or core::Amendment { };
+            if p.conv == conv
+                && p.state == core::ProposalState::Pending
+                && p.kind == core::ProposalKind::Plan
+            {
+                p.summary = summary;
+                session.record.amendments.set(last - 1, p) or discard;
+                session.save_row(
+                    core::Row {
+                        kind: core::RowKind::Amendment,
+                        at: core::clock(),
+                        amendment: p,
+                    },
+                );
+            }
+        }
+        apply_if_set(session, conv);
+        return;
+    }
+    let why = core::proposal_refusal(kind, body);
+    if len(why) > 0 {
+        session.say(why);
+        return;
+    }
+    let a = core::Amendment {
+        id: session.record.amendments.len() + 1,
+        conv: conv,
+        from: from,
+        summary: summary,
+        kind: kind,
+        body: std::str::trim(body),
+        at: core::clock(),
+    };
+    session.record.amendments.push(a);
+    session.save_row(
+        core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+    );
+    session.plan_event(
+        conv,
+        "proposal",
+        f"#{a.id} for the {core::ProposalKind::name(kind)}, by {from}: {summary}",
+    );
+    session.say("proposal #" + to_string(a.id) + " awaits your review (/review)");
+    apply_if_set(session, conv);
+}
+
+/// Under `proposals: apply`, what was just proposed takes effect at once.
+fn apply_if_set(session: Session, conv: String) {
+    if session.settings.proposals != core::Proposals::Apply {
+        return;
+    }
+    let last = session.record.amendments.len();
+    let a = session.record.amendments.get(last - 1) or core::Amendment { };
+    if last > 0 && a.conv == conv && a.state == core::ProposalState::Pending {
+        decide_amendment(session, a.id, true);
+    }
+}
+
+/// `revise <id> <text>`: the person rewrites a pending proposal before approving it.
+fn revise_proposal(session: Session, id: Int, text: String) {
+    let i = session.record.amendment_index(id);
+    let mut a = session.record.amendments.get(i) or core::Amendment { };
+    if i < 0 || a.state != core::ProposalState::Pending {
+        session.say("no pending proposal #" + to_string(id));
+        return;
+    }
+    let body = std::str::trim(text);
+    if a.kind == core::ProposalKind::Plan {
+        let parsed = core::parse_steps(body);
+        if len(parsed.why) > 0 {
+            session.say(parsed.why);
+            return;
+        }
+        a.steps_text = core::steps_text(parsed.steps);
+    } else {
+        let why = core::proposal_refusal(a.kind, body);
+        if len(why) > 0 {
+            session.say(why);
+            return;
+        }
+        a.body = body;
+    }
+    a.from = a.from + ", revised by you";
+    session.record.amendments.set(i, a) or discard;
+    session.save_row(
+        core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+    );
+    session.say("proposal #" + to_string(id) + " revised; approve it when it reads right");
+}
+
+fn decide_amendment(session: Session, id: Int, approve: Bool) {
+    let i = session.record.amendment_index(id);
+    if i < 0 {
+        return;
+    }
+    let mut a = session.record.amendments.get(i) or core::Amendment { };
+    if a.state != core::ProposalState::Pending {
+        session.say(f"proposal #{id} is already {core::ProposalState::name(a.state)}");
+        return;
+    }
+    a.state = if approve {
+        core::ProposalState::Approved
+    } else {
+        core::ProposalState::Rejected
+    };
+    session.record.amendments.set(i, a) or discard;
+    session.save_row(
+        core::Row { kind: core::RowKind::Amendment, at: core::clock(), amendment: a },
+    );
+    if approve && a.kind != core::ProposalKind::Plan {
+        // the team's or a flow's: each line is the verb the person would have typed
+        session.plan_event(
+            a.conv,
+            "proposal",
+            "#" + to_string(id) + " approved by you: " + a.summary,
+        );
+        for line in std::str::lines(a.body) {
+            let t = std::str::trim(line);
+            if len(t) == 0 {
+                continue;
+            }
+            if a.kind == core::ProposalKind::Team {
+                meta_command(session, a.conv, t);
+                // one added by a proposal is there for the plan's steps: it does not
+                // check in by itself unless the proposal gives it a cadence
+                let who = core::team_line_name(t);
+                if std::str::starts_with(t, "add ")
+                    && !std::str::contains("\n" + a.body, "\nevery " + who + " ")
+                {
+                    meta_command(session, a.conv, "every " + who + " 0 0");
+                }
+            } else {
+                flow_command(session, a.conv, t);
+            }
+        }
+        session.say("proposal #" + to_string(id) + " applied");
+        return;
+    }
+    if approve {
+        let w = session.record.workflow_of(a.conv);
+        let c = session.record.conversations.get(
+            session.record.index_of(a.conv),
+        ) or core::Conversation { };
+        let wid = if c.mode == core::Mode::Goal { "goal" } else { w.id };
+        let _ = install_workflow(session,
+            a.conv,
+            wid,
+            a.steps_text,
+            "you, approving #" + to_string(id),
+        );
+        if c.mode == core::Mode::Goal && c.step_turn == 0 {
+            start_step(session, a.conv);
+        }
+    } else {
+        session.plan_event(a.conv, "amendment", "#" + to_string(id) + " rejected by you");
+    }
+    session.say(f"proposal #{id} {core::ProposalState::name(a.state)}");
+}
