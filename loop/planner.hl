@@ -215,11 +215,12 @@ fn on_title_delta(session: Session, d: model::StreamDelta) {
 }
 
 /// Under the dynamic workflow, the Plan step is still open: the planner
-/// reads the ask first and picks the workflow.
+/// reads the ask first and picks the workflow. A plan approved over it
+/// (`/plan`, a proposal) has closed it: the plan runs as approved.
 fn needs_plan(session: Session, id: String) -> Bool {
     let wf = session.record.workflow_of(id);
     let r = session.record.run_of(id);
-    return wf.id == "dynamic" && r.step == 0;
+    return wf.id == "dynamic" && r.step == 0 && !core::planned(wf);
 }
 
 /// Run 1 under dynamic: the planner analyzes the ask and picks a workflow

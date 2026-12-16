@@ -463,6 +463,18 @@ fn members_in(w: Workflow, r: Run, stage: Int, state: StepState) -> Int {
 
 /// Whether a workflow id names a flow the person chose (the catalog's or
 /// their own), as against the planner's own plans.
+/// Whether a dynamic workflow has been planned already: a plan approved
+/// over it (a later revision), or steps of its own in place of the
+/// template's Plan step. Its steps are the person's, to run as they are,
+/// never picked over again.
+fn planned(w: Workflow) -> Bool {
+    if w.id != "dynamic" {
+        return false;
+    }
+    let first = w.steps.at(0) or Step { };
+    return w.revision > 1 || (w.steps.count() > 0 && first.name != "Plan");
+}
+
 fn flow_chosen(id: String) -> Bool {
     return len(id) > 0 && id != "dynamic" && id != "goal" && id != "answer" && id != "custom";
 }
