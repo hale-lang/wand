@@ -1,0 +1,398 @@
+// Drawing: the header and the crumbs, the prompt and the command line, the transcript pane, graphs, logs and files, help, and the splash.
+
+fn draw_help(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    ui::draw_title(s, 0, y, w, "Help   esc to go back");
+    let mut row = y + 2;
+    s.put(2, row, "In a session", -1, -1, BOLD);
+    row = row + 1;
+    for line in std::str::lines(SESSION_KEYS) {
+        s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
+        row = row + 1;
+    }
+    row = row + 1;
+    s.put(2, row, "In the list of sessions", -1, -1, BOLD);
+    row = row + 1;
+    for line in std::str::lines(LIST_KEYS) {
+        s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
+        row = row + 1;
+    }
+    row = row + 1;
+    s.put(2, row, "/ commands   this session   (tab completes)", -1, -1, BOLD);
+    row = row + 1;
+    for line in std::str::lines(core::SESSION_COMMANDS) {
+        let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+        s.put(4, row, ui::fit("/" + name, 22), wand.pal.prompt, -1, 0);
+        s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
+        row = row + 1;
+        if row >= y + h - 1 {
+            break;
+        }
+    }
+    row = row + 1;
+    s.put(2, row, ": commands   wand, and the other sessions", -1, -1, BOLD);
+    row = row + 1;
+    for line in std::str::lines(core::WAND_COMMANDS) {
+        let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+        s.put(4, row, ui::fit(":" + name, 22), wand.pal.prompt, -1, 0);
+        s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
+        row = row + 1;
+        if row >= y + h - 1 {
+            break;
+        }
+    }
+}
+
+/// The command line over the top of the body: it wraps and grows downward
+/// as it is typed, and the palette of commands follows under it.
+fn draw_command_line(wand: Wand, s: tui::Screen, w: Int) {
+    let label = ui::line_label(wand.line);
+    let px = 2 + tui::str_width(label);
+    let avail = w - px - 1;
+    let text = wand.prompt_input.value;
+    let lines = if len(text) == 0 { 1 } else { ui::wrapped_count(text, avail) };
+    let most = ui::line_rows(wand.line);
+    let rows = if lines > most { most } else { lines };
+    s.fill(0, HEADER_ROWS, w, rows, -1);
+    s.put(1, HEADER_ROWS, label, wand.pal.prompt, -1, BOLD);
+    if len(text) == 0 {
+        wand.prompt_input.draw(s, px, HEADER_ROWS, avail);
+    } else {
+        let _ = ui::draw_wrapped_bg(
+            s,
+            px,
+            HEADER_ROWS,
+            avail,
+            text,
+            lines - rows,
+            rows,
+                -1,
+                -1,
+            0,
+        );
+        if wand.prompt_input.focus {
+            s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
+        }
+    }
+    if wand.line == ui::CommandLine::Revise {
+        s.fill(0, HEADER_ROWS + rows, w, 1, -1);
+        s.put(
+            1,
+            HEADER_ROWS + rows,
+            "enter saves  ·  ctrl-u clears  ·  a line break is \\n  ·  esc leaves it as it was",
+                -1,
+                -1,
+            DIM,
+        );
+    } else if ui::takes_command(wand.line) {
+        draw_palette(wand, s, HEADER_ROWS + rows, w);
+    }
+}
+
+/// The spell: the wand rises from the lower left for a few frames, sparks
+/// fly off its tip, then draw in to the middle where the name appears a
+/// letter at a time, with a word under it; all from the tick count and
+/// the clock, so a slow terminal still sees the whole of it.
+fn draw_splash(wand: Wand, s: tui::Screen, w: Int, h: Int) {
+    let since = core::clock() - wand.started;
+    if ui::splash_turned(since) && wand.splash_turn < 0 {
+        wand.splash_turn = wand.ticks; // the frame the sparks begin to draw in
+    }
+    ui::draw_splash(s, w, h, wand.ticks, since, wand.splash_turn);
+}
+
+/// Two lines of context on the left, key hints in the middle, the name
+/// on the right, as k9s lays its header out.
+fn draw_header(wand: Wand, s: tui::Screen, w: Int) {
+    // the tree of the agent followed, which an attach changes
+    let tree = if len(wand.workspace) > 1 { wand.workspace } else { std::env::var("PWD") };
+    ui::draw_header(s, w, tree, wand.settings, position_note(wand), wand.agent_down, wand.pal);
+}
+
+/// The prompt at the foot of the view: the prefix says which thread is
+/// listening, and what is typed wraps over up to five rows, its last
+/// rows shown so the cursor's line is on screen.
+fn draw_prompt(wand: Wand,
+    s: tui::Screen,
+    c: core::Conversation,
+    prefix: String,
+    px: Int,
+    avail: Int,
+    ask_y: Int,
+    ask_lines: Int,
+    ask_rows: Int,
+    w: Int
+) {
+    wand.ask_row = ask_y;
+    wand.ask_rows = ask_rows;
+    wand.ask.placeholder = wand.offer;
+    // the prompt line says which thread is listening; admin is unmistakable: a
+    // reversed band in the bad color across the whole box, whatever the theme
+    if c.admin {
+        s.fill(0, ask_y, w, ask_rows, wand.pal.bad);
+        s.put(1, ask_y, prefix, 231, wand.pal.bad, BOLD);
+        s.put(1 + tui::str_width(prefix) + 1, ask_y, ">", 231, wand.pal.bad, BOLD);
+    } else {
+        s.put(
+            1,
+            ask_y,
+            prefix,
+            if wand.focus == ui::Focus::Ask { wand.pal.prompt } else { -1 },
+                -1,
+            BOLD,
+        );
+    }
+    if len(wand.ask.value) == 0 {
+        wand.ask.draw(s, px, ask_y, avail);
+    } else {
+        // the last rows of the wrapped prompt, so the cursor's line is always on screen
+        let skip = ask_lines - ask_rows;
+        let fg = if c.admin { 231 } else { -1 };
+        let bg = if c.admin { wand.pal.bad } else { -1 };
+        let _ = ui::draw_wrapped_bg(
+            s,
+            px,
+            ask_y,
+            avail,
+            wand.ask.value,
+            skip,
+            ask_rows,
+            fg,
+            bg,
+            0,
+        );
+        if wand.ask.focus {
+            s.set_cursor(px + last_line_width(wand.ask.value, avail), ask_y + ask_rows - 1);
+        }
+    }
+}
+
+/// A graph in a pane: the session's run (`graph`), or one an agent posted (`graph[name]`).
+fn draw_graph_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int, name: String) {
+    let g = if len(name) == 0 {
+        core::run_graph(wand.record.workflow_of(wand.current), wand.record.run_of(wand.current))
+    } else {
+        core::Graph::api_decode(
+            wand.file_text_of(".wand/graphs/" + name + ".json"),
+        ) or core::Graph { }
+    };
+    let title = if len(name) == 0 {
+        "Graph · " + g.title
+    } else {
+        "Graph[" + name + "]" + (if len(g.title) > 0 { " · " + g.title } else { "" })
+    };
+    draw_pane_title(wand, s, x, y, w, title, false);
+    if g.nodes.count() == 0 {
+        let none = if len(name) == 0 {
+            "no steps yet"
+        } else {
+            "nothing posted as " + name + " yet (Admin::graph_set)"
+        };
+        s.put(x, y + 1, ui::fit(none, w), -1, -1, DIM);
+        return;
+    }
+    if ui::draw_graph(s, x, y + 1, w, h - 1, g, wand.pal) == 0 {
+        s.put(x, y + 1, ui::fit("too small for this graph", w), -1, -1, DIM);
+    }
+}
+
+/// A view of the event log: the events whose kind, thread, purpose or status
+/// holds one of the words, latest at the bottom.
+fn draw_log_pane(wand: Wand,
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    words: String,
+    focus: ui::Focus
+) {
+    let here = wand.focus == focus;
+    let back = if here { wand.pane_scroll } else { 0 };
+    draw_pane_title(wand, s, x, y, w, "Log[" + words + "]" + ui::scroll_hint(here, back), here);
+    // the newest events that match, after as many of them as the pane is scrolled back
+    let rows = h - 1;
+    let mut picked: bounded[core::TurnEvent; 64] = [];
+    let mut skip = back;
+    let mut i = conv_event_count(wand, wand.current);
+    while i > 0 && picked.count() < rows && picked.count() < 64 {
+        i = i - 1;
+        let e = conv_event_at(wand, wand.current, i);
+        if !ui::event_matches(e, words) {
+            continue;
+        }
+        if skip > 0 {
+            skip = skip - 1;
+        } else {
+            picked.push(e) or discard;
+        }
+    }
+    ui::draw_log(s, x, y + 1, w, picked, pal_of(wand, "events"));
+}
+
+/// The tail of a file in the agent's tree; focused, the arrows scroll it back.
+fn draw_file_pane(wand: Wand,
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    path: String,
+    title: String,
+    focus: ui::Focus
+) {
+    let here = wand.focus == focus;
+    let back = if here { wand.pane_scroll } else { 0 };
+    draw_pane_title(wand, s, x, y, w, title + ui::scroll_hint(here, back), here);
+    if !ui::path_in_tree(path) {
+        s.put(x, y + 1, ui::fit("a path inside the tree, without `..`", w), -1, -1, DIM);
+        return;
+    }
+    ui::draw_file(s, x, y + 1, w, h - 1, wand.file_text_of(path), back);
+}
+
+fn draw_transcript(wand: Wand, s: tui::Screen, y: Int, w: Int, rows: Int) {
+    let pal = pal_of(wand, "transcript");
+    let n = transcript_count(wand, wand.current);
+    if n == 0 {
+        s.put(wand.log_x, y, "nothing said yet", -1, -1, DIM);
+        return;
+    }
+    let width = w - 2 - ui::GUTTER;
+    // the window's top: where it was scrolled to, else the end
+    let mut top = wand.offset;
+    if top < 0 {
+        top = transcript_lines(wand, wand.current, width) - rows;
+    }
+    if top < 0 {
+        top = 0;
+    }
+    let mut above = 0; // rows of the entries before the window
+    let mut drawn = 0;
+    for at in 0..n {
+        if drawn >= rows {
+            break;
+        }
+        let e = transcript_at(wand, wand.current, at);
+        let lines = ui::entry_lines(e, width);
+        let gap = ui::gap_after(e);
+        if above + lines + gap <= top {
+            above = above + lines + gap; // the whole entry is above the window
+            continue;
+        }
+        let skip = top - above; // rows of this entry above the window
+        above = top;
+        let waiting = if e.kind == core::EventKind::Exit && len(e.detail) == 0 {
+            waiting_text(wand, e)
+        } else {
+            ""
+        };
+        drawn = drawn
+            + ui::draw_entry(
+                s,
+                wand.log_x,
+                y + drawn,
+                width,
+                rows - drawn,
+                e,
+                skip,
+                waiting,
+                len(wand.pov) > 0,
+                pal,
+            );
+        if gap > 0 && drawn < rows && skip <= lines {
+            drawn = drawn + 1; // the blank row after the entry
+        }
+    }
+}
+
+/// The commands the typed prefix matches, under the prompt line.
+fn draw_palette(wand: Wand, s: tui::Screen, y: Int, w: Int) {
+    let typed = std::str::trim(wand.prompt_input.value);
+    let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
+    let mut row = 0;
+    for line in std::str::lines(scope_commands(wand)) {
+        let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+        if len(word) > 0 && !std::str::starts_with(name, word) {
+            continue;
+        }
+        if row >= 10 {
+            break;
+        }
+        s.fill(0, y + row, w, 1, -1);
+        s.put(
+            3,
+            y + row,
+            ui::fit(ui::line_label(wand.line) + name, 20),
+            if row == 0 && len(word) > 0 { wand.pal.prompt } else { -1 },
+                -1,
+            0,
+        );
+        s.put(24, y + row, ui::fit(about, w - 25), -1, -1, DIM);
+        row = row + 1;
+    }
+}
+
+fn draw_crumbs(wand: Wand, s: tui::Screen, y: Int, w: Int) {
+    s.fill(0, y, w, 1, -1);
+    if wand.asks.waiting() {
+        let typing = wand.view == View::Conversation
+            && wand.focus == ui::Focus::Ask
+            && len(wand.ask.value) > 0;
+        s.put(
+            1,
+            y,
+            ui::fit(ui::ask_text(wand.asks.pending, typing), w - 2),
+            wand.pal.prompt,
+                -1,
+            BOLD,
+        );
+        return;
+    }
+    let strip = pal_of(wand, "strip");
+    if wand.view == View::Conversation && len(wand.flash) == 0 {
+        // the status bar: each fact in its own colour from the strip's palette
+        let c = wand.record.conversations.get(
+            wand.record.index_of(wand.current),
+        ) or core::Conversation { };
+        let status = ui::Status {
+            conversation: c,
+            workflow: wand.record.workflow_of(wand.current),
+            run: wand.record.run_of(wand.current),
+            approve: wand.settings.approve,
+            queued: wand.queued,
+            target: target(wand, c.role),
+            tokens: session_tokens(wand, wand.current),
+        };
+        ui::draw_segs(s, y, w, ui::status_segs(status, strip));
+    }
+    ui::draw_crumbs(s, y, crumbs(wand), wand.flash, strip.prompt, wand.pal.prompt);
+}
+
+/// Where the person is, outermost first: the list they came from, the
+/// session when the page is one of a session's, and the page.
+fn crumbs(wand: Wand) -> bounded[String; 6] {
+    let mut crumbs: bounded[String; 6] = [];
+    crumbs.push(if wand.view == View::Events { "events" } else { "conversations" }) or discard;
+    let of_session = match wand.view {
+        .Conversation | .Config | .Turn | .Workflow | .Event | .Tool -> true,
+        _ -> false,
+    };
+    if of_session {
+        crumbs.push(wand.current) or discard;
+    }
+    let page = match wand.view {
+        .Workflow -> "workflow",
+        .Review -> "review",
+        .Turn -> f"turn #{wand.open_turn}",
+        .Setup -> "setup",
+        .Config -> "config",
+        .Settings -> "settings",
+        .Tool -> wand.open_tool,
+        .Event -> "event",
+        _ -> "",
+    };
+    if len(page) > 0 {
+        crumbs.push(page) or discard;
+    }
+    return crumbs;
+}

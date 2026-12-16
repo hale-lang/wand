@@ -1,0 +1,253 @@
+// The agents on this host and on others: listing them, following one, stopping one, and the usage page.
+
+fn host_row(wand: Wand, row: Int) -> core::HostConv {
+    return wand.host_convs.get(wand.host_order.get(row) or - 1) or core::HostConv { };
+}
+
+fn draw_everywhere(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let n = wand.host_order.len();
+    let mut list = ui::host_listing(n, w);
+    list.first = ui::window_first(wand.host_sel, ui::listing_room(h));
+    let here = core::tree_canon(wand.workspace);
+    let now = core::clock();
+    for at in list.first..n {
+        let c = host_row(wand, at);
+        list.rows.push(ui::host_cells(c, now)) or { break; };
+        list.shades.push(
+            if c.tree == here { ui::Shade::Plain } else { ui::Shade::Dim },
+        ) or discard;
+    }
+    if n > 0 {
+        list.foot = host_row(wand, wand.host_sel).tree;
+    }
+    ui::draw_listing(s, y, w, h, list, wand.host_sel, wand.pal);
+}
+
+fn everywhere_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = wand.host_order.len();
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = if wand.back == View::Everywhere {
+            View::Conversations
+        } else {
+            wand.back
+        };
+        return false;
+    }
+    if ui::down(e) && wand.host_sel + 1 < n {
+        wand.host_sel = wand.host_sel + 1;
+    }
+    if ui::up(e) && wand.host_sel > 0 {
+        wand.host_sel = wand.host_sel - 1;
+    }
+    if ui::typed(e, b'r') {
+        wand.open_everywhere();
+    }
+    if ui::pressed(e, ui::Key::Enter) && n > 0 {
+        let c = host_row(wand, wand.host_sel);
+        if c.tree == core::tree_canon(wand.workspace) && !wand.offline {
+            wand.send("", "open " + c.id);
+            wand.view = View::Conversation;
+            return false;
+        }
+        // another tree: an agent live there takes the screen; else its record, read-only
+        for id in core::registered(wand.agents_root) {
+            let mut r = core::read_record(wand.agents_root, id);
+            if core::tree_canon(r.workspace) == c.tree && core::alive(r) {
+                r.session = c.id;
+                wand.attach(r);
+                return false;
+            }
+        }
+        wand.offline = true;
+        wand.workspace = c.tree;
+        wand.record.clear();
+        wand.record.load_at(c.tree + "/.wand", true);
+        wand.current = c.id;
+        wand.view = View::Conversation;
+        wand.say_flash(
+            "no agent is live in " + core::tree_short(c.tree) + ": its record is read-only",
+        );
+    }
+    return false;
+}
+
+fn draw_agents(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let n = wand.agents.len();
+    let mut list = ui::agents_listing(wand.agents_root, n, w);
+    list.first = ui::window_first(wand.agent_sel, ui::listing_room(h));
+    let now = core::clock();
+    for at in list.first..n {
+        let r = wand.agents.get(at) or core::AgentRecord { };
+        list.rows.push(ui::agent_cells(r, now)) or { break; };
+        list.shades.push(if r.live { ui::Shade::Plain } else { ui::Shade::Gone }) or discard;
+    }
+    ui::draw_listing(s, y, w, h, list, wand.agent_sel, wand.pal);
+}
+
+/// An agent of the last listing, by id; an empty record when none.
+fn listed(wand: Wand, id: String) -> core::AgentRecord {
+    let n = wand.agents.len();
+    let mut i = 0;
+    while i < n {
+        let r = wand.agents.get(i) or core::AgentRecord { };
+        if r.id == id {
+            return r;
+        }
+        i = i + 1;
+    }
+    return core::AgentRecord { };
+}
+
+/// `:stop [id]`: end an agent, the one followed or the one named; it
+/// settles its record and leaves the registry's record marked ended.
+fn stop_agent(wand: Wand, arg: String) {
+    let id = std::str::trim(arg);
+    if len(id) == 0 {
+        if wand.offline {
+            wand.say_flash("no agent is followed");
+            return;
+        }
+        wand.send("", "quit");
+        wand.owns_agent = false;
+        wand.say_flash("stopping the agent followed");
+        return;
+    }
+    let r = core::read_record(wand.agents_root, id);
+    if len(r.id) == 0 {
+        wand.say_flash("no agent registered as " + id);
+        return;
+    }
+    if core::is_set(r.ended) {
+        wand.say_flash(id + " has ended already");
+        return;
+    }
+    wand.stop_when_attached = true;
+    wand.attach(r);
+}
+
+/// Enter follows a live agent, or opens a gone one's record in place.
+fn usage_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = wand.back;
+        return false;
+    }
+    if ui::typed(e, b'r') {
+        wand.usage = core::week_usage(core::clock());
+    }
+    return false;
+}
+
+/// The week per gateway: a bar a day against the row's own busiest day,
+/// the tokens under it, then the totals; `all` first.
+fn draw_usage(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    ui::draw_usage_page(s, y, w, h, wand.usage, pal_of(wand, "strip"));
+}
+
+fn agents_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = wand.agents.len();
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = wand.back;
+        return false;
+    }
+    if ui::down(e) && wand.agent_sel + 1 < n {
+        wand.agent_sel = wand.agent_sel + 1;
+    }
+    if ui::up(e) && wand.agent_sel > 0 {
+        wand.agent_sel = wand.agent_sel - 1;
+    }
+    if ui::typed(e, b'r') {
+        wand.load_agents();
+    }
+    if ui::pressed(e, ui::Key::Enter) && n > 0 {
+        let r = wand.agents.get(wand.agent_sel) or core::AgentRecord { };
+        if r.live {
+            wand.attach(r);
+            return false;
+        }
+        // a gone agent: its record as it was left, read-only, in this screen
+        wand.offline = true;
+        wand.workspace = r.workspace;
+        wand.record.clear();
+        wand.record.load_at(r.workspace + "/.wand", true);
+        wand.current = if len(r.session) > 0 { r.session } else { wand.record.most_recent() };
+        wand.view = if len(wand.current) > 0 {
+            View::Conversation
+        } else {
+            View::Conversations
+        };
+        wand.say_flash("agent " + r.id + " is gone; its record is read-only");
+        return false;
+    }
+    return false;
+}
+
+/// The link hears the agent: ask for the record, then for the session
+/// named, or a new one. Heard again after a reconnect, only the record.
+/// The agent's hub closed and did not open again: nothing in flight will
+/// move, and the screen says so and stops spinning.
+fn on_dropped(wand: Wand) {
+    wand.agent_down = true;
+    wand.say_flash("the agent is gone: its connection closed and it does not answer");
+}
+
+/// The newest untitled session without a turn, or nothing.
+fn empty_session(wand: Wand) -> String {
+    let n = wand.record.conversations.len();
+    let mut i = n - 1;
+    while i >= 0 {
+        let c = wand.record.conversations.get(i) or core::Conversation { };
+        if core::untitled(c.title) && wand.record.turn_count(c.id) == 0 {
+            return c.id;
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+/// The gateway and model behind a role, for a label.
+fn target(wand: Wand, role: String) -> String {
+    let ep = core::endpoint_for(wand.settings, role);
+    let m = core::model_for(wand.settings, role);
+    return core::Backend::name(ep.backend) + "/" + (if len(m) > 0 { m } else { ep.name });
+}
+
+/// The screen wrote the settings file: the session reads it again.
+fn reload_session(wand: Wand) {
+    wand.send("", "settings reload");
+}
+
+/// Follow another agent, by id, if it is listed and has not ended.
+fn follow_agent(wand: Wand, id: String) {
+    if wand.nerves {
+        let r = listed(wand, id);
+        if len(r.id) == 0 {
+            wand.say_flash("no agent " + id + " in the last listing; :agents lists them");
+        } else {
+            wand.attach(r);
+        }
+        return;
+    }
+    if !std::io::fs::file_exists(core::record_path(wand.agents_root, id)) {
+        wand.say_flash("no agent " + id + " here; :agents lists them");
+        return;
+    }
+    let r = core::read_record(wand.agents_root, id);
+    if core::is_set(r.ended) {
+        wand.say_flash("agent " + id + " has ended; open its record from :agents");
+    } else {
+        wand.attach(r); // whether it answers, the link will say
+    }
+}
+
+/// A thread's reasoning as it streams: one event per run, growing. Returns
+/// how many chars it holds now.
+fn target_id(wand: Wand) -> String {
+    // a page opened from a session acts on that session, not on the list's row
+    if wand.view == View::Conversation || wand.view == View::Config || wand.view == View::Person
+        || wand.view == View::Hat || wand.view == View::Hats || wand.view == View::Rostered
+        || wand.view == View::Roster
+    {
+        return wand.current;
+    }
+    return visible_id(wand, wand.selected);
+}

@@ -1,0 +1,256 @@
+// The guided setup: backend, address, key, a test of the gateway, the roles, and taste (approve mode, theme, layout), a step a screen. Each function acts on the screen it is given.
+
+/// Open the walk at its first step. `reconfigure` is true from `/setup`
+/// on a harness that already has a backend: esc then leaves instead of
+/// stepping back past the start.
+// @unbounded: one walk per command the person types
+@unbounded
+fn open_setup(wand: Wand, reconfigure: Bool) {
+    wand.setup = core::Setup { reconfigure: reconfigure };
+    wand.setup.pick = core::word_index(
+        core::SETUP_BACKENDS,
+        core::Backend::name(wand.settings.backend),
+    );
+    wand.editing = false;
+    wand.edit.set_focus(false);
+    wand.back = if reconfigure { wand.view } else { View::Conversations };
+    wand.view = View::Setup;
+    wand.ask.set_focus(false);
+}
+
+/// Leave the walk: to a session when there is one, else make the first.
+fn close_setup(wand: Wand) {
+    wand.editing = false;
+    wand.edit.set_focus(false);
+    if wand.record.conversations.len() > 0 {
+        wand.send(
+            "",
+            "open "
+                + (
+                    if len(wand.current) > 0 { wand.current } else { wand.record.most_recent() }
+                ),
+        );
+    } else {
+        wand.send("", "new");
+    }
+}
+
+/// The options of a step with a list, space-separated; "" when the step has none.
+fn setup_options(wand: Wand) -> String {
+    return core::setup_options(wand.setup.step, defined_themes(wand));
+}
+
+fn setup_key(wand: Wand, e: tui::Event) -> Bool {
+    let st = wand.setup.step;
+    if wand.editing {
+        setup_edit_key(wand, e, st);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Esc) {
+        setup_back(wand, st);
+        return false;
+    }
+    let n = core::word_count(setup_options(wand));
+    if ui::down(e) {
+        if n > 0 && wand.setup.pick + 1 < n {
+            wand.setup.pick = wand.setup.pick + 1;
+        }
+        return false;
+    }
+    if ui::up(e) {
+        if wand.setup.pick > 0 {
+            wand.setup.pick = wand.setup.pick - 1;
+        }
+        return false;
+    }
+    if st == core::SetupStep::Roles && cycles(e) {
+        // the selected role takes the next (or previous) listed model
+        save_and_adopt(wand,
+            core::role_cycled(
+                wand.settings,
+                wand.setup.models,
+                wand.setup.pick,
+                ui::pressed(e, ui::Key::Left),
+            ),
+        );
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Char)
+        && e.ch == b'e'
+        && (st == core::SetupStep::Address || st == core::SetupStep::Key)
+    {
+        setup_edit(wand, st);
+        return false;
+    }
+    if ui::typed(e, b'r') && st == core::SetupStep::Test {
+        setup_test(wand);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        setup_enter(wand, st);
+    }
+    return false;
+}
+
+/// A key while the address or the key slot is typed: enter keeps it and
+/// goes on, esc leaves it.
+fn setup_edit_key(wand: Wand, e: tui::Event, st: core::SetupStep) {
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.editing = false;
+        wand.edit.set_focus(false);
+        return;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        let typed = std::str::trim(wand.edit.value);
+        wand.editing = false;
+        wand.edit.set_focus(false);
+        save_and_adopt(wand, core::setup_typed(wand.settings, st, typed));
+        setup_advance(wand);
+        return;
+    }
+    if clears(e) {
+        wand.edit.set_value("");
+    } else {
+        wand.edit.handle(e);
+    }
+}
+
+/// Esc in the walk: a step back, or out from its first step once a backend is set.
+fn setup_back(wand: Wand, st: core::SetupStep) {
+    if st == core::SetupStep::Backend
+        || (wand.setup.reconfigure && st == core::SetupStep::Address)
+    {
+        if wand.settings.backend == core::Backend::None {
+            wand.say_flash("wand needs a backend before it can do anything; pick one");
+            return;
+        }
+        close_setup(wand);
+        return;
+    }
+    wand.setup.step = core::setup_before(st);
+    wand.setup.pick = setup_pick_for(wand, wand.setup.step);
+}
+
+/// Enter in the walk: take the pick and go on, or the step's own action.
+fn setup_enter(wand: Wand, st: core::SetupStep) {
+    match st {
+        .Backend | .Approve | .Theme | .Layout -> {
+            save_and_adopt(wand,
+                core::setup_chosen(wand.settings, st, wand.setup.pick, setup_options(wand)),
+            );
+            setup_advance(wand);
+        },
+        .Address | .Key -> {
+            // enter keeps what is there when it is filled, else edits it
+            let filled = if st == core::SetupStep::Address {
+                len(wand.settings.base) > 0
+            } else {
+                len(wand.settings.key_slot) > 0
+            };
+            if filled {
+                setup_advance(wand);
+            } else {
+                setup_edit(wand, st);
+            }
+        },
+        .Test -> {
+            if wand.setup.test == "ok" {
+                setup_advance(wand);
+            } else if wand.setup.test == "asking…" {
+                wand.say_flash("still asking the gateway");
+            } else {
+                setup_test(wand);
+            }
+        },
+        .Roles -> {
+            setup_advance(wand);
+        },
+        .Done -> {
+            close_setup(wand);
+        },
+    }
+}
+
+/// Start editing the address or the key slot.
+fn setup_edit(wand: Wand, st: core::SetupStep) {
+    wand.edit.set_value(
+        if st == core::SetupStep::Address {
+            wand.settings.base
+        } else {
+            wand.settings.key_slot
+        },
+    );
+    wand.edit.set_focus(true);
+    wand.editing = true;
+}
+
+/// Ask the streamer for the gateway's listing.
+fn setup_test(wand: Wand) {
+    if len(wand.settings.base) == 0 {
+        wand.say_flash("no address yet");
+        return;
+    }
+    wand.setup.test = "asking…";
+    wand.setup.models = "";
+    reload_session(wand);
+    wand.send("", "setup " + wand.settings.base + " " + wand.settings.key_slot);
+}
+
+/// A screen that asked its agent to quit waits, a few seconds at most, for
+/// the agent's record to say it ended, so the ask is not lost with the
+/// screen; the caller carries it meanwhile on its own thread.
+fn await_agent_end(wand: Wand) {
+    if !wand.quit_sent || len(wand.agent_id) == 0 {
+        return;
+    }
+    let mut tries = 0;
+    while tries < 80 {
+        let r = core::read_record(wand.agents_root, wand.agent_id);
+        if core::is_set(r.ended) {
+            return;
+        }
+        std::time::sleep(50ms);
+        tries = tries + 1;
+    }
+}
+
+fn save_and_adopt(wand: Wand, next: core::Settings) {
+    let why = core::save_settings(next);
+    if len(why) > 0 {
+        wand.say_flash(why);
+    }
+    wand.adopt(next);
+    if !wand.offline {
+        wand.send("", "settings"); // the agent reads the file again
+    }
+}
+
+fn setup_advance(wand: Wand) {
+    if wand.setup.step != core::SetupStep::Done {
+        wand.setup.step = core::setup_after(wand.setup.step);
+        wand.setup.pick = setup_pick_for(wand, wand.setup.step);
+        if wand.setup.step == core::SetupStep::Test && wand.setup.test != "ok" {
+            setup_test(wand);
+        }
+    }
+}
+
+/// Where the highlight starts on a step: on what is set now.
+fn setup_pick_for(wand: Wand, step: core::SetupStep) -> Int {
+    return core::setup_pick(wand.settings, step, defined_themes(wand));
+}
+
+fn draw_setup(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    ui::draw_setup_page(
+        s,
+        y,
+        w,
+        h,
+        wand.setup,
+        wand.settings,
+        setup_options(wand),
+        wand.editing,
+        wand.edit,
+        wand.pal,
+    );
+}

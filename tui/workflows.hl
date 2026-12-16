@@ -1,0 +1,326 @@
+// Workflows on the screen: the plan as a strip and a pane, a workflow's page, and the review of what is proposed.
+
+/// A session's workflow at its latest revision.
+fn workflow_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = wand.back;
+        wand.back = View::Conversations;
+        return false;
+    }
+    return false;
+}
+
+fn draw_workflow(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    ui::draw_workflow_page(
+        s,
+        y,
+        w,
+        wand.current,
+        wand.record.workflow_of(wand.current),
+        wand.record.run_of(wand.current),
+        wand.record.pending_amendments(wand.current),
+        wand.pal,
+    );
+}
+
+fn review_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = wand.record.amendments.len();
+    if ui::pressed(e, ui::Key::Esc) {
+        if wand.open_amendment > 0 {
+            wand.open_amendment = 0;
+            return false;
+        }
+        wand.view = wand.back;
+        wand.back = View::Conversations;
+        return false;
+    }
+    if wand.open_amendment > 0 {
+        if ui::typed(e, b'a') {
+            wand.send("", "decide " + to_string(wand.open_amendment) + " approve");
+            wand.open_amendment = 0;
+        }
+        if ui::typed(e, b'x') {
+            wand.send("", "decide " + to_string(wand.open_amendment) + " reject");
+            wand.open_amendment = 0;
+        }
+        if ui::typed(e, b'e') {
+            // e: rewrite it on one line before approving, a line break written \n
+            let a = wand.record.amendments.get(
+                wand.record.amendment_index(wand.open_amendment),
+            ) or core::Amendment { };
+            if a.state == core::ProposalState::Pending {
+                wand.line = ui::CommandLine::Revise;
+                wand.prompt_input.set_value(
+                    std::str::replace(
+                        if a.kind == core::ProposalKind::Plan { a.steps_text } else { a.body },
+                        "\n",
+                        "\\n",
+                    ),
+                );
+                wand.prompt_input.set_focus(true);
+            }
+        }
+        return false;
+    }
+    if ui::down(e) {
+        if wand.amend_sel + 1 < n {
+            wand.amend_sel = wand.amend_sel + 1;
+        }
+    }
+    if ui::up(e) {
+        if wand.amend_sel > 0 {
+            wand.amend_sel = wand.amend_sel - 1;
+        }
+    }
+    if ui::pressed(e, ui::Key::Enter) && n > 0 {
+        let a = wand.record.amendments.get(wand.amend_sel) or core::Amendment { };
+        wand.open_amendment = a.id;
+        wand.current = a.conv;
+    }
+    return false;
+}
+
+fn draw_review(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    if wand.open_amendment > 0 {
+        let a = wand.record.amendments.get(
+            wand.record.amendment_index(wand.open_amendment),
+        ) or core::Amendment { };
+        ui::draw_proposal(
+            s,
+            y,
+            w,
+            h,
+            a,
+            wand.record.workflow_of(a.conv),
+            ui::session_people(wand.record, a.conv),
+            wand.pal,
+        );
+        return;
+    }
+    let n = wand.record.amendments.len();
+    let mut list = ui::proposals_listing(n, wand.record.pending_amendments(""));
+    list.first = ui::window_first(wand.amend_sel, ui::listing_room(h));
+    for at in list.first..n {
+        let a = wand.record.amendments.get(at) or core::Amendment { };
+        list.rows.push(ui::proposal_cells(a)) or { break; };
+        list.shades.push(if a.state == core::ProposalState::Pending {
+            ui::Shade::Plain
+        } else {
+            ui::Shade::Dim
+        }) or discard;
+    }
+    ui::draw_listing(s, y, w, h, list, wand.amend_sel, wand.pal);
+}
+
+/// Whether the layout in force shows the plan now: a `flow` or `strip` pane
+/// whose own condition, and every split's above it, holds.
+fn plan_in_layout(wand: Wand, total_w: Int, goal: Bool) -> Bool {
+    for n in wand.lay.nodes {
+        if n.kind != "pane" || (n.name != "flow" && n.name != "strip") {
+            continue;
+        }
+        let mut shown = node_shown(wand, n, total_w, goal);
+        let mut up = n.parent;
+        let mut hops = 0;
+        while shown && up >= 0 && hops < 8 {
+            let par = wand.lay.nodes.at(up) or core::LayoutNode { };
+            shown = node_shown(wand, par, total_w, goal);
+            up = par.parent;
+            hops = hops + 1;
+        }
+        if shown {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// One line under the title: the goal, how far the plan is, and who is at work.
+fn draw_goal_line(wand: Wand, s: tui::Screen, y: Int, w: Int, c: core::Conversation) {
+    let wf = wand.record.workflow_of(c.id);
+    let r = wand.record.run_of(c.id);
+    let n = wf.steps.count();
+    let mut done = 0;
+    for st in r.states {
+        if st == core::StepState::Done {
+            done = done + 1;
+        }
+    }
+    let busy = wand.record.threads_in_flight(c.id);
+    let tail = "  ·  " + to_string(done) + "/" + to_string(n)
+        + (if len(busy) > 0 { "  ·  ◐ " + std::str::replace(busy, ",", " ") } else { "" });
+    let head = if c.mode == core::Mode::Goal && len(c.goal) > 0 {
+        "Goal: " + std::str::replace(c.goal, "\n", " ")
+    } else {
+        wf.id + "@" + to_string(wf.revision)
+    };
+    let room = w - 4 - tui::str_width(tail);
+    s.put(
+        2,
+        y,
+        ui::fit(head, if room > 10 { room } else { 10 }),
+            -1,
+            -1,
+        if c.mode == core::Mode::Goal { BOLD } else { DIM },
+    );
+    s.put(
+        2 + tui::str_width(ui::fit(head, if room > 10 { room } else { 10 })),
+        y,
+        tail,
+        pal_of(wand, "strip").prompt,
+            -1,
+        0,
+    );
+}
+
+/// The workflow as a pipeline across the screen: every step in order with
+/// its state, the active one lit, the performer under each.
+///
+///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
+///     planner      assignee         reviewer      lead
+fn draw_workflow_strip(wand: Wand, s: tui::Screen, x0: Int, y: Int, w: Int) {
+    ui::draw_strip(
+        s,
+        x0,
+        y,
+        w,
+        wand.record.workflow_of(wand.current),
+        wand.record.run_of(wand.current),
+        pal_of(wand, "strip"),
+    );
+}
+
+/// The plan as a graph down the side column: one line per step, a stage's
+/// members bracketed together, the active step lit, what a done step found
+/// in grey after it, a route's targets and a loop's turn marked.
+fn draw_flow_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+    let flow = wand.record.workflow_of(wand.current);
+    let r = wand.record.run_of(wand.current);
+    draw_pane_title(wand, s, x, y, w, ui::flow_title(flow, r), wand.focus == ui::Focus::Flow);
+    ui::draw_flow(s, x, y + 1, w, h - 1, flow, r, pal_of(wand, "flow"));
+}
+
+fn flow_pane_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::pressed(e, ui::Key::Enter) {
+        wand.back = wand.view;
+        wand.view = View::Workflow;
+    }
+    return false;
+}
+
+fn matches(wand: Wand, c: core::Conversation) -> Bool {
+    if len(wand.filter) == 0 {
+        return true;
+    }
+    return std::str::contains(c.title, wand.filter) || std::str::contains(c.id, wand.filter);
+}
+
+fn visible_count(wand: Wand) -> Int {
+    let n = wand.record.conversations.len();
+    let mut count = 0;
+    let mut i = 0;
+    while i < n {
+        let c = wand.record.conversations.get(i) or core::Conversation { id: "" };
+        if matches(wand, c) {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+/// The id of the `k`th visible conversation, or "".
+fn visible_id(wand: Wand, k: Int) -> String {
+    let n = wand.record.conversations.len();
+    let mut seen = 0;
+    let mut i = 0;
+    while i < n {
+        let c = wand.record.conversations.get(i) or core::Conversation { id: "" };
+        if matches(wand, c) {
+            if seen == k {
+                return c.id;
+            }
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn draw_conversations(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let mut list = ui::conversations_listing(wand.filter, visible_count(wand), w);
+    list.first = ui::window_first(wand.selected, ui::listing_room(h));
+    let now = core::clock();
+    let mut seen = 0;
+    for at in 0..wand.record.conversations.len() {
+        let c = wand.record.conversations.get(at) or core::Conversation { id: "" };
+        if !matches(wand, c) {
+            continue;
+        }
+        if seen >= list.first {
+            list.rows.push(ui::conversation_cells(c, now)) or { break; };
+        }
+        seen = seen + 1;
+    }
+    ui::draw_listing(s, y, w, h, list, wand.selected, wand.pal);
+}
+
+/// The conversation: the transcript on the left (entries and exits), and
+/// on the right the turns above the toolset. Below, the prompt line. On a
+/// narrow terminal the right column is dropped; tab still reaches it.
+/// The session: its title, the workflow strip (where we are), then the
+/// transcript on the left and, on the right, the turns above the toolset.
+/// Below, the prompt line. On a narrow terminal the right column is
+/// dropped; tab still reaches it.
+fn draw_conversation(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let i = wand.record.index_of(wand.current);
+    let c = wand.record.conversations.get(i) or core::Conversation {
+        id: wand.current,
+        title: "?",
+    };
+    ui::draw_title(
+        s,
+        0,
+        y,
+        w,
+        ui::conversation_title(
+            c,
+            wand.record.turn_count(c.id),
+            wand.record.pending_amendments(c.id),
+        ),
+    );
+    wand.layout_in_force();
+    // when the layout shows the plan (the flow pane, or the strip as a pane of its
+    // own), the strip across the top would say it twice: one line says where the
+    // session stands instead, and the panes get the rows back
+    let goal = c.mode == core::Mode::Goal
+        && wand.record.workflow_of(wand.current).steps.count() > 0;
+    let plan_shown = w >= 100 && plan_in_layout(wand, w, goal);
+    if plan_shown {
+        draw_goal_line(wand, s, y + 1, w, c);
+    } else {
+        draw_workflow_strip(wand, s, 0, y + 1, w);
+    }
+    let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
+    // the prompt wraps and grows downward as it is typed, up to five rows; the
+    // panes above give the room
+    let prefix = ui::prompt_prefix(c, pov_person(wand).name);
+    let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
+    let avail = w - px - 1;
+    let ask_lines = if len(wand.ask.value) == 0 {
+        1
+    } else {
+        ui::wrapped_count(wand.ask.value, avail)
+    };
+    let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
+    let ask_y = y + h - ask_rows;
+    let pane_h = ask_y - top - 1;
+    forget_places(wand);
+    if w < 100 {
+        // too narrow for splits: the transcript alone
+        place_pane(wand, s, core::LayoutNode { name: "transcript" }, 0, top, w, pane_h);
+    } else {
+        place(wand, s, 0, 0, top, w, pane_h, w, goal, 0);
+    }
+    draw_prompt(wand, s, c, prefix, px, avail, ask_y, ask_lines, ask_rows, w);
+}

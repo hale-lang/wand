@@ -1,0 +1,838 @@
+// Keys, the mouse and the command line: where a key goes, what a click hits, the prompt and its recall, and the screen's own commands.
+
+/// The separator between the transcript and the right column can be
+/// dragged; the wheel scrolls the transcript. x and y are 1-based cells.
+fn mouse(wand: Wand, e: tui::Event, s: tui::Screen) {
+    if wand.view != View::Conversation {
+        return;
+    }
+    let w = s.w;
+    let left = wand.sep_left;
+    let sep = wand.sep_x; // 0-based column of the draggable divider; -1 when the layout has none
+    if e.btn == "left" && sep >= 0 && e.x - 1 >= sep - 1 && e.x - 1 <= sep + 1 {
+        wand.dragging = true;
+        return;
+    }
+    if e.btn == "left" && grab_boundary(wand, e.x - 1, e.y - 1) {
+        return;
+    }
+    if e.btn == "move" && wand.holding {
+        drag_boundary(wand, e.x - 1, e.y - 1);
+        return;
+    }
+    if e.btn == "release" {
+        wand.dragging = false;
+        if wand.holding {
+            drop_boundary(wand);
+        }
+        return;
+    }
+    if e.btn == "move" && wand.dragging {
+        let mut next = if left { e.x } else { w - (e.x - 1) };
+        if next < 24 {
+            next = 24;
+        }
+        if next > w - 30 {
+            next = w - 30;
+        }
+        wand.side_w = next;
+        return;
+    }
+    if e.btn == "wheel_up" {
+        scroll(wand, -3, s);
+    }
+    if e.btn == "wheel_down" {
+        scroll(wand, 3, s);
+    }
+    if e.btn == "left" {
+        click(wand, e, sep, 0);
+    }
+}
+
+/// A click selects what it lands on; a second click on the selected row
+/// opens it. In the toolset, shift-click extends the marked range and
+/// ctrl-click toggles one mark.
+fn click(wand: Wand, e: tui::Event, sep: Int, side: Int) {
+    let x0 = e.x - 1;
+    let y0 = e.y - 1;
+    for b in wand.bar_hits {
+        if b.y == y0 && x0 >= b.x0 && x0 < b.x1 {
+            open_bar(wand, b);
+            return;
+        }
+    }
+    if y0 >= wand.ask_row && y0 < wand.ask_row + wand.ask_rows {
+        wand.focus = ui::Focus::Ask;
+        wand.ask.set_focus(true);
+        return;
+    }
+    let in_tools = x0 >= wand.tools_x0 && x0 < wand.tools_x1;
+    let in_events = x0 >= wand.events_x0 && x0 < wand.events_x1;
+    let tool_row = y0 - (wand.tools_y + 1);
+    if in_tools && tool_row >= 0 && tool_row < wand.tools_rows {
+        let idx = wand.tools_first + tool_row;
+        if idx >= shown_len(wand) {
+            return;
+        }
+        let was = wand.focus;
+        wand.focus = ui::Focus::Tools;
+        wand.ask.set_focus(false);
+        if e.shift {
+            wand.marks.extend_to(idx, shown_names(wand));
+            return;
+        }
+        if e.ctrl {
+            wand.marks.sel = idx;
+            wand.marks.toggle(shown_names(wand));
+            return;
+        }
+        if was == ui::Focus::Tools && wand.marks.sel == idx {
+            let _ = tools_pane_key(wand, tui::Event { kind: "key", key: "enter" });
+            return;
+        }
+        wand.marks.sel = idx;
+        wand.marks.anchor = -1;
+        return;
+    }
+    let event_row = y0 - (wand.events_y + 1);
+    if in_events && event_row >= 0 && event_row < wand.events_rows {
+        let idx = wand.events_first + event_row;
+        if idx >= conv_event_count(wand, wand.current) {
+            return;
+        }
+        let was = wand.focus;
+        wand.focus = ui::Focus::Events;
+        wand.ask.set_focus(false);
+        if was == ui::Focus::Events && wand.ev_sel == idx {
+            let _ = events_pane_key(wand, tui::Event { kind: "key", key: "enter" });
+            return;
+        }
+        wand.ev_sel = idx;
+    }
+    wand.focus = ui::Focus::Transcript;
+    wand.ask.set_focus(false);
+}
+
+/// The right column's width: dragged, else a third; none under 100 columns.
+fn side_width(wand: Wand, w: Int) -> Int {
+    if w < 100 {
+        return 0;
+    }
+    if wand.side_w > 0 {
+        if wand.side_w > w - 30 {
+            return w - 30;
+        }
+        return wand.side_w;
+    }
+    return w / 3;
+}
+
+/// Open the command line: a filter starts from the one in force.
+fn open_prompt(wand: Wand, kind: ui::CommandLine) -> Bool {
+    wand.line = kind;
+    wand.prompt_input.set_value(if kind == ui::CommandLine::Filter { wand.filter } else { "" });
+    wand.prompt_input.set_focus(true);
+    return false;
+}
+
+fn close_prompt(wand: Wand) {
+    wand.line = ui::CommandLine::Closed;
+    wand.prompt_input.set_focus(false);
+    wand.prompt_input.set_value("");
+}
+
+fn prompt_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::pressed(e, ui::Key::Esc) {
+        if wand.line == ui::CommandLine::Filter {
+            wand.filter = "";
+        }
+        close_prompt(wand);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        let text = std::str::trim(wand.prompt_input.value);
+        let kind = wand.line;
+        close_prompt(wand);
+        return match kind {
+            .Filter -> {
+                wand.filter = text;
+                wand.selected = 0;
+                false
+            },
+            .Revise -> {
+                if len(text) > 0 && wand.open_amendment > 0 {
+                    wand.send(
+                        "",
+                        "revise " + to_string(wand.open_amendment) + " "
+                            + std::str::replace(text, "\\n", "\n"),
+                    );
+                }
+                false
+            },
+            .Wand | .Session -> command(wand, ui::line_label(kind), text),
+            .Closed -> false,
+        };
+    }
+    if ui::pressed(e, ui::Key::Tab) && ui::takes_command(wand.line) {
+        // complete the one command the typed prefix matches
+        let only = core::command_completion(
+            scope_commands(wand),
+            std::str::trim(wand.prompt_input.value),
+        );
+        if len(only) > 0 {
+            wand.prompt_input.set_value(only + " ");
+        }
+        return false;
+    }
+    if clears(e) {
+        wand.prompt_input.set_value("");
+    } else {
+        wand.prompt_input.handle(e);
+    }
+    if wand.line == ui::CommandLine::Filter {
+        wand.filter = wand.prompt_input.value; // filters as you type
+        wand.selected = 0;
+    }
+    return false;
+}
+
+/// The command list of the open prompt's scope.
+fn scope_commands(wand: Wand) -> String {
+    return if wand.line == ui::CommandLine::Wand {
+        core::WAND_COMMANDS
+    } else {
+        core::SESSION_COMMANDS
+    };
+}
+
+/// A command typed at the `:` or `/` line, in that scope: whether the screen quits.
+fn command(wand: Wand, scope: String, text: String) -> Bool {
+    let cmd = core::parse_command(scope, text);
+    let rest = cmd.rest;
+    let why = core::scope_refusal(cmd);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return false;
+    }
+    return match cmd.verb {
+        .Quit -> {
+            if wand.owns_agent {
+                wand.send("", "quit");
+                wand.quit_sent = true;
+            }
+            true
+        },
+        .Detach -> {
+            // the screen goes, the agent stays: :agents lists it, a screen attaches again
+            wand.owns_agent = false;
+            true
+        },
+        .Stop -> {
+            stop_agent(wand, rest);
+            false
+        },
+        .Help -> {
+            wand.back = wand.view;
+            wand.view = View::Help;
+            false
+        },
+        .Conversations -> {
+            if std::str::trim(rest) == "all" {
+                wand.open_everywhere();
+            } else {
+                wand.view = View::Conversations;
+            }
+            false
+        },
+        .Everywhere -> {
+            wand.open_everywhere();
+            false
+        },
+        .Agents -> {
+            wand.load_agents();
+            wand.agent_sel = 0;
+            wand.back = wand.view;
+            wand.view = View::Agents;
+            false
+        },
+        .Role -> {
+            bind_role(wand, rest);
+            false
+        },
+        .Usage -> {
+            wand.usage = core::week_usage(core::clock());
+            wand.back = wand.view;
+            wand.view = View::Usage;
+            false
+        },
+        .Gateways -> {
+            open_listing(wand, View::Gateways);
+            false
+        },
+        .Mcp -> {
+            open_listing(wand, View::Mcps);
+            false
+        },
+        .Hats -> {
+            wand.adopt(core::load_settings());
+            open_listing(wand, View::Hats);
+            false
+        },
+        .Participants -> {
+            wand.adopt(core::load_settings());
+            open_listing(wand, View::Roster);
+            false
+        },
+        .Attach -> {
+            if cmd.scope == core::Scope::Session {
+                // where this session stands with the organization its tree is grafted into
+                wand.send(target_id(wand), "attach " + rest);
+            } else {
+                follow_agent(wand, std::str::trim(rest));
+            }
+            false
+        },
+        .Auto -> {
+            set_approve(wand, rest);
+            false
+        },
+        .Goal
+            | .Flow
+            | .Parallel
+            | .Meta
+            | .Hat
+            | .Watch
+            | .Cancel
+            | .Title
+            | .Amend
+            | .Status
+            | .Step -> {
+                // the agent's own word for what to do in the session
+                wand.send(target_id(wand), core::Verb::name(cmd.verb) + " " + rest);
+                false
+            },
+        .Compact -> {
+            wand.send(target_id(wand), "compact");
+            false
+        },
+        .Admin -> {
+            wand.send(target_id(wand), "admin " + rest);
+            if wand.pov == "planner" {
+                set_pov(wand, "");
+            }
+            false
+        },
+        .Plan -> {
+            // plan mode: the prompt goes to the planner, and the screen reads as it does
+            let c = wand.record.conversations.get(
+                wand.record.index_of(target_id(wand)),
+            ) or core::Conversation { };
+            let t = std::str::trim(rest);
+            let on = if len(t) == 0 { !c.plan } else { t == "on" };
+            wand.send(target_id(wand), "plan " + (if on { "on" } else { "off" }));
+            set_pov(wand, if on { "planner" } else { "" });
+            false
+        },
+        .Ui -> {
+            ui_command(wand, rest);
+            false
+        },
+        .Pov -> {
+            set_pov(wand, std::str::trim(rest));
+            false
+        },
+        .Roots -> {
+            set_roots(wand, rest);
+            false
+        },
+        .New -> {
+            wand.send("", "new " + rest);
+            false
+        },
+        .Resume -> {
+            if len(rest) == 0 {
+                wand.view = View::Conversations;
+                wand.say_flash("pick the session to resume; enter opens it");
+            } else {
+                wand.send("", "open " + rest);
+            }
+            false
+        },
+        .Open -> {
+            if len(rest) == 0 {
+                wand.view = View::Conversations;
+            } else {
+                wand.send("", "open " + rest);
+            }
+            false
+        },
+        .Events -> {
+            wand.view = View::Events;
+            false
+        },
+        .Workflow -> {
+            if len(target_id(wand)) > 0 {
+                wand.current = target_id(wand);
+                wand.back = wand.view;
+                wand.view = View::Workflow;
+            } else {
+                wand.say_flash("no session selected");
+            }
+            false
+        },
+        .Review -> {
+            wand.back = wand.view;
+            wand.view = View::Review;
+            wand.amend_sel = 0;
+            false
+        },
+        .Settings -> {
+            open_form(wand, View::Settings);
+            false
+        },
+        .Setup -> {
+            open_setup(wand, true);
+            false
+        },
+        .Prune -> {
+            wand.send("", "prune " + rest);
+            false
+        },
+        .Delete -> {
+            let id = if len(rest) > 0 { rest } else { target_id(wand) };
+            if wand.record.index_of(id) < 0 {
+                wand.say_flash("no conversation " + id);
+            } else {
+                wand.send("", "delete " + id);
+            }
+            false
+        },
+        .Config -> {
+            let id = if len(rest) > 0 { rest } else { target_id(wand) };
+            open_config(wand, id);
+            false
+        },
+        .Other(word) -> {
+            if len(word) > 0 {
+                wand.say_flash("unknown command: " + word);
+            }
+            false
+        },
+    };
+}
+
+fn list_key(wand: Wand, e: tui::Event, s: tui::Screen) -> Bool {
+    let n = visible_count(wand);
+    if len(wand.confirm_delete) > 0 && !ui::typed(e, b'd') && !ui::pressed(e, ui::Key::Esc) {
+        wand.confirm_delete = "";
+    }
+    if ui::down(e) {
+        if wand.selected + 1 < n {
+            wand.selected = wand.selected + 1;
+        }
+        return false;
+    }
+    if ui::up(e) {
+        if wand.selected > 0 {
+            wand.selected = wand.selected - 1;
+        }
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        let id = visible_id(wand, wand.selected);
+        if len(id) > 0 {
+            wand.send("", "open " + id);
+        }
+        return false;
+    }
+    if ui::typed(e, b'n') {
+        wand.send("", "new");
+        return false;
+    }
+    if ui::typed(e, b'e') {
+        open_config(wand, visible_id(wand, wand.selected));
+        return false;
+    }
+    if ui::typed(e, b'f') {
+        return open_prompt(wand, ui::CommandLine::Filter);
+    }
+    if ui::typed(e, b'a') {
+        // a: every session on this host, whatever tree it lives in
+        wand.open_everywhere();
+        return false;
+    }
+    if ui::typed(e, b'd') {
+        let id = visible_id(wand, wand.selected);
+        if len(id) == 0 {
+            return false;
+        }
+        if wand.confirm_delete == id {
+            wand.confirm_delete = "";
+            wand.send("", "delete " + id);
+        } else {
+            wand.confirm_delete = id;
+            wand.say_flash("delete " + id + "? press d again; esc keeps it");
+        }
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Esc) {
+        if len(wand.confirm_delete) > 0 {
+            wand.confirm_delete = "";
+            wand.flash = "";
+            return false;
+        }
+        if len(wand.filter) > 0 {
+            wand.filter = "";
+            wand.selected = 0;
+            return false;
+        }
+        if len(wand.current) > 0 && wand.record.index_of(wand.current) >= 0 {
+            // back to the session that was open
+            wand.view = View::Conversation;
+            wand.focus = ui::Focus::Ask;
+            wand.ask.set_focus(true);
+            return false;
+        }
+        // nothing to go back to: leave, and see the agent this screen started off
+        if wand.owns_agent {
+            wand.send("", "quit");
+            wand.quit_sent = true;
+        }
+        return true;
+    }
+    return false;
+}
+
+fn conversation_key(wand: Wand, e: tui::Event, s: tui::Screen) -> Bool {
+    if ui::ctrl(e, b'e') {
+        open_config(wand, wand.current);
+        return false;
+    }
+    if ui::ctrl(e, b'a') {
+        let c = wand.record.conversations.get(
+            wand.record.index_of(wand.current),
+        ) or core::Conversation { };
+        wand.send(wand.current, if c.admin { "admin off" } else { "admin on" });
+        if wand.pov == "planner" {
+            set_pov(wand, ""); // admin's words are not the planner's to show
+        }
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Tab)
+        && wand.focus == ui::Focus::Ask
+        && len(wand.ask.value) == 0
+    {
+        let c = wand.record.conversations.get(
+            wand.record.index_of(wand.current),
+        ) or core::Conversation { };
+        if c.confidence >= core::strong(wand.settings) && len(c.suggestion) > 0 {
+            wand.ask.set_value(c.suggestion);
+            return false;
+        }
+    }
+    if ui::pressed(e, ui::Key::Tab) {
+        return false; // in the prompt, tab is completion: nothing to complete means nothing happens
+    }
+    if ui::ctrl(e, b'w') {
+        wand.focus = next_focus(wand);
+        wand.pane_scroll = 0;
+        wand.ask.set_focus(wand.focus == ui::Focus::Ask);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Esc) {
+        if wand.focus != ui::Focus::Ask {
+            if wand.focus == ui::Focus::Events {
+                wand.ev_sel = -1; // leaving the pane lets it follow the tail again
+            }
+            wand.focus = ui::Focus::Ask;
+            wand.ask.set_focus(true);
+            return false;
+        }
+        if len(wand.ask.value) == 0 && wand.turn_running(wand.current) {
+            wand.send(wand.current, "cancel turn");
+            return false;
+        }
+        wand.view = View::Conversations;
+        wand.offset = -1;
+        return false;
+    }
+    if ui::ctrl(e, b'g') {
+        go_to_needs(wand);
+        return false;
+    }
+    if wand.focus != ui::Focus::Ask
+        && ui::pressed(e, ui::Key::Char)
+        && !e.ctrl
+        && (e.ch == b'[' || e.ch == b']')
+    {
+        page_deck(wand, e.ch == b']');
+        return false;
+    }
+    if wand.focus != ui::Focus::Ask && ui::typed(e, b'z') && !e.ctrl {
+        fold_focused(wand);
+        return false;
+    }
+    return match wand.focus {
+        .Org -> org_key(wand, e),
+        .Events -> events_pane_key(wand, e),
+        .Tools -> tools_pane_key(wand, e),
+        .Flow -> flow_pane_key(wand, e),
+        .People -> people_key(wand, e),
+        .Hat -> hat_pane_key(wand, e),
+        .Transcript -> log_pane_key(wand, e, s),
+        .Pane(_) -> extra_pane_key(wand, e),
+        .Ask -> ask_key(wand, e, s),
+    };
+}
+
+fn ask_key(wand: Wand, e: tui::Event, s: tui::Screen) -> Bool {
+    if ui::pressed(e, ui::Key::Right) && len(wand.ask.value) == 0 {
+        let c = wand.record.conversations.get(
+            wand.record.index_of(wand.current),
+        ) or core::Conversation { };
+        if c.confidence >= core::strong(wand.settings) && len(c.suggestion) > 0 {
+            wand.ask.set_value(c.suggestion);
+        }
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Up) || ui::pressed(e, ui::Key::Down) {
+        // up and down recall earlier prompts, as a shell does; page keys and the wheel scroll
+        recall(wand, if ui::pressed(e, ui::Key::Up) { 1 } else { -1 });
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Pgup) {
+        scroll(wand, -(log_rows(wand, s) - 1), s);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Pgdn) {
+        scroll(wand, log_rows(wand, s) - 1, s);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        let line = std::str::trim(wand.ask.value);
+        if len(line) == 0 {
+            return false;
+        }
+        wand.ask.set_value("");
+        wand.hist_pos = -1;
+        wand.offset = -1;
+        wand.offer = "new prompt";
+        // a line pasted or recalled that is a command is run as one, never said to a model
+        if std::str::starts_with(line, "/") || std::str::starts_with(line, ":") {
+            let (verb, _) = std::str::cut(line[1..len(line)], " ") or {
+                (line[1..len(line)], "")
+            };
+            let canon = core::canon_verb(verb);
+            if len(canon) > 0
+                && (core::command_known(core::SESSION_COMMANDS, canon)
+                        || core::command_known(core::WAND_COMMANDS, canon))
+            {
+                return command(wand, line[0..1], line[1..len(line)]);
+            }
+        }
+        let c = wand.record.conversations.get(
+            wand.record.index_of(wand.current),
+        ) or core::Conversation { };
+        if c.mode != core::Mode::Goal && wand.turn_running(wand.current) {
+            wand.queued = wand.queued + 1;
+            wand.say_flash("queued; it goes when this turn settles (esc cancels the turn)");
+        }
+        // under a participant's point of view, what you type is said to it
+        let to = pov_person(wand);
+        wand.send(
+            wand.current,
+            "prompt "
+                + (if len(to.name) > 0 && !std::str::starts_with(line, "@") {
+                    "@" + to.name + " "
+                } else {
+                    ""
+                })
+                + line,
+        );
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Char) || ui::pressed(e, ui::Key::Backspace) {
+        wand.hist_pos = -1; // typing leaves history
+    }
+    if clears(e) {
+        wand.ask.set_value("");
+    } else {
+        wand.ask.handle(e);
+    }
+    return false;
+}
+
+/// core::Step through this conversation's earlier prompts, newest first.
+fn recall(wand: Wand, by: Int) {
+    let n = entry_count(wand, wand.current);
+    if n == 0 {
+        return;
+    }
+    if wand.hist_pos < 0 {
+        if by < 0 {
+            return;
+        }
+        wand.hist_draft = wand.ask.value;
+    }
+    let mut pos = wand.hist_pos + by;
+    if pos >= n {
+        pos = n - 1;
+    }
+    if pos < 0 {
+        wand.hist_pos = -1;
+        wand.ask.set_value(wand.hist_draft);
+        return;
+    }
+    wand.hist_pos = pos;
+    wand.ask.set_value(entry_at(wand, wand.current, n - 1 - pos).detail);
+}
+
+fn entry_count(wand: Wand, id: String) -> Int {
+    let total = wand.record.events.len();
+    let mut n = 0;
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id && e.kind == core::EventKind::Entry {
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+fn entry_at(wand: Wand, id: String, i: Int) -> core::TurnEvent {
+    let total = wand.record.events.len();
+    let mut seen = 0;
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id && e.kind == core::EventKind::Entry {
+            if seen == i {
+                return e;
+            }
+            seen = seen + 1;
+        }
+        k = k + 1;
+    }
+    return core::TurnEvent { };
+}
+
+/// The tokens this conversation has spent, every turn and thread.
+fn session_tokens(wand: Wand, id: String) -> Int {
+    let total = wand.record.turns.len();
+    let mut n = 0;
+    let mut k = 0;
+    while k < total {
+        let t = wand.record.turns.get(k) or core::Turn { };
+        if t.conv == id {
+            n = n + t.tokens_in + t.tokens_out;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+fn help_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::pressed(e, ui::Key::Esc) || ((ui::typed(e, b'q') || ui::typed(e, b'?'))) {
+        wand.view = if wand.back == View::Help { View::Conversations } else { wand.back };
+        wand.back = View::Conversations;
+    }
+    return false;
+}
+
+fn turn_key(wand: Wand, e: tui::Event, s: tui::Screen) -> Bool {
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = if wand.back == View::Events { View::Events } else { View::Conversation };
+        wand.back = View::Conversations;
+        return false;
+    }
+    let n = wand.record.event_count(wand.current, wand.open_turn);
+    if ui::down(e) {
+        if wand.event_sel + 1 < n {
+            wand.event_sel = wand.event_sel + 1;
+        }
+    }
+    if ui::up(e) {
+        if wand.event_sel > 0 {
+            wand.event_sel = wand.event_sel - 1;
+        }
+    }
+    return false;
+}
+
+/// `/ui`: the screen's look, applied at once. `theme <name>`, `layout
+/// side|stack|deck`, `side left|right`, `here <spec>` for this screen alone,
+/// `spec <spec>` saved, `save` and `load <profile>`, `profiles`; alone it
+/// says what is in force.
+fn ui_command(wand: Wand, text: String) {
+    let (word, value) = text.trim().cut(" ") or(text.trim(), "");
+    let verb = ui::ui_verb(word);
+    let v = value.trim();
+    if verb == ui::UiVerb::Here {
+        lay_out_here(wand, v);
+        return;
+    }
+    let change = ui::ui_change(wand.settings, verb, v, wand.side_w);
+    if change.changed {
+        let why = core::save_settings(change.settings);
+        if len(why) > 0 {
+            wand.say_flash(why);
+            return;
+        }
+        wand.adopt(change.settings);
+        if change.side_w >= 0 {
+            wand.side_w = change.side_w;
+        }
+        if change.agent_reads && !wand.offline {
+            wand.send("", "settings"); // the agent reads the file again
+        }
+    }
+    wand.say_flash(change.said);
+}
+
+/// A layout for this screen alone: not saved, and over the settings' while it is set.
+fn lay_out_here(wand: Wand, spec: String) {
+    if len(spec) == 0 || spec == "default" {
+        wand.local_spec = "";
+        wand.say_flash("this screen follows the settings' layout again");
+        return;
+    }
+    let parsed = core::parse_layout(spec);
+    if len(parsed.why) > 0 {
+        wand.say_flash(parsed.why);
+        return;
+    }
+    wand.local_spec = spec;
+    wand.say_flash("layout set for this screen alone");
+}
+
+/// The themes defined on the fly, as ` name name`.
+fn defined_themes(wand: Wand) -> String {
+    let mut out = "";
+    for t in wand.settings.themes {
+        out = out + " " + t.name;
+    }
+    return out;
+}
+
+/// The pane after the focused one, in the layout's order; the prompt closes the ring.
+fn next_focus(wand: Wand) -> ui::Focus {
+    return ui::next_focus(wand.focus_order, wand.focus);
+}
+
+/// In a focused log, file or watch pane: the arrows and the page keys scroll it.
+fn extra_pane_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::up(e) {
+        wand.pane_scroll = wand.pane_scroll + 1;
+    } else if ui::down(e) {
+        wand.pane_scroll = if wand.pane_scroll > 0 { wand.pane_scroll - 1 } else { 0 };
+    } else if ui::pressed(e, ui::Key::Pgup) {
+        wand.pane_scroll = wand.pane_scroll + 10;
+    } else if ui::pressed(e, ui::Key::Pgdn) {
+        wand.pane_scroll = if wand.pane_scroll > 10 { wand.pane_scroll - 10 } else { 0 };
+    } else if ui::pressed(e, ui::Key::End) || ui::pressed(e, ui::Key::Enter) {
+        wand.pane_scroll = 0;
+    }
+    return false;
+}

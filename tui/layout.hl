@@ -1,0 +1,327 @@
+// The layout on the screen: the tree of splits in force, where each pane is placed, and dragging the boundary between them.
+
+/// Where the last frame put its panes and borders, forgotten before the
+/// next is placed.
+fn forget_places(wand: Wand) {
+    wand.events_x0 = 0;
+    wand.events_x1 = 0;
+    wand.tools_x0 = 0;
+    wand.tools_x1 = 0;
+    wand.sep_x = -1;
+    wand.focus_order.clear();
+    wand.bounds.clear();
+    wand.bar_hits.clear();
+    wand.placed.clear();
+}
+
+/// Enter on the flow pane opens the plan in full.
+/// The palette a pane draws with: its own when the theme names one, else the theme's.
+fn pal_of(wand: Wand, pane: String) -> core::Palette {
+    let mut i = 0;
+    for name in std::str::split(core::PANES, ",") {
+        if name == pane {
+            return wand.pals.at(i) or wand.pal;
+        }
+        i = i + 1;
+    }
+    return wand.pal;
+}
+
+/// A press on a boundary between two panes starts dragging it: a divider's
+/// column between neighbours side by side, a pane's title row between
+/// neighbours stacked.
+fn grab_boundary(wand: Wand, ex: Int, ey: Int) -> Bool {
+    for b in wand.bounds {
+        if core::boundary_hit(b, ex, ey) {
+            wand.held = b;
+            wand.holding = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The dragged boundary follows the pointer: the pane before it takes the
+/// cells up to it, and the one after takes the rest unless it shares.
+fn drag_boundary(wand: Wand, ex: Int, ey: Int) {
+    let b = wand.held;
+    let moved = core::boundary_moved(b, ex, ey);
+    wand.size_over.set(b.prev, moved.before) or discard;
+    let after = wand.lay.nodes.at(b.next) or core::LayoutNode { };
+    if len(after.size) > 0 || (wand.size_over.at(b.next) or - 1) >= 0 {
+        wand.size_over.set(b.next, moved.after) or discard;
+    }
+    wand.dragging = true;
+}
+
+/// The drag ends: the sizes go into the layout's spec, for this screen when
+/// it has a layout of its own, else into the settings, so they stay.
+fn drop_boundary(wand: Wand) {
+    wand.holding = false;
+    let spec = core::layout_text(wand.lay, wand.size_over, 0, 0);
+    if len(core::parse_layout(spec).why) > 0 {
+        return;
+    }
+    if len(wand.local_spec) > 0 {
+        wand.local_spec = spec;
+        return;
+    }
+    let mut next = wand.settings;
+    next.ui.spec = spec;
+    save_and_adopt(wand, next);
+}
+
+/// Whether a layout node shows now.
+fn node_shown(wand: Wand, n: core::LayoutNode, total_w: Int, goal: Bool) -> Bool {
+    return match n.when {
+        "goal" -> goal,
+        "chat" -> !goal,
+        "wide" -> total_w >= 180,
+        "narrow" -> total_w < 180,
+        _ -> true,
+    };
+}
+
+/// The rows a pane asks for under `auto`; -1 when it has no size of its own.
+fn pane_wants(wand: Wand, n: core::LayoutNode, w: Int) -> Int {
+    return match n.name {
+        "people" -> people_rows(wand),
+        "hat" -> hat_rows(wand, w),
+        "flow" -> wand.record.workflow_of(wand.current).steps.count() + 2,
+        _ -> -1,
+    };
+}
+
+/// One node laid out in its rectangle: a pane drawn, a split divided among
+/// the children that show. Sizes are along the split's axis: cells, a share,
+/// `auto` (the rows the pane asks for), `side` (the dragged width), and the
+/// rest shared equally by the children that name none.
+// @unbounded: one pass per node of a layout of at most 48
+@unbounded
+fn place(wand: Wand,
+    s: tui::Screen,
+    i: Int,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    total_w: Int,
+    goal: Bool,
+    depth: Int
+) {
+    let n = wand.lay.nodes.at(i) or core::LayoutNode { };
+    if n.kind == "pane" {
+        if is_folded(wand, i) {
+            bar(wand, s, i, -1, x, y, w);
+            return;
+        }
+        place_pane(wand, s, n, x, y, w, h);
+        wand.placed.push(i) or discard;
+        wand.saw_bar(i, bar_text(wand, n));
+        return;
+    }
+    if n.kind == "deck" {
+        place_deck(wand, s, i, x, y, w, h, total_w, goal, depth);
+        return;
+    }
+    if depth > 7 {
+        return;
+    }
+    let across = n.kind == "row";
+    let extent = if across { w } else { h };
+    // the children that show, and what each asks for
+    let mut kids: bounded[Int; 16] = [];
+    let mut sizes: bounded[Int; 16] = [];
+    let mut autos: bounded[Bool; 16] = [];
+    let count = wand.lay.nodes.count();
+    let mut k = i + 1;
+    while k < count {
+        let ch = wand.lay.nodes.at(k) or core::LayoutNode { };
+        if ch.parent == i && node_shown(wand, ch, total_w, goal) {
+            let mut want = -1; // -1 shares what is left
+            let dragged = wand.size_over.at(k) or - 1;
+            if dragged >= 0 {
+                want = dragged; // a boundary dragged here set it
+            } else if ch.size == "side" {
+                want = side_width(wand, total_w);
+            } else if ch.size == "auto" {
+                want = if across || ch.kind != "pane" { -1 } else { pane_wants(wand, ch, w) };
+            } else if std::str::ends_with(ch.size, "%") {
+                want = extent * (
+                    std::str::parse_int(std::str::trim_suffix(ch.size, "%")) or 0
+                ) / 100;
+            } else if len(ch.size) > 0 {
+                want = std::str::parse_int(ch.size) or - 1;
+            }
+            let folded = !across && ch.kind == "pane" && is_folded(wand, k);
+            if folded {
+                want = 1; // a pane folded in a column keeps one row, its bar
+            }
+            if want != 0 {
+                kids.push(k) or discard;
+                sizes.push(want) or discard;
+                autos.push(ch.size == "auto" && !folded) or discard;
+            }
+        }
+        k = k + 1;
+    }
+    let nk = kids.count();
+    if nk == 0 {
+        return;
+    }
+    // a column too short for a pane that gave its rows away keeps a row for its bar
+    let first = core::split_sizes(sizes, autos, extent, across);
+    let mut barred: bounded[Bool; 16] = [];
+    let mut rows_wanted = sizes;
+    let mut flexes = autos;
+    let mut any_barred = false;
+    let mut q = 0;
+    while q < nk {
+        let gone = !across && (first.at(q) or 0) == core::GONE;
+        barred.push(gone) or discard;
+        if gone {
+            rows_wanted.set(q, 1) or discard;
+            flexes.set(q, false) or discard;
+            any_barred = true;
+        }
+        q = q + 1;
+    }
+    let placed = if any_barred {
+        core::split_sizes(rows_wanted, flexes, extent, across)
+    } else {
+        first
+    };
+    let mut at = 0;
+    let mut j = 0;
+    let mut prev_kid = 0 - 1;
+    let mut prev_from = 0;
+    while j < nk {
+        let child = kids.at(j) or 0;
+        let size = placed.at(j) or 0;
+        if size == core::GONE {
+            j = j + 1;
+            continue;
+        }
+        if barred.at(j) or false {
+            bar(wand, s, child, -1, x, y + at, w);
+            at = at + size;
+            j = j + 1;
+            continue;
+        }
+        let ch = wand.lay.nodes.at(child) or core::LayoutNode { };
+        if j > 0 && prev_kid >= 0 {
+            // the boundary before this child, for the mouse to drag
+            wand.bound(core::Boundary {
+                axis: if across { core::Axis::Across } else { core::Axis::Down },
+                pos: if across { x + at + j - 1 } else { y + at },
+                lo: if across { y } else { x },
+                hi: if across { y + h } else { x + w },
+                prev: prev_kid,
+                next: child,
+                start: prev_from,
+                end: if across { x + at + j + size } else { y + at + size },
+            });
+        }
+        prev_kid = child;
+        prev_from = if across { x + at + j } else { y + at };
+        if across {
+            let cx = x + at + j;
+            if j > 0 {
+                // the divider before this child; the one beside a `side` child drags
+                let prev = wand.lay.nodes.at(kids.at(j - 1) or 0) or core::LayoutNode { };
+                let drags = ch.size == "side" || prev.size == "side";
+                if drags {
+                    wand.sep_x = cx - 1;
+                    wand.sep_left = prev.size == "side";
+                }
+                let mut r = 0;
+                while r < h {
+                    s.put(
+                        cx - 1,
+                        y + r,
+                        "│",
+                        if drags && wand.dragging { wand.pal.prompt } else { -1 },
+                            -1,
+                        if drags && wand.dragging { BOLD } else { DIM },
+                    );
+                    r = r + 1;
+                }
+            }
+            place(wand, s, child, cx, y, size, h, total_w, goal, depth + 1);
+        } else {
+            place(wand, s, child, x, y + at, w, size, total_w, goal, depth + 1);
+        }
+        at = at + size;
+        j = j + 1;
+    }
+}
+
+/// A pane drawn in its rectangle, one cell in from each side, and noted in the focus order.
+fn place_pane(wand: Wand, s: tui::Screen, n: core::LayoutNode, x0: Int, y: Int, w0: Int, h: Int) {
+    let x = x0 + 1;
+    let w = w0 - 2;
+    if h < 2 || w < 8 {
+        return;
+    }
+    let focus = ui::focus_of_leaf(n.name, n.arg);
+    wand.focus_order = ui::with_focus(wand.focus_order, focus);
+    if n.name == "transcript" {
+        wand.log_x = x;
+        draw_pane_title(wand,
+            s,
+            x,
+            y,
+            w,
+            if len(wand.pov) > 0 {
+                "Transcript · as " + wand.pov + "  (:pov off for the whole session)"
+            } else {
+                "Transcript"
+            },
+            wand.focus == ui::Focus::Transcript,
+        );
+        draw_transcript(wand, s, y + 1, w, h - 1);
+    } else if n.name == "events" {
+        draw_events_pane(wand, s, x, y, w, h);
+    } else if n.name == "tools" {
+        draw_tools_pane(wand, s, x, y, w, h);
+    } else if n.name == "flow" {
+        draw_flow_pane(wand, s, x, y, w, h);
+    } else if n.name == "people" {
+        draw_people_pane(wand, s, x, y, w, h);
+    } else if n.name == "hat" {
+        draw_hat_pane(wand, s, x, y, w, h);
+    } else if n.name == "org" {
+        draw_org_pane(wand, s, x, y, w, h);
+    } else if n.name == "log" {
+        draw_log_pane(wand, s, x, y, w, h, n.arg, focus);
+    } else if n.name == "file" {
+        draw_file_pane(wand, s, x, y, w, h, n.arg, "File[" + n.arg + "]", focus);
+    } else if n.name == "strip" {
+        draw_workflow_strip(wand, s, x - 1, y, w);
+    } else if n.name == "graph" {
+        draw_graph_pane(wand, s, x, y, w, h, n.arg);
+    } else if n.name == "watch" {
+        draw_file_pane(wand,
+            s,
+            x,
+            y,
+            w,
+            h,
+            ".wand/watch/" + n.arg + ".txt",
+            "Watch[" + n.arg + "]",
+            focus,
+        );
+    }
+}
+
+fn draw_pane_title(
+    wand: Wand,
+    s: tui::Screen,
+    x: Int,
+    y: Int,
+    w: Int,
+    title: String,
+    focused: Bool
+) {
+    ui::draw_pane_title(s, x, y, w, title, focused, wand.pal);
+}

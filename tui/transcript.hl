@@ -1,0 +1,177 @@
+// The transcript: the conversation's lines as the screen wraps them, indexed so a long one scrolls without being laid out again.
+
+/// The transcript's text column, in cells, for the current layout.
+fn transcript_width(wand: Wand, s: tui::Screen) -> Int {
+    let w = s.w;
+    let log_w = w - side_width(wand, w);
+    return log_w - 3 - ui::GUTTER;
+}
+
+/// The transcript's height in visual lines once every entry is wrapped
+/// to `width`, with a blank line after each entry.
+fn transcript_lines(wand: Wand, id: String, width: Int) -> Int {
+    let n = transcript_count(wand, id);
+    let mut total = 0;
+    let mut i = 0;
+    while i < n {
+        let e = transcript_at(wand, id, i);
+        total = total + ui::entry_lines(e, width) + ui::gap_after(e);
+        i = i + 1;
+    }
+    return total;
+}
+
+/// Rebuild the two indexes when the log grew or the session changed.
+fn refresh_index(wand: Wand) {
+    let total = wand.record.events.len();
+    if total == wand.index_len && wand.current == wand.index_conv
+        && wand.pov == wand.index_pov
+    {
+        return;
+    }
+    wand.index_len = total;
+    wand.index_conv = wand.current;
+    wand.index_pov = wand.pov;
+    let id = wand.current;
+    let pov = wand.pov;
+    let all_turns = wand.record.turn_count(id);
+    if len(pov) > 0 {
+        // whose turn each one is: the thread its exit speaks as
+        let mut t0 = 0;
+        while t0 <= all_turns {
+            put_int(wand, wand.owned, t0, 0);
+            t0 = t0 + 1;
+        }
+        let mut k0 = 0;
+        while k0 < total {
+            let e = wand.record.events.get(k0) or core::TurnEvent { };
+            if e.conv == id && ui::speaks_as(e, pov) && e.turn <= all_turns {
+                put_int(wand, wand.owned, e.turn, 1);
+            }
+            k0 = k0 + 1;
+        }
+    }
+    // log order
+    let mut n = 0;
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        let owned = len(pov) > 0 && (wand.owned.get(e.turn) or 0) == 1;
+        if e.conv == id && ui::in_pov_log(e, pov, owned) {
+            put_int(wand, wand.evs, n, k);
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    wand.evs_n = n;
+    // transcript order: per turn, the entry, the calls as made, the exit
+    let turns = wand.record.turn_count(id);
+    let mut m = 0;
+    let mut t = 1;
+    while t <= turns {
+        let mut entry = -1;
+        let mut exit = -1;
+        let mut i = 0;
+        while i < n {
+            let at = wand.evs.get(i) or 0;
+            let e = wand.record.events.get(at) or core::TurnEvent { };
+            if e.turn == t {
+                if e.kind == core::EventKind::Entry {
+                    entry = at;
+                } else if e.kind == core::EventKind::Exit {
+                    exit = at;
+                }
+            }
+            i = i + 1;
+        }
+        let mine = len(pov) > 0 && (wand.owned.get(t) or 0) == 1;
+        if len(pov) > 0 && !mine {
+            // another's turn: only what the point of view itself did in it (a
+            // ruling, a check, a guess), as entries of their own
+            entry = -1;
+            exit = -1;
+        }
+        if entry >= 0 {
+            put_int(wand, wand.order, m, entry);
+            m = m + 1;
+        }
+        i = 0;
+        while i < n {
+            let at = wand.evs.get(i) or 0;
+            let e = wand.record.events.get(at) or core::TurnEvent { };
+            if e.turn == t && ui::in_transcript(e, pov, mine) {
+                put_int(wand, wand.order, m, at);
+                m = m + 1;
+            }
+            i = i + 1;
+        }
+        if exit >= 0 {
+            put_int(wand, wand.order, m, exit);
+            m = m + 1;
+        }
+        t = t + 1;
+    }
+    wand.order_n = m;
+}
+
+// @unbounded: the index holds one Int per event of the session
+@unbounded
+fn put_int(wand: Wand, list: core::Ints, i: Int, v: Int) {
+    if i < list.len() {
+        list.set(i, v) or discard;
+    } else {
+        list.push(v);
+    }
+}
+
+/// The transcript is the log in reading order: for each turn, the prompt,
+/// then the tool calls as they were made, then the reply.
+fn transcript_count(wand: Wand, id: String) -> Int {
+    if id == wand.index_conv && wand.index_len == wand.record.events.len()
+        && wand.pov == wand.index_pov
+    {
+        return wand.order_n;
+    }
+    refresh_index(wand);
+    return wand.order_n;
+}
+
+fn transcript_at(wand: Wand, id: String, i: Int) -> core::TurnEvent {
+    if i < 0 || i >= wand.order_n {
+        return core::TurnEvent { };
+    }
+    let at = wand.order.get(i) or 0;
+    let e = wand.record.events.get(at) or core::TurnEvent { };
+    if e.kind == core::EventKind::Exit && wand.live_n > 0 {
+        // an open call's pieces, shown after what the turn has already said
+        let more = wand.live_text(e.conv + "#" + to_string(e.turn));
+        if len(more) > 0 {
+            let mut shown = e;
+            shown.detail = core::said_after(e.detail, more);
+            return shown;
+        }
+    }
+    return e;
+}
+
+fn log_rows(wand: Wand, s: tui::Screen) -> Int {
+    return s.h - HEADER_ROWS - 8;
+}
+
+fn scroll(wand: Wand, by: Int, s: tui::Screen) {
+    let rows = log_rows(wand, s);
+    let n = transcript_lines(wand, wand.current, transcript_width(wand, s));
+    let mut top = wand.offset;
+    if top < 0 {
+        top = n - rows;
+    }
+    top = top + by;
+    if top >= n - rows {
+        wand.offset = -1;
+        return;
+    }
+    if top < 0 {
+        top = 0;
+    }
+    wand.offset = top;
+}

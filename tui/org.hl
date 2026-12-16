@@ -1,0 +1,360 @@
+// The organization on the screen: the status records as a tree under the person, and decks whose panes fold into bars.
+
+/// Every record heard, as the pane and the bars read them.
+fn org_records(wand: Wand) -> bounded[core::Status; 64] {
+    let mut out: bounded[core::Status; 64] = [];
+    let n = wand.statuses.len();
+    let mut i = 0;
+    while i < n {
+        out.push(wand.statuses.get(i) or core::Status { }) or { return out; };
+        i = i + 1;
+    }
+    return out;
+}
+
+/// The host's agents' books from the registry, and the shared folder's
+/// plain status files when the settings name one: read every few seconds.
+fn read_org(wand: Wand) {
+    wand.org_read = core::clock();
+    if !wand.nerves && len(wand.agents_root) > 0 {
+        for id in core::registered(wand.agents_root) {
+            for st in core::read_status_book(wand.agents_root, id).records {
+                wand.take_status(st);
+            }
+        }
+    }
+    let dir = std::str::trim(wand.settings.ui.sync_dir);
+    if len(dir) > 0 {
+        for st in core::shared_statuses(dir) {
+            wand.take_status(st);
+        }
+    }
+}
+
+/// The pane's leaf as one word: `people`, `log[ops guard]`.
+fn leaf_key(wand: Wand, n: core::LayoutNode) -> String {
+    return n.name + (if len(n.arg) > 0 { "[" + n.arg + "]" } else { "" });
+}
+
+fn is_folded(wand: Wand, node: Int) -> Bool {
+    return wand.folded.at(node) or false;
+}
+
+/// A pane's bar: its name and what it says now.
+fn bar_text(wand: Wand, n: core::LayoutNode) -> String {
+    return match n.name {
+        "org" -> {
+            let all = org_records(wand);
+            let needs = core::needs_of(all, "person").count();
+            let mut agents = 0;
+            let mut live = 0;
+            for r in all {
+                if r.kind == "agent" || r.kind == "external" {
+                    agents = agents + 1;
+                    if core::liveness(r, core::clock()) == "live" {
+                        live = live + 1;
+                    }
+                }
+            }
+            (if needs > 0 { to_string(needs) + " waiting on you · " } else { "" })
+                + to_string(agents) + " agents, " + to_string(live) + " live"
+        },
+        "people" -> {
+            let busy = wand.record.threads_in_flight(wand.current);
+            let n_people = ui::session_people(wand.record, wand.current).count();
+            to_string(n_people)
+                + (if len(busy) > 0 { " · busy: " + busy } else { " · all idle" })
+        },
+        "events" -> to_string(conv_event_count(wand, wand.current)) + " events",
+        "tools" -> to_string(shown_len(wand)) + " hands",
+        "flow" -> {
+            let wf = wand.record.workflow_of(wand.current);
+            if wf.steps.count() == 0 {
+                "no plan"
+            } else {
+                to_string(wf.steps.count()) + " steps"
+            }
+        },
+        "hat" -> {
+            let worn = main_worn(wand);
+            if len(worn) > 0 { "wears " + worn } else { "no hat" }
+        },
+        "transcript" -> {
+            let c = wand.record.conversation(wand.current);
+            c.title + " · " + core::SessionState::name(c.state)
+        },
+        _ -> n.arg,
+    };
+}
+
+/// A pane's bar is flagged when something in it waits on the person.
+fn bar_flagged(wand: Wand, n: core::LayoutNode) -> Bool {
+    if n.name == "org" {
+        return core::needs_of(org_records(wand), "person").count() > 0;
+    }
+    if n.name == "people" {
+        for r in org_records(wand) {
+            if r.parent == wand.agent_id && ui::waits_on_person(r) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn bar_name(wand: Wand, n: core::LayoutNode) -> String {
+    return match n.name {
+        "org" -> "Organization",
+        "people" -> "Participants",
+        "events" -> "Events",
+        "tools" -> "Toolset",
+        "flow" -> "Flow",
+        "hat" -> "Hats",
+        "transcript" -> "Transcript",
+        "strip" -> "Workflow",
+        "graph" -> "Graph",
+        _ -> leaf_key(wand, n),
+    };
+}
+
+/// A pane drawn as its bar, and noted where a click opens it.
+fn bar(wand: Wand, s: tui::Screen, node: Int, deck: Int, x: Int, y: Int, w: Int) {
+    let n = wand.lay.nodes.at(node) or core::LayoutNode { };
+    let text = bar_text(wand, n);
+    let seen = wand.bar_seen.at(node) or "";
+    ui::draw_bar(
+        s,
+        x + 1,
+        y,
+        w - 2,
+        bar_name(wand, n),
+        text,
+        len(seen) > 0 && seen != text,
+        bar_flagged(wand, n),
+        false,
+        wand.pal,
+    );
+    wand.hit_bar(BarHit { y: y, x0: x, x1: x + w, node: node, deck: deck });
+}
+
+/// The children of a deck that show, in order.
+fn deck_kids(wand: Wand, i: Int, total_w: Int, goal: Bool) -> bounded[Int; 16] {
+    let mut kids: bounded[Int; 16] = [];
+    let count = wand.lay.nodes.count();
+    let mut k = i + 1;
+    while k < count {
+        let ch = wand.lay.nodes.at(k) or core::LayoutNode { };
+        if ch.parent == i && node_shown(wand, ch, total_w, goal) {
+            kids.push(k) or discard;
+        }
+        k = k + 1;
+    }
+    return kids;
+}
+
+/// The child open in a deck: the one picked, if it shows, else the first.
+fn deck_pick(wand: Wand, i: Int, kids: bounded[Int; 16]) -> Int {
+    let want = wand.deck_open.at(i) or - 1;
+    for k in kids {
+        if k == want {
+            return k;
+        }
+    }
+    return kids.at(0) or - 1;
+}
+
+/// A deck: one child open, the rest one row each as bars, in their order.
+fn place_deck(wand: Wand,
+    s: tui::Screen,
+    i: Int,
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    total_w: Int,
+    goal: Bool,
+    depth: Int
+) {
+    let kids = deck_kids(wand, i, total_w, goal);
+    let nk = kids.count();
+    if nk == 0 || depth > 7 {
+        return;
+    }
+    let open = deck_pick(wand, i, kids);
+    let open_rows = h - (nk - 1);
+    let mut at = 0;
+    for k in kids {
+        if at >= h {
+            return;
+        }
+        if k == open && open_rows >= 2 {
+            place(wand, s, k, x, y + at, w, open_rows, total_w, goal, depth + 1);
+            at = at + open_rows;
+        } else {
+            bar(wand, s, k, i, x, y + at, w);
+            at = at + 1;
+        }
+    }
+}
+
+/// The leaf of the layout that has the focus, by node; -1 when none does.
+fn focused_node(wand: Wand) -> Int {
+    for k in wand.placed {
+        let n = wand.lay.nodes.at(k) or core::LayoutNode { };
+        if ui::focus_of_leaf(n.name, n.arg) == wand.focus {
+            return k;
+        }
+    }
+    return -1;
+}
+
+/// `[` and `]`: the deck the focused pane is in opens its previous or next
+/// pane, which takes the focus.
+fn page_deck(wand: Wand, forward: Bool) {
+    let at = focused_node(wand);
+    let n = wand.lay.nodes.at(at) or core::LayoutNode { };
+    let deck = wand.lay.nodes.at(n.parent) or core::LayoutNode { };
+    if at < 0 || deck.kind != "deck" {
+        wand.say_flash("[ and ] page a deck; this pane is not in one (:ui layout deck)");
+        return;
+    }
+    let goal = wand.record.conversation(wand.current).mode == core::Mode::Goal;
+    let kids = deck_kids(wand, n.parent, 200, goal);
+    let nk = kids.count();
+    let mut idx = 0;
+    let mut q = 0;
+    while q < nk {
+        if (kids.at(q) or - 1) == at {
+            idx = q;
+        }
+        q = q + 1;
+    }
+    let next = kids.at((idx + (if forward { 1 } else { nk - 1 })) % nk) or at;
+    open_node(wand, n.parent, next);
+}
+
+/// A deck's child opened, with the focus on it when it takes one.
+fn open_node(wand: Wand, deck: Int, node: Int) {
+    wand.deck_open.set(deck, node) or discard;
+    let p = wand.lay.nodes.at(node) or core::LayoutNode { };
+    let f = ui::focus_of_leaf(p.name, p.arg);
+    if f != ui::Focus::Ask {
+        wand.focus = f;
+        wand.ask.set_focus(false);
+    }
+}
+
+/// `z`: the focused pane folds to its bar, in a column; folded, it opens again.
+fn fold_focused(wand: Wand) {
+    let at = focused_node(wand);
+    let n = wand.lay.nodes.at(at) or core::LayoutNode { };
+    let parent = wand.lay.nodes.at(n.parent) or core::LayoutNode { };
+    if at < 0 || parent.kind != "col" {
+        wand.say_flash("z folds a pane of a column; in a deck, [ and ] page");
+        return;
+    }
+    toggle_fold(wand, at);
+    wand.focus = ui::Focus::Ask;
+    wand.ask.set_focus(true);
+}
+
+fn toggle_fold(wand: Wand, node: Int) {
+    // bound first: `set(node, !is_folded(wand, node))` loses the write on v0.45.0 (FRICTION.md)
+    let next = !is_folded(wand, node);
+    wand.folded.set(node, next) or discard;
+}
+
+/// A click on a bar: a deck's opens it; a folded one unfolds.
+fn open_bar(wand: Wand, b: BarHit) {
+    if b.deck >= 0 {
+        open_node(wand, b.deck, b.node);
+        return;
+    }
+    let n = wand.lay.nodes.at(b.node) or core::LayoutNode { };
+    if is_folded(wand, b.node) {
+        toggle_fold(wand, b.node);
+        return;
+    }
+    wand.say_flash("no room to open " + bar_name(wand, n) + " here: fold another pane with z");
+}
+
+/// ctrl-g: the organization pane, opened where it is, at the first question for the person.
+fn go_to_needs(wand: Wand) {
+    let count = wand.lay.nodes.count();
+    let mut k = 0;
+    while k < count {
+        let n = wand.lay.nodes.at(k) or core::LayoutNode { };
+        if n.kind == "pane" && n.name == "org" {
+            let parent = wand.lay.nodes.at(n.parent) or core::LayoutNode { };
+            if parent.kind == "deck" {
+                wand.deck_open.set(n.parent, k) or discard;
+            } else if is_folded(wand, k) {
+                toggle_fold(wand, k);
+            }
+            wand.focus = ui::Focus::Org;
+            wand.ask.set_focus(false);
+            wand.org_sel = if core::needs_of(org_records(wand), "person").count() > 0 {
+                1
+            } else {
+                0
+            };
+            return;
+        }
+        k = k + 1;
+    }
+    wand.say_flash(
+        "no organization pane in this layout: :ui layout deck has one, or add `org` to yours",
+    );
+}
+
+/// In the organization pane: move, open a record, answer a question.
+fn org_key(wand: Wand, e: tui::Event) -> Bool {
+    let rows = ui::org_rows(org_records(wand), core::clock(), wand.org_open);
+    let n = rows.count();
+    if ui::down(e) {
+        wand.org_sel = if wand.org_sel + 1 < n { wand.org_sel + 1 } else { wand.org_sel };
+    } else if ui::up(e) {
+        wand.org_sel = if wand.org_sel > 0 { wand.org_sel - 1 } else { 0 };
+    } else if ui::pressed(e, ui::Key::Enter) || ui::typed(e, b'a') {
+        let row = rows.at(wand.org_sel) or ui::OrgRow { };
+        let (owner, _) = std::str::cut(row.id, "/") or { (row.id, "") };
+        let asks = row.kind == "need" || (ui::pressed(e, ui::Key::Char) && row.flagged);
+        if asks && owner != wand.agent_id {
+            // another agent's question is answered where it was asked: the screen follows it first
+            wand.ask.set_value(":attach " + owner);
+            wand.focus = ui::Focus::Ask;
+            wand.ask.set_focus(true);
+            wand.say_flash(
+                "that question is " + owner
+                    + "'s: attach to it, then ctrl-g and enter to answer",
+            );
+        } else if asks {
+            // the answer is the person's to type: the prompt is readied for it
+            wand.ask.set_value("/status answer " + row.id + " ");
+            wand.focus = ui::Focus::Ask;
+            wand.ask.set_focus(true);
+        } else if len(row.id) > 0 {
+            wand.org_open = if wand.org_open == row.id { "" } else { row.id };
+        }
+    }
+    return false;
+}
+
+fn draw_org_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+    let focused = wand.focus == ui::Focus::Org;
+    let all = org_records(wand);
+    let needs = core::needs_of(all, "person").count();
+    draw_pane_title(wand,
+        s,
+        x,
+        y,
+        w,
+        "Organization" + (if needs > 0 { " · ⚑ " + to_string(needs) } else { "" }),
+        focused,
+    );
+    let rows = ui::org_rows(all, core::clock(), wand.org_open);
+    if wand.org_sel >= rows.count() {
+        wand.org_sel = if rows.count() > 0 { rows.count() - 1 } else { 0 };
+    }
+    ui::draw_org(s, x, y + 1, w, h - 1, rows, wand.org_sel, focused, wand.pal);
+}

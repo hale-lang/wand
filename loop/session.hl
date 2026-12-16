@@ -97,7 +97,7 @@ locus Session {
         self.record.load();
     }
 
-    // ---- commands -----------------------------------------------------------
+    // ---- the desk's commands, and saying ------------------------------------
 
     /// A line for the person.
     fn say(text: String) {
@@ -286,6 +286,299 @@ locus Session {
             return c.parallel;
         }
         return if self.settings.parallel > 0 { self.settings.parallel } else { 1 };
+    }
+
+    /// What went wrong when there is something (`why`), else what was done.
+    fn say_or(why: String, done: String) {
+        self.say(if len(why) > 0 { why } else { done });
+    }
+
+    // ---- what the bus brings ------------------------------------------------
+
+    /// The MCP servers' tools arrived: offered to the main thread from here on.
+    fn on_mcp(t: McpTools) {
+        self.mcp_asked = true;
+        self.mcp_tools = t.tools;
+        if len(t.error) > 0 {
+            self.say("mcp: " + t.error);
+        }
+        self.offer_hands();
+    }
+
+    /// A piece of a streamed answer, or its end, from the streamer's pool.
+    fn on_delta(d: model::StreamDelta) {
+        if d.done {
+            self.mark_busy(d.tag, d.thread, false);
+        }
+        match d.purpose {
+            .Round -> {
+                on_round(self, d);
+            },
+            .Suggest -> {
+                on_planner_delta(self, d);
+            },
+            .Analyze -> {
+                on_analyze_delta(self, d);
+            },
+            .Plan | .Replan -> {
+                on_plan_delta(self, d);
+            },
+            .Compact -> {
+                on_compact_delta(self, d);
+            },
+            .Title -> {
+                on_title_delta(self, d);
+            },
+            .Answer | .Work | .Meta | .Planning | .Admin -> {
+                on_turn_delta(self, d);
+            },
+        }
+    }
+
+    /// A tool call started or ended: one `call` event on the turn, and a
+    /// `guard` event beside it when the guard found the result suspect.
+    // @unbounded: one or two events per tool call
+    @unbounded
+    fn on_tool(t: core::ToolCalled) {
+        if t.name == "Ops::watch" && t.status == "ok" {
+            self.took_watch(t);
+        }
+        if t.name.starts_with("Status::") && t.status == "ok" {
+            self.took_status(
+                if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },
+                t,
+            );
+        }
+        // room for 20 calls a round: call, result, precheck or ops verdict, inspect, ask at +0 … +4
+        let seq = core::call_seq(t.round, t.index);
+        let at = self.record.event_index(t.conv, t.turn, seq);
+        let mut ev = if at >= 0 { self.record.events.get(at) or core::TurnEvent { } } else {
+            core::TurnEvent {
+                conv: t.conv,
+                turn: t.turn,
+                seq: seq,
+                kind: core::EventKind::Call,
+                // filed under whoever performs the turn: main, or the participant
+                thread: turn_thread(self, t.conv, t.turn),
+                purpose: t.name,
+                at: core::clock(),
+            }
+        };
+        ev.label = core::call_label(t.name, t.args);
+        ev.detail = t.args;
+        ev.status = core::call_row_status(t);
+        if !core::call_open(t) {
+            let turn_at = self.record.turn_index(t.conv, t.turn);
+            let mut tr = self.record.turns.get(turn_at) or core::Turn { };
+            tr.tools = tr.tools + 1;
+            self.record.turns.set(turn_at, tr) or discard;
+            // what came back, as a row of its own
+            let r = core::result_event(t, seq, turn_thread(self, t.conv, t.turn), core::clock());
+            self.record.events.push(r);
+            self.save_event(r);
+        }
+        if at >= 0 {
+            self.record.events.set(at, ev) or discard;
+        } else {
+            self.record.events.push(ev);
+        }
+        if core::call_open(t) {
+            if t.judge_in > 0 || t.judge_out > 0 {
+                // the ops position thought about this one: its spend is the session's too
+                core::note_usage(core::UsageRow {
+                    at: core::clock(),
+                    gateway: t.judge_gateway,
+                    backend: core::Backend::name(
+                        core::endpoint_named(self.settings, t.judge_gateway).backend,
+                    ),
+                    model: t.judge_model,
+                    thread: "ops",
+                    purpose: "ops",
+                    conv: t.conv,
+                    turn: t.turn,
+                    tokens_in: t.judge_in,
+                    tokens_out: t.judge_out,
+                    cost_micros: t.judge_cost,
+                });
+            }
+            if core::ruled(t.verdict) {
+                let o = core::verdict_event(t, seq, core::clock());
+                self.record.events.push(o);
+                self.save_event(o);
+            }
+            if t.status == "asking" || t.answer == "auto" {
+                let q = core::approval_event(t, seq, core::clock());
+                self.record.events.push(q);
+                self.save_event(q);
+                if t.status == "asking" && self.asks.add(t) {
+                    // the mode as it is now rules, not the mode the turn started under
+                    self.answer_by_mode();
+                }
+            }
+            if t.allow != core::Allow::Off && !core::ruled(t.verdict) {
+                let g = core::precheck_event(t, seq, core::clock());
+                self.record.events.push(g);
+                self.save_event(g);
+            }
+            return;
+        }
+        self.save_event(ev);
+        if len(t.ask_path) > 0 {
+            // the ask is answered, one way or another
+            let qat = self.record.event_index(t.conv, t.turn, seq + 4);
+            if qat >= 0 {
+                let mut q = self.record.events.get(qat) or core::TurnEvent { };
+                q.status = core::answer_status(t.answer);
+                self.record.events.set(qat, q) or discard;
+                self.save_event(q);
+            }
+            if self.asks.settle(t.ask_path) {
+                self.answer_by_mode();
+            }
+        }
+        if t.guard != core::Inspection::Off {
+            let g = core::inspect_event(t, seq, core::clock());
+            self.record.events.push(g);
+            self.save_event(g);
+        }
+    }
+
+    /// An admin hand changed the harness: reload what the screen holds,
+    /// record it in the session, and drive a goal when that is what it asked.
+    fn on_admin(act: core::AdminAction) {
+        self.adopt(core::load_layers().settings);
+        // a caller over MCP has no session of its own: the event goes to the one it drove
+        let where = if len(act.conv) > 0 { act.conv } else { act.target };
+        if len(where) > 0 && self.record.index_of(where) >= 0 {
+            self.plan_event(where, "admin", act.name + "  " + act.changed);
+        }
+        if act.name == "Admin::plan_amend" && len(act.target) > 0 {
+            let w = self.record.workflow_of(act.target);
+            let by = if act.target == act.conv { "main" } else { "admin" };
+            let _ = install_workflow(self,
+                act.target,
+                if len(w.id) > 0 { w.id } else { "custom" },
+                act.objective,
+                by,
+            );
+        }
+        if std::str::starts_with(act.name, "Admin::propose_") && len(act.target) > 0 {
+            // a caller with a session of its own is that session's planner; one over MCP has none
+            propose(self,
+                act.target,
+                if len(act.thread) > 0 {
+                    act.thread
+                } else if len(act.conv) > 0 {
+                    "planner"
+                } else {
+                    "mcp"
+                },
+                core::ProposalKind::parse(act.action) or core::ProposalKind::Plan,
+                act.changed,
+                act.objective,
+            );
+        }
+        if act.name == "Admin::hat_refresh" && len(act.target) > 0 {
+            let _ = refresh_hats(self, act.target, act.action);
+        }
+        if act.name == "Admin::goal" && len(act.target) > 0 {
+            if act.action == "start" {
+                goal_command(self, act.target, act.objective);
+            } else if act.action == "stop" {
+                goal_command(self, act.target, "stop");
+            }
+        }
+    }
+
+    /// The gateway said how much a model holds: kept, and given to the sessions that use it.
+    fn on_context(f: ModelFact) {
+        let fact = ModelFact { model: f.model, context_length: f.context_length };
+        let mut told = false;
+        for i in 0..self.known.count() {
+            if (self.known.at(i) or ModelFact { }).model == f.model {
+                self.known.set(i, fact) or discard;
+                told = true;
+            }
+        }
+        if !told {
+            self.known.push(fact) or discard;
+        }
+        fit_contexts(self);
+    }
+
+    /// A watch's run is over: the next may be asked for when it is due.
+    fn on_shell_done(a: ShellAsk) {
+        self.watches.done(a.name);
+    }
+
+    /// The clock's beat: every member delegated to a child agent is looked at,
+    /// and settled from the child's record once the child has.
+    fn on_tick(b: Beat) {
+        self.status_beat(b.n);
+        if !self.probed {
+            self.probed = true;
+            self.attach(probe_attach(self.root, core::load_layers().launch));
+        }
+        if !self.mcp_asked {
+            self.ask_mcp();
+        }
+        self.refresh_watches();
+        // the delegated children are read from disk: every fifth beat is often enough
+        if b.n % 5 != 0 {
+            return;
+        }
+        let n = self.record.conversations.len();
+        let mut i = 0;
+        while i < n {
+            let c = self.record.conversations.get(i) or core::Conversation { };
+            i = i + 1;
+            if c.mode != core::Mode::Goal {
+                continue;
+            }
+            let r = self.record.run_of(c.id);
+            let mut k = 0;
+            while k < r.children.count() {
+                let child = r.children.at(k) or "";
+                k = k + 1;
+                if len(child) == 0
+                    || (r.states.at(k - 1) or core::StepState::Pending) != core::StepState::Active
+                {
+                    continue;
+                }
+                let rec = core::read_record(self.agents_root, child);
+                if len(rec.id) == 0 {
+                    continue;
+                }
+                let gone = core::is_set(rec.ended) || !core::alive(rec);
+                let settled = len(rec.session) > 0 && rec.mode == "chat" && rec.state != "thinking";
+                if !gone && !settled {
+                    continue;
+                }
+                let record = core::read_conversation(self.root + "/.wand", rec.session);
+                let outcome = core::goal_outcome(record);
+                let said = core::last_reply(record);
+                let finish = if std::str::starts_with(outcome, "done") {
+                    "work_done"
+                } else {
+                    "work_failed"
+                };
+                let text = if len(std::str::trim(said)) > 0 {
+                    said
+                } else if gone {
+                    "the agent " + child + " ended before settling"
+                } else {
+                    outcome
+                };
+                let mut r2 = self.record.run_of(c.id);
+                r2.children.set(k - 1, "") or discard;
+                self.record.put_run(r2);
+                // its result taken, the child ends, as the legs end theirs
+                if !gone && rec.pid > 0 {
+                    std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
+                }
+                settle_step(self, c.id, k - 1, finish, text);
+            }
+        }
     }
 
     // ---- the record, written and told ---------------------------------------
@@ -518,16 +811,6 @@ locus Session {
         McpAsked <- McpAsk { servers: servers_json(self.settings.mcp) };
     }
 
-    /// The MCP servers' tools arrived: offered to the main thread from here on.
-    fn on_mcp(t: McpTools) {
-        self.mcp_asked = true;
-        self.mcp_tools = t.tools;
-        if len(t.error) > 0 {
-            self.say("mcp: " + t.error);
-        }
-        self.offer_hands();
-    }
-
     /// The MCP servers' tools as rows of this session's own list, and said
     /// to every screen: on listing, and again when a screen asks.
     // @unbounded: one row per tool the servers list
@@ -694,147 +977,7 @@ locus Session {
         return self.default_policy(name);
     }
 
-    // ---- turns --------------------------------------------------------------
-
-    /// A piece of a streamed answer, or its end, from the streamer's pool.
-    fn on_delta(d: model::StreamDelta) {
-        if d.done {
-            self.mark_busy(d.tag, d.thread, false);
-        }
-        match d.purpose {
-            .Round -> {
-                on_round(self, d);
-            },
-            .Suggest -> {
-                on_planner_delta(self, d);
-            },
-            .Analyze -> {
-                on_analyze_delta(self, d);
-            },
-            .Plan | .Replan -> {
-                on_plan_delta(self, d);
-            },
-            .Compact -> {
-                on_compact_delta(self, d);
-            },
-            .Title -> {
-                on_title_delta(self, d);
-            },
-            .Answer | .Work | .Meta | .Planning | .Admin -> {
-                on_turn_delta(self, d);
-            },
-        }
-    }
-
-    // ---- tool calls and the person's answers --------------------------------
-
-    /// A tool call started or ended: one `call` event on the turn, and a
-    /// `guard` event beside it when the guard found the result suspect.
-    // @unbounded: one or two events per tool call
-    @unbounded
-    fn on_tool(t: core::ToolCalled) {
-        if t.name == "Ops::watch" && t.status == "ok" {
-            self.took_watch(t);
-        }
-        if t.name.starts_with("Status::") && t.status == "ok" {
-            self.took_status(
-                if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },
-                t,
-            );
-        }
-        // room for 20 calls a round: call, result, precheck or ops verdict, inspect, ask at +0 … +4
-        let seq = core::call_seq(t.round, t.index);
-        let at = self.record.event_index(t.conv, t.turn, seq);
-        let mut ev = if at >= 0 { self.record.events.get(at) or core::TurnEvent { } } else {
-            core::TurnEvent {
-                conv: t.conv,
-                turn: t.turn,
-                seq: seq,
-                kind: core::EventKind::Call,
-                // filed under whoever performs the turn: main, or the participant
-                thread: turn_thread(self, t.conv, t.turn),
-                purpose: t.name,
-                at: core::clock(),
-            }
-        };
-        ev.label = core::call_label(t.name, t.args);
-        ev.detail = t.args;
-        ev.status = core::call_row_status(t);
-        if !core::call_open(t) {
-            let turn_at = self.record.turn_index(t.conv, t.turn);
-            let mut tr = self.record.turns.get(turn_at) or core::Turn { };
-            tr.tools = tr.tools + 1;
-            self.record.turns.set(turn_at, tr) or discard;
-            // what came back, as a row of its own
-            let r = core::result_event(t, seq, turn_thread(self, t.conv, t.turn), core::clock());
-            self.record.events.push(r);
-            self.save_event(r);
-        }
-        if at >= 0 {
-            self.record.events.set(at, ev) or discard;
-        } else {
-            self.record.events.push(ev);
-        }
-        if core::call_open(t) {
-            if t.judge_in > 0 || t.judge_out > 0 {
-                // the ops position thought about this one: its spend is the session's too
-                core::note_usage(core::UsageRow {
-                    at: core::clock(),
-                    gateway: t.judge_gateway,
-                    backend: core::Backend::name(
-                        core::endpoint_named(self.settings, t.judge_gateway).backend,
-                    ),
-                    model: t.judge_model,
-                    thread: "ops",
-                    purpose: "ops",
-                    conv: t.conv,
-                    turn: t.turn,
-                    tokens_in: t.judge_in,
-                    tokens_out: t.judge_out,
-                    cost_micros: t.judge_cost,
-                });
-            }
-            if core::ruled(t.verdict) {
-                let o = core::verdict_event(t, seq, core::clock());
-                self.record.events.push(o);
-                self.save_event(o);
-            }
-            if t.status == "asking" || t.answer == "auto" {
-                let q = core::approval_event(t, seq, core::clock());
-                self.record.events.push(q);
-                self.save_event(q);
-                if t.status == "asking" && self.asks.add(t) {
-                    // the mode as it is now rules, not the mode the turn started under
-                    self.answer_by_mode();
-                }
-            }
-            if t.allow != core::Allow::Off && !core::ruled(t.verdict) {
-                let g = core::precheck_event(t, seq, core::clock());
-                self.record.events.push(g);
-                self.save_event(g);
-            }
-            return;
-        }
-        self.save_event(ev);
-        if len(t.ask_path) > 0 {
-            // the ask is answered, one way or another
-            let qat = self.record.event_index(t.conv, t.turn, seq + 4);
-            if qat >= 0 {
-                let mut q = self.record.events.get(qat) or core::TurnEvent { };
-                q.status = core::answer_status(t.answer);
-                self.record.events.set(qat, q) or discard;
-                self.save_event(q);
-            }
-            if self.asks.settle(t.ask_path) {
-                self.answer_by_mode();
-            }
-        }
-        if t.guard != core::Inspection::Off {
-            let g = core::inspect_event(t, seq, core::clock());
-            self.record.events.push(g);
-            self.save_event(g);
-        }
-    }
+    // ---- the person's answers -----------------------------------------------
 
     /// The pending call answered by the approve mode, when the mode answers it.
     fn answer_by_mode() {
@@ -869,73 +1012,6 @@ locus Session {
         if promoted {
             self.answer_by_mode();
         }
-    }
-
-    // ---- the planner --------------------------------------------------------
-
-    /// An admin hand changed the harness: reload what the screen holds,
-    /// record it in the session, and drive a goal when that is what it asked.
-    fn on_admin(act: core::AdminAction) {
-        self.adopt(core::load_layers().settings);
-        // a caller over MCP has no session of its own: the event goes to the one it drove
-        let where = if len(act.conv) > 0 { act.conv } else { act.target };
-        if len(where) > 0 && self.record.index_of(where) >= 0 {
-            self.plan_event(where, "admin", act.name + "  " + act.changed);
-        }
-        if act.name == "Admin::plan_amend" && len(act.target) > 0 {
-            let w = self.record.workflow_of(act.target);
-            let by = if act.target == act.conv { "main" } else { "admin" };
-            let _ = install_workflow(self,
-                act.target,
-                if len(w.id) > 0 { w.id } else { "custom" },
-                act.objective,
-                by,
-            );
-        }
-        if std::str::starts_with(act.name, "Admin::propose_") && len(act.target) > 0 {
-            // a caller with a session of its own is that session's planner; one over MCP has none
-            propose(self,
-                act.target,
-                if len(act.thread) > 0 {
-                    act.thread
-                } else if len(act.conv) > 0 {
-                    "planner"
-                } else {
-                    "mcp"
-                },
-                core::ProposalKind::parse(act.action) or core::ProposalKind::Plan,
-                act.changed,
-                act.objective,
-            );
-        }
-        if act.name == "Admin::hat_refresh" && len(act.target) > 0 {
-            let _ = refresh_hats(self, act.target, act.action);
-        }
-        if act.name == "Admin::goal" && len(act.target) > 0 {
-            if act.action == "start" {
-                goal_command(self, act.target, act.objective);
-            } else if act.action == "stop" {
-                goal_command(self, act.target, "stop");
-            }
-        }
-    }
-
-    // ---- compaction and context ---------------------------------------------
-
-    /// The gateway said how much a model holds: kept, and given to the sessions that use it.
-    fn on_context(f: ModelFact) {
-        let fact = ModelFact { model: f.model, context_length: f.context_length };
-        let mut told = false;
-        for i in 0..self.known.count() {
-            if (self.known.at(i) or ModelFact { }).model == f.model {
-                self.known.set(i, fact) or discard;
-                told = true;
-            }
-        }
-        if !told {
-            self.known.push(fact) or discard;
-        }
-        fit_contexts(self);
     }
 
     // ---- spend --------------------------------------------------------------
@@ -986,16 +1062,6 @@ locus Session {
     }
 
     // ---- watches ------------------------------------------------------------
-
-    /// What went wrong when there is something (`why`), else what was done.
-    fn say_or(why: String, done: String) {
-        self.say(if len(why) > 0 { why } else { done });
-    }
-
-    /// A watch's run is over: the next may be asked for when it is due.
-    fn on_shell_done(a: ShellAsk) {
-        self.watches.done(a.name);
-    }
 
     /// An agent's `Ops::watch` that worked: the watch it set or stopped is the
     /// tree's from now on, as if the person had typed `/watch`.
@@ -1239,77 +1305,7 @@ locus Session {
         }
     }
 
-    // ---- the clock and the settings -----------------------------------------
-
-    /// The clock's beat: every member delegated to a child agent is looked at,
-    /// and settled from the child's record once the child has.
-    fn on_tick(b: Beat) {
-        self.status_beat(b.n);
-        if !self.probed {
-            self.probed = true;
-            self.attach(probe_attach(self.root, core::load_layers().launch));
-        }
-        if !self.mcp_asked {
-            self.ask_mcp();
-        }
-        self.refresh_watches();
-        // the delegated children are read from disk: every fifth beat is often enough
-        if b.n % 5 != 0 {
-            return;
-        }
-        let n = self.record.conversations.len();
-        let mut i = 0;
-        while i < n {
-            let c = self.record.conversations.get(i) or core::Conversation { };
-            i = i + 1;
-            if c.mode != core::Mode::Goal {
-                continue;
-            }
-            let r = self.record.run_of(c.id);
-            let mut k = 0;
-            while k < r.children.count() {
-                let child = r.children.at(k) or "";
-                k = k + 1;
-                if len(child) == 0
-                    || (r.states.at(k - 1) or core::StepState::Pending) != core::StepState::Active
-                {
-                    continue;
-                }
-                let rec = core::read_record(self.agents_root, child);
-                if len(rec.id) == 0 {
-                    continue;
-                }
-                let gone = core::is_set(rec.ended) || !core::alive(rec);
-                let settled = len(rec.session) > 0 && rec.mode == "chat" && rec.state != "thinking";
-                if !gone && !settled {
-                    continue;
-                }
-                let record = core::read_conversation(self.root + "/.wand", rec.session);
-                let outcome = core::goal_outcome(record);
-                let said = core::last_reply(record);
-                let finish = if std::str::starts_with(outcome, "done") {
-                    "work_done"
-                } else {
-                    "work_failed"
-                };
-                let text = if len(std::str::trim(said)) > 0 {
-                    said
-                } else if gone {
-                    "the agent " + child + " ended before settling"
-                } else {
-                    outcome
-                };
-                let mut r2 = self.record.run_of(c.id);
-                r2.children.set(k - 1, "") or discard;
-                self.record.put_run(r2);
-                // its result taken, the child ends, as the legs end theirs
-                if !gone && rec.pid > 0 {
-                    std::process::run("kill\n-TERM\n" + to_string(rec.pid)) or discard;
-                }
-                settle_step(self, c.id, k - 1, finish, text);
-            }
-        }
-    }
+    // ---- the settings -------------------------------------------------------
 
     /// New settings take effect everywhere at once: the palette follows.
     fn adopt(s: core::Settings) {
