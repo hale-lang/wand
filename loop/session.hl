@@ -25,8 +25,10 @@ locus Session {
         manage: Bool = false;
         /// Where agents register, for a screen's `:agents`.
         agents_root: String = "";
-        /// The organization this session is attached to, when the tree is grafted.
-        attached: Attached = Attached { };
+        /// Where goals go: the session's own board, and the organization's when
+        /// the tree is grafted and the session attached; `board()` is the one in force.
+        own_board: OwnBoard = OwnBoard { };
+        org_board: OrgBoard = OrgBoard { };
         probed: Bool = false;
         /// The watches kept fresh for `watch[name]` panes.
         watches: Watches = Watches { root: self.root };
@@ -552,20 +554,17 @@ locus Session {
         let arg = std::str::trim(arg0);
         if len(t) == 0 {
             self.say(
-                if self.attached.on {
-                    "attached to " + self.attached.org + " as position " + self.attached.position
-                        + " for "
-                        + self.attached.person + "  ·  /attach off detaches"
-                } else {
-                    "not attached: " + self.attached.why
-                        + "  ·  /attach on, /attach as person:<name>"
-                },
+                self.board().said()
+                    + (if self.board().on() {
+                        "  ·  /attach off detaches"
+                    } else {
+                        "  ·  /attach on, /attach as person:<name>"
+                    }),
             );
             return;
         }
         if verb == "off" {
-            self.attached.on = false;
-            self.attached.why = "turned off with /attach off";
+            self.attach(Attached { why: "turned off with /attach off" });
             self.say("detached; goals stay off the board");
             return;
         }
@@ -577,21 +576,29 @@ locus Session {
             self.say("/attach [on | off | as person:<name>]");
             return;
         }
-        self.attached = probe_attach(self.root, l);
-        self.say(
-            if self.attached.on {
-                "attached to " + self.attached.org + " as position " + self.attached.position
-                    + " for "
-                    + self.attached.person
-            } else {
-                "not attached: " + self.attached.why
-            },
-        );
+        self.attach(probe_attach(self.root, l));
+        self.say(self.board().said());
+    }
+
+    /// Where goals go now: the organization's board when the session is
+    /// attached, else the session's own.
+    fn board() -> Board {
+        if self.org_board.attached.on {
+            return self.org_board;
+        }
+        return self.own_board;
+    }
+
+    /// What a probe of the organization found, or a detach.
+    fn attach(a: Attached) {
+        self.org_board.attached = a;
+        self.own_board.why = if len(a.why) > 0 { a.why } else { self.own_board.why };
     }
 
     /// A goal in an attached session is a card on the board, at the position.
     fn open_card_for(conv: String, title: String) {
-        if !self.attached.on {
+        let b = self.board();
+        if !b.on() {
             return;
         }
         let i = self.record.index_of(conv);
@@ -599,13 +606,13 @@ locus Session {
         if len(c.card) > 0 {
             return;
         }
-        let said = open_card(self.attached, title);
+        let said = b.open(title);
         if !said.ok {
             self.say("the board did not take the card: " + said.reason);
             return;
         }
         c.card = card_id(said);
-        c.position = self.attached.position;
+        c.position = b.position();
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
         self.plan_event(conv, "card", "on the board as " + c.card + " at position " + c.position);
@@ -618,7 +625,7 @@ locus Session {
         if len(c.card) == 0 {
             return;
         }
-        let said = close_card(self.attached, c.card, note);
+        let said = self.board().close(c.card, note);
         if !said.ok {
             self.say("the card stays open: " + said.reason);
             return;
@@ -636,7 +643,7 @@ locus Session {
         if len(c.card) == 0 {
             return;
         }
-        let said = hand_back(self.attached, c.card);
+        let said = self.board().hand_back(c.card);
         if !said.ok {
             self.say("the card stays with this session: " + said.reason);
             return;
@@ -650,7 +657,7 @@ locus Session {
     /// The main thread's layer: its own hat, else the position it acts as.
     fn main_hat_layer(c: core::Conversation) -> String {
         let own = self.hat_words(c.id, "main", c.hat);
-        let base = if len(own) > 0 { own } else { position_layer(self.attached) };
+        let base = if len(own) > 0 { own } else { self.board().layer() };
         return base + self.org_words("main");
     }
 
@@ -3403,7 +3410,7 @@ locus Session {
         self.status_beat(b.n);
         if !self.probed {
             self.probed = true;
-            self.attached = probe_attach(self.root, core::load_layers().launch);
+            self.attach(probe_attach(self.root, core::load_layers().launch));
         }
         if !self.mcp_asked {
             self.ask_mcp();
@@ -3635,19 +3642,13 @@ locus Session {
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
         let now = core::clock();
         let role = self.role_under(c.hat, c.role);
-        if self.attached.on && len(c.position) == 0 {
+        if self.board().on() && len(c.position) == 0 {
             // the position shows on the pane from the first turn
             let mut cc = c;
-            cc.position = self.attached.position;
+            cc.position = self.board().position();
             self.record.conversations.set(self.record.index_of(id), cc) or discard;
             self.save_conversation(cc);
-            self.plan_event(
-                id,
-                "card",
-                "attached to " + self.attached.org + " as position " + self.attached.position
-                    + " for "
-                    + self.attached.person + "; a goal opens a card on the board",
-            );
+            self.plan_event(id, "card", self.board().said() + "; a goal opens a card on the board");
         }
         let history = self.with_hat(c, self.history_main(id, n));
         self.post_event(core::call_row(

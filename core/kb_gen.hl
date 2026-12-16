@@ -212,7 +212,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/hats.hl",
       "title": "module core/hats.hl",
-      "text": "Hats as documents. A hat is a markdown file, `<config>/hats/<name>.md`:\nfront matter that may name a role, then sections. A section is a `# heading`\nand the words under it, or a source the words come from, written as one\ncomment line under the heading:\n\n# open work\n<!-- source: cmd:gh issue list --limit 10 | every turn -->\n\nA hat with no heading and no source is one section of plain words: a\nprompt. wand reads nothing into a heading; what a section is for is the\nhat's business.\n\nDeclares: Section, Loaded, HatLoad, HatLoads, SourceScheme, SOURCE_MAX, SOURCE_TIMEOUT, hats_dir, hat_path, hat_file_text, hat_from_text, hat_on_disk, write_hat, drop_hat_file, with_hat_files, hat_live, parse_sections, section_text, sections_text, section_line, section_from_line, source_kind, source_arg, source_needs_ok, source_ok, with_sources_ok, sources_waiting, scheme_named, ran, load_source"
+      "text": "Hats as documents. A hat is a markdown file, `<config>/hats/<name>.md`:\nfront matter that may name a role, then sections. A section is a `# heading`\nand the words under it, or a source the words come from, written as one\ncomment line under the heading:\n\n# open work\n<!-- source: cmd:gh issue list --limit 10 | every turn -->\n\nA hat with no heading and no source is one section of plain words: a\nprompt. wand reads nothing into a heading; what a section is for is the\nhat's business.\n\nDeclares: Section, Loaded, HatLoad, HatLoads, SourceScheme, SOURCE_MAX, SOURCE_TIMEOUT, hats_dir, hat_path, hat_file_text, hat_from_text, hat_on_disk, write_hat, drop_hat_file, with_hat_files, hat_live, parse_sections, section_text, sections_text, section_line, section_from_line, source_kind, source_arg, source_ok, with_sources_ok, sources_waiting, scheme_named, ran"
      },
      {
       "topic": "module/core/host.hl",
@@ -293,6 +293,11 @@ const KB_JSON: String = """
       "topic": "module/core/setup.hl",
       "title": "module core/setup.hl",
       "text": "First run, and reconfiguration: `/setup` walks the settings that must\nexist before any model can be asked (the backend, its address, the key\nslot, a listing that proves the gateway answers), binds the roles from\nwhat the gateway lists, then the choices that are taste (approve mode,\ntheme, layout). It needs no model itself; the admin position, which\ndoes, takes over from there.\n\nDeclares: Setup, SetupStep, setup_step_at, setup_after, setup_before, setup_options, setup_pick, SETUP_BACKENDS, backend_blurb, word_at, word_count, word_index, listed_ids, listed_with, listed_has, bind_roles, vault_slot_path, vault_slot_present, role_cycled, setup_typed, setup_chosen"
+     },
+     {
+      "topic": "module/core/sources.hl",
+      "title": "module core/sources.hl",
+      "text": "Where a hat's sourced section reads its text from. A section names its\nsource as `kind:argument`; each kind is a provider: a file in the tree,\nanother hat, a command, a URL, an MCP server the settings hold, or a\nscheme of the person's own in the settings (`jira:` → a command line).\nA provider says which kinds it answers for, loads one now, and says\nwhether loading it runs what a hat's author wrote, which the person\napproves once (`/hat allow`).\n\nDeclares: HatSources, FileSource, HatRefSource, CmdSource, UrlSource, McpSource, SchemeSource, load_source, source_needs_ok"
      },
      {
       "topic": "module/core/spawn.hl",
@@ -437,7 +442,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/board.hl",
       "title": "module loop/board.hl",
-      "text": "Attached mode: a person's own session in a tree grafted into a Hale\norganization shows on that organization's board. The probe reads the\ntree (`vendor/dna`), the head's address and the org chart, and finds the\nposition the person holds; a goal opens a card for that position, settles\nit when every step has, or hands it back when the goal is stopped; and\nthe main thread wears the position as its hat unless it wears one of its\nown. Everything goes through the toolchain's verbs (`hale dna …`), run in\nthe tree; the signed-in session authenticates, as for a person.\n\nDeclares: Attached, HeadSaid, head_verb, grafted, head_api, person_named, probe_attach, open_card, card_id, close_card, hand_back, position_layer, position_name, holds, last_json_line"
+      "text": "Attached mode: a person's own session in a tree grafted into a Hale\norganization shows on that organization's board. The probe reads the\ntree (`vendor/dna`), the head's address and the org chart, and finds the\nposition the person holds; a goal opens a card for that position, settles\nit when every step has, or hands it back when the goal is stopped; and\nthe main thread wears the position as its hat unless it wears one of its\nown. Everything goes through the toolchain's verbs (`hale dna …`), run in\nthe tree; the signed-in session authenticates, as for a person.\n\nDeclares: Attached, HeadSaid, head_verb, grafted, head_api, person_named, probe_attach, OwnBoard, OrgBoard, card_id, position_name, holds, last_json_line"
      },
      {
       "topic": "module/loop/gate.hl",

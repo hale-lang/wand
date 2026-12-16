@@ -1,0 +1,49 @@
+// Where a session's goals go: its own board keeps them, the organization's
+// takes them as cards at the session's position. Each is asked through the
+// Board interface, as the session asks the one in force.
+import ".." as loop;
+
+fn told(b: loop::Board) -> String {
+    return b.said();
+}
+
+fn acting(b: loop::Board) -> String {
+    return (if b.on() { "on " } else { "off " }) + b.position();
+}
+
+fn main() {
+    let own = loop::OwnBoard { why: "no vendor/dna here" };
+    std::test::assert_eq_str(
+        told(own),
+        "not attached: no vendor/dna here",
+        "its own board says why",
+    );
+    std::test::assert_eq_str(acting(own), "off ", "and takes no goal");
+    std::test::assert(
+        own.open("ship it").reason == "not attached",
+        "a card asked of it is refused",
+    );
+    std::test::assert_eq_str(own.layer(), "", "and it adds nothing to a hat");
+
+    let org = loop::OrgBoard {
+        attached: loop::Attached {
+            on: true,
+            org: "acme",
+            person: "person:sam",
+            position: "lead",
+            charter: "Owns the release.",
+        },
+    };
+    std::test::assert_eq_str(
+        told(org),
+        "attached to acme as position lead for person:sam",
+        "the organization's says who",
+    );
+    std::test::assert_eq_str(acting(org), "on lead", "and takes goals at the position");
+    std::test::assert(
+        org.layer().contains(
+            "You act as the position `lead` of the organization `acme`, for person:sam. Owns the release.",
+        ),
+        "the position is a layer of the main thread's hat",
+    );
+}
