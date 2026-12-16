@@ -286,23 +286,6 @@ locus Statuses {
         return e;
     }
 
-    /// The goals the parent agent holds for this one, as `id text` lines, as
-    /// last read: what a running agent takes up when they change.
-    fn goals_from_parent() -> String {
-        let mut out = "";
-        for s in self.copies.items {
-            if s.id != self.parent {
-                continue;
-            }
-            for it in core::field_of(s, "goals").items {
-                if it.to == self.agent {
-                    out = out + it.id + " " + it.text + "\n";
-                }
-            }
-        }
-        return out;
-    }
-
     /// The parent's and the children's records read again from the registry:
     /// each agent's directory holds its book, and of it this agent reads only
     /// the agent's own record, one level away.
@@ -368,24 +351,6 @@ fn declaration(name: String, args: String) -> core::Declare {
         };
     }
     return core::Declare { op: "" };
-}
-
-/// The words a session's threads read of the organization each turn: what
-/// is bound to them and what their children say. "" when there is nothing
-/// beyond an empty record of their own.
-fn org_layer(me: core::Status, all: bounded[core::Status; 64]) -> String {
-    let mut related = core::field_count(me) > 0;
-    for r in all {
-        if r.id != me.id && (r.parent == me.id || (r.id == me.parent && len(me.parent) > 0)) {
-            related = true;
-        }
-    }
-    if !related {
-        return "";
-    }
-    return "\n\nThe organization as of this turn, from the status records (yours is yours to keep "
-        + "with the Status hands; your parent reads it, and so do your children and the person):\n"
-        + core::org_view(me, all);
 }
 
 /// A thread's hands with the Status hands among them: they touch only the

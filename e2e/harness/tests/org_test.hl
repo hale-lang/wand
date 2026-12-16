@@ -29,12 +29,15 @@ fn main() {
     // a goal from above is taken up at once: a turn starts on it
     w.script(
         e2e::call(
-            "A goal for you from above",
+            "Your organization changed (parent/goals)",
             1,
             "Status__set",
             r#"{"key":"needs","kind":"gate","text":"which parser should I keep?"}"#,
         )
-            + e2e::say("A goal for you from above", "On it; I need to know which parser to keep.")
+            + e2e::say(
+                "Your organization changed (parent/goals)",
+                "On it; I need to know which parser to keep.",
+            )
             + e2e::say("The person answers your need", "Keeping the new one."),
     );
     let before = w.requests();
@@ -44,7 +47,7 @@ fn main() {
         "the goal is taken: " + taken,
     );
     let mut tries = 0;
-    while len(w.request_with("A goal for you from above (G-1): ship the parser rewrite")) == 0
+    while len(w.request_with("ship the parser rewrite")) == 0
         && tries < 100
     {
         std::time::sleep(100ms);

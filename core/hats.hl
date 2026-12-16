@@ -21,7 +21,39 @@ type Section {
     source: String = "";
     /// A sourced section loads at its wearer's first turn; this one at every turn.
     every_turn: Bool = false;
+    /// What wakes the wearer, as `<!-- wake: parent/goals, children/concerns -->`
+    /// writes it: a key of a scope it sees, each a turn (or a check-in) when it
+    /// changes. Comma-separated; "" wakes nothing.
+    wakes: String = "";
     body: String = "";
+}
+
+/// What wakes a wearer of the hats `names` (one, or several stacked with
+/// `+`): every `wake:` of each, comma-separated.
+fn worn_wakes(s: Settings, names: String) -> String {
+    let mut out = "";
+    for part in std::str::split(names, "+") {
+        let w = hat_wakes(hat_live(s, std::str::trim(part)).text);
+        if len(w) > 0 {
+            out = out + (if len(out) > 0 { "," } else { "" }) + w;
+        }
+    }
+    return out;
+}
+
+/// What wakes a wearer of the hat: every `wake:` of its sections,
+/// comma-separated, each once.
+fn hat_wakes(text: String) -> String {
+    let mut out = ",";
+    for sec in parse_sections(text) {
+        for w in std::str::split(sec.wakes, ",") {
+            let one = std::str::trim(w);
+            if len(one) > 0 && !std::str::contains(out, "," + one + ",") {
+                out = out + one + ",";
+            }
+        }
+    }
+    return std::str::trim_suffix(std::str::trim_prefix(out, ","), ",");
 }
 
 /// What a source gave, or why it gave nothing.
@@ -203,6 +235,15 @@ fn parse_sections(text: String) -> bounded[Section; 32] {
             continue;
         }
         if !fenced && std::str::starts_with(t, "<!--") && std::str::ends_with(t, "-->")
+            && std::str::contains(t, "wake:")
+        {
+            let (_, rules) = std::str::cut(t, "wake:") or { ("", "") };
+            let more = std::str::trim(std::str::trim_suffix(std::str::trim(rules), "-->"));
+            cur.wakes = cur.wakes + (if len(cur.wakes) > 0 { ", " } else { "" }) + more;
+            any = true;
+            continue;
+        }
+        if !fenced && std::str::starts_with(t, "<!--") && std::str::ends_with(t, "-->")
             && std::str::contains(t, "source:") && len(cur.source) == 0
         {
             let inner = std::str::trim(
@@ -233,6 +274,7 @@ fn section_text(sec: Section) -> String {
         } else {
             ""
         })
+        + (if len(sec.wakes) > 0 { "<!-- wake: " + sec.wakes + " -->\n" } else { "" })
         + sec.body;
 }
 

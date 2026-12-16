@@ -1042,3 +1042,87 @@ fn shared_statuses(dir: String) -> bounded[Status; 16] {
     }
     return out;
 }
+
+/// The records a thread sees, as one value: its own, its participants', its
+/// parent's and its children's.
+type Visible {
+    records: bounded[Status; 64];
+}
+
+/// The organization as a wearer of the `org:view` source reads it: one level
+/// each way from its record, or "" when it stands in none (no fields of its
+/// own, no parent's record, no children).
+fn org_text(me: Status, seen: bounded[Status; 64]) -> String {
+    let mut related = field_count(me) > 0;
+    for r in seen {
+        if r.id != me.id && (r.parent == me.id || (r.id == me.parent && len(me.parent) > 0)) {
+            related = true;
+        }
+    }
+    if !related {
+        return "";
+    }
+    return "From the status records (yours is yours to keep with the Status hands; your "
+        + "parent reads it, and so do your children and the person):\n" + org_view(me, seen);
+}
+
+/// Whether anything a scope holds under a key, as `me` sees it, changed after
+/// `since`: what a thread's first look at a key it watches counts as news.
+fn scope_since(me: Status, seen: bounded[Status; 64], rule: String, since: Time) -> Bool {
+    let (scope, key) = std::str::cut(std::str::trim(rule), "/") or { (std::str::trim(rule), "") };
+    for r in seen {
+        let take = if scope == "parent" {
+            len(me.parent) > 0 && r.id == me.parent
+        } else if scope == "children" {
+            r.parent == me.id && r.id != me.id
+        } else {
+            scope == "self" && r.id == me.id
+        };
+        if !take || !has_field(r, key) {
+            continue;
+        }
+        let f = field_of(r, key);
+        if f.kind != FieldKind::Items && f.at > since {
+            return true;
+        }
+        for it in f.items {
+            if (scope != "parent" || len(it.to) == 0 || it.to == me.id) && it.at > since {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// What a key holds in a scope as `me` sees it, a line each, for a hat's
+/// `wake:` to watch and its `org:<scope>/<key>` to read: `parent/<key>` the
+/// record above (of its lists, only what is bound to `me`), `children/<key>`
+/// each record under, `self/<key>` its own. "" when nothing.
+fn scope_value(me: Status, seen: bounded[Status; 64], rule: String) -> String {
+    let (scope, key) = std::str::cut(std::str::trim(rule), "/") or { (std::str::trim(rule), "") };
+    let mut out = std::str::builder_new();
+    for r in seen {
+        let take = if scope == "parent" {
+            len(me.parent) > 0 && r.id == me.parent
+        } else if scope == "children" {
+            r.parent == me.id && r.id != me.id
+        } else {
+            scope == "self" && r.id == me.id
+        };
+        if !take || !has_field(r, key) {
+            continue;
+        }
+        let f = field_of(r, key);
+        if f.kind != FieldKind::Items {
+            out = std::str::builder_append(out, r.id + " " + field_phrase(f) + "\n");
+            continue;
+        }
+        for it in f.items {
+            if scope == "parent" && len(it.to) > 0 && it.to != me.id {
+                continue;
+            }
+            out = std::str::builder_append(out, r.id + " " + item_line(it) + "\n");
+        }
+    }
+    return std::str::trim(std::str::builder_finish(out));
+}
