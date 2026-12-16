@@ -2841,7 +2841,7 @@
     {"id": 11, "path": "core/hats.hl", "digest": "c5657eb9479b081a"},
     {"id": 12, "path": "core/host.hl", "digest": "3caa1da4f824f6b1"},
     {"id": 13, "path": "core/judges.hl", "digest": "d3c750478eb1a53f"},
-    {"id": 14, "path": "core/kb_gen.hl", "digest": "89d716ac19f67cd9"},
+    {"id": 14, "path": "core/kb_gen.hl", "digest": "0f4a046b084013d5"},
     {"id": 15, "path": "core/layout.hl", "digest": "978c38a4c1dbb53e"},
     {"id": 16, "path": "core/meta.hl", "digest": "7e18c9f977be8eb0"},
     {"id": 17, "path": "core/outcome.hl", "digest": "8b517fccde76b747"},
@@ -6379,5 +6379,5 @@
     ]
   },
   "verdict": "clean",
-  "artifact_digest": "08478148746e5485"
+  "artifact_digest": "320ec59d11781fd1"
 }
