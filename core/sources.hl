@@ -1,0 +1,224 @@
+// Where a hat's sourced section reads its text from. A section names its
+// source as `kind:argument`; each kind is a provider: a file in the tree,
+// another hat, a command, a URL, an MCP server the settings hold, or a
+// scheme of the person's own in the settings (`jira:` → a command line).
+// A provider says which kinds it answers for, loads one now, and says
+// whether loading it runs what a hat's author wrote, which the person
+// approves once (`/hat allow`).
+
+/// A provider of hat sections' text.
+interface HatSource {
+    /// Whether it gives sources of this kind: what a source writes before its colon.
+    fn answers(kind: String) -> Bool;
+    /// The text of one source now, in the working tree `root`, or why there is none.
+    fn load(kind: String, arg: String, root: String) -> Loaded;
+    /// Whether loading this source runs something the hat's author wrote.
+    fn runs(kind: String, arg: String) -> Bool;
+}
+
+/// Every provider a session knows, built from its settings. A provider lives
+/// as long as this does, so an answer is asked of it while both are alive.
+locus HatSources {
+    params {
+        settings: Settings = Settings { };
+        file: FileSource = FileSource { };
+        hat: HatRefSource = HatRefSource { settings: self.settings };
+        cmd: CmdSource = CmdSource { };
+        url: UrlSource = UrlSource { };
+        mcp: McpSource = McpSource { };
+        schemes: SchemeSource = SchemeSource { settings: self.settings };
+    }
+
+    /// One source's text now, or why there is none.
+    fn load(source: String, root: String) -> Loaded {
+        let kind = source_kind(source);
+        let arg = source_arg(source);
+        if len(kind) == 0 || len(arg) == 0 {
+            return Loaded { why: "a source is written kind:argument" };
+        }
+        let all: [HatSource; 6] = [self.file, self.hat, self.cmd, self.url, self.mcp, self.schemes];
+        for p in all {
+            if p.answers(kind) {
+                return p.load(kind, arg, root);
+            }
+        }
+        return Loaded {
+            why: "no source kind `" + kind
+                + "` (file, cmd, url, hat, mcp, or a scheme the settings name)",
+        };
+    }
+
+    /// Whether a source runs what a hat's author wrote; a kind no provider
+    /// answers for runs nothing.
+    fn runs(source: String) -> Bool {
+        let kind = source_kind(source);
+        let all: [HatSource; 6] = [self.file, self.hat, self.cmd, self.url, self.mcp, self.schemes];
+        for p in all {
+            if p.answers(kind) {
+                return p.runs(kind, source_arg(source));
+            }
+        }
+        return false;
+    }
+}
+
+/// `file:<path>`: a file, relative to the tree, absolute, or under `~/`.
+locus FileSource {
+    fn answers(kind: String) -> Bool {
+        return kind == "file";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        let path = if std::str::starts_with(arg, "~/") {
+            std::env::var("HOME") + arg[1..len(arg)]
+        } else if std::str::starts_with(arg, "/") {
+            arg
+        } else {
+            root + "/" + arg
+        };
+        let text = std::io::fs::read_file(path) or { return Loaded { why: "cannot read " + arg }; };
+        return Loaded {
+            text: std::str::trim(
+                if len(text) > SOURCE_MAX { hands::cut_utf8(text, SOURCE_MAX) } else { text },
+            ),
+        };
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return false;
+    }
+}
+
+/// `hat:<name>`: another hat's own words; its sources are its wearer's to load.
+locus HatRefSource {
+    params {
+        settings: Settings = Settings { };
+    }
+
+    fn answers(kind: String) -> Bool {
+        return kind == "hat";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        let h = hat_live(self.settings, arg);
+        if len(h.name) == 0 {
+            return Loaded { why: "no hat named " + arg };
+        }
+        let mut out = std::str::builder_new();
+        for sec in parse_sections(h.text) {
+            if len(sec.source) == 0 {
+                out = std::str::builder_append(out, section_text(sec) + "\n\n");
+            }
+        }
+        return Loaded { text: std::str::trim(std::str::builder_finish(out)) };
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return false;
+    }
+}
+
+/// `cmd:<shell>`: what a shell command prints, run in the tree.
+locus CmdSource {
+    fn answers(kind: String) -> Bool {
+        return kind == "cmd";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        return ran("sh\n-c\n" + arg, root);
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return true;
+    }
+}
+
+/// `url:<address>`: a page, fetched with a short limit.
+locus UrlSource {
+    fn answers(kind: String) -> Bool {
+        return kind == "url";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        return ran("curl\n-fsSL\n--max-time\n8\n--\n" + arg, root);
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return true;
+    }
+}
+
+/// `mcp:<server>/<resource or tool>`: a server the settings already hold,
+/// asked by this same program in a process of its own, with the record it
+/// was started from.
+locus McpSource {
+    fn answers(kind: String) -> Bool {
+        return kind == "mcp";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        let config = flag_value("--config");
+        return ran(
+            std::env::arg(0) + "\nmcp-source\n" + arg
+                + (if len(config) > 0 { "\n--config\n" + config } else { "" }),
+            root,
+        );
+    }
+
+    /// Reading a resource changes nothing; a tool may, so a tool call waits.
+    fn runs(kind: String, arg: String) -> Bool {
+        let (_, rest) = std::str::cut(arg, "/") or { ("", "") };
+        let (head, _) = std::str::cut(std::str::trim(rest), " ") or { (std::str::trim(rest), "") };
+        return !std::str::contains(head, "://");
+    }
+}
+
+/// A scheme of the person's own (`sources` in the settings): a kind named
+/// there runs its command line with `{arg}` filled in. The person wrote the
+/// command, so it runs without asking.
+locus SchemeSource {
+    params {
+        settings: Settings = Settings { };
+    }
+
+    fn answers(kind: String) -> Bool {
+        return len(scheme_named(self.settings, kind).name) > 0;
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        let g = scheme_named(self.settings, kind);
+        let mut argv = std::str::builder_new();
+        let mut first = true;
+        // a command whose words hold spaces (a path) is written one word a line
+        for word in std::str::split(
+            g.command,
+            if std::str::contains(g.command, "\n") { "\n" } else { " " },
+        ) {
+            if len(word) == 0 {
+                continue;
+            }
+            argv = std::str::builder_append(
+                argv,
+                (if first { "" } else { "\n" }) + std::str::replace(word, "{arg}", arg),
+            );
+            first = false;
+        }
+        return ran(std::str::builder_finish(argv), root);
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return false;
+    }
+}
+
+/// Load one source now, in the working tree `root`.
+fn load_source(s: Settings, source: String, root: String) -> Loaded {
+    let sources = HatSources { settings: s };
+    return sources.load(source, root);
+}
+
+/// A source that runs what a hat's author wrote: the person approves it once.
+fn source_needs_ok(source: String) -> Bool {
+    let sources = HatSources { };
+    return sources.runs(source);
+}

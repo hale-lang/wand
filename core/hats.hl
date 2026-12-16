@@ -286,18 +286,6 @@ fn source_arg(source: String) -> String {
     return std::str::trim(arg);
 }
 
-/// A source that runs what a hat's author wrote: the person approves it once.
-fn source_needs_ok(source: String) -> Bool {
-    let k = source_kind(source);
-    if k == "mcp" {
-        // reading a resource changes nothing; a tool may, so a tool call waits
-        let (_, rest) = std::str::cut(source_arg(source), "/") or { ("", "") };
-        let (head, _) = std::str::cut(std::str::trim(rest), " ") or { (std::str::trim(rest), "") };
-        return !std::str::contains(head, "://");
-    }
-    return k == "cmd" || k == "url";
-}
-
 /// Whether the person approved this very source (`/hat allow <hat>`).
 fn source_ok(s: Settings, source: String) -> Bool {
     if !source_needs_ok(source) {
@@ -364,82 +352,4 @@ fn ran(argv: String, root: String) -> Loaded {
         };
     }
     return Loaded { text: std::str::trim(hands::clipped(out.stdout)) };
-}
-
-/// Load one source now, in the working tree `root`.
-fn load_source(s: Settings, source: String, root: String) -> Loaded {
-    let kind = source_kind(source);
-    let arg = source_arg(source);
-    if len(kind) == 0 || len(arg) == 0 {
-        return Loaded { why: "a source is written kind:argument" };
-    }
-    if kind == "file" {
-        let path = if std::str::starts_with(arg, "~/") {
-            std::env::var("HOME") + arg[1..len(arg)]
-        } else if std::str::starts_with(arg, "/") {
-            arg
-        } else {
-            root + "/" + arg
-        };
-        let text = std::io::fs::read_file(path) or { return Loaded { why: "cannot read " + arg }; };
-        return Loaded {
-            text: std::str::trim(
-                if len(text) > SOURCE_MAX { hands::cut_utf8(text, SOURCE_MAX) } else { text },
-            ),
-        };
-    }
-    if kind == "hat" {
-        let h = hat_live(s, arg);
-        if len(h.name) == 0 {
-            return Loaded { why: "no hat named " + arg };
-        }
-        // the other hat's own words; its sources are its wearer's to load
-        let mut out = std::str::builder_new();
-        for sec in parse_sections(h.text) {
-            if len(sec.source) == 0 {
-                out = std::str::builder_append(out, section_text(sec) + "\n\n");
-            }
-        }
-        return Loaded { text: std::str::trim(std::str::builder_finish(out)) };
-    }
-    if kind == "cmd" {
-        return ran("sh\n-c\n" + arg, root);
-    }
-    if kind == "url" {
-        return ran("curl\n-fsSL\n--max-time\n8\n--\n" + arg, root);
-    }
-    if kind == "mcp" {
-        // a server the settings already hold, asked by this same program in a
-        // process of its own; the record it was started from goes along
-        let config = flag_value("--config");
-        return ran(
-            std::env::arg(0) + "\nmcp-source\n" + arg
-                + (if len(config) > 0 { "\n--config\n" + config } else { "" }),
-            root,
-        );
-    }
-    let g = scheme_named(s, kind);
-    if len(g.name) == 0 {
-        return Loaded {
-            why: "no source kind `" + kind
-                + "` (file, cmd, url, hat, mcp, or a scheme the settings name)",
-        };
-    }
-    let mut argv = std::str::builder_new();
-    let mut first = true;
-    // a command whose words hold spaces (a path) is written one word a line
-    for word in std::str::split(
-        g.command,
-        if std::str::contains(g.command, "\n") { "\n" } else { " " },
-    ) {
-        if len(word) == 0 {
-            continue;
-        }
-        argv = std::str::builder_append(
-            argv,
-            (if first { "" } else { "\n" }) + std::str::replace(word, "{arg}", arg),
-        );
-        first = false;
-    }
-    return ran(std::str::builder_finish(argv), root);
 }

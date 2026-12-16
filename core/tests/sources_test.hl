@@ -1,0 +1,46 @@
+// The providers of a hat's sourced sections: which kind each answers for,
+// what loading one gives, and which run what a hat's author wrote.
+import ".." as core;
+
+fn main() {
+    let mut s = core::Settings { };
+    s.sources.push(core::SourceScheme { name: "say", command: "echo said {arg}" }) or discard;
+    let sources = core::HatSources { settings: s };
+
+    // a kind each provider answers for
+    std::test::assert_eq_str(sources.load("cmd:echo hi", ".").text, "hi", "a command prints");
+    std::test::assert_eq_str(
+        sources.load("say:twice", ".").text,
+        "said twice",
+        "a scheme of the person's own runs its command",
+    );
+    std::test::assert(
+        len(sources.load("file:no/such/file", ".").why) > 0,
+        "a file that is not there says so",
+    );
+    std::test::assert(
+        sources.load("nope:x", ".").why.contains("no source kind `nope`"),
+        "a kind nobody answers for",
+    );
+    std::test::assert(
+        sources.load("cmd", ".").why.contains("kind:argument"),
+        "a source without an argument",
+    );
+
+    // what runs what a hat's author wrote, and so waits for the person once
+    std::test::assert(
+        sources.runs("cmd:make test") && sources.runs("url:https://x"),
+        "a command and a page run",
+    );
+    std::test::assert(
+        !sources.runs("file:notes.md") && !sources.runs("hat:review"),
+        "a file and a hat do not",
+    );
+    std::test::assert(!sources.runs("say:x"), "nor a scheme the person wrote");
+    std::test::assert(sources.runs("mcp:tracker/open_issues"), "an MCP tool may change things");
+    std::test::assert(!sources.runs("mcp:tracker/file://issues"), "an MCP resource is a read");
+    std::test::assert(
+        core::source_needs_ok("cmd:ls") && !core::source_needs_ok("file:a"),
+        "and so the free form says",
+    );
+}
