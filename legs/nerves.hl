@@ -249,8 +249,6 @@ locus Nerves {
     fn on_untyped(m: nats::Inbound) { }
 
     /// A command from the nerves, said here naming its agent.
-    // @unbounded: one per command a screen sends
-    @unbounded
     fn heard(m: nats::NatsMsg) {
         let agent = segment(m.subject, 2);
         let mut a = core::Ask::api_decode(std::str::from_bytes(m.data)) or { return; };

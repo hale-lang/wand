@@ -86,8 +86,6 @@ locus Legs {
     /// the roots are the subtree named, else every position the operator
     /// holds, and every position under a root belongs; without a chart to
     /// read, the positions named stand in.
-    // @unbounded: one pass over the chart's positions per root found
-    @unbounded
     fn resolve_positions() {
         let g = self.spawn.legs;
         if len(std::str::trim(g.operator)) == 0 {
@@ -429,8 +427,6 @@ locus Legs {
 /// ones whose holders include the operator; a position belongs when its
 /// `under` chain reaches a root. The chart is `hale dna show org --json`'s
 /// graph: an array of positions with `id`, `name`, `under` and `holders`.
-// @unbounded: one pass per position over the chart, which is small
-@unbounded
 fn subtree_positions(graph: String, operator: String, subtree: String) -> String {
     let mut roots = "";
     for part in std::str::split(subtree, ",") {
@@ -617,8 +613,6 @@ fn dna_section(hat: String, part: String) -> String {
 }
 
 /// The rows of one array of the hat, a line each: `- <a> [<b>]` or `- <a> <b>`.
-// @unbounded: one line per row of the hat
-@unbounded
 fn dna_lines(hat: String, field: String, a: String, b: String, bracket: Bool) -> String {
     let mut out = std::str::builder_new();
     let mut first = true;

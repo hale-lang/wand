@@ -821,8 +821,6 @@ locus Model {
 /// The conversation as text for a wrapped harness: each message under its
 /// role, in order. Tool definitions and calls are not rendered; a cli
 /// gateway holds no tools of wand's.
-// @unbounded: one pass over the messages of a call
-@unbounded
 fn transcript_text(messages: String) -> String {
     let mut out = std::str::builder_new();
     let mut it = std::json::array_first(messages);
