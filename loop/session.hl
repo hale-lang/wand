@@ -4049,7 +4049,7 @@ locus Session {
                     cost_micros: t.judge_cost,
                 });
             }
-            if len(t.verdict) > 0 {
+            if core::ruled(t.verdict) {
                 let o = core::verdict_event(t, seq, core::clock());
                 self.record.events.push(o);
                 self.save_event(o);
@@ -4068,7 +4068,7 @@ locus Session {
                     }
                 }
             }
-            if t.allow != "off" && len(t.verdict) == 0 {
+            if t.allow != core::Allow::Off && !core::ruled(t.verdict) {
                 let g = core::precheck_event(t, seq, core::clock());
                 self.record.events.push(g);
                 self.save_event(g);
@@ -4091,7 +4091,7 @@ locus Session {
                 self.next_ask();
             }
         }
-        if t.guard != "off" {
+        if t.guard != core::Inspection::Off {
             let g = core::inspect_event(t, seq, core::clock());
             self.record.events.push(g);
             self.save_event(g);
