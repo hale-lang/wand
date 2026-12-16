@@ -160,7 +160,9 @@ type ProposePlanReq {
     /// Why, in a sentence: what the person reads first.
     summary: String;
     /// The steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a
-    /// stage's members; who is main, agent, or `{name}` for a participant or a hat.
+    /// stage's members, each member a whole step with its own name; who is main, agent, or
+    /// `{name}` for a participant or a hat. A brief holds neither `;` nor `|`. Example:
+    /// `Survey @main work: read the tree; Placement @placement work: the placer | Storage @storage work: the store; Review @reviewer verdict: both hold`.
     steps: String;
 }
 
@@ -210,8 +212,10 @@ type PlanAmendReq {
     /// The session whose plan to replace, `c4`; another session than the caller's own needs the manage ring.
     conv: String;
     /// The new steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a
-    /// stage's members; who is main, agent (a child agent), or `{name}` for a participant or a hat;
-    /// kind is work, verdict, route, aggregate or loop.
+    /// stage's members, each member a whole step with its own name; who is main, agent (a child
+    /// agent), or `{name}` for a participant or a hat; kind is work, verdict, route, aggregate or
+    /// loop. A brief holds neither `;` nor `|`. Example:
+    /// `Survey @main work: read the tree; Placement @placement work: the placer | Storage @storage work: the store; Review @reviewer verdict: both hold`.
     steps: String;
 }
 

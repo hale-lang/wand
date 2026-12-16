@@ -33,6 +33,23 @@ fn main() {
         "or the last user turn when no instruction follows",
     );
 
+    // a read or a listing in the tree is the rule's too: a lockfile is no secret
+    std::test::assert(
+        loop::guard_rule(
+            "Files::read",
+            "{\"path\":\"hale.lock\",\"limit\":10}",
+        ) == core::Allow::Allow,
+        "a lockfile is read without asking the model",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::read", "{\"path\":\".env\"}") == core::Allow::Other(""),
+        "a read where secrets live goes to the model",
+    );
+    std::test::assert(
+        loop::guard_rule("Files::list", "{\"path\":\".\"}") == core::Allow::Allow,
+        "a listing too",
+    );
+
     // the guard's rules: what a rule answers is never put to the model
     std::test::assert(
         loop::guard_rule(
@@ -80,8 +97,11 @@ fn main() {
         "the tree's toolchain",
     );
     std::test::assert(
-        loop::guard_rule("Files::read", "{\"path\":\"a\"}") == core::Allow::Other(""),
-        "a read is the model's",
+        loop::guard_rule(
+            "Web::fetch",
+            "{\"url\":\"https://example.org\"}",
+        ) == core::Allow::Other(""),
+        "a fetch from beyond the machine is the model's",
     );
     std::test::assert(
         loop::guard_rule("Web::fetch", "{}") == core::Allow::Other(""),

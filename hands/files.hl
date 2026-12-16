@@ -99,11 +99,16 @@ locus Files {
             fail HandError { kind: "refused", reason: "search wants a pattern" };
         }
         let max = if req.max < 1 { 1 } else if req.max > 1000 { 1000 } else { req.max };
+        // what git ignores is never searched: ripgrep skips it, git grep reads only the
+        // tree's own files, and plain grep, in a tree git does not know, skips its plumbing
         let argv = if have("rg") {
             "rg\n-n\n--no-heading\n--color\nnever\n-m\n" + to_string(max) + "\n-e\n" + req.pattern
                 + "\n" + p
+        } else if std::io::fs::file_exists(pl.cwd + "/.git") {
+            "git\ngrep\n-n\n-I\n-E\n--untracked\n-e\n" + req.pattern + "\n--\n" + p
         } else {
-            "grep\n-rn\n-E\n-e\n" + req.pattern + "\n" + p
+            "grep\n-rnI\n-E\n--exclude-dir=.git\n--exclude-dir=.wand\n--exclude-dir=node_modules\n-e\n"
+                + req.pattern + "\n" + p
         };
         let out = run_cmd(argv, pl.cwd, 20s) or raise;
         if out.timed_out {

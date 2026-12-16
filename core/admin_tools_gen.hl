@@ -318,7 +318,7 @@ const ADMIN_TOOLS_JSON: String = """
               },
               "steps": {
                 "type": "string",
-                "description": "The new steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a\nstage's members; who is main, agent (a child agent), or `{name}` for a participant or a hat;\nkind is work, verdict, route, aggregate or loop."
+                "description": "The new steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a\nstage's members, each member a whole step with its own name; who is main, agent (a child\nagent), or `{name}` for a participant or a hat; kind is work, verdict, route, aggregate or\nloop. A brief holds neither `;` nor `|`. Example:\n`Survey @main work: read the tree; Placement @placement work: the placer | Storage @storage work: the store; Review @reviewer verdict: both hold`."
               }
             },
             "required": [
@@ -471,7 +471,7 @@ const ADMIN_TOOLS_JSON: String = """
               },
               "steps": {
                 "type": "string",
-                "description": "The steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a\nstage's members; who is main, agent, or `{name}` for a participant or a hat."
+                "description": "The steps in the flow grammar: `Name @who kind: brief`, `;` between stages, `|` between a\nstage's members, each member a whole step with its own name; who is main, agent, or\n`{name}` for a participant or a hat. A brief holds neither `;` nor `|`. Example:\n`Survey @main work: read the tree; Placement @placement work: the placer | Storage @storage work: the store; Review @reviewer verdict: both hold`."
               }
             },
             "required": [
