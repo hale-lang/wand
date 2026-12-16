@@ -1,0 +1,40 @@
+// The toolset pane's cursor and marks: one, all, none, and a shift range.
+import ".." as ui;
+
+fn main() {
+    let mut names: bounded[String; 256] = [];
+    for n in std::str::words("Files::read Files::write Shell::run Git::commit") {
+        names.push(n) or discard;
+    }
+    let m = ui::ToolMarks { };
+    m.toggle(names);
+    std::test::assert(
+        m.is_marked("Files::read") && m.count() == 1,
+        "space marks the hand under the cursor",
+    );
+    m.toggle(names);
+    std::test::assert(m.count() == 0, "and again unmarks it");
+
+    // shift with an arrow marks the range from where it started; moving back shrinks it
+    m.moved(1, names, true);
+    m.moved(1, names, true);
+    std::test::assert(m.sel == 2 && m.count() == 3, "two shifted steps mark three hands");
+    m.moved(-1, names, true);
+    std::test::assert(
+        m.count() == 2 && !m.is_marked("Shell::run"),
+        "a step back shrinks the range",
+    );
+    m.moved(1, names, false);
+    std::test::assert(m.count() == 0, "a plain arrow drops the marks");
+    m.moved(5, names, false);
+    std::test::assert(m.sel == 2, "the cursor stays within the list");
+
+    m.mark_all(names);
+    std::test::assert(m.count() == 4, "star marks every hand");
+    m.clear();
+    m.extend_to(3, names);
+    std::test::assert(
+        m.sel == 3 && m.count() == 2 && m.is_marked("Git::commit"),
+        "a shift-click marks from the cursor to the row",
+    );
+}

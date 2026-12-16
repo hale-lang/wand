@@ -1,0 +1,100 @@
+// The toolset pane's cursor and marks. One key sets the policy of every
+// marked hand at once, so the pane marks hands as a list marks rows: space
+// marks one, `*` all, `u` none, and shift with an arrow extends a range from
+// where it started; a plain arrow drops the marks.
+
+locus ToolMarks {
+    params {
+        /// The hand under the cursor, by its place in the list shown.
+        sel: Int = 0;
+        /// The marked hands, by name, comma-separated.
+        marks: String = "";
+        /// Where a shift-extended range started; -1 when none is open.
+        anchor: Int = -1;
+    }
+
+    fn is_marked(name: String) -> Bool {
+        return len(self.marks) > 0 && hands::name_in(self.marks, name);
+    }
+
+    fn count() -> Int {
+        let mut n = 0;
+        for part in std::str::split(self.marks, ",") {
+            if len(part) > 0 {
+                n = n + 1;
+            }
+        }
+        return n;
+    }
+
+    /// No hand marked, and no range open.
+    fn clear() {
+        self.marks = "";
+        self.anchor = -1;
+    }
+
+    /// The cursor moved by `by` within the hands shown. With shift held the
+    /// marks are exactly the range from the anchor to the cursor, so moving
+    /// back shrinks it; without, the marks are dropped.
+    fn moved(by: Int, names: bounded[String; 256], shift: Bool) {
+        let from = self.sel;
+        let to = self.sel + by;
+        if to >= 0 && to < names.count() {
+            self.sel = to;
+        }
+        if !shift {
+            self.clear();
+            return;
+        }
+        if self.anchor < 0 {
+            self.anchor = from;
+        }
+        self.marks = "";
+        self.mark(self.anchor, self.sel, names);
+    }
+
+    /// The marks are the range from the anchor (or the cursor, when none is
+    /// open) to `idx`, and the cursor is there: a shift-click.
+    fn extend_to(idx: Int, names: bounded[String; 256]) {
+        let from = if self.anchor < 0 { self.sel } else { self.anchor };
+        self.anchor = from;
+        self.sel = idx;
+        self.marks = "";
+        self.mark(from, idx, names);
+    }
+
+    /// The hand under the cursor marked, or unmarked when it was.
+    fn toggle(names: bounded[String; 256]) {
+        let name = names.at(self.sel) or "";
+        self.anchor = -1;
+        if !self.is_marked(name) {
+            self.mark(self.sel, self.sel, names);
+            return;
+        }
+        let mut out = "";
+        for part in std::str::split(self.marks, ",") {
+            if len(part) > 0 && part != name {
+                out = if len(out) == 0 { part } else { out + "," + part };
+            }
+        }
+        self.marks = out;
+    }
+
+    /// Every hand shown, marked.
+    fn mark_all(names: bounded[String; 256]) {
+        self.mark(0, names.count() - 1, names);
+    }
+
+    // @unbounded: the marks are a few dozen names at most, one per hand
+    @unbounded
+    fn mark(a: Int, b: Int, names: bounded[String; 256]) {
+        let lo = if a < b { a } else { b };
+        let hi = if a < b { b } else { a };
+        for i in lo..(hi + 1) {
+            let name = names.at(i) or "";
+            if len(name) > 0 && !self.is_marked(name) {
+                self.marks = if len(self.marks) == 0 { name } else { self.marks + "," + name };
+            }
+        }
+    }
+}
