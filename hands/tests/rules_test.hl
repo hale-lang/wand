@@ -105,6 +105,17 @@ fn main() {
     );
     std::test::assert(hands::covered_by_hand("cat a.txt | sh") == "", "a pipe into a shell");
 
+    // a secret's file, by its name: data that names secrets, not a page about them
+    std::test::assert(len(hands::secret_path("deploy/secrets.yaml")) > 0, "a secrets file");
+    std::test::assert(len(hands::secret_path("credentials")) > 0, "a credentials file");
+    std::test::assert(len(hands::secret_path(".env.local")) > 0, "an env file");
+    std::test::assert(
+        hands::secret_path("handbook/topics/systems-and-secrets.md") == "",
+        "a page about secrets",
+    );
+    std::test::assert(hands::secret_path("src/secret_store.rs") == "", "code that keeps them");
+    std::test::assert(len(hands::secret_path("ops/secrets/a.md")) > 0, "anything under secrets/");
+
     // which paths in the tree need the person
     std::test::assert(hands::sensitive_path("server/main.hl") == "", "ordinary source");
     std::test::assert(hands::sensitive_path("docs/SPEC.md") == "", "a document");
