@@ -7,7 +7,7 @@
 const STATUS_HANDS: String = "Status::set,Status::clear,Status::entry";
 
 /// The keys the harness writes for every record; a thread cannot declare them.
-const STATUS_HARNESS_KEYS: String = "busy,turn,spend,asks,model,hat,mode,state,title,refused";
+const STATUS_HARNESS_KEYS: String = "busy,turn,spend,asks,model,hat,mode,state,title,refused,position,charter";
 
 /// A key a thread may write: lowercase words joined by `_` or `.`, at most 40 bytes.
 fn status_key_ok(key: String) -> Bool {

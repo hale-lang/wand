@@ -1073,6 +1073,8 @@ fn scope_since(me: Status, seen: bounded[Status; 64], rule: String, since: Time)
     for r in seen {
         let take = if scope == "parent" {
             len(me.parent) > 0 && r.id == me.parent
+        } else if scope == "chart" {
+            r.id == "chart"
         } else if scope == "children" {
             r.parent == me.id && r.id != me.id
         } else {
@@ -1104,6 +1106,8 @@ fn scope_value(me: Status, seen: bounded[Status; 64], rule: String) -> String {
     for r in seen {
         let take = if scope == "parent" {
             len(me.parent) > 0 && r.id == me.parent
+        } else if scope == "chart" {
+            r.id == "chart"
         } else if scope == "children" {
             r.parent == me.id && r.id != me.id
         } else {
@@ -1125,4 +1129,42 @@ fn scope_value(me: Status, seen: bounded[Status; 64], rule: String) -> String {
         }
     }
     return std::str::trim(std::str::builder_finish(out));
+}
+
+/// What the chart holds for the position an agent works, as a record of its
+/// own (`chart`), from the head's `Commands::thoughts` answer: the goals set
+/// on the position, bound to `agent`; the concerns the positions under it
+/// filed; its initiatives. Only the thoughts the chart holds, not those its
+/// caps let go.
+fn chart_record(answer: String, agent: String, now: Time) -> Status {
+    let mut out = Status {
+        id: "chart",
+        kind: "external",
+        bar: "goals,concerns,initiatives",
+        at: now,
+    };
+    let keys: [String; 3] = ["goals", "concerns", "initiatives"];
+    for key in keys {
+        let mut f = Field { key: key, kind: FieldKind::Items, at: now };
+        let mut it = std::json::array_first(std::json::find_string_field(answer, key));
+        while !it.done {
+            let e = it.element;
+            it = std::json::array_next(it);
+            if std::json::find_field_raw(e, "held").trim() == "false" {
+                continue;
+            }
+            f.items.push(Item {
+                id: std::json::find_string_field(e, "id"),
+                pri: std::str::parse_int(std::json::find_string_field(e, "rank").trim()) or 1,
+                text: std::json::find_string_field(e, "text"),
+                state: "open",
+                to: if key == "goals" { agent } else { std::json::find_string_field(e, "author") },
+                at: now,
+            }) or { break; };
+        }
+        if f.items.count() > 0 {
+            out.fields.push(f) or discard;
+        }
+    }
+    return out;
 }

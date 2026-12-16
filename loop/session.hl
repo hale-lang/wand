@@ -46,10 +46,18 @@ locus Session {
         started: Time = `1970-01-01T00:00:00Z`;
         /// This agent's id in the registry, and the agent that spawned it; "" is the person.
         agent: String = "";
+        /// The position this agent was started to work, and what for (its brief).
+        position: String = "";
+        charter: String = "";
         parent_agent: String = "";
         /// The status records this agent writes, and its copies of its parent's and children's.
         /// What each thread last saw of the keys its hat watches.
         wakes: Wakes = Wakes { };
+        /// Main's own thoughts written on the organization's chart: a line each,
+        /// `<record id> <chart id>`, so a drop here is a drop there.
+        on_chart: String = "";
+        /// Whether a failure to reach the chart has been said; once until it answers.
+        chart_said: Bool = false;
         statuses: Statuses = Statuses {
             agent: self.agent,
             parent: self.parent_agent,
@@ -1229,6 +1237,9 @@ locus Session {
         }
         let e = self.statuses.took(thread, t.name, d, core::clock());
         self.status_tell(e.status);
+        if thread == "main" && len(e.why) == 0 {
+            self.mirror_on_chart(d, e);
+        }
         if len(e.dropped) > 0 {
             self.plan_event(t.conv, "status", e.status.id + " " + e.dropped);
         }
@@ -1263,6 +1274,7 @@ locus Session {
         for s in self.statuses.ask_gates(self.asks.all(), now) {
             core::StatusSaid <- s;
         }
+        self.keep_positions();
         self.check_wakes();
         if n % 15 == 0 {
             for s in self.statuses.heartbeat(now) {
@@ -1271,6 +1283,9 @@ locus Session {
         }
         if n % 10 == 0 {
             self.statuses.read_copies(self.agents_root);
+        }
+        if n % 30 == 0 {
+            self.read_chart();
         }
     }
 
@@ -1304,6 +1319,121 @@ locus Session {
                 "a goal from above (" + e.id + "): " + a.text
             },
         );
+    }
+
+    /// What each member is, in its record: main's position (the organization's
+    /// when attached, else what the agent was started as, else its hat) and
+    /// charter; each participant's name and brief. One notion at every level:
+    /// a participant, an agent that started another, and a position on a
+    /// chart all say what they are the same way.
+    fn keep_positions() {
+        let conv = self.current;
+        let c = self.record.conversation(conv);
+        let board = self.board();
+        let main_pos = if board.on() {
+            board.position()
+        } else if len(self.position) > 0 {
+            self.position
+        } else if len(c.hat) > 0 {
+            c.hat
+        } else {
+            "agent"
+        };
+        self.status_harness("main", core::Field { key: "position", text: main_pos });
+        if len(self.charter) > 0 {
+            self.status_harness(
+                "main",
+                core::Field { key: "charter", text: core::head_text(self.charter, 200) },
+            );
+        }
+        for i in 0..self.record.participants.len() {
+            let p = self.record.participants.get(i) or core::Participant { };
+            if p.conv != conv
+                || p.gone
+                || self.statuses.index_of(core::status_id(self.agent, p.name)) < 0
+            {
+                continue;
+            }
+            self.status_harness(
+                p.name,
+                core::Field {
+                    key: "position",
+                    text: if len(p.hat) > 0 { p.name + " (" + p.hat + ")" } else { p.name },
+                },
+            );
+            if len(p.brief) > 0 {
+                self.status_harness(
+                    p.name,
+                    core::Field { key: "charter", text: core::head_text(p.brief, 200) },
+                );
+            }
+        }
+    }
+
+    /// The position's thoughts on the organization's chart, read again and kept
+    /// as the `chart` record, for the hats that read `org:chart` or wake on
+    /// `chart/goals`. Nothing when the session is not attached.
+    fn read_chart() {
+        let b = self.board();
+        if !b.on() {
+            return;
+        }
+        let said = b.chart();
+        if !said.ok {
+            self.chart_trouble("the chart did not answer: " + said.reason);
+            return;
+        }
+        self.chart_said = false;
+        let r = core::chart_record(said.json, self.agent, core::clock());
+        self.statuses.keep(r);
+        self.status_tell(r);
+    }
+
+    /// Main's own concern or initiative, written or dropped on the chart too,
+    /// as the position the session acts as. Goals main binds go to its
+    /// participants and children, who hold no position there, so they stay here.
+    // @unbounded: a line per thought main holds on the chart, eight at most; a drop takes its line
+    @unbounded
+    fn mirror_on_chart(d: core::Declare, e: core::StatusEdit) {
+        let b = self.board();
+        if !b.on() || (d.key != "concerns" && d.key != "initiatives") {
+            return;
+        }
+        let class = if d.key == "concerns" { "concern" } else { "initiative" };
+        if d.op == "add" && len(e.id) > 0 {
+            let said = b.think(class, std::str::trim(d.text), if e.pri < 1 { 1 } else { e.pri });
+            let on = std::json::find_string_field(said.json, "id");
+            if !said.ok || len(on) == 0 {
+                self.chart_trouble("the chart did not take " + e.id + ": " + said.reason);
+                return;
+            }
+            self.on_chart = self.on_chart + e.id + " " + on + "\n";
+            self.chart_said = false;
+            return;
+        }
+        if d.op == "drop" {
+            let mut kept = "";
+            for line in std::str::lines(self.on_chart) {
+                let (mine, theirs) = std::str::cut(line, " ") or { (line, "") };
+                if mine != std::str::trim(d.id) {
+                    kept = kept + (if len(line) > 0 { line + "\n" } else { "" });
+                    continue;
+                }
+                let said = b.unthink(theirs);
+                if !said.ok {
+                    self.chart_trouble("the chart kept " + theirs + ": " + said.reason);
+                }
+            }
+            self.on_chart = kept;
+        }
+    }
+
+    /// Trouble with the chart, said once until it answers again.
+    fn chart_trouble(why: String) {
+        if !self.chart_said {
+            self.chart_said = true;
+            self.plan_event(self.current, "card", why);
+        }
     }
 
     /// The keys each thread's hats watch, looked at: one whose value changed

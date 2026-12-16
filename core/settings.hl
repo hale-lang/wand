@@ -992,7 +992,10 @@ const BUILTIN_HATS: String = "hale, member";
 /// hat when `org_hat` names it; a hat of the same name takes its place.
 const MEMBER_HAT: String = "# The organization\n"
     + "<!-- source: org:view | every turn -->\n"
-    + "<!-- wake: parent/goals, children/concerns -->\n";
+    + "<!-- wake: parent/goals, children/concerns -->\n"
+    + "# The chart\n"
+    + "<!-- source: org:chart | every turn -->\n"
+    + "<!-- wake: chart/goals -->\n";
 
 /// The hat named; an empty one when there is none.
 fn hat_named(s: Settings, name: String) -> Hat {

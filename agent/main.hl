@@ -332,6 +332,8 @@ main locus Agent {
             agents_root: self.agents_root,
             agent: self.record.id,
             parent_agent: self.record.parent,
+            position: self.record.identity,
+            charter: self.brief,
         };
         streamer: loop::Streamer = loop::Streamer { };
         side: loop::Sidecar = loop::Sidecar { };

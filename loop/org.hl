@@ -111,7 +111,7 @@ locus Org {
             host: r.host,
             workspace: r.workspace,
             parent: r.parent,
-            position: if len(r.identity) > 0 { r.identity } else { "agent" },
+            position: org_position(self.root, self.agent, r.identity),
             charter: std::str::trim(
                 std::io::fs::read_file(core::agent_dir(self.root, self.agent) + "/brief.txt") or "",
             ),
@@ -120,10 +120,15 @@ locus Org {
         // its participants: the records it writes under its id
         for s in core::read_status_book(self.root, self.agent).records {
             if s.id != self.agent && std::str::starts_with(s.id, self.agent + "/") {
+                let held = core::field_of(s, "position").text;
                 out.members.push(OrgMember {
                     id: s.id,
                     kind: "participant",
-                    position: s.id[(len(self.agent) + 1)..len(s.id)],
+                    position: if len(held) > 0 {
+                        held
+                    } else {
+                        s.id[(len(self.agent) + 1)..len(s.id)]
+                    },
                     live: core::liveness(s, now),
                     bar: core::bar_line(s),
                 }) or { break; };
@@ -136,10 +141,17 @@ locus Org {
                 continue;
             }
             let own = core::status_book_record(self.root, id);
+            let held = core::field_of(own, "position").text;
             out.members.push(OrgMember {
                 id: id,
                 kind: "agent",
-                position: if len(c.identity) > 0 { c.identity } else { "agent" },
+                position: if len(held) > 0 {
+                    held
+                } else if len(c.identity) > 0 {
+                    c.identity
+                } else {
+                    "agent"
+                },
                 live: core::liveness(own, now),
                 bar: core::bar_line(own),
             }) or { break; };
@@ -194,4 +206,12 @@ locus Org {
         };
         return OrgTaken { then: "the one who asked hears it now" };
     }
+}
+
+/// The position an agent works, as its own record holds it (the
+/// organization's, or what it was started as, or its hat), else what it was
+/// started as, else `agent`.
+fn org_position(root: String, agent: String, identity: String) -> String {
+    let held = core::field_of(core::status_book_record(root, agent), "position").text;
+    return if len(held) > 0 { held } else if len(identity) > 0 { identity } else { "agent" };
 }

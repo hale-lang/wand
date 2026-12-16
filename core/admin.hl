@@ -26,6 +26,40 @@ type EventsReq {
     kinds: String = "";
 }
 
+/// A session's record from a place in it on: what a client reads to know a
+/// session without its files, and reads again from `next` for what came after.
+type RecordReq {
+    /// The session, `c4`.
+    conv: String;
+    /// Where to read from, in bytes into the record; 0 is its start.
+    from: Int = 0;
+    /// At most this many bytes of rows, whole rows only.
+    max: Int = 262144;
+}
+
+type RecordOut {
+    /// The rows, one JSON object a line, each as the record keeps it (a row's
+    /// `kind` says what it holds: a conversation, a turn, an event, a run, …;
+    /// a later row of the same thing replaces an earlier one).
+    rows: String = "";
+    /// Where to read from next time.
+    next: Int = 0;
+    /// How long the record is now; `next` equal to it means all is read.
+    size: Int = 0;
+}
+
+/// No question: every stream there is.
+type StreamsReq {
+}
+
+/// The streams an agent says on its hub, as one JSON array: each with its
+/// `subject` (subscribe to it), what it is for, the `type` of its payload, and
+/// an `example` payload with every field at its default, so a client knows
+/// the shape of every frame without the agent's code.
+type StreamsOut {
+    streams: String = "[]";
+}
+
 type EventsOut {
     /// One per line: time, turn.seq, kind, summary.
     lines: String = "";

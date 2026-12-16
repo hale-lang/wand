@@ -2,6 +2,7 @@
 // takes them as cards at the session's position. Each is asked through the
 // Board interface, as the session asks the one in force.
 import ".." as loop;
+import "../../core" as core;
 
 fn told(b: loop::Board) -> String {
     return b.said();
@@ -12,6 +13,15 @@ fn acting(b: loop::Board) -> String {
 }
 
 fn main() {
+    // each hat is named once: a kept one in place of the built-in of its name
+    let mut s = core::Settings { };
+    s.hats.push(core::Hat { name: "hale", text: "mine" }) or discard;
+    let names = loop::hat_names(s);
+    std::test::assert(
+        names == "hale, member (built in)",
+        "a kept hat takes the built-in's place: " + names,
+    );
+
     let own = loop::OwnBoard { why: "no vendor/dna here" };
     std::test::assert_eq_str(
         told(own),
@@ -24,6 +34,10 @@ fn main() {
         "a card asked of it is refused",
     );
     std::test::assert_eq_str(own.layer(), "", "and it adds nothing to a hat");
+    std::test::assert(
+        !own.think("initiative", "x", 1).ok && !own.chart().ok,
+        "nor writes or reads a chart",
+    );
 
     let org = loop::OrgBoard {
         attached: loop::Attached {
