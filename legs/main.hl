@@ -727,6 +727,8 @@ main locus Host {
     claims {
         // the nerves are the one way a command comes in; the legs never call an agent's loop
         one_command_voice: count publishers(topic core::Command) == 1;
+        // the host alone says when it links an agent
+        one_link_voice: count publishers(topic Linked) == 1;
     }
     params {
         nerves_url: String = "";
