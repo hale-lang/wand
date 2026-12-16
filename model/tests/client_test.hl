@@ -61,6 +61,48 @@ fn main() {
     std::test::assert_eq_str(d.reasoning, "", "delta_of reads a null reasoning delta as nothing");
     std::test::assert_eq_str(d.finish, "", "delta_of reads a null finish as nothing");
 
+    // OpenRouter and newer vLLM name the reasoning `reasoning`
+    let thought = "{\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\",\"reasoning\":\"hmm\"}}]}";
+    std::test::assert_eq_str(
+        app::delta_of(thought).reasoning,
+        "hmm",
+        "a delta's `reasoning` is reasoning too",
+    );
+
+    // a listing's context window, as voice, OpenRouter and vLLM each give it
+    std::test::assert(
+        app::listed_context("{\"id\":\"coder\",\"voice\":{\"context_length\":131072}}") == 131072,
+        "voice keeps it under voice",
+    );
+    std::test::assert(
+        app::listed_context("{\"id\":\"a/b\",\"context_length\":65536}") == 65536,
+        "OpenRouter at the top",
+    );
+    std::test::assert(
+        app::listed_context(
+            "{\"id\":\"deepseek-ai/DeepSeek-V3\",\"object\":\"model\",\"max_model_len\":32768}",
+        )
+            == 32768,
+        "vLLM as max_model_len",
+    );
+    std::test::assert(app::listed_context("{\"id\":\"x\"}") == 0, "a listing that says none");
+
+    // a vLLM server not started to parse tool calls is told how
+    std::test::assert(
+        std::str::contains(
+            app::refusal_hint(
+                "{\"error\":{\"message\":\"\\\"auto\\\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set\"}}",
+            ),
+            "--tool-call-parser <parser>",
+        ),
+        "the tool flags are named",
+    );
+    std::test::assert_eq_str(
+        app::refusal_hint("{\"error\":\"bad model\"}"),
+        "",
+        "no hint for anything else",
+    );
+
     let last = "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}";
     std::test::assert_eq_str(app::delta_of(last).finish, "stop", "delta_of reads the finish");
 
