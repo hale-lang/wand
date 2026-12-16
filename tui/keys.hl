@@ -775,7 +775,7 @@ fn ui_command(wand: Wand, text: String) {
     }
     let change = ui::ui_change(wand.settings, verb, v, wand.side_w);
     if change.changed {
-        let why = core::save_settings(change.settings);
+        let why = wand.keep_settings(change.settings);
         if len(why) > 0 {
             wand.say_flash(why);
             return;

@@ -86,6 +86,13 @@ locus NervesEar {
             self.tell("no agent followed; :agents lists them, enter attaches");
             return;
         }
+        if len(a.call) > 0 {
+            // the nerves carry verbs to a session, not rows
+            self.tell(
+                "the nerves carry no " + a.call + "; it is the agent's own to call over its hub",
+            );
+            return;
+        }
         let mut why = "";
         self.client.pub_msg(
             self.pre + "wand.command",

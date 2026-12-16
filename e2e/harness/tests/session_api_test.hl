@@ -1,6 +1,7 @@
 // A client drives a session through typed verbs alone: a prompt, a refusal
 // of what is not a verb's shape, and a hat put on and taken off.
 import ".." as e2e;
+import "../../../core" as core;
 
 fn main() {
     let w = e2e::World { name: "session-api" };
@@ -43,4 +44,19 @@ fn main() {
         tries = tries + 1;
     }
     std::test::assert_eq_str(w.conversation().hat, "hale", "the session wears the hat");
+
+    // the settings, whole, saved by the agent as a screen sends them
+    let mut s = w.settings();
+    s.compact_at = 77;
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("settings", core::Settings::api_encode(s));
+    b.end_object();
+    let put = w.admin("settings_put", b.result());
+    std::test::assert(!put.contains("refused"), "the agent saves them: " + put);
+    std::test::assert(w.settings().compact_at == 77, "and they are the file's");
+    std::test::assert(
+        w.admin("settings_put", "{\"settings\":\"not settings\"}").contains("refused"),
+        "what is not settings is refused",
+    );
 }

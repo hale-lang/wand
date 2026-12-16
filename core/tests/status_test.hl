@@ -22,6 +22,27 @@ fn add(s: core::Status, key: String, text: String, pri: Int, to: String) -> core
 }
 
 fn main() {
+    // a record whose agent is gone reads as ended where another sees it
+    {
+        let root = "/tmp/wand-status-seen-" + to_string(std::process::pid());
+        std::process::run("rm\n-rf\n" + root) or discard;
+        std::process::run("mkdir\n-p\n" + core::agent_dir(root, "a9")) or discard;
+        let mut book = core::StatusBook { };
+        book.records.push(
+            core::Status { id: "a9", kind: "agent", at: `2026-12-16T10:00:00Z` },
+        ) or discard;
+        let why = core::write_status_book(root, "a9", book);
+        std::test::assert(len(why) == 0, "the book is written: " + why);
+        let gone = core::status_seen(root, core::AgentRecord { id: "a9", pid: 999999 });
+        std::test::assert(gone.id == "a9" && gone.ended, "a gone agent's record is ended");
+        let mine = core::status_seen(
+            root,
+            core::AgentRecord { id: "a9", pid: std::process::pid() },
+        );
+        std::test::assert(!mine.ended, "a running one's is not");
+        std::process::run("rm\n-rf\n" + root) or discard;
+    }
+
     // what a status hand did, as the thread reads it at once
     {
         let t0 = `2026-12-16T10:00:00Z`;

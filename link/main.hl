@@ -319,10 +319,12 @@ locus Caller {
         }
         self.sent = self.sent + 1;
         let mut why = "";
+        // a row named is called as itself; a verb goes to the desk
+        let call = if len(a.call) > 0 { a.call } else { "Desk::command" };
+        let payload = if len(a.call) > 0 { a.payload } else { core::Ask::api_encode(a) };
         self.conn.send_text(
             "{\"type\":\"call\",\"id\":\"c" + to_string(self.sent)
-                + "\",\"call\":\"Desk::command\",\"payload\":"
-                + core::Ask::api_encode(a) + "}",
+                + "\",\"call\":\"" + call + "\",\"payload\":" + payload + "}",
         ) or {
             why = err.detail;
         };
@@ -333,8 +335,10 @@ locus Caller {
         if self.conn.read_msg() {
             let reply = std::str::clone(self.conn.last_message.text);
             if !std::json::find_bool_field(reply, "ok") {
+                let error = std::json::find_field_raw(reply, "error");
                 core::Notice <- core::Said {
-                    text: "the agent refused: " + std::json::find_field_raw(reply, "error"),
+                    text: "the agent refused: "
+                        + (if len(error) > 0 { error } else { core::head_text(reply, 300) }),
                 };
             }
         }

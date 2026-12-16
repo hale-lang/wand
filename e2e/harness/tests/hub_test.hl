@@ -1,0 +1,70 @@
+// A screen's own way in: the hub, one connection under the agent's bearer.
+// Every verb a screen sends is a call on it, so the hub must answer the
+// Control surface's rows: a command, and the settings saved whole.
+import ".." as e2e;
+import "../../../core" as core;
+import "vendor/pond/websocket" as ws;
+
+locus Screen {
+    params {
+        url: String = "";
+        token: String = "";
+        sent: Int = 0;
+        conn: ws::WsClient = ws::WsClient {
+            url: self.url,
+            extra_headers: "Authorization: Bearer " + self.token,
+            auto_reconnect: false,
+            logger: ws::NoopWsLogger { },
+        };
+    }
+
+    /// One call, and its reply; frames of the streams in between are passed over.
+    fn call(member: String, payload: String) -> String {
+        if !self.conn.connected && !self.conn.open() {
+            return "";
+        }
+        self.sent = self.sent + 1;
+        let id = "c" + to_string(self.sent);
+        self.conn.send_text(
+            "{\"type\":\"call\",\"id\":\"" + id + "\",\"call\":\"" + member + "\",\"payload\":"
+                + payload + "}",
+        ) or { return ""; };
+        let mut frames = 0;
+        while frames < 200 && self.conn.read_msg() {
+            let text = std::str::clone(self.conn.last_message.text);
+            if std::json::find_string_field(text, "type") == "reply"
+                && std::json::find_string_field(text, "id") == id
+            {
+                return text;
+            }
+            frames = frames + 1;
+        }
+        return "";
+    }
+}
+
+fn main() {
+    let w = e2e::World { name: "hub" };
+    let _ = w.new_session();
+    std::test::assert(len(w.hub_url) > 0, "the agent names its hub");
+    let screen = Screen { url: w.hub_url, token: w.token };
+
+    let said = screen.call("Desk::command", "{\"scope\":\"/\",\"text\":\"title on the hub\"}");
+    std::test::assert(
+        std::json::find_bool_field(said, "ok"),
+        "the hub takes a screen's command: " + said,
+    );
+
+    let mut s = w.settings();
+    s.compact_at = 61;
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("settings", core::Settings::api_encode(s));
+    b.end_object();
+    let put = screen.call("Desk::settings_put", b.result());
+    std::test::assert(
+        std::json::find_bool_field(put, "ok"),
+        "and the settings, saved by the agent: " + put,
+    );
+    std::test::assert(w.settings().compact_at == 61, "into the file it reads");
+}

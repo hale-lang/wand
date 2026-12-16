@@ -37,6 +37,8 @@ api Control {
     rpc Desk::wear requires: [screen];
     /// End the agent.
     rpc Desk::quit_agent requires: [screen];
+    /// The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent and read again by its session: how a screen changes what the agent runs by, never writing the file under it.
+    rpc Desk::settings_put requires: [screen];
 }
 
 /// A session a verb is for: `c4`, or "" for the one the agent has open.
@@ -171,6 +173,27 @@ locus Desk {
             conv: req.conv,
             text: "hat " + (if len(name) > 0 { name } else { "off" }),
         };
+        return Done { };
+    }
+
+    fn settings_put(req: core::SettingsDoc) -> Done fallible(hands::HandError) {
+        if !std::str::starts_with(std::str::trim(req.settings), "{") {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "settings are the settings file's JSON, an object",
+            };
+        }
+        let s = core::Settings::api_decode(req.settings) or {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "settings are the settings file's JSON: " + err.kind,
+            };
+        };
+        let why = core::save_settings(s);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        core::Command <- core::Ask { text: "settings" }; // the session reads them again
         return Done { };
     }
 
@@ -402,7 +425,7 @@ main locus Agent {
             roles: self.grants,
         };
         admin: loop::Admin = loop::Admin { root: ".", manage: self.manage };
-        // what the agent is to whatever is above it: over MCP for an upstream, on the hub for a screen
+        // what the agent is to whatever is above it, over MCP
         org: loop::Org = loop::Org { root: self.agents_root, agent: self.record.id };
         mcp_org: api::Exposure = api::serve(
             loop::Org,
@@ -412,24 +435,8 @@ main locus Agent {
             bound: 64,
             on_full: refuse,
         );
-        // the admin's rows on the hub too: a screen changes the settings through them,
-        // never by writing the file under the agent
-        admin_hub: api::Exposure = api::serve(
-            loop::Admin,
-            self.hub,
-            as: "admin",
-            receivers: { Admin: self.admin },
-            bound: 64,
-            on_full: refuse,
-        );
-        org_hub: api::Exposure = api::serve(
-            loop::Org,
-            self.hub,
-            as: "org",
-            receivers: { Org: self.org },
-            bound: 64,
-            on_full: refuse,
-        );
+        // the hub carries Control alone: a second surface served on it takes
+        // the hub's calls from the first (Org and Admin are each on their own port)
         mcp_control: api::Exposure = api::serve(
             Control,
             self.mcp_control_t,

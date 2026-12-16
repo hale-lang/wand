@@ -140,7 +140,7 @@ locus Org {
             if c.parent != self.agent {
                 continue;
             }
-            let own = core::status_book_record(self.root, id);
+            let own = core::status_seen(self.root, c);
             let held = core::field_of(own, "position").text;
             out.members.push(OrgMember {
                 id: id,
@@ -153,7 +153,7 @@ locus Org {
                     "agent"
                 },
                 live: core::liveness(own, now),
-                bar: core::bar_line(own),
+                bar: if own.ended { "" } else { core::bar_line(own) },
             }) or { break; };
         }
         return out;
@@ -165,8 +165,9 @@ locus Org {
         }
         let mut out = core::read_status_book(self.root, self.agent);
         for id in core::registered(self.root) {
-            if core::read_record(self.root, id).parent == self.agent {
-                let own = core::status_book_record(self.root, id);
+            let rec = core::read_record(self.root, id);
+            if rec.parent == self.agent {
+                let own = core::status_seen(self.root, rec);
                 if len(own.id) > 0 {
                     out.records.push(own) or { break; };
                 }
