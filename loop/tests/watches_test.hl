@@ -1,0 +1,65 @@
+// A session's watches: rows for this run, commands kept in the tree, what
+// is due, and the cap of eight.
+import ".." as loop;
+import "../../hands" as hands;
+import "../../core" as core;
+
+fn main() {
+    let root = std::io::fs::mktemp("/tmp/wand-watches-", "") or {
+        std::test::assert(false, "cannot make a scratch file");
+        return;
+    };
+    std::io::fs::unlink(root) or discard;
+    std::io::fs::mkdir(root) or {
+        std::test::assert(false, "cannot make a scratch tree");
+        return;
+    };
+    let w = loop::Watches { root: root };
+    std::test::assert_eq_str(w.listing(), "", "no watches to begin with");
+
+    // a row's watch is this run's
+    std::test::assert_eq_str(w.set_row("hats", 5, "Admin::team_show", "{}"), "", "a row is set");
+    std::test::assert(w.listing().contains("hats every 5s: Admin::team_show {}"), "and listed");
+
+    // a command's watch is the tree's, and outlives this run
+    let cmd = hands::ShellWatch { name: "tests", every_s: 30, command: "make test", by: "main" };
+    std::test::assert_eq_str(w.keep(cmd, false), "", "a command is kept");
+    std::test::assert(w.has("tests") && w.count() == 2, "beside the row");
+    std::test::assert(w.listing().contains("sh: make test (set by main)"), "named with who set it");
+    let again = loop::Watches { root: root };
+    again.adopt();
+    std::test::assert(
+        again.has("tests") && !again.has("hats"),
+        "a new run adopts the tree's command, not the row",
+    );
+
+    // both are due at once; a command's next run waits for its last to be done
+    let now = core::clock();
+    std::test::assert(w.due(now).count() == 2, "both are due");
+    std::test::assert(
+        w.due(now + 31s).count() == 1,
+        "past the command's period, the row again, the command still running",
+    );
+    w.done("tests");
+    std::test::assert(w.due(now + 62s).count() == 2, "once done, the command too");
+
+    // forgetting a command takes it from the tree
+    std::test::assert_eq_str(w.forget("tests"), "", "a command is forgotten");
+    let after = loop::Watches { root: root };
+    after.adopt();
+    std::test::assert(!after.has("tests"), "and gone from the tree");
+
+    // eight at most
+    let mut i = 0;
+    while i < 7 {
+        let _ = w.set_row("r" + to_string(i), 5, "Admin::sessions", "{}");
+        i = i + 1;
+    }
+    std::test::assert(w.count() == 8, "eight watches");
+    std::test::assert(
+        w.set_row("ninth", 5, "Admin::sessions", "{}").contains("eight watches at most"),
+        "a ninth is refused",
+    );
+
+    std::process::run("rm\n-rf\n" + root) or discard;
+}

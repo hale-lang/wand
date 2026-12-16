@@ -475,6 +475,11 @@ const KB_JSON: String = """
       "text": "What the loop says only to itself: a session's asks of the streamer and\nthe sidecar, the setup walk's ask, and the facts a model call reveals.\n\nDeclares: Reach, wire_of, StreamAsk, StreamAsked, SideAsked, SetupAsk, SetupAsked, ModelFact, ContextKnown, Beat, Tick, McpAsk, McpAsked, McpTools, McpListed, Watch, ShellAsk, ShellAsked, ShellDone, StepActor"
      },
      {
+      "topic": "module/loop/watches.hl",
+      "title": "module loop/watches.hl",
+      "text": "A session's watches: a name, a period, and what to keep fresh for a\n`watch[name]` pane. A row's watch asks an admin read row, for this run\nonly. A command's watch runs a shell command; it is the tree's, kept in\n`.wand/watches.json`, so it outlives the session that set it. At most\neight.\n\nThe session owns one of these and asks it what is due; running a command\nor a row is the session's, since that goes through the bus and the admin.\n\nDeclares: Watches, FULL"
+     },
+     {
       "topic": "module/main.hl",
       "title": "module main.hl",
       "text": "wand — a coding harness. For now, its model client, smoke-tested:\n\nwand                                  # the models the key may call\nwand <generative model> <prompt…>     # one streamed answer, then the same whole\nwand <decision model> <question>      # a yes or no, with its probability\nwand <decision model> <question> <option> <option>…\n# a choice among the options\n\nThe gateway is `WAND_VOICE` (default http://127.0.0.1:8080); the key is\nthe vault slot `voice-key` (`std::secret`: $HALE_VAULT_DIR, else\n~/.cache/hale/vault).\n\nDeclares: Wand, decide_smoke, generate_smoke, args_joined, args_listed, main"
