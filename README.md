@@ -90,7 +90,10 @@ LM Studio, vLLM, llama.cpp), and a key for it where one is needed. Any of
 them serves every role. One gateway, [voice](https://github.com/hale-lang/voice),
 also offers a decision model and a model listing wand knows how to read;
 without a decision model the guard is off and the ops position asks you
-about every shell command, which is a fine way to start. A command-line
+about every shell command, which is a fine way to start. A local server
+can run on another machine: pick its backend, then type its address. vLLM
+takes tools only when it is started with `--enable-auto-tool-choice` and a
+`--tool-call-parser` for the model (`deepseek_v3`, `hermes`, …). A command-line
 coding tool you already have (claude, codex, and others) can stand in for
 a gateway too; see the gateways below.
 

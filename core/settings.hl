@@ -408,7 +408,39 @@ fn backend_known(name: String) -> Bool {
     return false;
 }
 
-/// What a backend needs when it is chosen and nothing is set yet, on one gateway.
+/// The address a backend answers at when nothing else is said: a hosted
+/// service's own, a local server's usual port on this machine, or "" for one
+/// with no usual address (voice, cli).
+fn backend_base(backend: String) -> String {
+    return match backend {
+        "openrouter" -> "https://openrouter.ai/api",
+        "openai" -> "https://api.openai.com",
+        "ollama" -> "http://127.0.0.1:11434",
+        "lmstudio" -> "http://127.0.0.1:1234",
+        "vllm" -> "http://127.0.0.1:8000",
+        "llamacpp" -> "http://127.0.0.1:8080",
+        _ -> "",
+    };
+}
+
+/// Whether an address is one the person typed: not empty, and no backend's
+/// default.
+fn base_typed(base: String) -> Bool {
+    if len(base) == 0 {
+        return false;
+    }
+    for b in std::str::words(BACKENDS) {
+        if base == backend_base(b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// What a backend needs when it is chosen, on one gateway. A hosted service
+/// is at its own address. A local server keeps an address the person typed
+/// (a vLLM box across the room is still vLLM) and otherwise takes its usual
+/// port here; voice keeps a typed one and drops another backend's default.
 fn endpoint_defaults(given: Endpoint) -> Endpoint {
     let mut e = given;
     let name = e.backend;
@@ -416,16 +448,16 @@ fn endpoint_defaults(given: Endpoint) -> Endpoint {
         if len(e.key_slot) == 0 || e.key_slot == "openrouter-key" {
             e.key_slot = "voice-key";
         }
-        if e.base == "https://openrouter.ai/api" || e.base == "https://api.openai.com" {
+        if !base_typed(e.base) {
             e.base = "";
         }
     }
     if name == "openrouter" {
-        e.base = "https://openrouter.ai/api";
+        e.base = backend_base(name);
         e.key_slot = "openrouter-key";
     }
     if name == "openai" {
-        e.base = "https://api.openai.com";
+        e.base = backend_base(name);
         if len(e.key_slot) == 0
             || e.key_slot == "voice-key"
             || e.key_slot == "openrouter-key"
@@ -435,12 +467,9 @@ fn endpoint_defaults(given: Endpoint) -> Endpoint {
     }
     if name == "ollama" || name == "lmstudio" || name == "vllm" || name == "llamacpp" {
         // local servers on the same wire; the key is a placeholder they ignore
-        e.base = match name {
-            "ollama" -> "http://127.0.0.1:11434",
-            "lmstudio" -> "http://127.0.0.1:1234",
-            "vllm" -> "http://127.0.0.1:8000",
-            _ -> "http://127.0.0.1:8080",
-        };
+        if !base_typed(e.base) {
+            e.base = backend_base(name);
+        }
         if len(e.key_slot) == 0
             || e.key_slot == "voice-key"
             || e.key_slot == "openrouter-key"

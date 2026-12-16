@@ -50,12 +50,18 @@ locus Gateway {
     }
 
     fn handle(req: std::http::Request) -> std::http::Response {
+        // `flavor` in the gateway's directory: "vllm" answers as a vLLM server does
+        let vllm = std::str::trim(std::io::fs::read_file(self.dir + "/flavor") or "") == "vllm";
         if req.method != "POST" {
             // the model listing a setup asks for, and how much the model holds
             return std::http::Response {
                 status: 200,
                 content_type: "application/json",
-                body: r#"{"object":"list","data":[{"id":"m1","context_length":200000}]}"#,
+                body: if vllm {
+                    r#"{"object":"list","data":[{"id":"m1","object":"model","max_model_len":131072}]}"#
+                } else {
+                    r#"{"object":"list","data":[{"id":"m1","context_length":200000}]}"#
+                },
             };
         }
         self.served = self.served + 1;
@@ -67,7 +73,7 @@ locus Gateway {
             waited = waited + 50;
         }
         let out = std::http::SseWriter { conn_fd: req.conn_fd };
-        for chunk in chunks(rule) {
+        for chunk in chunks(rule, if vllm { "reasoning" } else { "reasoning_content" }) {
             out.event(std::http::SseEvent { data: chunk }) or { return out.end(); };
         }
         return out.end();
@@ -103,12 +109,13 @@ locus Gateway {
     }
 }
 
-/// A rule's answer as the chunks a gateway streams: the reasoning, then the
-/// calls or the words, then the finish with its usage, then the end mark.
-fn chunks(rule: Rule) -> bounded[String; 40] {
+/// A rule's answer as the chunks a gateway streams: the reasoning (under the
+/// name this gateway gives it), then the calls or the words, then the finish
+/// with its usage, then the end mark.
+fn chunks(rule: Rule, reasoning_key: String) -> bounded[String; 40] {
     let mut out: bounded[String; 40] = [];
     if len(rule.reasoning) > 0 {
-        out.push(delta("reasoning_content", rule.reasoning)) or discard;
+        out.push(delta(reasoning_key, rule.reasoning)) or discard;
     }
     let mut index = 0;
     for call in rule.calls {

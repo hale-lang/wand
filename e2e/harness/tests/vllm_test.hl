@@ -1,0 +1,29 @@
+// A gateway that answers as a vLLM server does: its listing says how much
+// the model holds as `max_model_len`, and its stream names the reasoning
+// `reasoning`. The session reads both.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "vllm" };
+    w.write_at(w.root + "/gateway/flavor", "vllm");
+    let _ = w.new_session();
+    w.script(e2e::rule("", -1, "pondering the greeting", "Hello.", ""));
+    // the gateway is asked at the first turn; the session is written with it by the next
+    let _ = w.prompt("hello");
+    let _ = w.prompt("hello again");
+    std::test::assert_eq_int(
+        w.conversation().context_length,
+        131072,
+        "the listing's max_model_len is how much the model holds",
+    );
+    let kept = std::process::run(
+        "grep\n-rl\npondering the greeting\n" + w.tree + "/.wand/calls",
+    ) or {
+        std::test::assert(false, "no exchange kept the reasoning: " + err.kind);
+        return;
+    };
+    std::test::assert(
+        len(kept.stdout.trim()) > 0,
+        "the stream's `reasoning` is the model's reasoning",
+    );
+}
