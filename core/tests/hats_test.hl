@@ -2,6 +2,19 @@
 import ".." as core;
 
 fn main() {
+    // a hat of more sections than it holds keeps every word: the tail stays in the last
+    let mut long = "";
+    for k in 0..40 {
+        long = long + "# part " + to_string(k) + "\nwords " + to_string(k) + "\n";
+    }
+    let secs = core::parse_sections(long);
+    std::test::assert(secs.count() == 32, "32 sections");
+    let last = secs.at(31) or core::Section { };
+    std::test::assert(
+        last.body.contains("words 39") && last.body.contains("# part 35"),
+        "the last holds the rest, headings and all",
+    );
+
     let plain = core::parse_sections("You own the service layer.\nPrefer small changes.");
     std::test::assert_eq_int(plain.count(), 1, "a hat with no heading is one section");
     let only = plain.at(0) or core::Section { };

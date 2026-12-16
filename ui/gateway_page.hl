@@ -126,6 +126,10 @@ fn gateway_edited(s: core::Settings, name: String, row: GatewayRow, typed: Strin
             };
         }
         g.name = value;
+        let full = core::no_room(s, core::Kept::Endpoint, value);
+        if len(full) > 0 {
+            return refused(full);
+        }
         let mut next = core::with_endpoint(s, g);
         if len(next.gateway) == 0 || !core::has_endpoint(next, next.gateway) {
             next.gateway = value; // the first gateway is the one bare roles answer from

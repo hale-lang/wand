@@ -133,17 +133,17 @@ fn roster_edited(s: core::Settings, name: String, row: RosterRow, typed: String)
             return Edited { settings: core::copy_settings(s), name: name };
         }
         if len(name) == 0 {
-            return Edited {
-                settings: core::with_participant(s, core::SavedParticipant { name: word }),
-                name: word,
-            };
+            return kept(
+                s,
+                core::Kept::Participant,
+                word,
+                core::with_participant(s, core::SavedParticipant { name: word }),
+            );
         }
         // renamed, it is the same participant under its new name
         p.name = word;
-        return Edited {
-            settings: core::with_participant(core::without_participant(s, name), p),
-            name: word,
-        };
+        let without = core::without_participant(s, name);
+        return kept(without, core::Kept::Participant, word, core::with_participant(without, p));
     }
     if len(name) == 0 {
         return refused("name the participant first");
@@ -182,7 +182,7 @@ fn roster_edited(s: core::Settings, name: String, row: RosterRow, typed: String)
             return refused("that row is not typed into");
         },
     }
-    return Edited { settings: core::with_participant(s, p), name: name };
+    return kept(s, core::Kept::Participant, name, core::with_participant(s, p));
 }
 
 /// The settings with the kept participant's hat moved to the next (or the
@@ -193,5 +193,5 @@ fn roster_hat_cycled(s: core::Settings, name: String, back: Bool) -> Edited {
     }
     let mut p = core::participant_named(s, name);
     p.hat = next_hat(s, p.hat, back);
-    return Edited { settings: core::with_participant(s, p), name: name };
+    return kept(s, core::Kept::Participant, name, core::with_participant(s, p));
 }

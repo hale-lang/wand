@@ -350,11 +350,21 @@ locus Legs {
             return;
         }
         let dir = core::agent_dir(self.agents_root, c.agent);
-        std::io::fs::write_file(dir + "/result.txt", result) or discard;
-        std::io::fs::write_file(
-            dir + "/calls.json",
-            evidence(base + "/calls/" + rec.session),
-        ) or discard;
+        let mut lost = "";
+        std::io::fs::write_file(dir + "/result.txt", result) or { lost = "result: " + err.kind; };
+        std::io::fs::write_file(dir + "/calls.json", evidence(base + "/calls/" + rec.session)) or {
+            lost = "evidence: " + err.kind;
+        };
+        if len(lost) > 0 {
+            // what would be submitted is not on disk: the attempt goes back rather than in empty
+            self.say(c.attempt + ": cannot write the " + lost + "; released");
+            let _ = self.verb(
+                "release\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
+                    + c.token + "\n--why\ncannot write the " + lost,
+            );
+            self.stop_agent(rec);
+            return;
+        }
         let op = self.spawn.legs.operator;
         let s = self.verb(
             "submit\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n" + c.token

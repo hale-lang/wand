@@ -14,7 +14,13 @@ type ShellWord {
     quoted: Bool = false;
     /// An operator (`;`, `|`, `&&`, `>`, `<<`, …), not a word.
     op: Bool = false;
+    /// The command had more words than are read: the last place says so, and
+    /// a rule that cannot see every word does not vouch for the command.
+    overflow: Bool = false;
 }
+
+/// The last place of a full list of words: the command had more than are read.
+const OVERFLOWED: ShellWord = ShellWord { text: "", op: true, overflow: true };
 
 fn shell_break(b: Int) -> Bool {
     // ; | & ( ) newline < >
@@ -92,7 +98,9 @@ fn shell_words(command: String) -> bounded[ShellWord; 256] {
                 if first {
                     head = cur;
                 }
-                out.push(ShellWord { text: cur, first: first, quoted: quoted }) or discard;
+                out.push(ShellWord { text: cur, first: first, quoted: quoted }) or {
+                    out.set(255, OVERFLOWED) or discard;
+                };
                 first = false;
             }
             cur = "";
@@ -131,7 +139,9 @@ fn shell_words(command: String) -> bounded[ShellWord; 256] {
             }
             heredoc = "";
             if !shell {
-                out.push(ShellWord { text: "\n", op: true }) or discard;
+                out.push(ShellWord { text: "\n", op: true }) or {
+                    out.set(255, OVERFLOWED) or discard;
+                };
                 first = true;
                 i = after;
                 continue;
@@ -141,7 +151,7 @@ fn shell_words(command: String) -> bounded[ShellWord; 256] {
         if text == "<<" {
             want_delim = true;
         }
-        out.push(ShellWord { text: text, op: true }) or discard;
+        out.push(ShellWord { text: text, op: true }) or { out.set(255, OVERFLOWED) or discard; };
         // a redirection's target is a word of the same command; the rest start a new one
         if b != 62 && b != 60 {
             first = true;
@@ -192,6 +202,9 @@ fn outside_tree(root: String, read_roots: String, command: String) -> String {
     let mut pattern_due = false;
     let mut code_due = false;
     for t in shell_words(command) {
+        if t.overflow {
+            return "a command too long to read whole";
+        }
         if t.op {
             continue;
         }

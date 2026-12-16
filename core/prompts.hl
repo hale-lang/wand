@@ -177,3 +177,10 @@ fn budget_spent(budget: Int) -> String {
 fn probe_ask() -> String {
     return "Reply with the single word: ok";
 }
+
+/// What a request says when its oldest turns are left out of it.
+fn left_out(from: Int) -> String {
+    return "The turns before turn " + to_string(from)
+        + " are left out of this request: it holds the newest messages, and this "
+        + "conversation has more than it holds. /compact keeps a summary of them.";
+}

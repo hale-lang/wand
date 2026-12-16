@@ -106,23 +106,34 @@ fn read_record(root: String, id: String) -> AgentRecord {
     return AgentRecord::api_decode(text) or AgentRecord { };
 }
 
-/// Every agent the registry knows, by id, in the directory's order.
+/// The agents the registry knows, by id, at most 256: those that have not
+/// ended first, then the ended, each in the directory's order. A host keeps
+/// every agent it ever ran, so a running one must not be crowded out by the
+/// hundreds that are over.
 fn registered(root: String) -> bounded[String; 256] {
     let mut out: bounded[String; 256] = [];
     if !std::io::fs::file_exists(root) {
         return out;
     }
     let n = std::io::fs::list_dir_count(root) or 0;
-    let mut i = 0;
-    while i < n {
+    let mut ended = ",";
+    for i in 0..n {
         let name = std::io::fs::list_dir_at(root, i) or "";
-        if len(name) > 0
-            && !std::str::starts_with(name, ".")
-            && std::io::fs::file_exists(record_path(root, name))
+        if len(name) == 0 || std::str::starts_with(name, ".")
+            || !std::io::fs::file_exists(record_path(root, name))
         {
+            continue;
+        }
+        if is_set(read_record(root, name).ended) {
+            ended = ended + name + ",";
+        } else {
+            out.push(name) or { return out; };
+        }
+    }
+    for name in std::str::split(ended, ",") {
+        if len(name) > 0 {
             out.push(name) or { break; };
         }
-        i = i + 1;
     }
     return out;
 }
@@ -150,21 +161,34 @@ topic AgentsListed {
     subject: "wand.agents";
 }
 
+// @unbounded: a listing copies the records it read into its own, at most 64
+@unbounded
 fn listing(root: String) -> AgentsListing {
     let mut out = AgentsListing { root: root };
+    let mut all: bounded[AgentRecord; 256] = [];
     let mut pids = "";
     for id in registered(root) {
         let r = read_record(root, id);
         if r.pid > 0 && !is_set(r.ended) {
             pids = pids + (if len(pids) > 0 { " " } else { "" }) + to_string(r.pid);
         }
+        all.push(r) or { break; };
     }
     // one `kill -0` pass for every pid at once: a spawn per record made a listing slow
     let live = alive_among(pids);
-    for id in registered(root) {
-        let mut r = read_record(root, id);
+    for k in 0..all.count() {
+        let mut r = all.at(k) or AgentRecord { };
         r.live = r.pid > 0 && !is_set(r.ended) && hands_name_in(live, to_string(r.pid));
-        out.records.push(r) or { break; };
+        all.set(k, r) or discard;
+    }
+    // the live first, then the rest, as many as a listing holds
+    for pass in 0..2 {
+        for k in 0..all.count() {
+            let r = all.at(k) or AgentRecord { };
+            if r.live == (pass == 0) {
+                out.records.push(r) or { return out; };
+            }
+        }
     }
     return out;
 }

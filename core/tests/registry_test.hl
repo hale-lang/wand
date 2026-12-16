@@ -1,0 +1,40 @@
+// The registry on a host that has run many agents: the running ones are
+// listed whatever the many ended ones.
+import ".." as core;
+
+fn main() {
+    let root = std::io::fs::mktemp("/tmp/wand-registry-", "") or {
+        std::test::assert(false, "cannot make a scratch file");
+        return;
+    };
+    std::io::fs::unlink(root) or discard;
+    std::io::fs::mkdir(root) or discard;
+    let t = `2026-12-16T10:00:00Z`;
+    for k in 0..70 {
+        let id = "old-" + to_string(100 + k);
+        let _ = core::ensure_agent_dir(root, id);
+        let _ = core::write_record(
+            root,
+            core::AgentRecord { id: id, pid: 1, started: t, ended: t + 1s },
+        );
+    }
+    let _ = core::ensure_agent_dir(root, "running");
+    // this test's own process stands in for a running agent
+    let _ = core::write_record(
+        root,
+        core::AgentRecord { id: "running", pid: std::process::pid(), started: t },
+    );
+
+    let ids = core::registered(root);
+    std::test::assert_eq_str(ids.at(0) or "", "running", "an agent that has not ended comes first");
+    std::test::assert(ids.count() == 71, "and every agent is known");
+    let l = core::listing(root);
+    let first = l.records.at(0) or core::AgentRecord { };
+    std::test::assert(
+        first.id == "running" && first.live,
+        "the listing shows the running agent first, live",
+    );
+    std::test::assert(l.records.count() == 64, "then ended ones, as many as a listing holds");
+
+    std::process::run("rm\n-rf\n" + root) or discard;
+}

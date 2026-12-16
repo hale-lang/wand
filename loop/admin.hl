@@ -268,6 +268,10 @@ locus Admin {
             if len(text) == 0 {
                 core::drop_hat_file(name);
             }
+            let full = core::no_room(s, core::Kept::Hat, name);
+            if len(text) > 0 && len(full) > 0 {
+                fail hands::HandError { kind: "refused", reason: full };
+            }
             s = if len(text) == 0 {
                 core::without_hat(s, name)
             } else {
@@ -280,6 +284,10 @@ locus Admin {
             if core::word_count(v) == 1 {
                 s = core::without_mcp(s, v);
             } else if core::word_count(v) >= 2 {
+                let full = core::no_room(s, core::Kept::Mcp, core::word_at(v, 0));
+                if len(full) > 0 {
+                    fail hands::HandError { kind: "refused", reason: full };
+                }
                 s = core::with_mcp(
                     s,
                     core::McpServer {
@@ -312,6 +320,10 @@ locus Admin {
                         reason: "endpoint is `name backend base [key_slot]` to set, or the name alone to remove; backends: "
                             + core::BACKENDS,
                     };
+                }
+                let full = core::no_room(s, core::Kept::Endpoint, e.name);
+                if len(full) > 0 {
+                    fail hands::HandError { kind: "refused", reason: full };
                 }
                 s = core::with_endpoint(s, e);
             }
@@ -379,6 +391,10 @@ locus Admin {
             "default"
         };
         row.policy = policy;
+        let full = core::no_room(s, core::Kept::Tool, tool);
+        if len(full) > 0 {
+            fail hands::HandError { kind: "refused", reason: full };
+        }
         let why = core::save_settings(core::with_tool(s, row));
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
@@ -807,6 +823,10 @@ locus Admin {
             fail hands::HandError { kind: "refused", reason: why };
         }
         let s = core::load_settings();
+        let full = core::no_room(s, core::Kept::Theme, name);
+        if len(full) > 0 {
+            fail hands::HandError { kind: "refused", reason: full };
+        }
         let next = core::with_theme(
             s,
             core::Theme { name: name, colors: std::str::trim(req.colors) },
@@ -827,6 +847,10 @@ locus Admin {
             fail hands::HandError { kind: "refused", reason: "a profile name is one word" };
         }
         let s = core::load_settings();
+        let full = core::no_room(s, core::Kept::Profile, name);
+        if len(full) > 0 {
+            fail hands::HandError { kind: "refused", reason: full };
+        }
         let prior = core::profile_named(s, name);
         let next = core::with_profile(s, core::UiProfile {
             name: name,

@@ -1905,9 +1905,10 @@ locus Wand {
         return false;
     }
 
-    /// A person's prompt begins a turn: an entry, one streamed model call
-    /// with the conversation so far, and an exit that fills as the deltas
-    /// arrive. With no backend the turn says so.
+    /// `/ui`: the screen's look, applied at once. `theme <name>`, `layout
+    /// side|stack|deck`, `side left|right`, `here <spec>` for this screen alone,
+    /// `spec <spec>` saved, `save` and `load <profile>`, `profiles`; alone it
+    /// says what is in force.
     fn ui_command(text: String) {
         let (word, value) = text.trim().cut(" ") or(text.trim(), "");
         let verb = ui::ui_verb(word);
@@ -2073,6 +2074,11 @@ locus Wand {
             if (any_marked && self.marks.is_marked(t.name))
                 || (!any_marked && i == self.marks.sel)
             {
+                let full = core::no_room(next, core::Kept::Tool, t.name);
+                if len(full) > 0 {
+                    self.say_flash(full);
+                    return;
+                }
                 let mut row = core::tool_setting(next, t.name);
                 row.policy = core::Policy::parse(word); // "" gives the hand its default back
                 next = core::with_tool(next, row);
@@ -2110,8 +2116,9 @@ locus Wand {
         );
     }
 
-    /// `/admin` switches the session to the admin position; `/admin off`
-    /// switches it back. Persistent: it is a field of the session.
+    /// `/roots`: the trees granted for reading beside this one. `add <path>`
+    /// grants one (a path may start with `~`), `clear` revokes them all, and
+    /// alone it lists them. Edits and writes stay inside this tree.
     fn set_roots(text: String) {
         let (verb, rest) = std::str::cut(std::str::trim(text), " ") or {
             (std::str::trim(text), "")

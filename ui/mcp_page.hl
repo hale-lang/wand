@@ -103,13 +103,15 @@ fn mcp_edited(s: core::Settings, name: String, row: McpRow, typed: String) -> Ed
         } else {
             core::copy_settings(s)
         };
-        return Edited {
-            settings: core::with_mcp(
+        return kept(
+            without,
+            core::Kept::Mcp,
+            value,
+            core::with_mcp(
                 without,
                 core::McpServer { name: value, url: m.url, token_file: m.token_file },
             ),
-            name: value,
-        };
+        );
     }
     if len(name) == 0 {
         return refused("name the server first");
@@ -125,5 +127,5 @@ fn mcp_edited(s: core::Settings, name: String, row: McpRow, typed: String) -> Ed
             return refused("that row is not typed into");
         },
     }
-    return Edited { settings: core::with_mcp(s, m), name: name };
+    return kept(s, core::Kept::Mcp, name, core::with_mcp(s, m));
 }

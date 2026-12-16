@@ -190,7 +190,7 @@ locus Statuses {
     /// The calls waiting on the person, as a gate in the record of each
     /// thread that made one, taken away once none of its calls wait: each
     /// record that changed.
-    fn ask_gates(waiting: bounded[core::ToolCalled; 9], now: Time) -> bounded[core::Status; 16] {
+    fn ask_gates(waiting: bounded[core::ToolCalled; 33], now: Time) -> bounded[core::Status; 16] {
         let mut out: bounded[core::Status; 16] = [];
         for s in self.all() {
             if !self.mine(s.id) {

@@ -190,7 +190,9 @@ fn parse_sections(text: String) -> bounded[Section; 32] {
         if std::str::starts_with(t, "```") {
             fenced = !fenced;
         }
-        if !fenced && std::str::starts_with(line, "# ") {
+        // past the 31st heading the rest stays in the last section, headings and
+        // all: a hat holds 32 sections, and none of its words is dropped
+        if !fenced && std::str::starts_with(line, "# ") && out.count() < 31 {
             cur.body = std::str::trim(std::str::builder_finish(body));
             if any || len(cur.body) > 0 {
                 out.push(cur) or discard;

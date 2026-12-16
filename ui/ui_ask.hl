@@ -82,6 +82,8 @@ fn ui_change(s: core::Settings, verb: UiVerb, v: String, side_w: Int) -> UiChang
         .Save -> {
             if len(v) == 0 || v.contains(" ") {
                 ui_said("a profile name is one word: /ui save <name>")
+            } else if len(core::no_room(s, core::Kept::Profile, v)) > 0 {
+                ui_said(core::no_room(s, core::Kept::Profile, v))
             } else {
                 let next = core::with_profile(s, core::UiProfile {
                     name: v,

@@ -94,6 +94,8 @@ locus Nerves {
         warned: Bool = false;
         /// Whether the stream's refusal has been said.
         warned_stream: Bool = false;
+        /// Whether a publish that failed has been said; said once until one goes through.
+        warned_publish: Bool = false;
     }
 
     bus {
@@ -216,8 +218,11 @@ locus Nerves {
             return;
         }
         let data = std::bytes::from_string(f.payload);
+        let mut why = "";
         if f.subject == "wand.row" {
-            nats::js_publish(self.client, self.subject(f.agent, f.subject), data) or discard;
+            nats::js_publish(self.client, self.subject(f.agent, f.subject), data) or {
+                why = err.detail;
+            };
         } else if f.subject == "wand.status" {
             // each record its own subject, so the stream keeps every record's latest
             let id = std::json::find_string_field(f.payload, "id");
@@ -225,9 +230,34 @@ locus Nerves {
                 self.client,
                 self.subject(f.agent, "wand.status." + status_token(f.agent, id)),
                 data,
-            ) or discard;
+            ) or {
+                why = err.detail;
+            };
         } else {
-            self.client.pub_msg(self.subject(f.agent, f.subject), "", data) or discard;
+            self.client.pub_msg(self.subject(f.agent, f.subject), "", data) or {
+                why = err.detail;
+            };
+        }
+        self.published(f.subject, why);
+    }
+
+    /// A publish that failed is said once, and again only after one went
+    /// through: a nerves user without the rights to a subject would otherwise
+    /// lose every row in silence.
+    fn published(what: String, why: String) {
+        if len(why) == 0 {
+            self.warned_publish = false;
+            return;
+        }
+        if !self.warned_publish {
+            println(
+                std::time::iso8601(core::clock()),
+                "  nerves: cannot publish ",
+                what,
+                ": ",
+                why,
+            );
+            self.warned_publish = true;
         }
     }
 
@@ -237,11 +267,15 @@ locus Nerves {
             return;
         }
         for r in l.records {
+            let mut why = "";
             nats::js_publish(
                 self.client,
                 self.subject(r.id, "agent"),
                 std::bytes::from_string(core::AgentRecord::api_encode(r)),
-            ) or discard;
+            ) or {
+                why = err.detail;
+            };
+            self.published("agent " + r.id, why);
         }
     }
 

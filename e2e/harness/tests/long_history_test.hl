@@ -1,0 +1,23 @@
+// A conversation longer than a request holds, with nothing compacted: the
+// request keeps the newest messages and says what it left out, so the
+// model always reads the prompt it answers.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "long-history" };
+    let _ = w.new_session();
+    w.script(e2e::say("", "ok"));
+    let mut i = 1;
+    while i <= 130 {
+        let _ = w.prompt("message-" + to_string(1000 + i));
+        i = i + 1;
+    }
+    let last = w.asked("message-1130");
+    std::test::assert(len(last) > 0, "the last prompt reached the gateway");
+    std::test::assert(
+        last.contains("are left out of this request"),
+        "and the request says what it left out",
+    );
+    std::test::assert(!last.contains("message-1001"), "the oldest prompt is the one left out");
+    std::test::assert(last.contains("message-1129"), "the one before the last is kept");
+}
