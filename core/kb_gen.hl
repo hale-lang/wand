@@ -535,9 +535,44 @@ const KB_JSON: String = """
       "text": "model.hl — the model client: voice, by its contract.\n\n`voice.hl` is `hale api import` of voice's OpenAPI document\n(spec/voice-openapi.yaml, taken at the commit in spec/voice-openapi.rev);\n`hale api drift .` holds it to that file, and the file is re-imported,\nnever edited. Two reads of one route, `POST /v1/chat/completions`: the\ntyped row for a whole answer (`complete`), and Server-Sent Events for the\ntokens as they come (`stream`). The key is a vault slot (`std::secret`),\nnever a value this program holds: the typed client reads the slot at each\ncall, and the stream's reader writes the credential onto the connection\nitself.\n\nDeclares: Turn, Answer, Decision, Delta, Purpose, StreamDelta, BUNCH_BYTES, BUNCH_MS, DeltaArrived, StreamEnd, ToolCall, Calls, STREAM_TIMEOUT_MS, Wire, Model, transcript_text, cli_command, run_cli, cli_answer, no_answer, shell_word, exchange_json, messages_json, request_json, request_body, assistant_message, fold_tool_calls, calls_json, assistant_calls_message, tool_message_user, tool_message, messages_plus, metadata_json, usage_of, micros_of, model_ids, answer_of, delta_of, listed_context, reasoning_of, text_field, failure_text, decision_format_json, decision_of, question_schema, error_body, refusal_hint, body_text, wait_note, head_of, retry_after_seconds"
      },
      {
+      "topic": "module/tui/agents.hl",
+      "title": "module tui/agents.hl",
+      "text": "The agents on this host and on others: listing them, following one, stopping one, and the usage page.\n\nDeclares: host_row, draw_everywhere, everywhere_key, draw_agents, listed, stop_agent, usage_key, draw_usage, agents_key, on_dropped, empty_session, target, reload_session, follow_agent, target_id"
+     },
+     {
+      "topic": "module/tui/drawing.hl",
+      "title": "module tui/drawing.hl",
+      "text": "Drawing: the header and the crumbs, the prompt and the command line, the transcript pane, graphs, logs and files, help, and the splash.\n\nDeclares: draw_help, draw_command_line, draw_splash, draw_header, draw_prompt, draw_graph_pane, draw_log_pane, draw_file_pane, draw_transcript, draw_palette, draw_crumbs, crumbs"
+     },
+     {
+      "topic": "module/tui/events.hl",
+      "title": "module tui/events.hl",
+      "text": "The event log and the toolset on the screen: their panes, their keys, one event read whole, and a turn's calls.\n\nDeclares: log_pane_key, events_pane_key, event_view_key, draw_event_view, conv_event_count, conv_event_at, turn_event_position, tools_pane_key, events_key, draw_events, open_round_since, turn_calls, waiting_text, draw_events_pane, draw_tools_pane, showing_admin, shown_len, shown_names, shown_tool, tool_index, draw_turn"
+     },
+     {
+      "topic": "module/tui/keys.hl",
+      "title": "module tui/keys.hl",
+      "text": "Keys, the mouse and the command line: where a key goes, what a click hits, the prompt and its recall, and the screen's own commands.\n\nDeclares: mouse, click, side_width, open_prompt, close_prompt, prompt_key, scope_commands, command, list_key, conversation_key, ask_key, recall, entry_count, entry_at, session_tokens, help_key, turn_key, ui_command, lay_out_here, defined_themes, next_focus, extra_pane_key"
+     },
+     {
+      "topic": "module/tui/layout.hl",
+      "title": "module tui/layout.hl",
+      "text": "The layout on the screen: the tree of splits in force, where each pane is placed, and dragging the boundary between them.\n\nDeclares: forget_places, pal_of, grab_boundary, drag_boundary, drop_boundary, node_shown, pane_wants, place, place_pane, draw_pane_title"
+     },
+     {
       "topic": "module/tui/main.hl",
       "title": "module tui/main.hl",
       "text": "wand/tui — the person's front end, k9s-shaped: a header with context and\nkey hints, one resource view at a time with a title and count, `:` to\nname a resource or a command, `/` to filter, enter to open, esc to come\nback, breadcrumbs at the bottom. The first resource is conversations.\n\nhale run ./tui\n\nNothing is wired to a model yet: what you say in a conversation lands in\nits log, so the layout can be judged before the loop that answers.\n\nDeclares: HEADER_ROWS, DIM, BOLD, REVERSE, View, BarHit, SESSION_KEYS, LIST_KEYS, Wand, last_line_width, dir_of, agent_binary, spawn_agent, main, cycles, deletes, clears"
+     },
+     {
+      "topic": "module/tui/org.hl",
+      "title": "module tui/org.hl",
+      "text": "The organization on the screen: the status records as a tree under the person, and decks whose panes fold into bars.\n\nDeclares: org_records, read_org, leaf_key, is_folded, bar_text, bar_flagged, bar_name, bar, deck_kids, deck_pick, place_deck, focused_node, page_deck, open_node, fold_focused, toggle_fold, open_bar, go_to_needs, org_key, draw_org_pane"
+     },
+     {
+      "topic": "module/tui/pages.hl",
+      "title": "module tui/pages.hl",
+      "text": "The configuration pages: settings, a hat, a roster participant, a session's participant, a gateway, an MCP server and a hand, each a form whose rows are edited in place, and the lists of the kept ones.\n\nDeclares: open_config, open_form, gateway_rows, settings_form, page_form, form_fields, config_key, edit_key, page_back, settings_page_key, hat_page_key, rostered_page_key, person_page_key, mcp_page_key, gateway_page_key, form_key, save_field, draw_config, gateway_edit, gateway_form, gateway_done, gateway_row_of, open_gateway_page, save_gateway_field, gateway_test, remove_gateway, listing, listing_sel, set_listing_sel, open_listing, listing_key, mcp_edit, mcp_form, tool_form, mcp_row_of, mcp_tool_count, open_mcp_page, save_mcp_field, remove_mcp"
      },
      {
       "topic": "module/tui/program.hl",
@@ -545,9 +580,34 @@ const KB_JSON: String = """
       "text": "The frame loop. pond's `tui::Program` blocks on stdin between frames, so\na bus delivery to the app never lands while it runs. This one polls stdin\nwithout waiting and then sleeps the frame budget; on a `where async_io`\npool that sleep parks, and the pool delivers what arrived (a model's\ndeltas) before the next frame. Terminal lifecycle as pond's: raw mode,\nalternate screen, mouse and paste modes on in birth, restored at the end.\n\nDeclares: WandProgram"
      },
      {
+      "topic": "module/tui/roster.hl",
+      "title": "module tui/roster.hl",
+      "text": "Hats and the roster on the screen: the hat and participants panes, what main wears, a hat's and a participant's page, and seeing the session as one participant.\n\nDeclares: people_rows, hat_rows, main_hat_words, draw_hat_pane, pov_person, set_pov, hat_pane_key, draw_people_pane, people_key, position_note, main_worn, main_hat, person, person_worn, person_form, next_hat, hat_edit, hat_row, hat_form, hat_secs, loaded_note, hat_row_of, open_hat_page, save_hat_field, wear_hat, remove_hat, roster_row_of, open_rostered_page, save_rostered_field, rostered_done, remove_rostered, save_person_field"
+     },
+     {
       "topic": "module/tui/sayer.hl",
       "title": "module tui/sayer.hl",
       "text": "The sayer: every frame the link carries for this screen's agent, said on\nthe bus as the topic it is, so the screen hears rows, deltas and notices\nas it would from a session in process.\n\nDeclares: Sayer"
+     },
+     {
+      "topic": "module/tui/settings.hl",
+      "title": "module tui/settings.hl",
+      "text": "Settings and policy from the screen: a hand's policy, the roots, a role's model, the approve mode, and saving what changed.\n\nDeclares: tool_named, default_policy, policy_of, set_policy_here, set_roots, bind_role, set_approve, refresh_offer, save_tool_setting, save_setting"
+     },
+     {
+      "topic": "module/tui/setup.hl",
+      "title": "module tui/setup.hl",
+      "text": "The guided setup: backend, address, key, a test of the gateway, the roles, and taste (approve mode, theme, layout), a step a screen. Each function acts on the screen it is given.\n\nDeclares: open_setup, close_setup, setup_options, setup_key, setup_edit_key, setup_back, setup_enter, setup_edit, setup_test, await_agent_end, save_and_adopt, setup_advance, setup_pick_for, draw_setup"
+     },
+     {
+      "topic": "module/tui/transcript.hl",
+      "title": "module tui/transcript.hl",
+      "text": "The transcript: the conversation's lines as the screen wraps them, indexed so a long one scrolls without being laid out again.\n\nDeclares: transcript_width, transcript_lines, refresh_index, put_int, transcript_count, transcript_at, log_rows, scroll"
+     },
+     {
+      "topic": "module/tui/workflows.hl",
+      "title": "module tui/workflows.hl",
+      "text": "Workflows on the screen: the plan as a strip and a pane, a workflow's page, and the review of what is proposed.\n\nDeclares: workflow_key, draw_workflow, review_key, draw_review, plan_in_layout, draw_goal_line, draw_workflow_strip, draw_flow_pane, flow_pane_key, matches, visible_count, visible_id, draw_conversations, draw_conversation"
      },
      {
       "topic": "module/ui/alert.hl",

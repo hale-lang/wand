@@ -1,0 +1,734 @@
+// The configuration pages: settings, a hat, a roster participant, a session's participant, a gateway, an MCP server and a hand, each a form whose rows are edited in place, and the lists of the kept ones.
+
+fn open_config(wand: Wand, id: String) {
+    if wand.record.index_of(id) < 0 {
+        wand.say_flash("no conversation " + id);
+        return;
+    }
+    wand.current = id;
+    open_form(wand, View::Config);
+}
+
+/// Open a form view (config of a conversation, or the global settings).
+fn open_form(wand: Wand, which: View) {
+    if wand.view != View::Config && wand.view != View::Settings && wand.view != View::Tool {
+        wand.back = wand.view;
+    }
+    wand.view = which;
+    wand.config_field = 0;
+    wand.editing = false;
+}
+
+/// How many gateways the settings hold: one per gateway, by name.
+fn gateway_rows(wand: Wand) -> Int {
+    return wand.settings.endpoints.count();
+}
+
+/// The settings page, as it stands now.
+fn settings_form(wand: Wand) -> ui::Form {
+    return ui::settings_form(wand.settings, main_hat(wand));
+}
+
+/// The form of the page in view, for the pages that are one.
+fn page_form(wand: Wand) -> ui::Form {
+    return match wand.view {
+        .Settings -> settings_form(wand),
+        .Gateway -> gateway_form(wand),
+        .Mcp -> mcp_form(wand),
+        .Tool -> tool_form(wand),
+        .Hat -> hat_form(wand),
+        .Rostered -> ui::roster_form(wand.settings, wand.open_rostered),
+        .Person -> person_form(wand),
+        _ -> ui::config_form(
+            wand.record.conversations.get(
+                wand.record.index_of(wand.current),
+            ) or core::Conversation { },
+            wand.record.workflow_of(wand.current),
+            wand.back == View::Conversation,
+        ),
+    };
+}
+
+fn form_fields(wand: Wand) -> Int {
+    return page_form(wand).rows.count();
+}
+
+fn config_key(wand: Wand, e: tui::Event) -> Bool {
+    if wand.editing {
+        edit_key(wand, e);
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Esc) {
+        page_back(wand);
+        return false;
+    }
+    let took = match wand.view {
+        .Settings -> settings_page_key(wand, e),
+        .Hat -> hat_page_key(wand, e),
+        .Rostered -> rostered_page_key(wand, e),
+        .Person -> person_page_key(wand, e),
+        .Mcp -> mcp_page_key(wand, e),
+        .Gateway -> gateway_page_key(wand, e),
+        _ -> false,
+    };
+    if !took {
+        form_key(wand, e);
+    }
+    return false;
+}
+
+/// A key while a row's value is being typed: enter saves it, esc leaves it.
+fn edit_key(wand: Wand, e: tui::Event) {
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.editing = false;
+        wand.edit.set_focus(false);
+        return;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        save_field(wand, std::str::trim(wand.edit.value));
+        wand.editing = false;
+        wand.edit.set_focus(false);
+        return;
+    }
+    if clears(e) {
+        wand.edit.set_value("");
+    } else {
+        wand.edit.handle(e);
+    }
+}
+
+/// Esc on a page: back to the list it was opened from, on its row.
+fn page_back(wand: Wand) {
+    if wand.view == View::Gateway {
+        // back to the gateways list, on this gateway's row
+        wand.view = View::Gateways;
+        wand.gw_sel = gateway_row_of(wand, wand.open_gateway);
+        return;
+    }
+    if wand.view == View::Mcp {
+        wand.view = View::Mcps;
+        wand.mcp_sel = mcp_row_of(wand, wand.open_mcp);
+        return;
+    }
+    if wand.view == View::Hat {
+        wand.view = View::Hats;
+        wand.hat_sel = hat_row_of(wand, wand.open_hat);
+        return;
+    }
+    if wand.view == View::Rostered {
+        wand.view = View::Roster;
+        wand.roster_sel = roster_row_of(wand, wand.open_rostered);
+        return;
+    }
+    if wand.view == View::Person {
+        wand.view = wand.back;
+        wand.focus = ui::Focus::People;
+        return;
+    }
+    wand.view = wand.back;
+    if wand.back == View::Conversation {
+        wand.focus = ui::Focus::Ask;
+        wand.ask.set_focus(true);
+    }
+    wand.back = View::Conversations;
+}
+
+/// The settings page: a row that cycles turns over on enter or space; a
+/// row that stands for a page of its own opens its list.
+fn settings_page_key(wand: Wand, e: tui::Event) -> Bool {
+    let row = ui::setting_row(wand.config_field);
+    let press = ui::setting_press(row);
+    let space = ui::typed(e, b' ');
+    if press == ui::Press::Cycle && (ui::pressed(e, ui::Key::Enter) || space) {
+        save_and_adopt(wand, ui::setting_cycled(wand.settings, row));
+        return true;
+    }
+    if press == ui::Press::Open && ui::pressed(e, ui::Key::Enter) {
+        // a row that stands for a page of its own: its list opens
+        open_listing(wand, match row {
+            .Gateways -> View::Gateways,
+            .Mcps -> View::Mcps,
+            .Hats -> View::Hats,
+            _ -> View::Roster,
+        });
+        return true;
+    }
+    return false;
+}
+
+/// A hat's page: wear it, let its sources in, show its file; `d` removes it.
+fn hat_page_key(wand: Wand, e: tui::Event) -> Bool {
+    let row = hat_row(wand);
+    if ui::pressed(e, ui::Key::Enter) && row == ui::HatRow::Wear {
+        wear_hat(wand, wand.open_hat);
+        return true;
+    }
+    if ui::pressed(e, ui::Key::Enter) && row == ui::HatRow::Sources {
+        if len(
+            core::sources_waiting(
+                wand.settings,
+                core::hat_named(wand.settings, wand.open_hat),
+            ),
+        ) == 0 {
+            wand.say_flash("nothing waits for you");
+        } else {
+            wand.send(target_id(wand), "hat allow " + wand.open_hat);
+        }
+        return true;
+    }
+    if ui::pressed(e, ui::Key::Enter) && row == ui::HatRow::File {
+        wand.say_flash(core::hat_path(wand.open_hat));
+        return true;
+    }
+    if deletes(e) {
+        remove_hat(wand, wand.open_hat);
+        return true;
+    }
+    return false;
+}
+
+/// A participant's page in the roster: its hat cycles, enter adds it to
+/// this session; `d` removes it.
+fn rostered_page_key(wand: Wand, e: tui::Event) -> Bool {
+    let row = ui::roster_row(wand.config_field);
+    if row == ui::RosterRow::Hat && cycles(e) {
+        if len(wand.open_rostered) > 0 {
+            let _ = rostered_done(wand,
+                ui::roster_hat_cycled(
+                    wand.settings,
+                    wand.open_rostered,
+                    ui::pressed(e, ui::Key::Left),
+                ),
+            );
+        }
+        return true;
+    }
+    if ui::pressed(e, ui::Key::Enter) && row == ui::RosterRow::Add {
+        if len(wand.open_rostered) > 0 {
+            wand.send(target_id(wand), "meta add " + wand.open_rostered);
+            wand.say_flash(wand.open_rostered + " joins this session");
+        }
+        return true;
+    }
+    if deletes(e) {
+        remove_rostered(wand, wand.open_rostered);
+        return true;
+    }
+    return false;
+}
+
+/// A participant of this session: its hat cycles, a row that acts does;
+/// `d` drops one that is not built in.
+fn person_page_key(wand: Wand, e: tui::Event) -> Bool {
+    let q = person_worn(wand);
+    let row = ui::person_row(wand.config_field);
+    if row == ui::PersonRow::Hat && cycles(e) {
+        wand.send(
+            target_id(wand),
+            ui::person_hat_line(q, next_hat(wand, q.hat, ui::pressed(e, ui::Key::Left))),
+        );
+        return true;
+    }
+    if ui::pressed(e, ui::Key::Enter) && ui::person_press(row) == ui::Press::Act {
+        wand.send(target_id(wand), ui::person_pressed(q, row));
+        if row == ui::PersonRow::CheckIn {
+            wand.say_flash("asked " + q.name + " to check in");
+        }
+        return true;
+    }
+    if deletes(e) && !q.builtin {
+        wand.send(target_id(wand), "meta drop " + q.name);
+        wand.view = wand.back;
+        wand.focus = ui::Focus::People;
+        return true;
+    }
+    return false;
+}
+
+/// An MCP server's page: enter on its tools asks the agent for them
+/// again; `d` removes it.
+fn mcp_page_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::pressed(e, ui::Key::Enter) && ui::mcp_row(wand.config_field) == ui::McpRow::Tools {
+        if len(wand.open_mcp) == 0 {
+            wand.say_flash("name the server first");
+        } else {
+            wand.send("", "hands");
+            wand.say_flash("asked the agent for the servers' tools again");
+        }
+        return true;
+    }
+    if deletes(e) {
+        remove_mcp(wand, wand.open_mcp);
+        return true;
+    }
+    return false;
+}
+
+/// A gateway's page: its backend cycles, roles answer from it, a test
+/// runs; `d` removes it.
+fn gateway_page_key(wand: Wand, e: tui::Event) -> Bool {
+    let row = ui::gateway_row(wand.config_field);
+    if row == ui::GatewayRow::Backend && cycles(e) {
+        let _ = gateway_done(wand,
+            ui::gateway_backend_cycled(
+                wand.settings,
+                wand.open_gateway,
+                ui::pressed(e, ui::Key::Left),
+            ),
+            "",
+        );
+        return true;
+    }
+    if ui::pressed(e, ui::Key::Enter) && row == ui::GatewayRow::Roles {
+        let _ = gateway_done(wand,
+            ui::gateway_for_roles(wand.settings, wand.open_gateway),
+            "bare roles now answer from " + wand.open_gateway,
+        );
+        return true;
+    }
+    if ui::pressed(e, ui::Key::Enter) && row == ui::GatewayRow::Test {
+        gateway_test(wand);
+        return true;
+    }
+    if deletes(e) {
+        remove_gateway(wand, wand.open_gateway);
+        return true;
+    }
+    return false;
+}
+
+/// The keys every page shares: enter edits the row, up and down (or k, j) move.
+fn form_key(wand: Wand, e: tui::Event) {
+    if ui::pressed(e, ui::Key::Enter) {
+        // the editor opens on the value itself, never on a placeholder
+        wand.edit.set_value(
+            (page_form(wand).rows.at(wand.config_field) or ui::FormRow { }).raw,
+        );
+        wand.edit.set_focus(true);
+        wand.editing = true;
+        return;
+    }
+    if ui::down(e) {
+        if wand.config_field + 1 < form_fields(wand) {
+            wand.config_field = wand.config_field + 1;
+        }
+        return;
+    }
+    if ui::up(e) {
+        if wand.config_field > 0 {
+            wand.config_field = wand.config_field - 1;
+        }
+        return;
+    }
+}
+
+fn save_field(wand: Wand, value: String) {
+    if wand.view == View::Gateway {
+        save_gateway_field(wand, value);
+        return;
+    }
+    if wand.view == View::Mcp {
+        save_mcp_field(wand, value);
+        return;
+    }
+    if wand.view == View::Hat {
+        save_hat_field(wand, value);
+        return;
+    }
+    if wand.view == View::Rostered {
+        save_rostered_field(wand, value);
+        return;
+    }
+    if wand.view == View::Person {
+        save_person_field(wand, value);
+        return;
+    }
+    if wand.view == View::Settings {
+        save_setting(wand, value);
+        return;
+    }
+    if wand.view == View::Tool {
+        save_tool_setting(wand, value);
+        return;
+    }
+    if wand.record.index_of(wand.current) < 0 {
+        return;
+    }
+    let row = ui::config_row(wand.config_field);
+    let said = ui::config_typed(wand.settings, row, value);
+    if len(said.why) > 0 {
+        wand.say_flash(said.why);
+        return;
+    }
+    wand.send(wand.current, said.line);
+    wand.say_flash(
+        "saved " + (page_form(wand).rows.at(wand.config_field) or ui::FormRow { }).label,
+    );
+}
+
+fn draw_config(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    ui::draw_form(
+        s,
+        y,
+        w,
+        page_form(wand),
+        wand.config_field,
+        wand.editing,
+        wand.edit,
+        wand.pal,
+    );
+}
+
+/// The gateway the page edits: the one open, or a blank voice one to name.
+fn gateway_edit(wand: Wand) -> core::Endpoint {
+    return ui::gateway_open(wand.settings, wand.open_gateway);
+}
+
+/// The page of the gateway that is open, as it stands now.
+fn gateway_form(wand: Wand) -> ui::Form {
+    let mut form = ui::gateway_form(wand.settings, wand.open_gateway, wand.gw_test);
+    // whether the key it names is in the vault is the machine's to say, not the page's
+    let g = gateway_edit(wand);
+    if len(g.key_slot) > 0 && g.backend != core::Backend::Cli {
+        let path = core::vault_slot_path(g.key_slot);
+        form.notes.push(if core::vault_slot_present(g.key_slot) {
+            "key: the vault holds " + path
+        } else {
+            "key: nothing at " + path + " yet   (printf '%s' '<key>' > " + path
+                + " && chmod 600 " + path + ")"
+        }) or discard;
+    }
+    return form;
+}
+
+/// An edit to the open gateway, carried out: the settings saved and the
+/// page moved to the gateway as it is now named, or the refusal said.
+/// `said` is what to say when it is done, "" for nothing. Whether it was done.
+fn gateway_done(wand: Wand, edit: ui::Edited, said: String) -> Bool {
+    if len(edit.why) > 0 {
+        wand.say_flash(edit.why);
+        return false;
+    }
+    wand.open_gateway = edit.name;
+    wand.gw_test = "";
+    save_and_adopt(wand, edit.settings);
+    if len(said) > 0 {
+        wand.say_flash(said);
+    }
+    return true;
+}
+
+fn gateway_row_of(wand: Wand, name: String) -> Int {
+    let n = wand.settings.endpoints.count();
+    let mut i = 0;
+    while i < n {
+        if (wand.settings.endpoints.at(i) or core::Endpoint { }).name == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n; // the add row
+}
+
+fn open_gateway_page(wand: Wand, name: String) {
+    wand.open_gateway = name;
+    wand.gw_test = "";
+    wand.view = View::Gateway;
+    wand.config_field = if len(name) > 0 { 1 } else { 0 };
+}
+
+/// A field of the gateway page saved. The name comes first: a new gateway
+/// is born with its backend's defaults when it is named, and the first one
+/// becomes the roles'; renaming carries the roles that name it along.
+fn save_gateway_field(wand: Wand, value: String) {
+    let row = ui::gateway_row(wand.config_field);
+    let named = len(wand.open_gateway) > 0;
+    if !gateway_done(wand,
+        ui::gateway_edited(wand.settings, wand.open_gateway, row, value),
+        "",
+    ) {
+        if !named {
+            wand.config_field = ui::GatewayRow::index(ui::GatewayRow::Name);
+        }
+        return;
+    }
+    if row == ui::GatewayRow::Name {
+        wand.config_field = ui::GatewayRow::index(ui::GatewayRow::Backend); // the backend next
+    }
+}
+
+/// Enter on the test row: the agent lists the models this gateway serves.
+fn gateway_test(wand: Wand) {
+    let g = gateway_edit(wand);
+    if len(wand.open_gateway) == 0 || len(g.base) == 0 {
+        wand.say_flash("a name and an address first");
+        return;
+    }
+    wand.gw_test = "asking…";
+    if g.backend == core::Backend::Cli {
+        // the model a role row names for this gateway rides along; none means the command's default
+        wand.send("", "probe " + core::model_bound_to(wand.settings, g.name) + "\t" + g.base);
+    } else {
+        wand.send("", "setup " + g.base + " " + g.key_slot);
+    }
+}
+
+/// A gateway removed, unless bare roles answer from it.
+fn remove_gateway(wand: Wand, name: String) {
+    if len(name) == 0 {
+        return;
+    }
+    let open = wand.open_gateway;
+    if !gateway_done(wand,
+        ui::gateway_removed(wand.settings, name),
+        "gateway " + name + " removed",
+    ) {
+        return;
+    }
+    // the page stays on its own gateway unless that is the one removed
+    wand.open_gateway = if open == name { "" } else { open };
+    if wand.view == View::Gateway {
+        wand.view = View::Gateways;
+    }
+    if wand.gw_sel > gateway_rows(wand) {
+        wand.gw_sel = gateway_rows(wand);
+    }
+}
+
+/// The list of things kept that is in view, for drawing `w` wide.
+fn listing(wand: Wand, w: Int) -> ui::Listing {
+    return match wand.view {
+        .Mcps -> {
+            let mut offered: bounded[Int; 8] = [];
+            for m in wand.settings.mcp {
+                offered.push(mcp_tool_count(wand, m.name)) or discard;
+            }
+            ui::mcps_listing(wand.settings, w, offered)
+        },
+        .Hats -> ui::hats_listing(wand.settings, main_hat(wand)),
+        .Roster -> ui::roster_listing(wand.settings),
+        _ -> ui::gateways_listing(wand.settings, w),
+    };
+}
+
+/// Where the cursor is in the list in view: each list keeps its own.
+fn listing_sel(wand: Wand) -> Int {
+    return match wand.view {
+        .Mcps -> wand.mcp_sel,
+        .Hats -> wand.hat_sel,
+        .Roster -> wand.roster_sel,
+        _ -> wand.gw_sel,
+    };
+}
+
+fn set_listing_sel(wand: Wand, at: Int) {
+    match wand.view {
+        .Mcps -> {
+            wand.mcp_sel = at;
+        },
+        .Hats -> {
+            wand.hat_sel = at;
+        },
+        .Roster -> {
+            wand.roster_sel = at;
+        },
+        _ -> {
+            wand.gw_sel = at;
+        },
+    }
+}
+
+/// Open a list of things kept with the cursor on its first row,
+/// remembering where from. Opened from another of the lists or from one
+/// of their pages, it keeps where the first was opened from.
+fn open_listing(wand: Wand, which: View) {
+    let within = match wand.view {
+        .Gateways | .Mcps | .Hats | .Roster | .Gateway | .Mcp | .Hat | .Rostered -> true,
+        _ -> false,
+    };
+    if !within {
+        wand.list_from = wand.view;
+    }
+    wand.view = which;
+    set_listing_sel(wand, 0);
+}
+
+/// A key on a list of things kept: the cursor moves, enter opens the
+/// row's page (the last row a new one), `d` removes, esc goes back to
+/// where the list was opened from: the settings' row for it, or the
+/// page its command was typed on.
+fn listing_key(wand: Wand, e: tui::Event) -> Bool {
+    let list = listing(wand, 0);
+    if ui::pressed(e, ui::Key::Esc) {
+        if wand.list_from != View::Settings {
+            // opened by its command: back to where the person was
+            wand.view = wand.list_from;
+            if wand.view == View::Conversation {
+                wand.focus = ui::Focus::Ask;
+                wand.ask.set_focus(true);
+            }
+            return false;
+        }
+        let row = match wand.view {
+            .Mcps -> ui::SettingRow::Mcps,
+            .Hats -> ui::SettingRow::Hats,
+            .Roster -> ui::SettingRow::Participants,
+            _ -> ui::SettingRow::Gateways,
+        };
+        wand.view = View::Settings;
+        wand.config_field = ui::SettingRow::index(row);
+        return false;
+    }
+    set_listing_sel(wand, ui::moved(listing_sel(wand), list.names.count(), e));
+    let name = ui::listing_name(list, listing_sel(wand));
+    if ui::pressed(e, ui::Key::Enter) {
+        match wand.view {
+            .Mcps -> {
+                open_mcp_page(wand, name);
+            },
+            .Hats -> {
+                open_hat_page(wand, name);
+            },
+            .Roster -> {
+                open_rostered_page(wand, name);
+            },
+            _ -> {
+                open_gateway_page(wand, name);
+            },
+        }
+        return false;
+    }
+    if !ui::pressed(e, ui::Key::Char) || len(name) == 0 {
+        return false;
+    }
+    if e.ch == b'd' {
+        match wand.view {
+            .Mcps -> {
+                remove_mcp(wand, name);
+            },
+            .Hats -> {
+                remove_hat(wand, name);
+            },
+            .Roster -> {
+                remove_rostered(wand, name);
+            },
+            _ -> {
+                remove_gateway(wand, name);
+            },
+        }
+    }
+    if e.ch == b'w' && wand.view == View::Hats {
+        wear_hat(wand, name);
+    }
+    if e.ch == b'a' && wand.view == View::Roster {
+        wand.send(target_id(wand), "meta add " + name);
+        wand.say_flash(name + " joins this session");
+    }
+    return false;
+}
+
+fn mcp_edit(wand: Wand) -> core::McpServer {
+    return ui::mcp_open(wand.settings, wand.open_mcp);
+}
+
+/// The page of the MCP server that is open, as it stands now.
+fn mcp_form(wand: Wand) -> ui::Form {
+    let mut form = ui::mcp_form(
+        wand.settings,
+        wand.open_mcp,
+        mcp_tool_count(wand, wand.open_mcp),
+    );
+    // whether its bearer's file is there is the machine's to say, not the page's
+    let m = mcp_edit(wand);
+    if len(m.token_file) > 0 {
+        form.notes.push(if std::io::fs::file_exists(m.token_file) {
+            "bearer: the file is there; its contents go to the server, never to the model"
+        } else {
+            "bearer: nothing at " + m.token_file + " yet"
+        }) or discard;
+    }
+    return form;
+}
+
+/// The page of the hand that is open, with what the hand is.
+fn tool_form(wand: Wand) -> ui::Form {
+    let mut form = ui::tool_form(
+        wand.settings,
+        wand.open_tool,
+        core::Policy::name(default_policy(wand, wand.open_tool)),
+    );
+    let t = tool_named(wand, wand.open_tool);
+    form.notes.push(t.name + "   " + t.family + "   " + t.about) or discard;
+    form.notes.push(if hands::wired(t.name) || t.family == "mcp" {
+        "wired: a denied hand is never offered to the model, and refused if it is called anyway"
+    } else {
+        "not wired yet: the setting is kept for when it is"
+    }) or discard;
+    return form;
+}
+
+fn mcp_row_of(wand: Wand, name: String) -> Int {
+    let n = wand.settings.mcp.count();
+    let mut i = 0;
+    while i < n {
+        if (wand.settings.mcp.at(i) or core::McpServer { }).name == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+/// How many of the toolset's hands a server offers (named `<server>::<tool>` there).
+fn mcp_tool_count(wand: Wand, name: String) -> Int {
+    let n = wand.tools.len();
+    let mut i = 0;
+    let mut k = 0;
+    while i < n {
+        let t = wand.tools.get(i) or core::Tool { };
+        if t.family == "mcp" && std::str::starts_with(t.name, name + "::") {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return k;
+}
+
+fn open_mcp_page(wand: Wand, name: String) {
+    wand.open_mcp = name;
+    wand.view = View::Mcp;
+    wand.config_field = if len(name) > 0 { 1 } else { 0 };
+}
+
+/// A field of the server page saved: the name first, then the URL and the
+/// token file; each save tells the agent, which lists the server's tools again.
+fn save_mcp_field(wand: Wand, value: String) {
+    let row = ui::mcp_row(wand.config_field);
+    let edit = ui::mcp_edited(wand.settings, wand.open_mcp, row, value);
+    if len(edit.why) > 0 {
+        wand.say_flash(edit.why);
+        if len(wand.open_mcp) == 0 {
+            wand.config_field = ui::McpRow::index(ui::McpRow::Name);
+        }
+        return;
+    }
+    wand.open_mcp = edit.name;
+    save_and_adopt(wand, edit.settings);
+    if row == ui::McpRow::Name {
+        wand.config_field = ui::McpRow::index(ui::McpRow::Url); // its address next
+    }
+}
+
+fn remove_mcp(wand: Wand, name: String) {
+    if len(name) == 0 {
+        return;
+    }
+    save_and_adopt(wand, core::without_mcp(wand.settings, name));
+    wand.say_flash("mcp server " + name + " removed");
+    if wand.view == View::Mcp {
+        wand.view = View::Mcps;
+    }
+    if wand.mcp_sel > wand.settings.mcp.count() {
+        wand.mcp_sel = wand.settings.mcp.count();
+    }
+}

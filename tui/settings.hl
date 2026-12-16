@@ -1,0 +1,271 @@
+// Settings and policy from the screen: a hand's policy, the roots, a role's model, the approve mode, and saving what changed.
+
+/// A hand as the toolset lists it, by name.
+fn tool_named(wand: Wand, name: String) -> core::Tool {
+    let n = wand.tools.len();
+    let mut i = 0;
+    while i < n {
+        let t = wand.tools.get(i) or core::Tool { };
+        if t.name == name {
+            return t;
+        }
+        i = i + 1;
+    }
+    return core::Tool { name: name };
+}
+
+fn default_policy(wand: Wand, name: String) -> core::Policy {
+    return tool_named(wand, name).policy;
+}
+
+/// The hand's effective policy: the person's row, else its default.
+fn policy_of(wand: Wand, name: String) -> core::Policy {
+    let row = core::tool_setting(wand.settings, name);
+    if core::policy_set(row.policy) {
+        return row.policy;
+    }
+    return default_policy(wand, name);
+}
+
+/// The policy of every marked hand, or of the selected hand when none is
+/// marked, set and saved in one write. "" clears the override.
+fn set_policy_here(wand: Wand, word: String) {
+    if showing_admin(wand) {
+        wand.say_flash(
+            "the admin's hands have no policy of their own: writes follow the approve mode (/auto)",
+        );
+        return;
+    }
+    let to = pov_person(wand);
+    if len(to.name) > 0 {
+        // a participant's point of view: x takes the hands from it, ⌫ gives them back
+        if word != "denied" && word != "" {
+            wand.say_flash(
+                "a policy is the session's (:pov off); here x takes a hand from " + to.name
+                    + " and ⌫ gives it back",
+            );
+            return;
+        }
+        let mut spec = "";
+        let mut k = 0;
+        while k < wand.tools.len() {
+            let t = wand.tools.get(k) or core::Tool { };
+            if hands::wired(t.name)
+                && ((wand.marks.count() > 0 && wand.marks.is_marked(t.name))
+                        || (wand.marks.count() == 0 && k == wand.marks.sel))
+            {
+                spec = spec + (if len(spec) > 0 { " " } else { "" })
+                    + (if word == "denied" { "-" } else { "+" }) + t.name;
+            }
+            k = k + 1;
+        }
+        if len(spec) > 0 {
+            wand.send(target_id(wand), "meta tools " + to.name + " " + spec);
+        }
+        return;
+    }
+    let n = wand.tools.len();
+    let any_marked = wand.marks.count() > 0;
+    let mut next = wand.settings;
+    let mut count = 0;
+    let mut i = 0;
+    while i < n {
+        let t = wand.tools.get(i) or core::Tool { };
+        if (any_marked && wand.marks.is_marked(t.name))
+            || (!any_marked && i == wand.marks.sel)
+        {
+            let full = core::no_room(next, core::Kept::Tool, t.name);
+            if len(full) > 0 {
+                wand.say_flash(full);
+                return;
+            }
+            let mut row = core::tool_setting(next, t.name);
+            row.policy = core::Policy::parse(word); // "" gives the hand its default back
+            next = core::with_tool(next, row);
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    let why = core::save_settings(next);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return;
+    }
+    wand.adopt(next);
+    let what = if len(word) == 0 { "default" } else { word };
+    let mut unwired = 0;
+    i = 0;
+    while i < n {
+        let t = wand.tools.get(i) or core::Tool { };
+        if (
+            (any_marked && wand.marks.is_marked(t.name)) || (!any_marked && i == wand.marks.sel)
+        )
+            && !(hands::wired(t.name) || t.family == "mcp")
+        {
+            unwired = unwired + 1;
+        }
+        i = i + 1;
+    }
+    let note = if unwired > 0 {
+        "  (" + to_string(unwired) + " not built yet: kept for when they are)"
+    } else {
+        ""
+    };
+    wand.say_flash(
+        to_string(count) + (if count == 1 { " hand → " } else { " hands → " }) + what + note,
+    );
+}
+
+/// `/roots`: the trees granted for reading beside this one. `add <path>`
+/// grants one (a path may start with `~`), `clear` revokes them all, and
+/// alone it lists them. Edits and writes stay inside this tree.
+fn set_roots(wand: Wand, text: String) {
+    let (verb, rest) = std::str::cut(std::str::trim(text), " ") or {
+        (std::str::trim(text), "")
+    };
+    if len(verb) == 0 {
+        wand.say_flash(
+            if len(wand.settings.read_roots) == 0 {
+                "read roots: none (this tree only)"
+            } else {
+                "read roots: " + wand.settings.read_roots
+            },
+        );
+        return;
+    }
+    let mut s = wand.settings;
+    if verb == "clear" {
+        s.read_roots = "";
+    } else if verb == "add" && len(std::str::trim(rest)) > 0 {
+        let raw = std::str::trim(rest);
+        let path = if std::str::starts_with(raw, "~") {
+            std::env::var("HOME") + std::str::trim_prefix(raw, "~")
+        } else {
+            raw
+        };
+        if !std::str::starts_with(path, "/") {
+            wand.say_flash("a read root is an absolute path (or starts with ~)");
+            return;
+        }
+        if !std::io::fs::file_exists(path) {
+            wand.say_flash("no such directory: " + path);
+            return;
+        }
+        s.read_roots = if len(s.read_roots) == 0 { path } else { s.read_roots + ";" + path };
+    } else {
+        wand.say_flash("roots add <path>  ·  roots clear  ·  roots");
+        return;
+    }
+    let why = core::save_settings(s);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return;
+    }
+    wand.adopt(s);
+    wand.say_flash(
+        if len(s.read_roots) == 0 {
+            "read roots cleared"
+        } else {
+            "read roots: " + s.read_roots
+        },
+    );
+}
+
+/// `:role`: the roles bound, or one bound to a model (`default` unbinds it).
+fn bind_role(wand: Wand, rest: String) {
+    let (role, model0) = rest.trim().cut(" ") or(rest.trim(), "");
+    if len(role) == 0 {
+        wand.say_flash("roles: " + core::roles_line(wand.settings));
+        return;
+    }
+    let model = if model0.trim() == "default" { "" } else { model0.trim() };
+    if len(model0.trim()) == 0 {
+        wand.say_flash(
+            f"{role}: {core::role_text(wand.settings, role)}  (:role {role} <model@gateway> binds it)",
+        );
+        return;
+    }
+    let why = core::role_refusal(wand.settings, role, model);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return;
+    }
+    save_and_adopt(wand, core::with_role(wand.settings, role, model));
+    reload_session(wand);
+    wand.say_flash(f"{role} → {core::role_text(wand.settings, role)}");
+}
+
+/// The approve mode: a word, or the next one in the cycle ask → auto → all.
+fn set_approve(wand: Wand, word: String) {
+    let w = std::str::trim(word);
+    let next = if len(w) > 0 {
+        core::Approve::parse(w)
+    } else {
+        core::approve_next(wand.settings.approve)
+    };
+    if !core::approve_known(next) {
+        wand.say_flash("approve is one of: ask, auto, all");
+        return;
+    }
+    let mut s = wand.settings;
+    s.approve = next;
+    let why = core::save_settings(s);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return;
+    }
+    wand.adopt(s);
+    reload_session(wand);
+    wand.say_flash(f"approve: {core::Approve::name(next)}  ({core::approve_meaning(next)})");
+}
+
+/// The approve mode answers a waiting ask itself when it can: `all`
+/// answers everything, `auto` everything but the ops position's own asks.
+/// Called when an ask arrives and when the mode changes, so a change made
+/// while a turn runs reaches the ask that is waiting and every later one.
+fn refresh_offer(wand: Wand) {
+    let c = wand.record.conversations.get(
+        wand.record.index_of(wand.current),
+    ) or core::Conversation { };
+    if c.confidence >= core::strong(wand.settings) && len(c.suggestion) > 0 {
+        wand.offer = c.suggestion + "   (tab to accept)";
+    } else {
+        wand.offer = "new prompt";
+    }
+}
+
+fn save_tool_setting(wand: Wand, value: String) {
+    let edit = ui::tool_edited(
+        wand.settings,
+        wand.open_tool,
+        ui::tool_row(wand.config_field),
+        value,
+    );
+    if len(edit.why) > 0 {
+        wand.say_flash(edit.why);
+        return;
+    }
+    let why = core::save_settings(edit.settings);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return;
+    }
+    wand.adopt(edit.settings);
+    wand.say_flash("saved " + wand.open_tool);
+}
+
+/// Save, adopt, and say so only when the save failed.
+fn save_setting(wand: Wand, value: String) {
+    let edit = ui::setting_edited(wand.settings, ui::setting_row(wand.config_field), value);
+    if len(edit.why) > 0 {
+        wand.say_flash(edit.why);
+        return;
+    }
+    let why = core::save_settings(edit.settings);
+    if len(why) > 0 {
+        wand.say_flash(why);
+        return;
+    }
+    wand.adopt(edit.settings);
+    wand.say_flash("saved to " + core::settings_path());
+}

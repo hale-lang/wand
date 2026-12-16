@@ -1,0 +1,518 @@
+// The event log and the toolset on the screen: their panes, their keys, one event read whole, and a turn's calls.
+
+fn log_pane_key(wand: Wand, e: tui::Event, s: tui::Screen) -> Bool {
+    if ui::up(e) {
+        scroll(wand, -1, s);
+    }
+    if ui::down(e) {
+        scroll(wand, 1, s);
+    }
+    return false;
+}
+
+fn events_pane_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = conv_event_count(wand, wand.current);
+    if ui::pressed(e, ui::Key::End) || ui::typed(e, b'G') {
+        wand.ev_sel = -1; // follow the tail again
+        return false;
+    }
+    if ui::down(e) {
+        if wand.ev_sel >= 0 && wand.ev_sel + 1 < n {
+            wand.ev_sel = wand.ev_sel + 1;
+        } else if wand.ev_sel >= 0 {
+            wand.ev_sel = -1; // past the end: follow the tail again
+        }
+    }
+    if ui::up(e) {
+        if wand.ev_sel < 0 {
+            wand.ev_sel = if n > 1 { n - 2 } else { 0 };
+        } else if wand.ev_sel > 0 {
+            wand.ev_sel = wand.ev_sel - 1;
+        }
+    }
+    if ui::pressed(e, ui::Key::End) || ui::typed(e, b'G') {
+        wand.ev_sel = -1;
+    }
+    if ui::pressed(e, ui::Key::Enter) && n > 0 {
+        wand.open_event = if wand.ev_sel < 0 { n - 1 } else { wand.ev_sel };
+        wand.event_scroll = 0;
+        wand.back = View::Conversation;
+        wand.view = View::Event;
+    }
+    return false;
+}
+
+/// One event in full. j and k step to the neighbours; t opens its turn.
+fn event_view_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = conv_event_count(wand, wand.current);
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = View::Conversation;
+        wand.focus = ui::Focus::Events;
+        wand.ev_sel = wand.open_event;
+        return false;
+    }
+    if ui::down(e) && wand.open_event + 1 < n {
+        wand.open_event = wand.open_event + 1;
+        wand.event_scroll = 0;
+    }
+    if ui::up(e) && wand.open_event > 0 {
+        wand.open_event = wand.open_event - 1;
+        wand.event_scroll = 0;
+    }
+    if ui::pressed(e, ui::Key::Pgdn) || ui::typed(e, b' ') {
+        wand.event_scroll = wand.event_scroll + 10;
+    }
+    if ui::pressed(e, ui::Key::Pgup) || ui::typed(e, b'b') {
+        wand.event_scroll = if wand.event_scroll > 10 { wand.event_scroll - 10 } else { 0 };
+    }
+    if ui::typed(e, b't') {
+        let ev = conv_event_at(wand, wand.current, wand.open_event);
+        if ev.turn > 0 {
+            wand.open_turn = ev.turn;
+            wand.event_sel = turn_event_position(wand, ev);
+            wand.back = View::Conversation;
+            wand.view = View::Turn;
+        }
+    }
+    return false;
+}
+
+fn draw_event_view(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let e = conv_event_at(wand, wand.current, wand.open_event);
+    // a model call's exchange is kept on disk beside the record: shown after the event's own words
+    let label = core::exchange_label(e);
+    let path = wand.workspace + "/" + core::call_path(e.conv, e.turn, label);
+    let kept = if len(label) > 0 { std::io::fs::read_file(path) or "" } else { "" };
+    let text = if len(kept) > 0 {
+        e.detail + "\n\n" + core::exchange_text(kept, path)
+    } else {
+        e.detail
+    };
+    ui::draw_event_page(
+        s,
+        y,
+        w,
+        h,
+        e,
+        wand.open_event,
+        conv_event_count(wand, wand.current),
+        text,
+        wand.event_scroll,
+        wand.pal,
+    );
+}
+
+/// How many events a session has, every turn and the plan.
+fn conv_event_count(wand: Wand, id: String) -> Int {
+    if id != wand.index_conv || wand.index_len != wand.record.events.len()
+        || wand.pov != wand.index_pov
+    {
+        if id != wand.current {
+            // another session than the current one: the slow way, rarely
+            let total = wand.record.events.len();
+            let mut n = 0;
+            let mut k = 0;
+            while k < total {
+                let e = wand.record.events.get(k) or core::TurnEvent { };
+                if e.conv == id {
+                    n = n + 1;
+                }
+                k = k + 1;
+            }
+            return n;
+        }
+        refresh_index(wand);
+    }
+    return wand.evs_n;
+}
+
+fn conv_event_at(wand: Wand, id: String, i: Int) -> core::TurnEvent {
+    if id == wand.index_conv && wand.index_len == wand.record.events.len()
+        && wand.pov == wand.index_pov
+    {
+        if i < 0 || i >= wand.evs_n {
+            return core::TurnEvent { };
+        }
+        let at = wand.evs.get(i) or 0;
+        return wand.record.events.get(at) or core::TurnEvent { };
+    }
+    let total = wand.record.events.len();
+    let mut seen = 0;
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id {
+            if seen == i {
+                return e;
+            }
+            seen = seen + 1;
+        }
+        k = k + 1;
+    }
+    return core::TurnEvent { };
+}
+
+/// An event's position among its turn's events, for the turn view's selection.
+fn turn_event_position(wand: Wand, ev: core::TurnEvent) -> Int {
+    let n = wand.record.event_count(ev.conv, ev.turn);
+    let mut i = 0;
+    while i < n {
+        let e = wand.record.event_at(ev.conv, ev.turn, i);
+        if e.seq == ev.seq {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+/// The toolset pane is the control: arrows move, shift-arrows extend a
+/// range, space marks, `*` marks all, `u` unmarks, and one key sets the
+/// policy of every marked hand (or the selected one): `a` ask,
+/// `d` declared, `x` denied, backspace back to the hand's default.
+fn tools_pane_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = shown_len(wand);
+    if n == 0 {
+        return false;
+    }
+    if ui::down(e) || ui::up(e) {
+        wand.marks.moved(if ui::down(e) { 1 } else { -1 }, shown_names(wand), e.shift);
+        return false;
+    }
+    if ui::typed(e, b' ') {
+        wand.marks.toggle(shown_names(wand));
+        return false;
+    }
+    if ui::typed(e, b'*') {
+        wand.marks.mark_all(shown_names(wand));
+        return false;
+    }
+    if ui::typed(e, b'u') {
+        wand.marks.clear();
+        return false;
+    }
+    if ui::typed(e, b'a') {
+        set_policy_here(wand, "ask");
+        return false;
+    }
+    if ui::typed(e, b'd') {
+        set_policy_here(wand, "declared");
+        return false;
+    }
+    if ui::typed(e, b'x') {
+        set_policy_here(wand, "denied");
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Backspace) {
+        set_policy_here(wand, "");
+        return false;
+    }
+    if ui::pressed(e, ui::Key::Enter) {
+        if showing_admin(wand) {
+            let t = shown_tool(wand, wand.marks.sel);
+            wand.say_flash(t.name + ": " + t.about);
+            return false;
+        }
+        let t = wand.tools.get(wand.marks.sel) or core::Tool { };
+        wand.open_tool = t.name;
+        wand.back = View::Conversation;
+        open_form(wand, View::Tool);
+    }
+    return false;
+}
+
+fn events_key(wand: Wand, e: tui::Event) -> Bool {
+    let n = wand.record.events.len();
+    if ui::pressed(e, ui::Key::Esc) {
+        wand.view = View::Conversations;
+        return false;
+    }
+    if ui::down(e) {
+        if wand.event_row + 1 < n {
+            wand.event_row = wand.event_row + 1;
+        }
+    }
+    if ui::up(e) {
+        if wand.event_row > 0 {
+            wand.event_row = wand.event_row - 1;
+        }
+    }
+    if ui::pressed(e, ui::Key::Enter) && n > 0 {
+        let ev = wand.record.events.get(wand.event_row) or core::TurnEvent { };
+        wand.current = ev.conv;
+        wand.open_turn = ev.turn;
+        wand.event_sel = ev.seq - 1;
+        wand.back = View::Events;
+        wand.view = View::Turn;
+    }
+    return false;
+}
+
+fn draw_events(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let n = wand.record.events.len();
+    ui::draw_title(s, 0, y, w, "Events(all)[" + to_string(n) + "]   every session, in order");
+    if n == 0 {
+        s.put(1, y + 2, "no events yet", -1, -1, DIM);
+        return;
+    }
+    let rows = h - 1;
+    let mut first = 0;
+    if wand.event_row >= rows {
+        first = wand.event_row - rows + 1;
+    }
+    let mut i = first;
+    while i < n && i - first < rows {
+        let e = wand.record.events.get(i) or core::TurnEvent { };
+        s.put(1, y + 1 + (i - first), ui::fit(e.conv, 4), -1, -1, DIM);
+        ui::draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == wand.event_row, wand.pal);
+        i = i + 1;
+    }
+}
+
+/// How long the model has been thinking on the turn's open round, as
+/// text; "" when no round is open.
+fn open_round_since(wand: Wand, id: String, n: Int) -> String {
+    let total = wand.record.events.len();
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id
+            && e.turn == n
+            && e.kind == core::EventKind::Model
+            && e.status == "calling…"
+        {
+            return e.purpose + " thinking " + core::dur_text(e.at, core::clock());
+        }
+        k = k + 1;
+    }
+    return "";
+}
+
+/// How many tool calls a turn has made.
+fn turn_calls(wand: Wand, id: String, n: Int) -> Int {
+    let total = wand.record.events.len();
+    let mut count = 0;
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        if e.conv == id && e.turn == n && e.kind == core::EventKind::Call {
+            count = count + 1;
+        }
+        k = k + 1;
+    }
+    return count;
+}
+
+/// What a reply line says before any text has arrived.
+fn waiting_text(wand: Wand, e: core::TurnEvent) -> String {
+    if wand.agent_down
+        && (std::str::starts_with(e.status, "thinking") || e.status == "streaming")
+    {
+        return "(interrupted: the agent is gone; open the session again to carry on)";
+    }
+    if std::str::starts_with(e.status, "thinking") {
+        let spin = ui::spinner(wand.ticks);
+        return spin + " thinking…";
+    }
+    if e.status == "streaming" {
+        let calls = turn_calls(wand, e.conv, e.turn);
+        if calls > 0 {
+            let spin = ui::spinner(wand.ticks);
+            let open_round = open_round_since(wand, e.conv, e.turn);
+            return spin + " working…  " + to_string(calls) + " tool calls so far"
+                + (if len(open_round) > 0 { "  ·  " + open_round } else { "" })
+                + "  (round budget " + to_string(wand.settings.max_rounds) + ")";
+        }
+        return "…";
+    }
+    if e.status == "interrupted" {
+        return "(interrupted: wand quit while this was streaming)";
+    }
+    return "";
+}
+
+/// The session's event log: everything that happened, in order, one
+/// colored line each. Follows the tail until a row is selected.
+fn draw_events_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+    let pal = pal_of(wand, "events");
+    let n = conv_event_count(wand, wand.current);
+    let rows_here = h - 1;
+    let pinned = wand.ev_sel >= 0 && wand.ev_sel < n - 1;
+    let newer = if pinned { n - 1 - wand.ev_sel } else { 0 };
+    let whose = if len(wand.pov) > 0 { " · " + wand.pov } else { "" };
+    let title = if pinned {
+        "Events[" + to_string(n) + "]" + whose + "  pinned on #" + to_string(wand.ev_sel + 1)
+            + " · "
+            + to_string(newer)
+            + " newer below · end follows"
+    } else {
+        "Events[" + to_string(n) + "]" + whose
+    };
+    draw_pane_title(wand, s, x, y, w, title, wand.focus == ui::Focus::Events || pinned);
+    if n == 0 {
+        s.put(x, y + 1, "nothing yet", -1, -1, DIM);
+        return;
+    }
+    let rows = h - 1;
+    let mut first = if wand.ev_sel < 0 { n - rows } else { wand.ev_sel - rows + 1 };
+    if first < 0 {
+        first = 0;
+    }
+    wand.events_y = y;
+    wand.events_rows = rows;
+    wand.events_first = first;
+    wand.events_x0 = x;
+    wand.events_x1 = x + w;
+    let mut i = first;
+    while i < n && i - first < rows {
+        let e = conv_event_at(wand, wand.current, i);
+        let selected = wand.focus == ui::Focus::Events && wand.ev_sel == i;
+        ui::draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
+        i = i + 1;
+    }
+}
+
+fn draw_tools_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+    let pal = pal_of(wand, "tools");
+    let admin = showing_admin(wand);
+    let n = shown_len(wand);
+    let marked = wand.marks.count();
+    let to = pov_person(wand);
+    let focused = wand.focus == ui::Focus::Tools;
+    let title = ui::tools_title(n, marked, admin, wand.settings.approve, to, focused);
+    draw_pane_title(wand, s, x, y, w, title, focused);
+    // the scoreboard: this session's calls per hand, which are in flight, and when each last ran
+    let mut counts: bounded[Int; 64] = [];
+    let mut busy: bounded[Bool; 64] = [];
+    let mut last: bounded[Time; 64] = [];
+    let mut i = 0;
+    while i < n {
+        counts.push(0) or discard;
+        busy.push(false) or discard;
+        last.push(core::EPOCH) or discard;
+        i = i + 1;
+    }
+    let total = wand.record.events.len();
+    let mut k = 0;
+    while k < total {
+        let e = wand.record.events.get(k) or core::TurnEvent { };
+        if e.conv == wand.current && e.kind == core::EventKind::Call
+            && (len(wand.pov) == 0 || (wand.owned.get(e.turn) or 0) == 1)
+        {
+            let at = tool_index(wand, e.purpose);
+            if at >= 0 {
+                counts.set(at, (counts.at(at) or 0) + 1) or discard;
+                if e.status == "running" || e.status == "waiting for you" {
+                    busy.set(at, true) or discard;
+                }
+                if e.at > (last.at(at) or core::EPOCH) {
+                    last.set(at, e.at) or discard;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    let rows = h - 1;
+    let mut first = 0;
+    if wand.marks.sel >= rows {
+        first = wand.marks.sel - rows + 1;
+    }
+    wand.tools_y = y;
+    wand.tools_rows = rows;
+    wand.tools_first = first;
+    wand.tools_x0 = x;
+    wand.tools_x1 = x + w;
+    let mut lines: bounded[ui::ToolLine; 128] = [];
+    for at in first..n {
+        if at - first >= rows {
+            break;
+        }
+        let t = shown_tool(wand, at);
+        lines.push(ui::ToolLine {
+            tool: t,
+            shown: ui::shown_policy(
+                t,
+                policy_of(wand, t.name),
+                admin,
+                wand.settings.approve,
+                to,
+            ),
+            marked: wand.marks.is_marked(t.name),
+            busy: busy.at(at) or false,
+            calls: counts.at(at) or 0,
+            last: last.at(at) or core::EPOCH,
+        }) or { break; };
+    }
+    ui::draw_tools(
+        s,
+        x,
+        y + 1,
+        w,
+        rows,
+        lines,
+        first,
+        if focused { wand.marks.sel } else { -1 },
+        wand.ticks,
+        core::clock(),
+        pal,
+    );
+}
+
+/// Whether the toolset pane shows the admin's hands: the session is in admin.
+fn showing_admin(wand: Wand) -> Bool {
+    let c = wand.record.conversations.get(
+        wand.record.index_of(wand.current),
+    ) or core::Conversation { };
+    return c.admin;
+}
+
+fn shown_len(wand: Wand) -> Int {
+    return if showing_admin(wand) { wand.admin_tools.len() } else { wand.tools.len() };
+}
+
+/// The names of the hands the toolset pane shows, in order.
+fn shown_names(wand: Wand) -> bounded[String; 256] {
+    let mut out: bounded[String; 256] = [];
+    for i in 0..shown_len(wand) {
+        out.push(shown_tool(wand, i).name) or { break; };
+    }
+    return out;
+}
+
+fn shown_tool(wand: Wand, i: Int) -> core::Tool {
+    return if showing_admin(wand) {
+        wand.admin_tools.get(i) or core::Tool { }
+    } else {
+        wand.tools.get(i) or core::Tool { }
+    };
+}
+
+/// A hand's position in the toolset, by name; -1 when it is not listed.
+fn tool_index(wand: Wand, name: String) -> Int {
+    let n = shown_len(wand);
+    let mut i = 0;
+    while i < n {
+        let t = shown_tool(wand, i);
+        if t.name == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+/// One turn, in full: its events as a table, the selected event's detail
+/// below it.
+fn draw_turn(wand: Wand, s: tui::Screen, y: Int, w: Int, h: Int) {
+    let t = wand.record.turn_of(wand.current, wand.open_turn);
+    let n = wand.record.event_count(t.conv, t.n);
+    let mut list = ui::turn_listing(t, w);
+    list.first = ui::window_first(wand.event_sel, ui::turn_table_rows(n, h));
+    for at in list.first..n {
+        list.rows.push(core::event_cells(wand.record.event_at(t.conv, t.n, at), t.started)) or {
+            break;
+        };
+    }
+    let chosen = wand.record.event_at(t.conv, t.n, wand.event_sel);
+    ui::draw_turn_page(s, y, w, h, list, n, wand.event_sel, chosen, wand.pal);
+}

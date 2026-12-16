@@ -1,0 +1,434 @@
+// Hats and the roster on the screen: the hat and participants panes, what main wears, a hat's and a participant's page, and seeing the session as one participant.
+
+/// Rows the participants pane takes: a title and a row each, at most eight.
+fn people_rows(wand: Wand) -> Int {
+    let n = ui::session_people(wand.record, wand.current).count();
+    if n == 0 {
+        return 0;
+    }
+    return 1 + (if n > 7 { 7 } else { n });
+}
+
+/// Rows the hats pane takes: a title, main's line and its hat's words, a line per participant with a hat.
+fn hat_rows(wand: Wand, w: Int) -> Int {
+    let mut n = 2;
+    let words = main_hat_words(wand);
+    if len(words) > 0 {
+        // the hat's words wrap, up to three rows
+        let lines = ui::wrapped_count(words, if w > 6 { w - 2 } else { 4 });
+        n = n + (if lines > 3 { 3 } else { lines });
+    }
+    for p in ui::session_people(wand.record, wand.current) {
+        if p.name != "main" && len(p.hat) > 0 && n < 7 {
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+/// What the main thread's hat says, for the pane.
+fn main_hat_words(wand: Wand) -> String {
+    let said = core::hats_words(wand.settings, main_hat(wand));
+    if len(said) > 0 {
+        return said;
+    }
+    return if std::str::starts_with(main_worn(wand), "position:") {
+        "acts as the position, with its charter from the chart"
+    } else {
+        ""
+    };
+}
+
+/// The hats worn in this session: main's, with its words, then every participant's.
+fn draw_hat_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+    if h <= 0 {
+        return;
+    }
+    let focused = wand.focus == ui::Focus::Hat;
+    draw_pane_title(wand, s, x, y, w, "Hats", focused);
+    let worn = main_worn(wand);
+    ui::draw_hats(
+        s,
+        x,
+        y + 1,
+        w,
+        h - 1,
+        worn,
+        if len(worn) > 0 { main_hat_words(wand) } else { "" },
+        ui::session_people(wand.record, wand.current),
+        focused,
+        pal_of(wand, "hat"),
+    );
+}
+
+/// The participant whose point of view the screen has, when it is one the
+/// person added: the one a prompt goes to and whose toolset the pane shows.
+fn pov_person(wand: Wand) -> core::Participant {
+    if len(wand.pov) == 0 {
+        return core::Participant { };
+    }
+    for q in ui::session_people(wand.record, wand.current) {
+        if q.name == wand.pov && !q.builtin {
+            return q;
+        }
+    }
+    return core::Participant { };
+}
+
+/// The point of view: a participant's name, or nothing for the whole
+/// session. The transcript then reads as that participant's own chat (the
+/// briefs it was given, what it thought, its calls, what it answered) and
+/// the events are the ones it made or that happened in its turns.
+fn set_pov(wand: Wand, name: String) {
+    let who = if name == "off" || name == "all" || name == "none" { "" } else { name };
+    if len(who) > 0 {
+        let mut known = false;
+        for p in ui::session_people(wand.record, wand.current) {
+            if p.name == who {
+                known = true;
+            }
+        }
+        if !known {
+            wand.say_flash("no participant named " + who + " in this session");
+            return;
+        }
+    }
+    wand.pov = who;
+    wand.offset = -1;
+    wand.ev_sel = -1;
+    wand.say_flash(
+        if len(who) > 0 {
+            "reading the session as " + who + "  (:pov off, or v on it again, for everything)"
+        } else {
+            "reading the whole session"
+        },
+    );
+}
+
+/// In the hats pane: space cycles main's hat, enter opens the hats kept.
+fn hat_pane_key(wand: Wand, e: tui::Event) -> Bool {
+    if ui::typed(e, b' ') || ui::pressed(e, ui::Key::Right) || ui::pressed(e, ui::Key::Left) {
+        let next = next_hat(wand, main_hat(wand), ui::pressed(e, ui::Key::Left));
+        wand.send(target_id(wand), "hat " + (if len(next) > 0 { next } else { "off" }));
+    } else if ui::pressed(e, ui::Key::Enter) {
+        wand.adopt(core::load_settings());
+        wand.back = wand.view;
+        wand.view = View::Hats;
+        wand.hat_sel = hat_row_of(wand, main_hat(wand));
+    }
+    return false;
+}
+
+/// Participants: the builtins dim, an added one lit with its cadence and its last check-in.
+// @unbounded: two lists of at most sixteen a frame
+@unbounded
+fn draw_people_pane(wand: Wand, s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+    if h <= 0 {
+        return;
+    }
+    let list = ui::session_people(wand.record, wand.current);
+    let focused = wand.focus == ui::Focus::People;
+    draw_pane_title(wand, s, x, y, w, "Participants", focused);
+    // lit while its thread has work in flight, as the toolset lights a call
+    let busy = if wand.agent_down {
+        ","
+    } else {
+        "," + wand.record.threads_in_flight(wand.current) + ","
+    };
+    let n = list.count();
+    ui::draw_people(
+        s,
+        x,
+        y + 1,
+        w,
+        h - 1,
+        wand.roster.lines(wand.record, wand.current, list, main_worn(wand), busy),
+        if focused { if wand.roster.sel >= n { n - 1 } else { wand.roster.sel } } else { -1 },
+        core::clock(),
+        pal_of(wand, "people"),
+    );
+}
+
+/// In the participants pane: arrows select, enter asks the one selected to
+/// check in now, space turns an added one on or off.
+fn people_key(wand: Wand, e: tui::Event) -> Bool {
+    let list = ui::session_people(wand.record, wand.current);
+    let n = list.count();
+    if n == 0 {
+        return false;
+    }
+    if wand.roster.moved(e, n) {
+        return false;
+    }
+    if (ui::typed(e, b'v') || ui::typed(e, b'V')) {
+        // v: see the session as this participant does; again, the whole session
+        let p = wand.roster.selected(list);
+        set_pov(wand, if wand.pov == p.name { "" } else { p.name });
+    } else if ui::pressed(e, ui::Key::Enter) {
+        // the participant's page: its hat, role, brief and cadence
+        let p = wand.roster.selected(list);
+        wand.adopt(core::load_settings());
+        wand.open_person = p.name;
+        wand.back = wand.view;
+        wand.view = View::Person;
+        wand.config_field = 0;
+    } else if ui::typed(e, b' ') {
+        let p = wand.roster.selected(list);
+        if p.builtin {
+            wand.say_flash(p.name + " is built in: " + p.brief);
+            return false;
+        }
+        wand.send(
+            target_id(wand),
+            "meta " + (if p.on { "off " } else { "on " }) + p.name,
+        );
+    }
+    return false;
+}
+
+/// `  ·  as position:<p> (card <id>)` on the header while the session is attached.
+fn position_note(wand: Wand) -> String {
+    let c = wand.record.conversations.get(
+        wand.record.index_of(wand.current),
+    ) or core::Conversation { };
+    if len(c.position) == 0 {
+        return "";
+    }
+    return "  ·  as position:" + c.position
+        + (if len(c.card) > 0 { " (card " + c.card + ")" } else { "" });
+}
+
+/// What the main thread shows as worn: its hat, else the position it acts as.
+fn main_worn(wand: Wand) -> String {
+    let c = wand.record.conversations.get(
+        wand.record.index_of(wand.current),
+    ) or core::Conversation { };
+    if len(c.hat) > 0 {
+        return c.hat;
+    }
+    return if len(c.position) > 0 { "position:" + c.position } else { "" };
+}
+
+/// The hat the main thread wears in the current session.
+fn main_hat(wand: Wand) -> String {
+    let c = wand.record.conversations.get(
+        wand.record.index_of(wand.current),
+    ) or core::Conversation { };
+    return c.hat;
+}
+
+/// The participant open from the pane, as the session has it now.
+fn person(wand: Wand) -> core::Participant {
+    for q in ui::session_people(wand.record, wand.current) {
+        if q.name == wand.open_person {
+            return q;
+        }
+    }
+    return core::Participant { name: wand.open_person, builtin: true };
+}
+
+/// The participant whose page is open, wearing what it wears now: main's
+/// hat is the session's own.
+fn person_worn(wand: Wand) -> core::Participant {
+    let mut q = person(wand);
+    if q.name == "main" {
+        q.hat = main_hat(wand);
+    }
+    return q;
+}
+
+fn person_form(wand: Wand) -> ui::Form {
+    return ui::person_form(person_worn(wand), wand.current);
+}
+
+/// The hat after `cur` among the hats kept, the empty hat between the last and the first.
+fn next_hat(wand: Wand, cur: String, back: Bool) -> String {
+    return ui::next_hat(wand.settings, cur, back);
+}
+
+fn hat_edit(wand: Wand) -> core::Hat {
+    return core::hat_named(wand.settings, wand.open_hat);
+}
+
+/// The row the cursor is on, on the page of the hat that is open.
+fn hat_row(wand: Wand) -> ui::HatRow {
+    return ui::hat_row(wand.config_field, hat_secs(wand).count());
+}
+
+/// The page of the hat that is open, each section with what a wearer in
+/// this session has loaded for it.
+fn hat_form(wand: Wand) -> ui::Form {
+    let mut loaded: bounded[String; 32] = [];
+    for sec in hat_secs(wand) {
+        loaded.push(loaded_note(wand, wand.open_hat, sec)) or discard;
+    }
+    return ui::hat_form(wand.settings, wand.open_hat, main_hat(wand), loaded);
+}
+
+/// The sections of the hat open on its page.
+fn hat_secs(wand: Wand) -> bounded[core::Section; 32] {
+    return core::parse_sections(hat_edit(wand).text);
+}
+
+/// What a wearer of this session has loaded for a section, in a few words.
+fn loaded_note(wand: Wand, hat: String, sec: core::Section) -> String {
+    let tail = "|" + hat + "|" + sec.heading + "|" + sec.source;
+    let n = wand.record.loads.len();
+    let now = core::clock();
+    let mut i = 0;
+    while i < n {
+        let l = wand.record.loads.get(i) or core::HatLoad { };
+        i = i + 1;
+        if l.conv == wand.current && !l.dropped && std::str::ends_with(l.key, tail) {
+            let (who, _) = std::str::cut(l.key, "|") or { (l.key, "") };
+            return "   · " + who
+                + (if len(l.why) > 0 {
+                    ": failed"
+                } else {
+                    " loaded " + core::size_text(len(l.text)) + " " + core::ago_text(l.at, now)
+                        + " ago"
+                });
+        }
+    }
+    return "";
+}
+
+fn hat_row_of(wand: Wand, name: String) -> Int {
+    let n = wand.settings.hats.count();
+    let mut i = 0;
+    while i < n {
+        if (wand.settings.hats.at(i) or core::Hat { }).name == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn open_hat_page(wand: Wand, name: String) {
+    wand.open_hat = name;
+    wand.view = View::Hat;
+    wand.config_field = if len(name) > 0 { 3 } else { 0 };
+}
+
+/// A field of the hat page saved: the name first, then the role and the text.
+fn save_hat_field(wand: Wand, value: String) {
+    let was = wand.open_hat;
+    let row = hat_row(wand);
+    let edit = ui::hat_edited(wand.settings, was, row, value);
+    if len(edit.why) > 0 {
+        wand.say_flash(edit.why);
+        if len(was) == 0 {
+            wand.config_field = 0;
+        }
+        return;
+    }
+    if len(was) > 0 && edit.name != was {
+        core::drop_hat_file(was); // renamed: its file goes with its old name
+    }
+    wand.open_hat = edit.name;
+    save_and_adopt(wand, edit.settings);
+    if row == ui::HatRow::Name && edit.name != was {
+        wand.config_field = ui::HAT_ROWS_ABOVE; // its sections next
+    }
+}
+
+/// The main thread of the current session puts the hat on, or takes it off when it wears it.
+fn wear_hat(wand: Wand, name: String) {
+    if len(name) == 0 {
+        wand.say_flash("name the hat first");
+        return;
+    }
+    if main_hat(wand) == name {
+        wand.send(target_id(wand), "hat off");
+        wand.say_flash("hat off");
+    } else {
+        wand.send(target_id(wand), "hat " + name);
+        wand.say_flash("the main thread wears " + name);
+    }
+}
+
+fn remove_hat(wand: Wand, name: String) {
+    if len(name) == 0 {
+        return;
+    }
+    core::drop_hat_file(name);
+    save_and_adopt(wand, core::without_hat(wand.settings, name));
+    if main_hat(wand) == name {
+        wand.send(target_id(wand), "hat off");
+    }
+    wand.say_flash("hat " + name + " dropped");
+    if wand.view == View::Hat {
+        wand.view = View::Hats;
+    }
+    if wand.hat_sel > wand.settings.hats.count() {
+        wand.hat_sel = wand.settings.hats.count();
+    }
+}
+
+fn roster_row_of(wand: Wand, name: String) -> Int {
+    let n = wand.settings.participants.count();
+    let mut i = 0;
+    while i < n {
+        if (wand.settings.participants.at(i) or core::SavedParticipant { }).name == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn open_rostered_page(wand: Wand, name: String) {
+    wand.open_rostered = name;
+    wand.view = View::Rostered;
+    wand.config_field = if len(name) > 0 { 1 } else { 0 };
+}
+
+/// A field of a kept participant saved: the name first, then the rest.
+fn save_rostered_field(wand: Wand, value: String) {
+    let row = ui::roster_row(wand.config_field);
+    if rostered_done(wand, ui::roster_edited(wand.settings, wand.open_rostered, row, value))
+        && row == ui::RosterRow::Name
+    {
+        wand.config_field = ui::RosterRow::index(ui::RosterRow::Role); // its role next
+    }
+}
+
+/// An edit to the kept participant that is open, carried out: the
+/// settings saved and the page moved to it as it is now named, or the
+/// refusal said. Whether it was done.
+fn rostered_done(wand: Wand, edit: ui::Edited) -> Bool {
+    if len(edit.why) > 0 {
+        wand.say_flash(edit.why);
+        if len(wand.open_rostered) == 0 {
+            wand.config_field = ui::RosterRow::index(ui::RosterRow::Name);
+        }
+        return false;
+    }
+    wand.open_rostered = edit.name;
+    save_and_adopt(wand, edit.settings);
+    return true;
+}
+
+fn remove_rostered(wand: Wand, name: String) {
+    if len(name) == 0 {
+        return;
+    }
+    save_and_adopt(wand, core::without_participant(wand.settings, name));
+    wand.say_flash(name + " removed from the roster");
+    if wand.view == View::Rostered {
+        wand.view = View::Roster;
+    }
+    if wand.roster_sel > wand.settings.participants.count() {
+        wand.roster_sel = wand.settings.participants.count();
+    }
+}
+
+fn save_person_field(wand: Wand, value: String) {
+    let said = ui::person_typed(person_worn(wand), ui::person_row(wand.config_field), value);
+    if len(said.why) > 0 {
+        wand.say_flash(said.why);
+        return;
+    }
+    wand.send(target_id(wand), said.line);
+}
