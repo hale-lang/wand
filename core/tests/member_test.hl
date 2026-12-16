@@ -1,0 +1,28 @@
+// A step delegated to a child agent: the launch it is started with.
+import ".." as core;
+
+fn main() {
+    let st = core::Step { name: "Survey", brief: "read the tree" };
+    let base = core::Launch {
+        workspace: "/work/repo",
+        agents_dir: "/agents",
+        allowed: "Files::read",
+        parent: "a1",
+    };
+    let l = core::member_launch("mbp", 4242, "c3", 1, st, "split the depot", base);
+    std::test::assert_eq_str(l.id, "mbp-4242-c3-s2", "named by host, process, session and step");
+    std::test::assert_eq_str(l.session, "c3.s2.4242", "with a session file of its own");
+    std::test::assert(
+        l.mode == "goal" && !l.admin && l.identity == "member of c3",
+        "a goal, no admin, a member",
+    );
+    std::test::assert(
+        l.workspace == "/work/repo" && l.allowed == "Files::read" && l.parent == "a1",
+        "in the parent's tree, with its hands",
+    );
+    std::test::assert(
+        l.brief.contains("split the depot") && l.brief.contains("Your step, Survey: read the tree")
+            && l.brief.contains("Work::done"),
+        "told the goal, its step, and how to settle it",
+    );
+}

@@ -471,3 +471,27 @@ fn last_reply(record: String) -> String {
     }
     return out;
 }
+
+/// The launch of a child agent that performs step `k` of a session's goal,
+/// from `base` (its tree, registry, hands and parent). This process's id is
+/// in both of its names: two trees on one host each have a `c1`, and two
+/// children born at once in one tree each need a session file of their own.
+fn member_launch(
+    host: String,
+    pid: Int,
+    conv: String,
+    k: Int,
+    st: Step,
+    goal: String,
+    base: Launch
+) -> Launch {
+    let me = to_string(pid);
+    let mut l = base;
+    l.id = host + "-" + me + "-" + conv + "-s" + to_string(k + 1);
+    l.session = conv + ".s" + to_string(k + 1) + "." + me;
+    l.mode = "goal";
+    l.identity = "member of " + conv;
+    l.admin = false;
+    l.brief = member_brief(goal, st);
+    return l;
+}
