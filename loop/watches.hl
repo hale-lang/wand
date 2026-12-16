@@ -1,0 +1,209 @@
+// A session's watches: a name, a period, and what to keep fresh for a
+// `watch[name]` pane. A row's watch asks an admin read row, for this run
+// only. A command's watch runs a shell command; it is the tree's, kept in
+// `.wand/watches.json`, so it outlives the session that set it. At most
+// eight.
+//
+// The session owns one of these and asks it what is due; running a command
+// or a row is the session's, since that goes through the bus and the admin.
+
+locus Watches {
+    params {
+        /// The tree whose `.wand/watches.json` keeps the commands.
+        root: String = "";
+        list: bounded[Watch; 8];
+    }
+
+    fn count() -> Int {
+        return self.list.count();
+    }
+
+    fn has(name: String) -> Bool {
+        for w in self.list {
+            if w.name == name {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The watches as `/watch` lists them, one clause each; "" for none.
+    fn listing() -> String {
+        let mut out = "";
+        for w in self.list {
+            let what = if len(w.command) > 0 { "sh: " + w.command } else { w.row + " " + w.args };
+            let by = if len(w.by) > 0 && w.by != "you" { " (set by " + w.by + ")" } else { "" };
+            out = out + (if len(out) > 0 { "; " } else { "" })
+                + f"{w.name} every {w.every_s}s: {what}{by}";
+        }
+        return out;
+    }
+
+    /// A row's watch, replacing one of that name; "" when it is set, else why not.
+    fn set_row(name: String, every_s: Int, row: String, args: String) -> String {
+        self.drop(name);
+        self.list.push(Watch { name: name, every_s: every_s, row: row, args: args }) or {
+            return FULL;
+        };
+        return "";
+    }
+
+    /// A command's watch kept in the tree, replacing one of that name; "" when
+    /// it is kept, else why not. `ran` says it has just run (an agent's
+    /// `Ops::watch` runs it once): its timer then starts from now.
+    // @unbounded: at most eight watches, rebuilt when one changes
+    @unbounded
+    fn keep(w: hands::ShellWatch, ran: Bool) -> String {
+        if self.list.count() >= 8 && !self.has(w.name) {
+            return FULL;
+        }
+        let kept = hands::load_watches(self.root);
+        let mut next = hands::ShellWatches { };
+        for one in kept.watches {
+            if one.name != w.name {
+                next.watches.push(one) or discard;
+            }
+        }
+        next.watches.push(w) or {
+            return FULL;
+        };
+        let why = self.write(next);
+        if len(why) > 0 || !ran {
+            return why;
+        }
+        let mut timed: bounded[Watch; 8] = [];
+        for one in self.list {
+            let mut t = one;
+            if t.name == w.name {
+                t.last = core::clock();
+            }
+            timed.push(t) or discard;
+        }
+        self.list = timed;
+        return "";
+    }
+
+    /// A watch ended: a command's goes from the tree's file (and a run of it in
+    /// flight stops), a row's from this run. "" when done, else why not.
+    // @unbounded: at most eight watches, rebuilt when one changes
+    @unbounded
+    fn forget(name: String) -> String {
+        let kept = hands::load_watches(self.root);
+        let mut next = hands::ShellWatches { };
+        for one in kept.watches {
+            if one.name != name {
+                next.watches.push(one) or discard;
+            }
+        }
+        let mut why = "";
+        if next.watches.count() != kept.watches.count() {
+            why = self.write(next);
+            hands::ask_stop(self.root, "watch-" + name);
+        }
+        self.drop(name);
+        return why;
+    }
+
+    /// A command's run is over: the next may be asked for when it is due.
+    // @unbounded: at most eight watches
+    @unbounded
+    fn done(name: String) {
+        let mut next: bounded[Watch; 8] = [];
+        for w in self.list {
+            let mut one = w;
+            if one.name == name {
+                one.running = false;
+            }
+            next.push(one) or discard;
+        }
+        self.list = next;
+    }
+
+    /// The watches as the tree keeps them: the rows asked for in this run
+    /// stay, and the commands are the tree's own, each keeping when it last ran.
+    // @unbounded: at most eight watches, rebuilt when one changes
+    @unbounded
+    fn adopt() {
+        let mut next: bounded[Watch; 8] = [];
+        for w in self.list {
+            if len(w.command) == 0 {
+                next.push(w) or discard;
+            }
+        }
+        for kept in hands::load_watches(self.root).watches {
+            let mut last = core::EPOCH;
+            for w in self.list {
+                if w.name == kept.name && w.command == kept.command {
+                    last = w.last;
+                }
+            }
+            next.push(
+                Watch {
+                    name: kept.name,
+                    every_s: kept.every_s,
+                    command: kept.command,
+                    by: kept.by,
+                    last: last,
+                },
+            )
+            or discard;
+        }
+        self.list = next;
+    }
+
+    /// The watches due at `now`, each marked as run: a command's waits for its
+    /// last run to be done (or to be overdue past its limit), a row's only for
+    /// its period.
+    // @unbounded: at most eight watches a beat
+    @unbounded
+    fn due(now: Time) -> bounded[Watch; 8] {
+        let mut out: bounded[Watch; 8] = [];
+        if self.list.count() == 0 {
+            return out;
+        }
+        let mut next: bounded[Watch; 8] = [];
+        for wt in self.list {
+            let mut one = wt;
+            let overdue = wt.running
+                && now - wt.last > (hands::watch_limit_s(wt.every_s) + 10) * 1s;
+            let free = len(wt.command) == 0 || !wt.running || overdue;
+            if now - wt.last >= wt.every_s * 1s && free {
+                out.push(wt) or discard;
+                one.last = now;
+                one.running = len(wt.command) > 0;
+            }
+            next.push(one) or discard;
+        }
+        if out.count() > 0 {
+            self.list = next;
+        }
+        return out;
+    }
+
+    // @unbounded: at most eight watches, rebuilt when one changes
+    @unbounded
+    fn drop(name: String) {
+        let mut keep: bounded[Watch; 8] = [];
+        for w in self.list {
+            if w.name != name {
+                keep.push(w) or discard;
+            }
+        }
+        self.list = keep;
+    }
+
+    /// The tree's commands written, and adopted; "" when written, else why not.
+    fn write(kept: hands::ShellWatches) -> String {
+        std::io::fs::mkdir(self.root + "/.wand") or discard;
+        std::io::fs::write_file(
+            hands::watches_path(self.root),
+            hands::ShellWatches::api_encode(kept),
+        ) or {
+            return "could not write " + hands::watches_path(self.root);
+        };
+        self.adopt();
+        return "";
+    }
+}
+
+const FULL: String = "eight watches at most; /watch drop <name> frees one";
