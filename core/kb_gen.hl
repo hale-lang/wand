@@ -580,6 +580,11 @@ const KB_JSON: String = """
       "text": "A listing: a title, column headings and a row for each thing, one of\nthem under the cursor. The lists of things kept (gateways, MCP servers,\nhats, kept participants) end with a row that adds one; the tables\n(agents, conversations) can be longer than the screen, and hold only the\nrows in view.\n\nDeclares: Shade, LISTING_ROWS, Listing, listing_room, window_first, listing_name, moved, draw_listing, GONE_FG, agents_listing, agent_cells, host_listing, host_cells, conversations_listing, conversation_cells, gateways_listing, mcps_listing, hats_listing, roster_listing"
      },
      {
+      "topic": "module/ui/marks.hl",
+      "title": "module ui/marks.hl",
+      "text": "The toolset pane's cursor and marks. One key sets the policy of every\nmarked hand at once, so the pane marks hands as a list marks rows: space\nmarks one, `*` all, `u` none, and shift with an arrow extends a range from\nwhere it started; a plain arrow drops the marks.\n\nDeclares: ToolMarks"
+     },
+     {
       "topic": "module/ui/mcp_page.hl",
       "title": "module ui/mcp_page.hl",
       "text": "An MCP server's page: its rows and what an edit does to the settings. A\nserver is named before anything else about it is set.\n\nDeclares: McpRow, mcp_row, mcp_open, mcp_raw, mcp_form, mcp_edited"
