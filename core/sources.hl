@@ -21,12 +21,16 @@ interface HatSource {
 locus HatSources {
     params {
         settings: Settings = Settings { };
+        /// The wearer's status record and the records it sees, for `org:`.
+        me: Status = Status { };
+        seen: Visible = Visible { };
         file: FileSource = FileSource { };
         hat: HatRefSource = HatRefSource { settings: self.settings };
         cmd: CmdSource = CmdSource { };
         url: UrlSource = UrlSource { };
         mcp: McpSource = McpSource { };
         schemes: SchemeSource = SchemeSource { settings: self.settings };
+        org: OrgSource = OrgSource { me: self.me, seen: self.seen };
     }
 
     /// One source's text now, or why there is none.
@@ -36,7 +40,15 @@ locus HatSources {
         if len(kind) == 0 || len(arg) == 0 {
             return Loaded { why: "a source is written kind:argument" };
         }
-        let all: [HatSource; 6] = [self.file, self.hat, self.cmd, self.url, self.mcp, self.schemes];
+        let all: [HatSource; 7] = [
+            self.file,
+            self.hat,
+            self.cmd,
+            self.url,
+            self.mcp,
+            self.schemes,
+            self.org
+        ];
         for p in all {
             if p.answers(kind) {
                 return p.load(kind, arg, root);
@@ -44,7 +56,7 @@ locus HatSources {
         }
         return Loaded {
             why: "no source kind `" + kind
-                + "` (file, cmd, url, hat, mcp, or a scheme the settings name)",
+                + "` (file, cmd, url, hat, mcp, org, or a scheme the settings name)",
         };
     }
 
@@ -52,7 +64,15 @@ locus HatSources {
     /// answers for runs nothing.
     fn runs(source: String) -> Bool {
         let kind = source_kind(source);
-        let all: [HatSource; 6] = [self.file, self.hat, self.cmd, self.url, self.mcp, self.schemes];
+        let all: [HatSource; 7] = [
+            self.file,
+            self.hat,
+            self.cmd,
+            self.url,
+            self.mcp,
+            self.schemes,
+            self.org
+        ];
         for p in all {
             if p.answers(kind) {
                 return p.runs(kind, source_arg(source));
@@ -211,9 +231,72 @@ locus SchemeSource {
     }
 }
 
+/// `org:<what>`: the organization as the wearer sees it, from the status
+/// records: `view` (one level each way), `self`, `parent`, `children`, or
+/// `<scope>/<key>` (one key of `self`, `parent` or `children`). A read: it
+/// runs nothing, so it waits for no one's approval.
+locus OrgSource {
+    params {
+        me: Status = Status { };
+        seen: Visible = Visible { };
+    }
+
+    fn answers(kind: String) -> Bool {
+        return kind == "org";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        if len(self.me.id) == 0 {
+            return Loaded { why: "this thread keeps no status record, so it sees no organization" };
+        }
+        let what = std::str::trim(arg);
+        if what == "view" {
+            return Loaded { text: org_text(self.me, self.seen.records) };
+        }
+        if what == "self" {
+            return Loaded { text: readout(self.me) };
+        }
+        if what == "parent" || what == "children" {
+            let mut out = std::str::builder_new();
+            for r in self.seen.records {
+                let take = if what == "parent" {
+                    r.id == self.me.parent
+                } else {
+                    r.parent == self.me.id && r.id != self.me.id
+                };
+                if take {
+                    out = std::str::builder_append(out, r.id + "  " + bar_line(r) + "\n");
+                }
+            }
+            return Loaded { text: std::str::trim(std::str::builder_finish(out)) };
+        }
+        if std::str::contains(what, "/") {
+            return Loaded { text: scope_value(self.me, self.seen.records, what) };
+        }
+        return Loaded { why: "org: reads view, self, parent, children, or <scope>/<key>" };
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return false;
+    }
+}
+
 /// Load one source now, in the working tree `root`.
 fn load_source(s: Settings, source: String, root: String) -> Loaded {
     let sources = HatSources { settings: s };
+    return sources.load(source, root);
+}
+
+/// Load one source now for a wearer that keeps a status record: `me` is its
+/// record and `seen` the records it sees, for an `org:` source.
+fn load_source_as(
+    s: Settings,
+    source: String,
+    root: String,
+    me: Status,
+    seen: Visible
+) -> Loaded {
+    let sources = HatSources { settings: s, me: me, seen: seen };
     return sources.load(source, root);
 }
 

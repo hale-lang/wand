@@ -61,5 +61,26 @@ fn main() {
         "a ninth is refused",
     );
 
+    // what wakes a thread: a change since it last looked; at its first look,
+    // only what changed after it began
+    let wk = loop::Wakes { };
+    std::test::assert(
+        !wk.changed("main", "parent/goals", "", false),
+        "the first look at nothing is no news",
+    );
+    std::test::assert(wk.changed("main", "parent/goals", "G-1 ship it", true), "a change is");
+    std::test::assert(
+        !wk.changed("main", "parent/goals", "G-1 ship it", true),
+        "the same again is not",
+    );
+    std::test::assert(
+        !wk.changed("critic", "parent/goals", "G-1 ship it", false),
+        "what a thread is born with is its brief",
+    );
+    std::test::assert(
+        wk.changed("planner", "parent/goals", "G-2 now", true),
+        "a first look at what changed since it began is news",
+    );
+
     std::process::run("rm\n-rf\n" + root) or discard;
 }

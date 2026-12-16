@@ -44,6 +44,10 @@ type Settings {
     admin_hello: Switch = Switch::On;
     /// What happens to a proposal for the plan, the team or a flow.
     proposals: Proposals = Proposals::Review;
+    /// The hat every thread that keeps a status record wears under its own: what
+    /// it reads of the organization and what wakes it. `member` is built in;
+    /// "" wears none, and then the harness puts no organization in a prompt.
+    org_hat: String = "member";
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
     resume_within: Int = 15;
@@ -981,7 +985,14 @@ fn participant_copy(p: SavedParticipant) -> SavedParticipant {
 
 /// The hats that ship: worn by name like any other, and a hat of the same
 /// name that the person defines takes its place.
-const BUILTIN_HATS: String = "hale";
+const BUILTIN_HATS: String = "hale, member";
+
+/// The built-in hat of a member of an organization: what it reads of the
+/// organization each turn, and what wakes it. Worn under every thread's own
+/// hat when `org_hat` names it; a hat of the same name takes its place.
+const MEMBER_HAT: String = "# The organization\n"
+    + "<!-- source: org:view | every turn -->\n"
+    + "<!-- wake: parent/goals, children/concerns -->\n";
 
 /// The hat named; an empty one when there is none.
 fn hat_named(s: Settings, name: String) -> Hat {
@@ -992,6 +1003,9 @@ fn hat_named(s: Settings, name: String) -> Hat {
     }
     if name == "hale" {
         return Hat { name: "hale", text: hands::HALE_PRIMER };
+    }
+    if name == "member" {
+        return Hat { name: "member", text: MEMBER_HAT };
     }
     return Hat { };
 }
@@ -1244,6 +1258,7 @@ fn copy_settings(s: Settings) -> Settings {
     out.language_layer = s.language_layer;
     out.admin_hello = s.admin_hello;
     out.proposals = s.proposals;
+    out.org_hat = s.org_hat;
     return out;
 }
 

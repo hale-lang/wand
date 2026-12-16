@@ -1,0 +1,44 @@
+// What wakes a thread. A hat says which keys of which scopes its wearer
+// watches (`<!-- wake: parent/goals, children/concerns -->`); the session
+// looks at each on the clock's beat, and a key whose value changed since the
+// wearer last saw it wakes the wearer: main with a turn, a participant with a
+// check-in. The harness keeps the values and says what changed; when to act
+// is the hat's.
+
+/// What a wearer last saw of one key it watches.
+type WakeSeen {
+    who: String = "";
+    rule: String = "";
+    value: String = "";
+}
+
+@form(vec)
+locus WakeLog {
+    capacity { heap items of WakeSeen; }
+}
+
+locus Wakes {
+    params {
+        log: WakeLog = WakeLog { };
+    }
+
+    /// Whether what `who` watches under `rule` changed since it last looked.
+    /// At its first look, what it sees is news only when it is `fresh` (changed
+    /// after the thread began): what a thread is born with is its brief.
+    // @unbounded: a row per key a thread's hat watches, a handful a thread
+    @unbounded
+    fn changed(who: String, rule: String, value: String, fresh: Bool) -> Bool {
+        for i in 0..self.log.len() {
+            let w = self.log.get(i) or WakeSeen { };
+            if w.who == who && w.rule == rule {
+                if w.value == value {
+                    return false;
+                }
+                self.log.set(i, WakeSeen { who: who, rule: rule, value: value }) or discard;
+                return true;
+            }
+        }
+        self.log.push(WakeSeen { who: who, rule: rule, value: value });
+        return fresh && len(value) > 0;
+    }
+}

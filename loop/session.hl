@@ -48,10 +48,8 @@ locus Session {
         agent: String = "";
         parent_agent: String = "";
         /// The status records this agent writes, and its copies of its parent's and children's.
-        /// The goals the parent agent holds for this one, as last taken up; and
-        /// whether they have been read once (those an agent is born with are its brief).
-        goals_taken: String = "";
-        goals_read: Bool = false;
+        /// What each thread last saw of the keys its hat watches.
+        wakes: Wakes = Wakes { };
         statuses: Statuses = Statuses {
             agent: self.agent,
             parent: self.parent_agent,
@@ -1234,17 +1232,6 @@ locus Session {
         if len(e.dropped) > 0 {
             self.plan_event(t.conv, "status", e.status.id + " " + e.dropped);
         }
-        // a goal main sets one of its participants is taken up by it at once
-        if d.op == "add" && d.key == "goals" && len(e.why) == 0
-            && std::str::starts_with(d.to, self.agent + "/")
-        {
-            let name = d.to[(len(self.agent) + 1)..len(d.to)];
-            let i = self.record.participant_index(t.conv, name);
-            let p = self.record.participants.get(i) or core::Participant { };
-            if i >= 0 && !p.builtin && !p.gone {
-                check_in(self, t.conv, p, thread + " set you a goal (" + e.id + "): " + d.text);
-            }
-        }
     }
 
     /// A thread's model call began or ended: its record says busy or idle.
@@ -1262,14 +1249,6 @@ locus Session {
         );
     }
 
-    /// What a wearer reads of the organization this turn; "" without a registry.
-    fn org_words(wearer: String) -> String {
-        if len(self.agent) == 0 || !self.keeps_status(self.current, wearer) {
-            return "";
-        }
-        return org_layer(self.statuses.of(wearer), self.statuses.all());
-    }
-
     /// The beat's share of status: the fields the harness keeps, the gates of
     /// calls waiting on the person, a heartbeat every fifteen seconds, and the
     /// parent's and children's copies read again every ten.
@@ -1284,6 +1263,7 @@ locus Session {
         for s in self.statuses.ask_gates(self.asks.all(), now) {
             core::StatusSaid <- s;
         }
+        self.check_wakes();
         if n % 15 == 0 {
             for s in self.statuses.heartbeat(now) {
                 core::StatusSaid <- s;
@@ -1291,7 +1271,6 @@ locus Session {
         }
         if n % 10 == 0 {
             self.statuses.read_copies(self.agents_root);
-            self.take_up_parent_goals();
         }
     }
 
@@ -1316,32 +1295,63 @@ locus Session {
             return;
         }
         self.status_tell(e.status);
-        if a.verb == "drop" {
-            self.plan_event(self.current, "status", "the goal " + a.id + " was dropped from above");
-            return;
-        }
-        self.take_up("A goal for you from above (" + e.id + "): " + a.text);
+        self.plan_event(
+            self.current,
+            "status",
+            if a.verb == "drop" {
+                "the goal " + a.id + " was dropped from above"
+            } else {
+                "a goal from above (" + e.id + "): " + a.text
+            },
+        );
     }
 
-    /// Goals the parent agent set for this one since they were last read,
-    /// taken up at once; those it was born with are its brief already.
-    fn take_up_parent_goals() {
-        let now_held = self.statuses.goals_from_parent();
-        if !self.goals_read {
-            self.goals_read = true;
-            self.goals_taken = now_held;
+    /// The keys each thread's hats watch, looked at: one whose value changed
+    /// since the thread last saw it wakes the thread. Main and the
+    /// participants that take part (not the built-in threads, nor one off or gone).
+    fn check_wakes() {
+        let conv = self.current;
+        if len(self.agent) == 0 || len(conv) == 0 {
             return;
         }
-        let mut fresh = "";
-        for line in std::str::lines(now_held) {
-            if len(line) > 0 && !std::str::contains(self.goals_taken, line) {
-                let (id, text) = std::str::cut(line, " ") or { (line, "") };
-                fresh = fresh + (if len(fresh) > 0 { "; " } else { "" }) + "(" + id + ") " + text;
+        let c = self.record.conversation(conv);
+        self.wake_if(conv, "main", worn(self, conv, "main", c.hat));
+        let n = self.record.participants.len();
+        for i in 0..n {
+            let p = self.record.participants.get(i) or core::Participant { };
+            if p.conv == conv && !p.builtin && !p.gone && p.on {
+                self.wake_if(conv, p.name, worn(self, conv, p.name, p.hat));
             }
         }
-        self.goals_taken = now_held;
-        if len(fresh) > 0 {
-            self.take_up("Your parent " + self.parent_agent + " set you a goal " + fresh);
+    }
+
+    /// One thread's watched keys, looked at; a change wakes it, saying what changed.
+    fn wake_if(conv: String, who: String, hats: String) {
+        let rules = core::worn_wakes(self.settings, hats);
+        if len(rules) == 0 {
+            return;
+        }
+        let me = self.statuses.of(who);
+        let all = self.statuses.all();
+        for rule in std::str::split(rules, ",") {
+            let r = std::str::trim(rule);
+            let value = core::scope_value(me, all, r);
+            let fresh = core::scope_since(me, all, r, self.started);
+            if !self.wakes.changed(who, r, value, fresh) || len(value) == 0 {
+                continue;
+            }
+            let said = "Your organization changed (" + r + "), as your hat watches it:\n" + value;
+            if who == "main" {
+                self.take_up(said);
+            } else {
+                let i = self.record.participant_index(conv, who);
+                check_in(
+                    self,
+                    conv,
+                    self.record.participants.get(i) or core::Participant { },
+                    said,
+                );
+            }
         }
     }
 

@@ -12,7 +12,7 @@ api Org {
     rpc Org::identity;
     /// The status records this agent can see: its own and its participants', and its members' own; each with its fields (what it is doing, what it needs, what waits on a person, its goals, concerns and initiatives) and what its caps pushed out.
     rpc Org::status;
-    /// A goal for this agent from above: `text` and `pri` (1 most urgent, to 3), or `drop` with the goal's `id`. It is kept in the record of whoever is above, capped at three; the agent takes it up at once.
+    /// A goal for this agent from above: `text` and `pri` (1 most urgent, to 3), or `drop` with the goal's `id`. It is kept in the record of whoever is above, capped at three; when the agent acts on it is its hat's to say (the built-in `member` wakes on it).
     rpc Org::goal;
     /// An answer to what this agent needs: `id` is the record whose `needs` asks (the agent's own, or a participant's), `words` the answer. The question is cleared and the one who asked hears it at once.
     rpc Org::answer;
@@ -177,7 +177,7 @@ locus Org {
             return OrgTaken { then: "the goal " + drop + " is dropped" };
         }
         OrgAsked <- OrgAsk { verb: "goal", text: text, pri: req.pri };
-        return OrgTaken { then: "the agent takes it up now; its record holds it" };
+        return OrgTaken { then: "kept above the agent; its hat says when it acts on it" };
     }
 
     fn answer(req: OrgAnswer) -> OrgTaken fallible(hands::HandError) {

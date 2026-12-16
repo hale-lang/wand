@@ -739,10 +739,9 @@ child; a child writes **concerns** in its own, raised to its parent; anyone
 writes **initiatives** about itself. Each list has a cap (3 goals for each
 child, 3 concerns, 5 initiatives); a new entry past it pushes out the least
 urgent, the older of two as urgent, and the drop stays in the record where
-the parent and the child both see it. Every thread reads, at the end of its
-system prompt each turn, one level each way: the goals bound to it and its
-parent's line, its own record, and each child's line and concerns; never a
-sibling's. `/status` lists the records, `/status answer <record> <words>`
+the parent and the child both see it. A thread sees one level each way: the
+goals bound to it and its parent's line, its own record, and each child's
+line and concerns; never a sibling's. `/status` lists the records, `/status answer <record> <words>`
 answers a record's question (the gate goes, and the thread that asked hears
 the answer as you speaking to it), and `/status goal <words>` binds a goal of
 yours to the agent.
@@ -762,12 +761,22 @@ The `org` pane shows them as a tree under you, with what waits on you at
 the top; enter opens a record to its fields, and enter on a question readies
 `/status answer` at the prompt. ctrl-g goes there from anywhere.
 
-A goal set from above is taken up at once, wherever it comes from: a goal
-main binds to one of its participants starts that participant's check-in,
-and one a parent agent binds to an agent it started starts a turn in the
-child the next time it reads its parent (every ten seconds). A status hand
-answers with what it did: the entry's id, the rank it holds, and anything a
-cap pushed out, so a thread knows at once.
+The harness keeps these records and carries them; it has no opinion of
+its own on when a thread reads them or acts on them. A hat says both. A
+section whose source is `org:` reads the organization as its wearer sees
+it (`org:view` one level each way, `org:self`, `org:parent`,
+`org:children`, or one key, `org:parent/goals`), once or every turn as the
+section says; and a line `<!-- wake: parent/goals, children/concerns -->`
+says which keys of which scopes wake the wearer when they change: main
+with a turn, a participant with a check-in, saying what changed. What a
+thread was born with is its brief, not news. Every thread that keeps a
+record wears the hat `org_hat` names under its own; the built-in `member`
+reads `org:view` every turn and wakes on its goals and its children's
+concerns, and `org_hat: ""` wears none. Steering is asynchronous and goes
+both ways: a parent writes goals in its own record, a child raises concerns
+in its own, and each side's hat decides when it looks. A status hand answers
+with what it did: the entry's id, the rank it holds, and anything a cap
+pushed out.
 
 ### Wand as a member of any organization
 
@@ -781,7 +790,7 @@ record, under the same bearer as the others) and on the hub:
 |---|---|
 | `Org::identity` | who the agent is: its id, host, tree and parent, its position and charter, and its members (the participants of its session and the agents it started), each with its position, how alive it is, and its bar |
 | `Org::status` | the records it can see: its own and its participants', and its members' own |
-| `Org::goal` | a goal for the agent from above (`text`, `pri`), or `drop` one; the agent takes it up at once |
+| `Org::goal` | a goal for the agent from above (`text`, `pri`), or `drop` one, kept in the record above it; the agent's hat decides when it acts (the built-in `member` wakes on it) |
 | `Org::answer` | an answer to what the agent needs (`id` of the record, `words`); the one who asked hears it at once |
 
 So anything that speaks MCP can start a wand agent, give it goals, watch its

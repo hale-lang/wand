@@ -12,7 +12,19 @@ fn thread_role(session: Session, conv: String, name: String, fallback: String) -
 fn main_hat_layer(session: Session, c: core::Conversation) -> String {
     let own = hat_words(session, c.id, "main", c.hat);
     let base = if len(own) > 0 { own } else { session.board().layer() };
-    return base + session.org_words("main");
+    return base + hat_words(session, c.id, "main", org_hat(session, c.id, "main"));
+}
+
+/// The hat a wearer wears under its own for the organization (`org_hat` in
+/// the settings), when it keeps a status record; "" otherwise.
+fn org_hat(session: Session, conv: String, wearer: String) -> String {
+    return if session.keeps_status(conv, wearer) { session.settings.org_hat } else { "" };
+}
+
+/// Every hat a wearer wears: its own, then the organization's.
+fn worn(session: Session, conv: String, wearer: String, names: String) -> String {
+    let org = org_hat(session, conv, wearer);
+    return if len(org) == 0 { names } else if len(names) == 0 { org } else { names + "+" + org };
 }
 
 /// The planner's hat in a session, as a layer; "" when it wears none.
@@ -20,10 +32,10 @@ fn planner_hat(session: Session, conv: String) -> String {
     return hat_layer(session, conv, "planner", session.record.participant(conv, "planner").hat);
 }
 
-/// A wearer's layer of a system prompt: its hat's text, then what it reads
-/// of the organization this turn. Nothing for the empty hat and no status.
+/// A wearer's layer of a system prompt: its hat's text, then its
+/// organization hat's. Nothing for the empty hat.
 fn hat_layer(session: Session, conv: String, wearer: String, names: String) -> String {
-    return hat_words(session, conv, wearer, names) + session.org_words(wearer);
+    return hat_words(session, conv, wearer, worn(session, conv, wearer, names));
 }
 
 /// A hat's text as a layer of a system prompt; nothing for the empty hat.
@@ -94,7 +106,17 @@ fn section_words(
     if !sec.every_turn && !kept.dropped && len(kept.why) == 0 {
         return kept.text;
     }
-    let got = core::load_source(session.settings, sec.source, session.root);
+    let got = if session.keeps_status(conv, wearer) {
+        core::load_source_as(
+            session.settings,
+            sec.source,
+            session.root,
+            session.statuses.of(wearer),
+            core::Visible { records: session.statuses.all() },
+        )
+    } else {
+        core::load_source(session.settings, sec.source, session.root)
+    };
     if len(got.why) > 0 {
         load_failed(session,
             conv,

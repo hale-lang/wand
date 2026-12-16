@@ -3,6 +3,86 @@
 import ".." as core;
 
 fn main() {
+    // a hat says what wakes its wearer, and keeps it when it is written back
+    let hat = "# Work\n<!-- source: org:view | every turn -->\n<!-- wake: parent/goals, children/concerns -->\nwords\n";
+    std::test::assert_eq_str(
+        core::hat_wakes(hat),
+        "parent/goals,children/concerns",
+        "a hat's wakes",
+    );
+    let again = core::section_text(core::parse_sections(hat).at(0) or core::Section { });
+    std::test::assert_eq_str(
+        core::hat_wakes(again),
+        "parent/goals,children/concerns",
+        "kept when the hat is written back",
+    );
+    std::test::assert(
+        !(core::parse_sections(hat).at(0) or core::Section { }).body.contains("wake"),
+        "and never read as words of the hat",
+    );
+    std::test::assert_eq_str(
+        core::worn_wakes(core::Settings { }, "member"),
+        "parent/goals,children/concerns",
+        "the built-in member hat watches its goals and its children's concerns",
+    );
+
+    // the organization as a wearer sees it, by scope and key
+    let t = `2026-12-16T10:00:00Z`;
+    let mut person = core::Status { id: "person", kind: "person" };
+    person = core::declare(
+        person,
+        core::Declare { op: "add", key: "goals", text: "ship it", to: "a1" },
+        t,
+    ).status;
+    person = core::declare(
+        person,
+        core::Declare { op: "add", key: "goals", text: "not mine", to: "a2" },
+        t,
+    ).status;
+    let me = core::Status { id: "a1", parent: "person" };
+    let mut kid = core::Status { id: "a1/critic", parent: "a1" };
+    kid = core::declare(
+        kid,
+        core::Declare { op: "add", key: "concerns", text: "the tests are thin" },
+        t,
+    ).status;
+    let mut seen = core::Visible { };
+    seen.records.push(person) or discard;
+    seen.records.push(me) or discard;
+    seen.records.push(kid) or discard;
+    let goals = core::scope_value(me, seen.records, "parent/goals");
+    std::test::assert(
+        goals.contains("ship it") && !goals.contains("not mine"),
+        "the parent's goals bound to me",
+    );
+    std::test::assert(
+        core::scope_value(me, seen.records, "children/concerns").contains("the tests are thin"),
+        "my children's concerns",
+    );
+    std::test::assert_eq_str(
+        core::scope_value(me, seen.records, "children/goals"),
+        "",
+        "nothing where nothing is",
+    );
+    std::test::assert(
+        core::scope_since(me, seen.records, "parent/goals", t - 1s),
+        "a goal set after a thread began is news to it",
+    );
+    std::test::assert(
+        !core::scope_since(me, seen.records, "parent/goals", t + 1s),
+        "one it was born with is not",
+    );
+    let view = core::load_source_as(core::Settings { }, "org:view", ".", me, seen);
+    std::test::assert(
+        view.text.contains("ship it") && view.text.contains("the tests are thin"),
+        "org:view reads one level each way",
+    );
+    std::test::assert(
+        len(core::load_source(core::Settings { }, "org:view", ".").why) > 0,
+        "and a thread with no record sees none",
+    );
+    std::test::assert(!core::source_needs_ok("org:view"), "a read waits for no approval");
+
     let mut s = core::Settings { };
     s.sources.push(core::SourceScheme { name: "say", command: "echo said {arg}" }) or discard;
     let sources = core::HatSources { settings: s };
