@@ -70,8 +70,6 @@ locus NervesEar {
 
     /// The screen asks: `agents` is answered from the stream; the rest goes
     /// to the agent followed, through its host's legs.
-    // @unbounded: one message per command sent
-    @unbounded
     fn on_command(a: core::Ask) {
         if len(self.url) == 0 {
             return;
@@ -208,8 +206,6 @@ locus NervesEar {
     }
 
     /// The live subscription again, after a reconnect.
-    // @unbounded: once per reconnect
-    @unbounded
     fn resubscribe() {
         self.sid = self.client.sub_to(self.pre + ">", "") or 0;
     }
@@ -256,8 +252,6 @@ locus NervesEar {
     }
 
     /// A frame of the agent followed, carried to the sayer under its subject.
-    // @unbounded: one frame per message of the agent followed
-    @unbounded
     fn carry(m: nats::NatsMsg) {
         if !std::str::starts_with(m.subject, self.pre) {
             return;

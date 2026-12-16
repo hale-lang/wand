@@ -386,11 +386,25 @@ fn main() {
     let workspace = core::real_cwd();
     let token = core::fresh_token();
     let token_file = core::agent_dir(root, id) + "/token";
+    // the bearer goes into a file only its owner may read: made empty and closed
+    // to others first, so the token is never readable by anyone else, even briefly
+    std::io::fs::write_file(token_file, "") or {
+        println("cannot write " + token_file + ": " + err.kind);
+        std::process::exit(2);
+    };
+    let closed = std::process::run("chmod\n600\n" + token_file) or {
+        println("cannot make " + token_file + " private: " + err.kind);
+        std::process::exit(2);
+        return;
+    };
+    if closed.code != 0 {
+        println("cannot make " + token_file + " private: " + closed.stderr.trim());
+        std::process::exit(2);
+    }
     std::io::fs::write_file(token_file, token) or {
         println("cannot write " + token_file + ": " + err.kind);
         std::process::exit(2);
     };
-    std::process::run("chmod\n600\n" + token_file) or discard;
     let port = if l.port > 0 { l.port } else { core::free_port() };
     // the hub holds its port and the next; the MCP servers take the two after those
     let mcp_port = core::free_port_after(port + 1);

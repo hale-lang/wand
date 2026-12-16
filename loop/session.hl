@@ -342,8 +342,6 @@ locus Session {
     }
 
     /// The MCP servers' tools arrived: offered to the main thread from here on.
-    // @unbounded: one row per tool the servers list
-    @unbounded
     fn on_mcp(t: McpTools) {
         self.mcp_asked = true;
         self.mcp_tools = t.tools;
@@ -668,8 +666,6 @@ locus Session {
     }
 
     /// A hat's text as a layer of a system prompt; nothing for the empty hat.
-    // @unbounded: a few hats' sections, and one load row the first time a wearer turns
-    @unbounded
     fn hat_words(conv: String, wearer: String, names: String) -> String {
         let mut stable = std::str::builder_new();
         let mut live = std::str::builder_new();
@@ -715,8 +711,6 @@ locus Session {
     /// A sourced section's words for one wearer: loaded at its first turn and
     /// kept until a refresh, or loaded now when the section says every turn.
     /// "" when the source is not approved or gave nothing; the events say why, once.
-    // @unbounded: one load row per sourced section a wearer joins with
-    @unbounded
     fn section_words(conv: String, wearer: String, hat: String, sec: core::Section) -> String {
         let key = wearer + "|" + hat + "|" + sec.heading + "|" + sec.source;
         let kept = self.record.load_of(conv, key);
@@ -762,8 +756,6 @@ locus Session {
     }
 
     /// A source gave nothing: said in the events the first time, and when the reason changes.
-    // @unbounded: one note per sourced section that fails
-    @unbounded
     fn load_failed(conv: String, key: String, kept: core::HatLoad, why: String) {
         if !kept.dropped && kept.why == why {
             return;
@@ -774,8 +766,6 @@ locus Session {
 
     /// `/hat refresh [who]`: the sections a wearer loaded when it first turned
     /// are forgotten, and its next turn loads them again. Everyone, with no name.
-    // @unbounded: one row per load forgotten
-    @unbounded
     fn refresh_hats(conv: String, who: String) -> Int {
         let n = self.record.loads.len();
         let mut count = 0;
@@ -797,8 +787,6 @@ locus Session {
     }
 
     /// What the wearers of a session have loaded, one line each.
-    // @unbounded: one line per sourced section loaded
-    @unbounded
     fn loads_text(conv: String) -> String {
         let mut out = std::str::builder_new();
         let n = self.record.loads.len();
@@ -1153,8 +1141,6 @@ locus Session {
     }
 
     /// The participants in one line: the builtins by name, the added ones with their state.
-    // @unbounded: one short clause per participant of the session
-    @unbounded
     fn participants_line(conv: String) -> String {
         let mut out = std::str::builder_new();
         out = std::str::builder_append(out, "participants:");
@@ -1208,8 +1194,6 @@ locus Session {
 
     /// The main conversation before turn `n`, quoted with the person and main
     /// named, for a thread that is to speak as itself and not as main going on.
-    // @unbounded: one quoted line per turn of the session's history
-    @unbounded
     fn quoted_history(conv: String, n: Int) -> String {
         let mut quoted = std::str::builder_new();
         for t in self.history_main(conv, n) {
@@ -1220,8 +1204,6 @@ locus Session {
 
     /// What the person and a participant said to each other before turn
     /// `n`, since the last compaction: each ask and the answer that settled it.
-    // @unbounded: two turns per exchange, within the history's bound
-    @unbounded
     fn earlier_exchanges(
         conv: String,
         n: Int,
@@ -1252,8 +1234,6 @@ locus Session {
 
     /// A participant's check-in: a turn of its own thread, reading the
     /// conversation the person has had with main, answering the person.
-    // @unbounded: one turn's history, as long as the record it reads
-    @unbounded
     fn check_in(conv: String, p0: core::Participant, said: String) {
         if self.settings.backend == core::Backend::None {
             self.say("no backend is set; :settings");
@@ -1894,8 +1874,6 @@ locus Session {
     /// A turn of the planner in plan mode: it has read the conversation with
     /// main, holds the plan and the team to read and the proposals to make,
     /// and remembers what it and the person said in plan mode before.
-    // @unbounded: one turn's history, as long as the record it reads
-    @unbounded
     fn start_planning(id: String, n: Int) {
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
         let now = core::clock();
@@ -2012,9 +1990,6 @@ locus Session {
 
     /// Your prompt goes to the admin thread, which knows the harness's design
     /// and holds the Admin hands.
-    // @unbounded: two events per admin turn
-    @unbounded
-
     fn start_admin(id: String, n: Int) {
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
         let now = core::clock();
@@ -2323,8 +2298,6 @@ locus Session {
     /// A stopped goal takes its members with it: every running member is
     /// cancelled, every child agent ended the way the legs end theirs, and the
     /// unstarted skipped, so nothing keeps working for a goal that is over.
-    // @unbounded: one pass over the plan's steps
-    @unbounded
     fn fence_run(id: String) {
         let mut r = self.record.run_of(id);
         let w = self.record.workflow_of(id);
@@ -2375,9 +2348,6 @@ locus Session {
     }
 
     /// The next queued prompt goes, if any.
-    // @unbounded: the queue is a few lines the person typed
-    @unbounded
-
     fn send_queued() {
         if len(self.queue) == 0 || self.turn_running(self.current) {
             return;
@@ -2921,9 +2891,6 @@ locus Session {
     }
 
     /// The active step runs as a turn of the main thread with the brief as its prompt.
-    // @unbounded: two events per step of a plan
-    @unbounded
-
     /// Start the stage the run is at: every member of it not yet started, up
     /// to the session's fan-out, each as a turn of its own. Called again as
     /// members settle, until the stage has no member left to start.
@@ -3032,8 +2999,6 @@ locus Session {
     }
 
     /// One member of the stage, as a turn of whoever performs it, with the step's brief.
-    // @unbounded: one turn per member started
-    @unbounded
     fn start_member(id: String, k: Int) {
         let w = self.record.workflow_of(id);
         let mut r = self.record.run_of(id);
@@ -3666,9 +3631,6 @@ locus Session {
     }
 
     /// Run 2: the main thread answers inside the active step.
-    // @unbounded: two events per turn
-    @unbounded
-
     fn start_answer(id: String, n: Int) {
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
         let now = core::clock();
@@ -4574,8 +4536,6 @@ locus Session {
     /// `:prune`: the sessions nobody used, untitled or without a turn, are
     /// deleted at once; `:prune all` deletes every session. The open one and
     /// any with a turn running stay either way.
-    // @unbounded: one pass over the sessions, one removal each
-    @unbounded
     fn prune_command(all: Bool) {
         let n = self.record.conversations.len();
         let mut gone = 0;

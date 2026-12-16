@@ -204,8 +204,6 @@ locus Record {
 
     // ---- puts -----------------------------------------------------------------
 
-    // @unbounded: the record grows with the session, one row per thing that happened
-    @unbounded
     fn put_conversation(c: Conversation) {
         let i = self.index_of(c.id);
         if i < 0 {
@@ -215,8 +213,6 @@ locus Record {
         }
     }
 
-    // @unbounded: the record grows with the session, one row per thing that happened
-    @unbounded
     fn put_turn(t: Turn) {
         let i = self.turn_index(t.conv, t.n);
         if i < 0 {
@@ -226,8 +222,6 @@ locus Record {
         }
     }
 
-    // @unbounded: the record grows with the session, one row per thing that happened
-    @unbounded
     fn put_event(e: TurnEvent) {
         if self.loading {
             if e.turn != self.cur_turn || e.conv != self.cur_conv {
@@ -251,8 +245,6 @@ locus Record {
         }
     }
 
-    // @unbounded: one per revision of a session's workflow
-    @unbounded
     fn put_workflow(w: Workflow) {
         let n = self.workflows.len();
         let mut i = 0;
@@ -267,8 +259,6 @@ locus Record {
         self.workflows.push(w);
     }
 
-    // @unbounded: one per session
-    @unbounded
     fn put_run(r: Run) {
         let i = self.run_index(r.conv);
         if i < 0 {
@@ -278,8 +268,6 @@ locus Record {
         }
     }
 
-    // @unbounded: one per amendment proposed
-    @unbounded
     fn put_amendment(a: Amendment) {
         let i = self.amendment_index(a.id);
         if i < 0 {
@@ -289,8 +277,6 @@ locus Record {
         }
     }
 
-    // @unbounded: one per participant of a session
-    @unbounded
     fn put_participant(p: Participant) {
         let i = self.participant_index(p.conv, p.name);
         if i < 0 {
@@ -300,8 +286,6 @@ locus Record {
         }
     }
 
-    // @unbounded: one per sourced section a wearer of a session loaded
-    @unbounded
     fn put_load(l: HatLoad) {
         let i = self.load_index(l.conv, l.key);
         if i < 0 {
@@ -410,8 +394,6 @@ locus Record {
 
     /// The loading record turns to a turn: its seqs and positions are rebuilt
     /// from the log when the turn was met before, and begin empty otherwise.
-    // @unbounded: one pass over the log for a turn returned to, which is rare
-    @unbounded
     fn turn_to(conv: String, turn: Int) {
         self.cur_conv = conv;
         self.cur_turn = turn;

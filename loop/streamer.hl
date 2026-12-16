@@ -195,8 +195,6 @@ locus Streamer {
     }
 
     /// The listing a setup asked for, with each model's contract and window.
-    // @unbounded: one line per model the gateway lists
-    @unbounded
     fn on_setup(a: SetupAsk) {
         if a.kind == model::Wire::Cli {
             // the command run once on a probe: its first line of output is the proof

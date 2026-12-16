@@ -925,8 +925,6 @@ fn hats_unknown(s: Settings, names: String) -> String {
 }
 
 /// The hats a wearer has on, as layers of its system prompt, in the order worn.
-// @unbounded: a few hats' text
-@unbounded
 fn hats_layer(s: Settings, names: String) -> String {
     let mut out = "";
     for part in std::str::split(names, "+") {
@@ -939,8 +937,6 @@ fn hats_layer(s: Settings, names: String) -> String {
 }
 
 /// What the hats say, without the framing, for a screen.
-// @unbounded: a few hats' text
-@unbounded
 fn hats_words(s: Settings, names: String) -> String {
     let mut out = "";
     for part in std::str::split(names, "+") {

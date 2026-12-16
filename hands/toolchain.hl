@@ -206,8 +206,6 @@ fn doc_line(name: String, sig: String, said: String, members: String, named: Boo
 /// fence, then the prose. No topic lists the modules; a module lists its
 /// signatures (or everything, with `full`); a full name gives one entry
 /// whole; any other word searches the entry names.
-// @unbounded: one pass over the reference, the card capped by `clipped`
-@unbounded
 fn doc_card(text: String, asked: String, full: Bool) -> DocOut {
     let mut topic = asked;
     if len(topic) > 0 && !std::str::starts_with(topic, "std::")

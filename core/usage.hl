@@ -76,8 +76,6 @@ type WeekUsage {
 }
 
 /// The ledger of the last seven days folded per gateway.
-// @unbounded: one pass over a week of rows, a few per model call
-@unbounded
 fn week_usage(now: Time) -> WeekUsage {
     let mut out = WeekUsage { };
     let mut k = 6;

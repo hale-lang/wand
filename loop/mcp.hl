@@ -38,8 +38,6 @@ fn mcp_post(m: core::McpServer, method: String, params: String) -> (String, Stri
 }
 
 /// Every server's tools as the chat-completions wire wants them, one array.
-// @unbounded: one tool per row each server lists
-@unbounded
 fn mcp_tools(servers: String) -> McpTools {
     let b = std::json::Builder { };
     b.begin_array();
@@ -145,8 +143,6 @@ fn mcp_call(m: core::McpServer, wire: String, args: String) -> hands::Receipt {
 /// `<server>/<uri>` reads a resource (the argument has a `://`), and
 /// `<server>/<tool> {json}` calls a tool. The text that came back, or ""
 /// with the reason in the second value.
-// @unbounded: one piece of text per content row the server answers with
-@unbounded
 fn mcp_source(s: core::Settings, arg: String) -> (String, String) {
     let (name, rest0) = std::str::cut(arg, "/") or { (arg, "") };
     let rest = std::str::trim(rest0);
