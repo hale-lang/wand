@@ -555,6 +555,11 @@ const KB_JSON: String = """
       "text": "A hat's page. A hat is a file of sections, so its page has as many rows\nas the hat has sections, between the rows every hat has: a section's row\nis edited as one line, and saved empty the section goes.\n\nDeclares: HatRow, HAT_ROWS_ABOVE, hat_row, hat_add_row, hat_press, section_shown, hat_form, hat_edited"
      },
      {
+      "topic": "module/ui/keys.hl",
+      "title": "module ui/keys.hl",
+      "text": "The keys the screen reads. The terminal library names a key with a word\n(`enter`, `pgup`, `char`); these make that word one the compiler knows,\nand a character a byte literal (`b'j'`), so a key handler says which key\nit means.\n\nDeclares: Key, pressed, typed, ctrl, down, up"
+     },
+     {
       "topic": "module/ui/list.hl",
       "title": "module ui/list.hl",
       "text": "A listing: a title, column headings and a row for each thing, one of\nthem under the cursor. The lists of things kept (gateways, MCP servers,\nhats, kept participants) end with a row that adds one; the tables\n(agents, conversations) can be longer than the screen, and hold only the\nrows in view.\n\nDeclares: Shade, LISTING_ROWS, Listing, listing_room, window_first, listing_name, moved, draw_listing, GONE_FG, agents_listing, agent_cells, host_listing, host_cells, conversations_listing, conversation_cells, gateways_listing, mcps_listing, hats_listing, roster_listing"

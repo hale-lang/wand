@@ -58,12 +58,10 @@ fn listing_name(list: Listing, selected: Int) -> String {
 /// Where the cursor is after a key: down or `j`, up or `k`, within rows
 /// 0 through `last`; any other key leaves it where it was.
 fn moved(selected: Int, last: Int, e: tui::Event) -> Int {
-    let down = e.key == "down" || (e.key == "char" && e.ch == 106);
-    let up = e.key == "up" || (e.key == "char" && e.ch == 107);
-    if down && selected < last {
+    if down(e) && selected < last {
         return selected + 1;
     }
-    if up && selected > 0 {
+    if up(e) && selected > 0 {
         return selected - 1;
     }
     return selected;

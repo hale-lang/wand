@@ -328,7 +328,7 @@ fn screen_text(s: tui::Screen) -> String {
         let mut col = 0;
         while col < s.w {
             let cell = s.cells.get(row * s.w + col) or tui::Cell { };
-            if cell.ch != 32 && cell.ch != 0 {
+            if cell.ch != b' ' && cell.ch != 0 {
                 last = col;
             }
             col = col + 1;
