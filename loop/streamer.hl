@@ -862,6 +862,9 @@ locus Worker {
         if name.starts_with("Admin::") {
             return Performed { r: self.admin_dispatch(m, a, name, args) };
         }
+        if name.starts_with("Status::") && len(a.status.id) > 0 {
+            return Performed { r: self.declared(name, args) };
+        }
         let server = mcp_server_of(a.mcp, wire);
         let tool = std::str::trim_prefix(wire, server.name + "__");
         let steers = tool.starts_with("Admin__") || tool == "Desk__command";
@@ -1000,6 +1003,22 @@ locus Worker {
             std::str::trim(std::json::find_field_raw(answer, "noul")),
         ) or 0.0;
         return (if p >= SAFE { core::Allow::Allow } else { core::Allow::Deny }, p);
+    }
+
+    /// A status hand applied to the thread's record as this turn holds it: what
+    /// it did, at once, or why it was refused. The record is kept for the
+    /// turn's next status hand; the session applies the same to its own.
+    fn declared(name: String, args: String) -> hands::Receipt {
+        let d = declaration(name, args);
+        if len(d.op) == 0 {
+            return hands::Receipt { ok: false, content: "refused: " + name + " is no status hand" };
+        }
+        let e = core::declare(self.a.status, d, core::clock());
+        if len(e.why) > 0 {
+            return hands::Receipt { ok: false, content: "refused: " + e.why };
+        }
+        self.a.status = e.status;
+        return hands::Receipt { ok: true, content: core::declared_json(d, e) };
     }
 
     /// An admin hand: decoded and run by the Admin locus, except the gateway

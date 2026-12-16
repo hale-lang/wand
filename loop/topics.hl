@@ -68,6 +68,10 @@ type StreamAsk {
     purpose: model::Purpose = model::Purpose::Answer;
     /// Whether the session may steer other sessions and agents (the manage ring).
     manage: Bool = false;
+    /// The thread's status record as the turn begins, when it keeps one: its
+    /// status hands are applied to it as they come, so each says at once what
+    /// it did. The session applies the same declarations to its own.
+    status: core::Status = core::Status { };
 }
 
 topic StreamAsked {
