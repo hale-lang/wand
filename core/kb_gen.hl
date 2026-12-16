@@ -267,7 +267,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/prompts.hl",
       "title": "module core/prompts.hl",
-      "text": "The prompts the harness writes for its own threads: the admin, the\nplanner (a title, a plan, a replan, an analysis, a suggestion) and a\ncompaction. Written here so that what a model is told is in one place\nand tested; the session supplies what each reads.\n\nDeclares: admin_system, title_ask, plan_ask, replan_ask, compact_ask, analyze_system, suggest_system, main_system, compacted_preamble, reasoning_nudge, proposal_nudge, settle_nudge, budget_spent, probe_ask, left_out"
+      "text": "The prompts the harness writes for its own threads: the admin, the\nplanner (a title, a plan, a replan, an analysis, a suggestion) and a\ncompaction. Written here so that what a model is told is in one place\nand tested; the session supplies what each reads.\n\nDeclares: admin_system, title_ask, plan_ask, replan_ask, compact_ask, analyze_system, suggest_system, main_system, compacted_preamble, reasoning_nudge, proposal_nudge, settle_nudge, budget_spent, probe_ask, left_out, member_brief"
      },
      {
       "topic": "module/core/record.hl",
@@ -302,7 +302,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/spawn.hl",
       "title": "module core/spawn.hl",
-      "text": "How an agent is configured, in three layers, each overriding the one\nbelow: the user's settings file, then `--config <file>` (the spawn\nrecord a spawner composes), then individual flags with the last word.\nOne name per field across all three, so a flag is a setting is a config\nkey. A spawner that hands a record for the bulk and pins the few things\nthat must not drift as flags leaves the command line as the record of\nwhat it meant.\n\nDeclares: Launch, LegsConfig, Spawn, load_layers, flag_value, flag_present, apply_flags, allowed_tools, free_arg, shell_quoted, launch_agent, goal_outcome, last_reply"
+      "text": "How an agent is configured, in three layers, each overriding the one\nbelow: the user's settings file, then `--config <file>` (the spawn\nrecord a spawner composes), then individual flags with the last word.\nOne name per field across all three, so a flag is a setting is a config\nkey. A spawner that hands a record for the bulk and pins the few things\nthat must not drift as flags leaves the command line as the record of\nwhat it meant.\n\nDeclares: Launch, LegsConfig, Spawn, load_layers, flag_value, flag_present, apply_flags, allowed_tools, free_arg, shell_quoted, launch_agent, goal_outcome, last_reply, member_launch"
      },
      {
       "topic": "module/core/status.hl",

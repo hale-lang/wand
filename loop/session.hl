@@ -700,8 +700,7 @@ locus Session {
             self.say(":step done | :step fail");
             return;
         }
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
     }
 
     /// `/plan`, `/plan on`, `/plan off`: plan mode. Prompts go to the planner,
@@ -847,8 +846,7 @@ locus Session {
         if core::flow_chosen(w.id) {
             // a flow was chosen (/flow use): it runs from its first step
             let r = core::fresh_run(conv, w);
-            self.record.put_run(r);
-            self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+            self.save_run(r);
             self.plan_event(conv, "goal", "runs the flow " + w.id + "@" + to_string(w.revision));
             self.end_turn(
                 self.record.turn_index(conv, n),
@@ -944,6 +942,12 @@ locus Session {
         self.save_row(
             core::Row { kind: core::RowKind::Participant, at: core::clock(), participant: p },
         );
+    }
+
+    /// A run kept in the record and written to the session's log.
+    fn save_run(r: core::Run) {
+        self.record.put_run(r);
+        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
     }
 
     fn save_conversation(c: core::Conversation) {
@@ -2746,8 +2750,7 @@ locus Session {
         } else {
             core::reconcile_run(self.record.run_of(conv), prior, w)
         };
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
         self.plan_event(
             conv,
             "workflow",
@@ -3221,8 +3224,7 @@ locus Session {
             if k >= 0 {
                 r.turns.set(k, 0) or discard;
                 r.states.set(k, core::StepState::Pending) or discard;
-                self.record.put_run(r);
-                self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+                self.save_run(r);
             }
             self.start_step(id);
             return;
@@ -3262,8 +3264,7 @@ locus Session {
             }
             j = j + 1;
         }
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
     }
 
     /// The planner writes the plan for the goal.
@@ -3618,14 +3619,7 @@ locus Session {
         if at < 0 {
             let saved = core::participant_named(self.settings, name);
             if len(saved.name) > 0 {
-                let mut p = core::meta_default(id);
-                p.name = saved.name;
-                p.role = saved.role;
-                p.brief = saved.brief;
-                p.every_turns = saved.every_turns;
-                p.every_min = saved.every_min;
-                p.hat = saved.hat;
-                p.tools = saved.tools;
+                let mut p = core::meta_joining(id, saved.name, "", saved);
                 p.last_turn = self.record.turn_count(id);
                 p.last_at = core::clock();
                 self.save_participant(p);
@@ -3678,8 +3672,7 @@ locus Session {
         );
         r.states.set(k, core::StepState::Active) or discard;
         r.turns.set(k, turn) or discard;
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
         let i = self.record.index_of(id);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         c.step_turn = turn;
@@ -3733,24 +3726,21 @@ locus Session {
     fn delegate(id: String, k: Int, st: core::Step) {
         let mut r = self.record.run_of(id);
         let c = self.record.conversations.get(self.record.index_of(id)) or core::Conversation { };
-        // this process's id is in both names: two trees on one host each have a `c1`,
-        // and two children born at once in one tree each need a session file of their own
-        let me = to_string(std::process::pid());
-        let child = core::host_short() + "-" + me + "-" + id + "-s" + to_string(k + 1);
-        let mut l = core::Launch {
-            session: id + ".s" + to_string(k + 1) + "." + me,
-            id: child,
-            workspace: self.root,
-            mode: "goal",
-            identity: "member of " + id,
-            agents_dir: self.agents_root,
-            allowed: self.allowed,
-            admin: false,
-            parent: if len(self.agent) > 0 { self.agent } else { "person" },
-        };
-        l.brief = "Goal of the session that delegates this to you: " + c.goal
-            + "\nYour step, " + st.name + ": " + st.brief
-            + "\nDo the step in this tree and settle it with Work::done, saying what you found and what the next step needs to know.";
+        let l = core::member_launch(
+            core::host_short(),
+            std::process::pid(),
+            id,
+            k,
+            st,
+            c.goal,
+            core::Launch {
+                workspace: self.root,
+                agents_dir: self.agents_root,
+                allowed: self.allowed,
+                parent: if len(self.agent) > 0 { self.agent } else { "person" },
+            },
+        );
+        let child = l.id;
         let sp = core::Spawn { settings: self.settings, launch: l, has_settings: true };
         let why = core::launch_agent(
             std::env::arg(0),
@@ -3771,8 +3761,7 @@ locus Session {
         }
         r.states.set(k, core::StepState::Active) or discard;
         r.children.set(k, child) or discard;
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
         self.plan_event(id, "step", to_string(k + 1) + ". " + st.name + " delegated to " + child);
     }
 
@@ -3834,8 +3823,7 @@ locus Session {
         }
         self.record.conversations.set(i, c) or discard;
         self.save_conversation(c);
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
         if !failed && core::members_in(w, r, stage, core::StepState::Pending) > 0 {
             self.start_step(id); // the next members of the stage take the places freed
             return;
@@ -3849,8 +3837,7 @@ locus Session {
         if len(after.note) > 0 {
             self.plan_event(id, "route", after.note);
         }
-        self.record.put_run(r);
-        self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
+        self.save_run(r);
         let m = self.begin_turn(
             id,
             "plan",

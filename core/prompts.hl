@@ -184,3 +184,10 @@ fn left_out(from: Int) -> String {
         + " are left out of this request: it holds the newest messages, and this "
         + "conversation has more than it holds. /compact keeps a summary of them.";
 }
+
+/// What a child agent performing a step of a goal is first told.
+fn member_brief(goal: String, st: Step) -> String {
+    return "Goal of the session that delegates this to you: " + goal + "\nYour step, " + st.name
+        + ": " + st.brief
+        + "\nDo the step in this tree and settle it with Work::done, saying what you found and what the next step needs to know.";
+}
