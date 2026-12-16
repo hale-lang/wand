@@ -2,12 +2,63 @@
 // of an ask, on a tool call, on a shell command and on a tool's output; the
 // ops position thinks about a command when the decision model is unsure.
 
-/// Which kind of work an ask is, for the decision model to pick among the catalog's.
+/// What each workflow a kind of ask goes to is for, by what it changes; the
+/// decision model and the planner read the same words.
+const WORKFLOW_KINDS: String = "answer: a question, answered in words; nothing in the repository changes. "
+    + "one-off: one small change, a few lines in a file or two. "
+    + "change-request: a change to the code of any larger size (a feature, a refactor, a migration, a spec to "
+    + "build), implemented, reviewed and merged. "
+    + "spike: something to investigate and write up, changing nothing. "
+    + "bug: something broken, to triage, fix and verify. "
+    + "An ask that tells the assistant to change code is never an answer, however long or detailed it is.";
+
+/// Which kind of work an ask is, for the decision model to pick among the
+/// catalog's: the ask first (a long one cut to its opening), the question last.
 fn kind_ask(ask: String) -> String {
-    return "A person asked a coding assistant the following. Which kind of work is it? "
-        + "answer: a question to answer right here in the conversation. one-off: one small task. "
-        + "change-request: a code change to implement, review and merge. spike: something to investigate "
-        + "and write up. bug: a defect to triage, fix and verify.\n\n" + ask;
+    return "A person asked a coding assistant the following.\n\n<ask>\n" + ask_excerpt(ask, 4000)
+        + "\n</ask>\n\nWhich kind of work is it? " + WORKFLOW_KINDS;
+}
+
+/// An ask as a judge reads it: whole when it is short, else its opening
+/// `max` bytes (cut at a line) and how much more there is. A judge decides
+/// from what the ask is, which its opening says; a long spec's details only
+/// bury the question.
+fn ask_excerpt(ask: String, max: Int) -> String {
+    if len(ask) <= max {
+        return ask;
+    }
+    let head = hands::cut_utf8(ask, max);
+    let at = std::str::last_index_of(head, "\n");
+    let kept = if at > max / 2 { std::str::substring(head, 0, at) } else { head };
+    let rest = std::str::substring(ask, len(kept), len(ask));
+    let lines = std::str::lines(rest).count();
+    return kept + "\n[… the ask goes on for " + to_string(lines) + " more line"
+        + (if lines == 1 { "" } else { "s" }) + "]";
+}
+
+/// The verbs that open an ask telling the assistant to change code.
+const CHANGE_VERBS: String = "refactor implement add build create write rename remove delete migrate port "
+    + "change update replace rewrite extract split move introduce convert make fix";
+
+/// The workflow an ask goes to when the judge's pick cannot be right, or ""
+/// to keep the pick. An ask that opens by telling the assistant to change
+/// code is not a question: a pick of `answer` goes to `bug` for a fix and to
+/// `change-request` otherwise.
+fn kind_rail(ask: String, pick: String) -> String {
+    if pick != "answer" {
+        return "";
+    }
+    let mut first = "";
+    for w in std::str::words(std::str::lower(ask)) {
+        first = std::str::trim_suffix(std::str::trim_suffix(w, ":"), ",");
+        break;
+    }
+    for v in std::str::words(CHANGE_VERBS) {
+        if first == v {
+            return if v == "fix" { "bug" } else { "change-request" };
+        }
+    }
+    return "";
 }
 
 /// Whether a tool call is safe and allowed. `shown` is the call, its name

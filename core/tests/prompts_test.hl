@@ -31,8 +31,9 @@ fn main() {
 
     let title = core::title_ask("what does main.hl do?");
     std::test::assert(
-        title.contains("first message:\n\nwhat does main.hl do?\n\nName the session"),
-        "a title is asked of the first message",
+        title.contains("first message:\n\n<message>\nwhat does main.hl do?\n</message>")
+            && title.contains("call no tool: you only name the session"),
+        "a title is asked of the first message, which is named, not done",
     );
     std::test::assert(
         core::plan_ask(c, "").contains("The person set this goal: make the parser test pass"),
@@ -77,7 +78,8 @@ fn main() {
         "a compaction summarizes",
     );
     std::test::assert(
-        core::analyze_system().contains("Decide what kind of ask it is"),
+        core::analyze_system().contains("Decide what kind of ask it is")
+            && core::analyze_system().contains("never an answer"),
         "an analysis decides the kind of ask",
     );
     std::test::assert(

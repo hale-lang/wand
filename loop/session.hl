@@ -2310,6 +2310,9 @@ locus Session {
                 title = first;
             }
         }
+        if std::str::contains(title, "<") || std::str::contains(title, ">") {
+            title = ""; // a model that made a tool call of the ask: markup is no name
+        }
         let i = self.record.index_of(d.tag);
         let mut c = self.record.conversations.get(i) or core::Conversation { };
         if len(d.error) > 0 || len(title) == 0 {
@@ -3837,6 +3840,17 @@ locus Session {
         );
     }
 
+    /// What the person asked in a turn: the last thing they said in it.
+    fn asked_in(id: String, n: Int) -> String {
+        let mut ask = "";
+        for t in self.history(id, n) {
+            if t.role == "user" {
+                ask = t.content;
+            }
+        }
+        return ask;
+    }
+
     /// Who picks the workflow: the decision model when the backend has one,
     /// else the planner's reasoning role.
 
@@ -4112,8 +4126,15 @@ locus Session {
             let kind = std::json::find_string_field(json, "kind");
             why = std::json::find_string_field(json, "why");
             if len(json) > 0 && len(core::catalog_steps(self.settings, wf)) > 0 && wf != "dynamic" {
-                pick = wf;
-                ev.status = "picked " + wf + " (" + kind + ")";
+                let railed = core::kind_rail(self.asked_in(d.tag, d.turn), wf);
+                pick = if len(railed) > 0 { railed } else { wf };
+                ev.status = "picked " + pick + " (" + (
+                    if len(railed) > 0 {
+                        "the planner said " + wf + ", but the ask changes code"
+                    } else {
+                        kind
+                    }
+                ) + ")";
             } else {
                 ev.status = "unparsed → answer";
                 why = "the planner did not name a workflow; answering directly. It said: "
