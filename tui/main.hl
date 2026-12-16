@@ -244,12 +244,9 @@ locus Wand {
         roster_sel: Int = 0;
         open_rostered: String = "";
         open_person: String = "";
-        tool_sel: Int = 0;
-        /// Hands marked in the toolset pane, by name, comma-separated; a policy
-        /// key applies to all of them at once.
-        tool_marks: String = "";
-        /// Where a shift-extended range started; -1 when none is open.
-        tool_anchor: Int = -1;
+        /// The toolset pane's cursor and the hands marked in it; a policy key
+        /// applies to all of them at once.
+        marks: ui::ToolMarks = ui::ToolMarks { };
         /// The side column as last drawn, so a click can find its row.
         events_y: Int = 0;
         events_rows: Int = 0;
@@ -1093,7 +1090,6 @@ locus Wand {
 
     /// The separator between the transcript and the right column can be
     /// dragged; the wheel scrolls the transcript. x and y are 1-based cells.
-
     fn mouse(e: tui::Event, s: tui::Screen) {
         if self.view != View::Conversation {
             return;
@@ -1144,7 +1140,6 @@ locus Wand {
     /// A click selects what it lands on; a second click on the selected row
     /// opens it. In the toolset, shift-click extends the marked range and
     /// ctrl-click toggles one mark.
-
     fn click(e: tui::Event, sep: Int, side: Int) {
         let x0 = e.x - 1;
         let y0 = e.y - 1;
@@ -1171,25 +1166,20 @@ locus Wand {
             self.focus = ui::Focus::Tools;
             self.ask.set_focus(false);
             if e.shift {
-                let from = if self.tool_anchor < 0 { self.tool_sel } else { self.tool_anchor };
-                self.tool_anchor = from;
-                self.tool_sel = idx;
-                self.tool_marks = "";
-                self.mark_range(from, idx);
+                self.marks.extend_to(idx, self.shown_names());
                 return;
             }
             if e.ctrl {
-                self.tool_sel = idx;
-                self.toggle_mark(idx);
-                self.tool_anchor = -1;
+                self.marks.sel = idx;
+                self.marks.toggle(self.shown_names());
                 return;
             }
-            if was == ui::Focus::Tools && self.tool_sel == idx {
+            if was == ui::Focus::Tools && self.marks.sel == idx {
                 let _ = self.tools_pane_key(tui::Event { kind: "key", key: "enter" });
                 return;
             }
-            self.tool_sel = idx;
-            self.tool_anchor = -1;
+            self.marks.sel = idx;
+            self.marks.anchor = -1;
             return;
         }
         let event_row = y0 - (self.events_y + 1);
@@ -1212,7 +1202,6 @@ locus Wand {
     }
 
     /// The right column's width: dragged, else a third; none under 100 columns.
-
     fn side_width(w: Int) -> Int {
         if w < 100 {
             return 0;
@@ -1296,7 +1285,6 @@ locus Wand {
     }
 
     /// The command list of the open prompt's scope.
-
     fn scope_commands() -> String {
         return if self.line == ui::CommandLine::Wand {
             core::WAND_COMMANDS
@@ -1786,7 +1774,6 @@ locus Wand {
     }
 
     /// core::Step through this conversation's earlier prompts, newest first.
-
     fn recall(by: Int) {
         let n = self.entry_count(self.current);
         if n == 0 {
@@ -1843,7 +1830,6 @@ locus Wand {
     }
 
     /// The tokens this conversation has spent, every turn and thread.
-
     fn session_tokens(id: String) -> Int {
         let total = self.record.turns.len();
         let mut n = 0;
@@ -1953,7 +1939,6 @@ locus Wand {
     }
 
     /// One event in full. j and k step to the neighbours; t opens its turn.
-
     fn event_view_key(e: tui::Event) -> Bool {
         let n = self.conv_event_count(self.current);
         if ui::pressed(e, ui::Key::Esc) {
@@ -2014,7 +1999,6 @@ locus Wand {
     }
 
     /// How many events a session has, every turn and the plan.
-
     fn conv_event_count(id: String) -> Int {
         if id != self.index_conv || self.index_len != self.record.events.len()
             || self.pov != self.index_pov
@@ -2065,7 +2049,6 @@ locus Wand {
     }
 
     /// An event's position among its turn's events, for the turn view's selection.
-
     fn turn_event_position(ev: core::TurnEvent) -> Int {
         let n = self.record.event_count(ev.conv, ev.turn);
         let mut i = 0;
@@ -2083,40 +2066,25 @@ locus Wand {
     /// range, space marks, `*` marks all, `u` unmarks, and one key sets the
     /// policy of every marked hand (or the selected one): `a` ask,
     /// `d` declared, `x` denied, backspace back to the hand's default.
-
     fn tools_pane_key(e: tui::Event) -> Bool {
         let n = self.shown_len();
         if n == 0 {
             return false;
         }
-        if ui::down(e) {
-            let from = self.tool_sel;
-            if self.tool_sel + 1 < n {
-                self.tool_sel = self.tool_sel + 1;
-            }
-            self.extend_or_drop(e.shift, from);
-            return false;
-        }
-        if ui::up(e) {
-            let from = self.tool_sel;
-            if self.tool_sel > 0 {
-                self.tool_sel = self.tool_sel - 1;
-            }
-            self.extend_or_drop(e.shift, from);
+        if ui::down(e) || ui::up(e) {
+            self.marks.moved(if ui::down(e) { 1 } else { -1 }, self.shown_names(), e.shift);
             return false;
         }
         if ui::typed(e, b' ') {
-            self.toggle_mark(self.tool_sel);
-            self.tool_anchor = -1;
+            self.marks.toggle(self.shown_names());
             return false;
         }
         if ui::typed(e, b'*') {
-            self.mark_range(0, n - 1);
+            self.marks.mark_all(self.shown_names());
             return false;
         }
         if ui::typed(e, b'u') {
-            self.tool_marks = "";
-            self.tool_anchor = -1;
+            self.marks.clear();
             return false;
         }
         if ui::typed(e, b'a') {
@@ -2137,11 +2105,11 @@ locus Wand {
         }
         if ui::pressed(e, ui::Key::Enter) {
             if self.showing_admin() {
-                let t = self.shown_tool(self.tool_sel);
+                let t = self.shown_tool(self.marks.sel);
                 self.say_flash(t.name + ": " + t.about);
                 return false;
             }
-            let t = self.tools.get(self.tool_sel) or core::Tool { };
+            let t = self.tools.get(self.marks.sel) or core::Tool { };
             self.open_tool = t.name;
             self.back = View::Conversation;
             self.open_form(View::Tool);
@@ -2149,81 +2117,8 @@ locus Wand {
         return false;
     }
 
-    /// After a move: with shift held the marks are exactly the range from the
-    /// anchor to the cursor, so moving back shrinks it; without shift the
-    /// marks are dropped, as a plain arrow drops a selection in any list.
-
-    fn extend_or_drop(shift: Bool, from: Int) {
-        if !shift {
-            self.tool_anchor = -1;
-            self.tool_marks = "";
-            return;
-        }
-        if self.tool_anchor < 0 {
-            self.tool_anchor = from;
-        }
-        self.tool_marks = "";
-        self.mark_range(self.tool_anchor, self.tool_sel);
-    }
-
-    fn is_marked(name: String) -> Bool {
-        return len(self.tool_marks) > 0 && hands::name_in(self.tool_marks, name);
-    }
-
-    fn marked_count() -> Int {
-        if len(self.tool_marks) == 0 {
-            return 0;
-        }
-        let mut n = 0;
-        for part in std::str::split(self.tool_marks, ",") {
-            if len(part) > 0 {
-                n = n + 1;
-            }
-        }
-        return n;
-    }
-
-    // @unbounded: the mark list is a few dozen names at most, one per hand
-    @unbounded
-
-    fn mark_range(a: Int, b: Int) {
-        let lo = if a < b { a } else { b };
-        let hi = if a < b { b } else { a };
-        let mut i = lo;
-        while i <= hi {
-            let t = self.shown_tool(i);
-            if !self.is_marked(t.name) {
-                self.tool_marks = if len(self.tool_marks) == 0 {
-                    t.name
-                } else {
-                    self.tool_marks + "," + t.name
-                };
-            }
-            i = i + 1;
-        }
-    }
-
-    // @unbounded: the mark list is a few dozen names at most, one per hand
-    @unbounded
-
-    fn toggle_mark(i: Int) {
-        let t = self.shown_tool(i);
-        if !self.is_marked(t.name) {
-            self.mark_range(i, i);
-            return;
-        }
-        let mut out = "";
-        for part in std::str::split(self.tool_marks, ",") {
-            if len(part) > 0 && part != t.name {
-                out = if len(out) == 0 { part } else { out + "," + part };
-            }
-        }
-        self.tool_marks = out;
-    }
-
     /// The policy of every marked hand, or of the selected hand when none is
     /// marked, set and saved in one write. "" clears the override.
-
     fn set_policy_here(word: String) {
         if self.showing_admin() {
             self.say_flash(
@@ -2246,8 +2141,8 @@ locus Wand {
             while k < self.tools.len() {
                 let t = self.tools.get(k) or core::Tool { };
                 if hands::wired(t.name)
-                    && ((len(self.tool_marks) > 0 && self.is_marked(t.name))
-                            || (len(self.tool_marks) == 0 && k == self.tool_sel))
+                    && ((self.marks.count() > 0 && self.marks.is_marked(t.name))
+                            || (self.marks.count() == 0 && k == self.marks.sel))
                 {
                     spec = spec + (if len(spec) > 0 { " " } else { "" })
                         + (if word == "denied" { "-" } else { "+" }) + t.name;
@@ -2260,13 +2155,15 @@ locus Wand {
             return;
         }
         let n = self.tools.len();
-        let any_marked = len(self.tool_marks) > 0;
+        let any_marked = self.marks.count() > 0;
         let mut next = self.settings;
         let mut count = 0;
         let mut i = 0;
         while i < n {
             let t = self.tools.get(i) or core::Tool { };
-            if (any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel) {
+            if (any_marked && self.marks.is_marked(t.name))
+                || (!any_marked && i == self.marks.sel)
+            {
                 let mut row = core::tool_setting(next, t.name);
                 row.policy = core::Policy::parse(word); // "" gives the hand its default back
                 next = core::with_tool(next, row);
@@ -2285,7 +2182,9 @@ locus Wand {
         i = 0;
         while i < n {
             let t = self.tools.get(i) or core::Tool { };
-            if ((any_marked && self.is_marked(t.name)) || (!any_marked && i == self.tool_sel))
+            if (
+                (any_marked && self.marks.is_marked(t.name)) || (!any_marked && i == self.marks.sel)
+            )
                 && !(hands::wired(t.name) || t.family == "mcp")
             {
                 unwired = unwired + 1;
@@ -2325,7 +2224,6 @@ locus Wand {
     // ---- workflows -------------------------------------------------------------
 
     /// A session's workflow at its latest revision.
-
     fn workflow_key(e: tui::Event) -> Bool {
         if ui::pressed(e, ui::Key::Esc) {
             self.view = self.back;
@@ -2535,7 +2433,6 @@ locus Wand {
     }
 
     /// The themes defined on the fly, as ` name name`.
-
     fn defined_themes() -> String {
         let mut out = "";
         for t in self.settings.themes {
@@ -2566,7 +2463,6 @@ locus Wand {
     }
 
     /// Leave the walk: to a session when there is one, else make the first.
-
     fn close_setup() {
         self.editing = false;
         self.edit.set_focus(false);
@@ -2584,7 +2480,6 @@ locus Wand {
     }
 
     /// The options of a step with a list, space-separated; "" when the step has none.
-
     fn setup_options() -> String {
         return core::setup_options(self.setup.step, self.defined_themes());
     }
@@ -2721,7 +2616,6 @@ locus Wand {
     }
 
     /// Start editing the address or the key slot.
-
     fn setup_edit(st: core::SetupStep) {
         self.edit.set_value(
             if st == core::SetupStep::Address {
@@ -2735,7 +2629,6 @@ locus Wand {
     }
 
     /// Ask the streamer for the gateway's listing.
-
     fn setup_test() {
         if len(self.settings.base) == 0 {
             self.say_flash("no address yet");
@@ -2748,7 +2641,6 @@ locus Wand {
     }
 
     /// The listing came back: the roles bind from it, and the test step reads ok.
-
     // @unbounded: one listing per test asked for, a line of model ids
     @unbounded
     fn on_models(l: core::ModelsListing) {
@@ -2819,7 +2711,6 @@ locus Wand {
     }
 
     /// Where the highlight starts on a step: on what is set now.
-
     fn setup_pick_for(step: core::SetupStep) -> Int {
         return core::setup_pick(self.settings, step, self.defined_themes());
     }
@@ -2843,7 +2734,6 @@ locus Wand {
 
     /// `/admin` switches the session to the admin position; `/admin off`
     /// switches it back. Persistent: it is a field of the session.
-
     fn set_roots(text: String) {
         let (verb, rest) = std::str::cut(std::str::trim(text), " ") or {
             (std::str::trim(text), "")
@@ -2921,7 +2811,6 @@ locus Wand {
     }
 
     /// The approve mode: a word, or the next one in the cycle ask → auto → all.
-
     fn set_approve(word: String) {
         let w = std::str::trim(word);
         let next = if len(w) > 0 {
@@ -2949,7 +2838,6 @@ locus Wand {
     /// answers everything, `auto` everything but the ops position's own asks.
     /// Called when an ask arrives and when the mode changes, so a change made
     /// while a turn runs reaches the ask that is waiting and every later one.
-
     fn refresh_offer() {
         let c = self.record.conversations.get(
             self.record.index_of(self.current),
@@ -2984,7 +2872,6 @@ locus Wand {
     }
 
     /// Open a form view (config of a conversation, or the global settings).
-
     fn open_form(which: View) {
         if self.view != View::Config && self.view != View::Settings && self.view != View::Tool {
             self.back = self.view;
@@ -3773,7 +3660,6 @@ locus Wand {
     }
 
     /// The id of the `k`th visible conversation, or "".
-
     fn visible_id(k: Int) -> String {
         let n = self.record.conversations.len();
         let mut seen = 0;
@@ -3963,7 +3849,6 @@ locus Wand {
     /// transcript on the left and, on the right, the turns above the toolset.
     /// Below, the prompt line. On a narrow terminal the right column is
     /// dropped; tab still reaches it.
-
     fn draw_conversation(s: tui::Screen, y: Int, w: Int, h: Int) {
         let i = self.record.index_of(self.current);
         let c = self.record.conversations.get(i) or core::Conversation {
@@ -5537,7 +5422,6 @@ locus Wand {
 
     /// How long the model has been thinking on the turn's open round, as
     /// text; "" when no round is open.
-
     fn open_round_since(id: String, n: Int) -> String {
         let total = self.record.events.len();
         let mut k = 0;
@@ -5556,7 +5440,6 @@ locus Wand {
     }
 
     /// How many tool calls a turn has made.
-
     fn turn_calls(id: String, n: Int) -> Int {
         let total = self.record.events.len();
         let mut count = 0;
@@ -5572,7 +5455,6 @@ locus Wand {
     }
 
     /// What a reply line says before any text has arrived.
-
     fn waiting_text(e: core::TurnEvent) -> String {
         if self.agent_down
             && (std::str::starts_with(e.status, "thinking") || e.status == "streaming")
@@ -5602,7 +5484,6 @@ locus Wand {
 
     /// The session's event log: everything that happened, in order, one
     /// colored line each. Follows the tail until a row is selected.
-
     fn draw_events_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
         let pal = self.pal_of("events");
         let n = self.conv_event_count(self.current);
@@ -5646,7 +5527,7 @@ locus Wand {
         let pal = self.pal_of("tools");
         let admin = self.showing_admin();
         let n = self.shown_len();
-        let marked = self.marked_count();
+        let marked = self.marks.count();
         let to = self.pov_person();
         let focused = self.focus == ui::Focus::Tools;
         let title = ui::tools_title(n, marked, admin, self.settings.approve, to, focused);
@@ -5684,8 +5565,8 @@ locus Wand {
         }
         let rows = h - 1;
         let mut first = 0;
-        if self.tool_sel >= rows {
-            first = self.tool_sel - rows + 1;
+        if self.marks.sel >= rows {
+            first = self.marks.sel - rows + 1;
         }
         self.tools_y = y;
         self.tools_rows = rows;
@@ -5707,7 +5588,7 @@ locus Wand {
                     self.settings.approve,
                     to,
                 ),
-                marked: self.is_marked(t.name),
+                marked: self.marks.is_marked(t.name),
                 busy: busy.at(at) or false,
                 calls: counts.at(at) or 0,
                 last: last.at(at) or core::EPOCH,
@@ -5721,7 +5602,7 @@ locus Wand {
             rows,
             lines,
             first,
-            if focused { self.tool_sel } else { -1 },
+            if focused { self.marks.sel } else { -1 },
             self.ticks,
             core::clock(),
             pal,
@@ -5729,7 +5610,6 @@ locus Wand {
     }
 
     /// Whether the toolset pane shows the admin's hands: the session is in admin.
-
     fn showing_admin() -> Bool {
         let c = self.record.conversations.get(
             self.record.index_of(self.current),
@@ -5741,6 +5621,15 @@ locus Wand {
         return if self.showing_admin() { self.admin_tools.len() } else { self.tools.len() };
     }
 
+    /// The names of the hands the toolset pane shows, in order.
+    fn shown_names() -> bounded[String; 256] {
+        let mut out: bounded[String; 256] = [];
+        for i in 0..self.shown_len() {
+            out.push(self.shown_tool(i).name) or { break; };
+        }
+        return out;
+    }
+
     fn shown_tool(i: Int) -> core::Tool {
         return if self.showing_admin() {
             self.admin_tools.get(i) or core::Tool { }
@@ -5750,7 +5639,6 @@ locus Wand {
     }
 
     /// A hand's position in the toolset, by name; -1 when it is not listed.
-
     fn tool_index(name: String) -> Int {
         let n = self.shown_len();
         let mut i = 0;
@@ -5766,7 +5654,6 @@ locus Wand {
 
     /// One turn, in full: its events as a table, the selected event's detail
     /// below it.
-
     fn draw_turn(s: tui::Screen, y: Int, w: Int, h: Int) {
         let t = self.record.turn_of(self.current, self.open_turn);
         let n = self.record.event_count(t.conv, t.n);
@@ -5782,7 +5669,6 @@ locus Wand {
     }
 
     /// The commands the typed prefix matches, under the prompt line.
-
     fn draw_palette(s: tui::Screen, y: Int, w: Int) {
         let typed = std::str::trim(self.prompt_input.value);
         let (word, _) = std::str::cut(typed, " ") or { (typed, "") };
@@ -5877,7 +5763,6 @@ locus Wand {
     // ---- helpers -------------------------------------------------------------
 
     /// The transcript's text column, in cells, for the current layout.
-
     fn transcript_width(s: tui::Screen) -> Int {
         let w = s.w;
         let log_w = w - self.side_width(w);
@@ -5886,7 +5771,6 @@ locus Wand {
 
     /// The transcript's height in visual lines once every entry is wrapped
     /// to `width`, with a blank line after each entry.
-
     fn transcript_lines(id: String, width: Int) -> Int {
         let n = self.transcript_count(id);
         let mut total = 0;
@@ -6005,7 +5889,6 @@ locus Wand {
 
     /// The transcript is the log in reading order: for each turn, the prompt,
     /// then the tool calls as they were made, then the reply.
-
     fn transcript_count(id: String) -> Int {
         if id == self.index_conv && self.index_len == self.record.events.len()
             && self.pov == self.index_pov
