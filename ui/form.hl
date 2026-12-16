@@ -127,6 +127,14 @@ fn refused(why: String) -> Edited {
     return Edited { why: why };
 }
 
+/// An edit that adds or replaces a `kind` named `name`: `next` is `base` with
+/// it in, refused when `base` has no room for one more (a rename's base is
+/// the settings without the old name, so a rename is never one more).
+fn kept(base: core::Settings, kind: core::Kept, name: String, next: core::Settings) -> Edited {
+    let full = core::no_room(base, kind, name);
+    return if len(full) > 0 { refused(full) } else { Edited { settings: next, name: name } };
+}
+
 /// What an edit on a page says to the agent, for a page whose subject is
 /// the agent's to change: the line, as a person could have typed it, or
 /// why nothing is said.

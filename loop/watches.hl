@@ -98,7 +98,10 @@ locus Watches {
         let mut why = "";
         if next.watches.count() != kept.watches.count() {
             why = self.write(next);
-            hands::ask_stop(self.root, "watch-" + name);
+            let stop = hands::ask_stop(self.root, "watch-" + name);
+            if len(why) == 0 {
+                why = stop;
+            }
         }
         self.drop(name);
         return why;

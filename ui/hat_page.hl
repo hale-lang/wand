@@ -143,16 +143,16 @@ fn hat_edited(s: core::Settings, name: String, row: HatRow, typed: String) -> Ed
             return Edited { settings: core::copy_settings(s), name: name };
         }
         if len(name) == 0 {
-            return Edited { settings: core::with_hat(s, core::Hat { name: word }), name: word };
+            return kept(s, core::Kept::Hat, word, core::with_hat(s, core::Hat { name: word }));
         }
         // renamed, it is the same hat under its new name
-        return Edited {
-            settings: core::with_hat(
-                core::without_hat(s, name),
-                core::Hat { name: word, text: hat.text, role: hat.role },
-            ),
-            name: word,
-        };
+        let without = core::without_hat(s, name);
+        return kept(
+            without,
+            core::Kept::Hat,
+            word,
+            core::with_hat(without, core::Hat { name: word, text: hat.text, role: hat.role }),
+        );
     }
     if len(name) == 0 {
         return refused("name the hat first");
@@ -187,5 +187,5 @@ fn hat_edited(s: core::Settings, name: String, row: HatRow, typed: String) -> Ed
             return refused("that row is not typed into");
         },
     }
-    return Edited { settings: core::with_hat(s, hat), name: name };
+    return kept(s, core::Kept::Hat, name, core::with_hat(s, hat));
 }

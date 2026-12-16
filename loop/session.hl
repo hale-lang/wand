@@ -315,9 +315,6 @@ locus Session {
         self.say("parallel: " + to_string(n) + " members of a stage at once");
     }
 
-    /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
-    /// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
-    /// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
     /// `/watch <name> <seconds> <Admin::row> [json]` keeps an admin read row's
     /// answer fresh for a `watch[name]` pane; `/watch drop <name>`; alone it lists.
     fn watch_command(rest: String) {
@@ -376,7 +373,11 @@ locus Session {
             if e.conv == conv && e.kind == core::EventKind::Call && e.status == "running"
                 && !turns.contains(f",{e.turn},")
             {
-                hands::ask_stop(self.root, conv + "-" + to_string(e.turn));
+                let why = hands::ask_stop(self.root, conv + "-" + to_string(e.turn));
+                if len(why) > 0 {
+                    self.say(why);
+                    return;
+                }
                 turns = turns + f"{e.turn},";
                 stopped = stopped + 1;
             }
@@ -512,6 +513,9 @@ locus Session {
         }
     }
 
+    /// `/meta`: the session's participants. Alone it lists them; `on|off [name]`
+    /// (meta by default; `on` adds meta the first time), `add <name>: <brief>`,
+    /// `every <name> <turns> [<min>]`, `role <name> <role>`, `now [name]`, `drop <name>`.
     fn meta_command(conv: String, rest: String) {
         if len(conv) == 0 {
             self.say("no session selected");
@@ -625,6 +629,11 @@ locus Session {
                 );
                 return;
             }
+            let full = core::no_room(self.settings, core::Kept::Flow, std::str::trim(name));
+            if len(full) > 0 {
+                self.say(full);
+                return;
+            }
             let s = core::with_flow(
                 self.settings,
                 core::Flow { name: std::str::trim(name), text: core::steps_text(parsed.steps) },
@@ -695,8 +704,6 @@ locus Session {
         self.save_row(core::Row { kind: core::RowKind::Run, at: core::clock(), run: r });
     }
 
-    /// `/ui theme <name>`, `/ui layout side|stack`, `/ui side left|right`.
-
     /// `/plan`, `/plan on`, `/plan off`: plan mode. Prompts go to the planner,
     /// which shapes the team and the workflow with the person and proposes
     /// what it would change; nothing it proposes takes effect unreviewed.
@@ -735,6 +742,9 @@ locus Session {
         });
     }
 
+    /// `/admin`, `/admin on`, `/admin off`: admin mode, where prompts go to
+    /// the admin thread, which reconfigures the harness in conversation.
+    /// Admin mode and plan mode exclude each other.
     fn admin_command(conv: String, text: String) {
         if len(conv) == 0 {
             self.say("no session selected");
@@ -1549,6 +1559,11 @@ locus Session {
             self.say(p.name + " is built in; nothing to save");
             return;
         }
+        let full = core::no_room(self.settings, core::Kept::Participant, p.name);
+        if len(full) > 0 {
+            self.say(full);
+            return;
+        }
         let why = core::save_settings(core::with_participant(self.settings, core::meta_kept(p)));
         if len(why) > 0 {
             self.say(why);
@@ -1741,6 +1756,9 @@ locus Session {
         return p;
     }
 
+    /// A person's prompt begins a turn: an entry, one streamed model call
+    /// with the conversation so far, and an exit that fills as the deltas
+    /// arrive. With no backend the turn says so.
     // @unbounded: one entry and one turn per prompt the person sends
     @unbounded
     fn make_turn(prompt: String) {
@@ -1813,6 +1831,13 @@ locus Session {
             }
         }
         return false;
+    }
+
+    /// A turn of a fenced stage stopped: its cancel file written, or why it could not be said.
+    fn stop_turn(id: String, turn: Int) {
+        std::io::fs::write_file(cancel_file(self.root, id, turn), "cancel") or {
+            self.say("cannot stop turn " + to_string(turn) + ": " + err.kind);
+        };
     }
 
     fn cancel_turn(id: String) {
@@ -1897,11 +1922,15 @@ locus Session {
                 }) or discard;
             }
         }
+        let from = self.earliest_kept(id, upto, c.compacted, true);
+        if from > 0 {
+            out.push(model::Turn { role: "system", content: core::left_out(from) }) or discard;
+        }
         let mut k = 0;
         while k < total {
             let e = self.record.events.get(k) or core::TurnEvent { };
             k = k + 1;
-            if e.conv != id || e.turn > upto || e.turn <= c.compacted {
+            if e.conv != id || e.turn > upto || e.turn <= c.compacted || e.turn < from {
                 continue;
             }
             if self.turn_is_admin(id, e.turn) {
@@ -1915,6 +1944,34 @@ locus Session {
             }
         }
         return out;
+    }
+
+    /// The first turn a request can hold: the newest turns are kept, and when
+    /// the messages since compaction outnumber what a request holds (less two,
+    /// for the summary and the note of what is left out), the oldest go; 0
+    /// when every one fits. `asides` leaves the admin's and check-in turns out
+    /// of the count, as history_main leaves them out of the request.
+    fn earliest_kept(id: String, upto: Int, compacted: Int, asides: Bool) -> Int {
+        let room = 254;
+        let mut count = 0;
+        let mut k = self.record.events.len();
+        while k > 0 {
+            k = k - 1;
+            let e = self.record.events.get(k) or core::TurnEvent { };
+            if e.conv != id || e.turn > upto || e.turn <= compacted {
+                continue;
+            }
+            let said = e.kind == core::EventKind::Entry
+                || (e.kind == core::EventKind::Exit && e.status == "done");
+            if !said || (asides && self.turn_is_admin(id, e.turn)) {
+                continue;
+            }
+            count = count + 1;
+            if count > room {
+                return e.turn + 1;
+            }
+        }
+        return 0;
     }
 
     /// Whether a turn was an aside from the main thread's conversation: the
@@ -2496,12 +2553,16 @@ locus Session {
                 }) or discard;
             }
         }
+        let from = self.earliest_kept(id, upto, c.compacted, false);
+        if from > 0 {
+            out.push(model::Turn { role: "system", content: core::left_out(from) }) or discard;
+        }
         let total = self.record.events.len();
         let mut k = 0;
         while k < total {
             let e = self.record.events.get(k) or core::TurnEvent { };
             k = k + 1;
-            if e.conv != id || e.turn > upto || e.turn <= c.compacted {
+            if e.conv != id || e.turn > upto || e.turn <= c.compacted || e.turn < from {
                 continue;
             }
             if e.kind == core::EventKind::Entry {
@@ -3186,7 +3247,7 @@ locus Session {
             let running = r.turns.at(j) or 0;
             let child = r.children.at(j) or "";
             if running > 0 {
-                std::io::fs::write_file(cancel_file(self.root, id, running), "cancel") or discard;
+                self.stop_turn(id, running);
                 r.turns.set(j, 0) or discard;
             }
             if len(child) > 0 {
@@ -3756,7 +3817,7 @@ locus Session {
             let fence = core::fenced(w, r, k);
             r = fence.run;
             for turn in fence.cancel_turns {
-                std::io::fs::write_file(cancel_file(self.root, id, turn), "cancel") or discard;
+                self.stop_turn(id, turn);
             }
             for child in fence.stop_children {
                 let rec = core::read_record(self.agents_root, child);

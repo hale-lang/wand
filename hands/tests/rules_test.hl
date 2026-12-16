@@ -8,6 +8,23 @@ fn outside(command: String) -> String {
 }
 
 fn main() {
+    // a command longer than the words read is not vouched for: a path past
+    // them is not seen, so the command goes to the person
+    let mut padded = "echo";
+    for _ in 0..300 {
+        padded = padded + " x";
+    }
+    std::test::assert(
+        len(outside(padded + " ~/.ssh/id_rsa")) > 0,
+        "a path hidden past the words read",
+    );
+    std::test::assert(hands::covered_by_hand("cat" + padded) == "", "and no typed hand covers it");
+    std::test::assert_eq_str(
+        outside("echo x y z"),
+        "",
+        "a short command inside the tree is still fine",
+    );
+
     // patterns, inline code and comments are not paths
     std::test::assert(
         outside("sed -n '/<pre id=\"probe\">/,/<\\/pre>/p' index.html") == "",

@@ -177,11 +177,15 @@ fn stop_file(root: String, key: String) -> String {
     return root + "/.wand/cancel/" + key + ".stop";
 }
 
-/// Ask for the command running under a key to stop.
-fn ask_stop(root: String, key: String) {
+/// Ask for the command running under a key to stop; "" when asked, else why
+/// it could not be (the directories may exist already; the file must be written).
+fn ask_stop(root: String, key: String) -> String {
     std::io::fs::mkdir(root + "/.wand") or discard;
     std::io::fs::mkdir(root + "/.wand/cancel") or discard;
-    std::io::fs::write_file(stop_file(root, key), "stop") or discard;
+    std::io::fs::write_file(stop_file(root, key), "stop") or {
+        return "cannot ask " + key + " to stop: " + err.kind;
+    };
+    return "";
 }
 
 /// The first line of a newline-separated argv: the program.

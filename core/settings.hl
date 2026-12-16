@@ -249,6 +249,92 @@ fn tool_option(s: Settings, tool: String, key: String) -> String {
     return "";
 }
 
+/// A list of the settings a person adds to by name. Each holds a fixed
+/// number, the bound of its type, and adding past it would drop the new one.
+@wire_case(snake)
+type Kept = enum {
+    Hat,
+    Flow,
+    Mcp,
+    Endpoint,
+    Theme,
+    Profile,
+    Participant,
+    Tool,
+    Other(String) `json:",other"`
+};
+
+/// Why the settings have no room for one more `kind` named `name`, or ""
+/// when they have room, or already hold one of that name (an edit replaces
+/// it). A caller asks before it adds, so a full list is said, not dropped.
+fn no_room(s: Settings, kind: Kept, name: String) -> String {
+    let mut names = ",";
+    let mut count = 0;
+    let (cap, what) = match kind {
+        .Hat -> {
+            for x in s.hats {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (32, "hats")
+        },
+        .Flow -> {
+            for x in s.flows {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (16, "flows")
+        },
+        .Mcp -> {
+            for x in s.mcp {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (8, "MCP servers")
+        },
+        .Endpoint -> {
+            for x in s.endpoints {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (8, "gateways")
+        },
+        .Theme -> {
+            for x in s.themes {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (16, "themes")
+        },
+        .Profile -> {
+            for x in s.profiles {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (16, "profiles")
+        },
+        .Participant -> {
+            for x in s.participants {
+                names = names + x.name + ",";
+                count = count + 1;
+            }
+            (16, "participants in the roster")
+        },
+        .Tool -> {
+            for x in s.tools {
+                names = names + x.tool + ",";
+                count = count + 1;
+            }
+            (64, "hand settings")
+        },
+        _ -> (0, ""),
+    };
+    if len(what) == 0 || names.contains("," + name + ",") || count < cap {
+        return "";
+    }
+    return "the settings hold at most " + to_string(cap) + " " + what + "; remove one first";
+}
+
 /// The settings with one hand's row replaced (an empty row removes it).
 fn with_tool(s: Settings, row: ToolSetting) -> Settings {
     let mut out = copy_settings(s);

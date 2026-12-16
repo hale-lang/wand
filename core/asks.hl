@@ -7,8 +7,9 @@ locus Asks {
     params {
         /// The call shown to the person; its mailbox path is "" when none waits.
         pending: ToolCalled = ToolCalled { };
-        /// The calls behind it, oldest first.
-        queue: bounded[ToolCalled; 8];
+        /// The calls behind it, oldest first: as many as the members of a stage
+        /// that may run at once (`parallel` is at most 32), so none is dropped.
+        queue: bounded[ToolCalled; 32];
     }
 
     /// Whether a call waits.
@@ -55,7 +56,7 @@ locus Asks {
     /// Every call of turn `n` dropped, as when the turn is cancelled. True
     /// when another became pending.
     fn drop_turn(n: Int) -> Bool {
-        let mut keep: bounded[ToolCalled; 8] = [];
+        let mut keep: bounded[ToolCalled; 32] = [];
         for q in self.queue {
             if q.turn != n {
                 keep.push(q) or discard;
@@ -79,8 +80,8 @@ locus Asks {
     }
 
     /// Every waiting call, the pending one first.
-    fn all() -> bounded[ToolCalled; 9] {
-        let mut out: bounded[ToolCalled; 9] = [];
+    fn all() -> bounded[ToolCalled; 33] {
+        let mut out: bounded[ToolCalled; 33] = [];
         if self.waiting() {
             out.push(self.pending) or discard;
         }
@@ -98,8 +99,8 @@ locus Asks {
 }
 
 /// The calls without the one whose mailbox is `path`.
-fn without(list: bounded[ToolCalled; 8], path: String) -> bounded[ToolCalled; 8] {
-    let mut out: bounded[ToolCalled; 8] = [];
+fn without(list: bounded[ToolCalled; 32], path: String) -> bounded[ToolCalled; 32] {
+    let mut out: bounded[ToolCalled; 32] = [];
     for t in list {
         if t.ask_path != path {
             out.push(t) or { break; };

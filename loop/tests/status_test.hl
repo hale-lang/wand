@@ -20,7 +20,7 @@ fn main() {
     );
 
     // a call waiting on the person is a gate in the record of the thread that made it
-    let mut waiting: bounded[core::ToolCalled; 9] = [];
+    let mut waiting: bounded[core::ToolCalled; 33] = [];
     waiting.push(core::ToolCalled { name: "Ops::exec", ask_path: "p1", thread: "main" }) or discard;
     let gated = st.ask_gates(waiting, now);
     std::test::assert(gated.count() == 1, "main's record gains a gate");
@@ -29,7 +29,7 @@ fn main() {
         "Ops::exec waits for your yes or no",
         "naming the call",
     );
-    let none: bounded[core::ToolCalled; 9] = [];
+    let none: bounded[core::ToolCalled; 33] = [];
     std::test::assert(
         st.ask_gates(none, now).count() == 1
             && len(core::field_of(st.of("main"), "asks").text) == 0,

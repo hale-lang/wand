@@ -52,5 +52,5 @@ fn tool_edited(s: core::Settings, tool: String, row: ToolRow, typed: String) -> 
             setting.options = value;
         },
     }
-    return Edited { settings: core::with_tool(s, setting), name: tool };
+    return kept(s, core::Kept::Tool, tool, core::with_tool(s, setting));
 }
