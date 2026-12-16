@@ -351,6 +351,12 @@ same rows (`Admin::team_show`, `Admin::propose_team`,
 `Admin::propose_plan`, `Admin::propose_flow`) let another harness propose,
 and you still review.
 
+**Large change requests.** With the setting `plan_large` set (off by
+default), a change request at least that many characters long goes to the
+planner before any work starts: it proposes a team and a plan, stages side
+by side where the work allows, and you review them as any proposal. A
+declined one leaves the change-request template for you to prompt on.
+
 **A participant's toolset.** A participant you add holds the session's own
 toolset, and you may narrow it, never widen it: `/meta tools scout reads`
 leaves it the hands that change nothing, `/meta tools scout files git` two
@@ -808,6 +814,12 @@ its rows as it keeps them, from a byte cursor on, with `next` to read on
 from) and `Admin::streams` (each stream the hub says: its subject, what it
 is for, its payload's type and an example payload), so a screen built from
 scratch reads history and follows events without the agent's files or code.
+`Control` drives a session with typed verbs (`Desk::prompt`, `Desk::answer`,
+`Desk::cancel`, `Desk::new_session`, `Desk::open`, `Desk::goal`,
+`Desk::wear`, `Desk::quit_agent`), each checked before the session hears it,
+beside the text verbs of `Desk::command`; and the Admin rows are served on
+the hub as well as over MCP, so a screen changes settings through
+`Admin::settings_set` and the like rather than by writing the file.
 
 Attached to an organization, the agent writes main's own concerns and
 initiatives on the chart too, as the position it acts as

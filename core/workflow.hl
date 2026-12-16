@@ -576,3 +576,10 @@ fn team_line_name(line: String) -> String {
     };
     return std::str::lower(std::str::trim(name));
 }
+
+/// Whether an ask the planner picked a workflow for goes to the planner to
+/// shape first (a team and a plan, proposed for review) before work starts: a
+/// change request of at least `plan_large` characters, when that is set.
+fn plans_first(s: Settings, pick: String, ask: String) -> Bool {
+    return pick == "change-request" && s.plan_large > 0 && len(std::str::trim(ask)) >= s.plan_large;
+}

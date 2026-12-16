@@ -21,6 +21,51 @@ type Done {
 api Control {
     /// A command for the session, as a screen sends it: `text` is a verb and its words (`prompt <text>`, `answer yes`, `cancel`, `new`, `open <id>`, `goal <objective>`, `flow use <name>`, `meta add <name>: <brief>`, `hat <name>`, `quit`; the `text` field lists them all). It lands in the session's queue under its policy; the outcome is in the session's events (the admin server's events row).
     rpc Desk::command requires: [screen];
+    /// A prompt to a session (`conv`, "" the open one): a turn now, or the next when one is running.
+    rpc Desk::prompt requires: [screen];
+    /// Your yes or no to a call waiting on you: `word` yes or no, `ask` the call's mailbox (as the tool event names it; "" the one shown).
+    rpc Desk::answer requires: [screen];
+    /// Stop what a session is doing: its running commands, else its turn.
+    rpc Desk::cancel requires: [screen];
+    /// A new session, opened.
+    rpc Desk::new_session requires: [screen];
+    /// Open a session by its id, `c4`.
+    rpc Desk::open requires: [screen];
+    /// A goal for a session: `objective` to start one, `stop` to take it back.
+    rpc Desk::goal requires: [screen];
+    /// The hat main wears in a session: `name` (several stacked with `+`), "" for none.
+    rpc Desk::wear requires: [screen];
+    /// End the agent.
+    rpc Desk::quit_agent requires: [screen];
+}
+
+/// A session a verb is for: `c4`, or "" for the one the agent has open.
+type SessionRef {
+    conv: String = "";
+}
+
+type SessionPrompt {
+    conv: String = "";
+    text: String = "";
+}
+
+type SessionAnswer {
+    conv: String = "";
+    /// yes or no.
+    word: String = "";
+    /// The waiting call's mailbox; "" is the one shown.
+    ask: String = "";
+}
+
+type SessionGoal {
+    conv: String = "";
+    objective: String = "";
+    stop: Bool = false;
+}
+
+type SessionHat {
+    conv: String = "";
+    name: String = "";
 }
 
 /// The one bearer the agent admits: the token in its directory.
@@ -64,6 +109,73 @@ locus Desk {
             return Done { };
         }
         core::Command <- req;
+        return Done { };
+    }
+
+    // The typed verbs: each is checked, then said as the command it is, so a
+    // session hears one way in whoever calls.
+
+    fn prompt(req: SessionPrompt) -> Done fallible(hands::HandError) {
+        if len(std::str::trim(req.text)) == 0 {
+            fail hands::HandError { kind: "refused", reason: "a prompt has words" };
+        }
+        core::Command <- core::Ask { conv: req.conv, text: "prompt " + std::str::trim(req.text) };
+        return Done { };
+    }
+
+    fn answer(req: SessionAnswer) -> Done fallible(hands::HandError) {
+        let word = std::str::lower(std::str::trim(req.word));
+        if word != "yes" && word != "no" {
+            fail hands::HandError { kind: "refused", reason: "an answer is yes or no" };
+        }
+        let ask = std::str::trim(req.ask);
+        core::Command <- core::Ask {
+            conv: req.conv,
+            text: "answer " + word + (if len(ask) > 0 { " " + ask } else { "" }),
+        };
+        return Done { };
+    }
+
+    fn cancel(req: SessionRef) -> Done fallible(hands::HandError) {
+        core::Command <- core::Ask { conv: req.conv, text: "cancel" };
+        return Done { };
+    }
+
+    fn new_session(req: SessionRef) -> Done fallible(hands::HandError) {
+        core::Command <- core::Ask { text: "new" };
+        return Done { };
+    }
+
+    fn open(req: SessionRef) -> Done fallible(hands::HandError) {
+        if len(std::str::trim(req.conv)) == 0 {
+            fail hands::HandError { kind: "refused", reason: "open names the session, `c4`" };
+        }
+        core::Command <- core::Ask { text: "open " + std::str::trim(req.conv) };
+        return Done { };
+    }
+
+    fn goal(req: SessionGoal) -> Done fallible(hands::HandError) {
+        if !req.stop && len(std::str::trim(req.objective)) == 0 {
+            fail hands::HandError { kind: "refused", reason: "a goal is its objective, or stop" };
+        }
+        core::Command <- core::Ask {
+            conv: req.conv,
+            text: if req.stop { "goal stop" } else { "goal " + std::str::trim(req.objective) },
+        };
+        return Done { };
+    }
+
+    fn wear(req: SessionHat) -> Done fallible(hands::HandError) {
+        let name = std::str::trim(req.name);
+        core::Command <- core::Ask {
+            conv: req.conv,
+            text: "hat " + (if len(name) > 0 { name } else { "off" }),
+        };
+        return Done { };
+    }
+
+    fn quit_agent(req: SessionRef) -> Done fallible(hands::HandError) {
+        self.quit = true;
         return Done { };
     }
 
@@ -297,6 +409,16 @@ main locus Agent {
             self.mcp_org_t,
             as: "mcp-org",
             receivers: { Org: self.org },
+            bound: 64,
+            on_full: refuse,
+        );
+        // the admin's rows on the hub too: a screen changes the settings through them,
+        // never by writing the file under the agent
+        admin_hub: api::Exposure = api::serve(
+            loop::Admin,
+            self.hub,
+            as: "admin",
+            receivers: { Admin: self.admin },
             bound: 64,
             on_full: refuse,
         );

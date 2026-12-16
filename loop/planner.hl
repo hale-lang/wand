@@ -319,6 +319,18 @@ fn on_analyze_delta(session: Session, d: model::StreamDelta) {
         core::catalog_steps(session.settings, pick),
         "planner, closing the Plan step",
     );
+    if core::plans_first(session.settings, pick, asked_in(session, d.tag, d.turn)) {
+        // a large change is the planner's to shape first: it proposes a team and a
+        // plan for review; an approved plan runs from here, a declined one leaves
+        // the template the person can prompt on
+        session.plan_event(
+            d.tag,
+            "plan",
+            "a large change request: the planner proposes a team and a plan before work starts",
+        );
+        start_planning(session, d.tag, d.turn);
+        return;
+    }
     start_answer(session, d.tag, d.turn);
 }
 

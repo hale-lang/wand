@@ -48,6 +48,11 @@ type Settings {
     /// it reads of the organization and what wakes it. `member` is built in;
     /// "" wears none, and then the harness puts no organization in a prompt.
     org_hat: String = "member";
+    /// Under the dynamic workflow, a change request at least this many characters
+    /// long goes to the planner first: it proposes a team and a plan, stages side by
+    /// side where the work allows, for review, in place of the one main thread
+    /// working the fixed template alone. 0, the default, never does.
+    plan_large: Int = 0;
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
     resume_within: Int = 15;
@@ -1262,6 +1267,7 @@ fn copy_settings(s: Settings) -> Settings {
     out.admin_hello = s.admin_hello;
     out.proposals = s.proposals;
     out.org_hat = s.org_hat;
+    out.plan_large = s.plan_large;
     return out;
 }
 
