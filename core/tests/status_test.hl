@@ -22,6 +22,38 @@ fn add(s: core::Status, key: String, text: String, pri: Int, to: String) -> core
 }
 
 fn main() {
+    // what a status hand did, as the thread reads it at once
+    {
+        let t0 = `2026-12-16T10:00:00Z`;
+        let mut rec = core::Status { id: "a1" };
+        for k in 0..5 {
+            let e = core::declare(
+                rec,
+                core::Declare {
+                    op: "add",
+                    key: "initiatives",
+                    text: "init " + to_string(k),
+                    pri: k + 1,
+                },
+                t0,
+            );
+            rec = e.status;
+        }
+        let d = core::Declare { op: "add", key: "initiatives", text: "init 5", pri: 6 };
+        let e = core::declare(rec, d, t0);
+        std::test::assert(e.clamped && e.pri == 3, "a rank past 3 is brought to 3, and says so");
+        std::test::assert(e.gone.count() == 1, "a sixth initiative pushes one out");
+        let said = core::declared_json(d, e);
+        std::test::assert(
+            said.contains("\"id\": \"" + e.id + "\"") && said.contains("\"clamped\": true"),
+            "the reply names the entry and the clamp",
+        );
+        std::test::assert(
+            said.contains("\"dropped\": [{\"id\": \"" + (e.gone.at(0) or core::Item { }).id + "\""),
+            "and what was pushed out",
+        );
+    }
+
     let s0 = core::Status { id: "a1", bar: "now,load,needs" };
 
     // declaring

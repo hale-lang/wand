@@ -284,6 +284,12 @@ type StatusEdit {
     why: String = "";
     /// What the change pushed out, said once to whoever made it.
     dropped: String = "";
+    /// For an entry: its id, the rank it holds, whether the rank asked for
+    /// was out of range and brought in, and the entries the cap pushed out.
+    id: String = "";
+    pri: Int = 0;
+    clamped: Bool = false;
+    gone: bounded[Item; 2];
 }
 
 /// The record with a field put in, over the one of its key if there is one.
@@ -479,6 +485,7 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
         return StatusEdit { status: s, why: "a goal is bound to a child: name it in to" };
     }
     let pri = if d.pri < 0 { 0 } else if d.pri > 3 { 3 } else { d.pri };
+    let clamped = pri != d.pri;
     // a change to an entry that is there keeps its id, place and time
     let n = f.items.count();
     let mut i = 0;
@@ -498,7 +505,12 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
             next.pri = pri;
             f.items.set(i, next) or discard;
             let e = with_field(out, f);
-            return StatusEdit { status: stamped(e.status, now) };
+            return StatusEdit {
+                status: stamped(e.status, now),
+                id: id,
+                pri: pri,
+                clamped: clamped,
+            };
         }
         i = i + 1;
     }
@@ -522,7 +534,9 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
     }
     let mut res = e.status;
     let mut said = "";
+    let mut gone_items: bounded[Item; 2] = [];
     for gone in placed.gone {
+        gone_items.push(item_copy(gone)) or discard;
         res = with_drop(res, Dropped {
             key: key,
             item: gone,
@@ -532,7 +546,45 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
         });
         said = said + (if len(said) > 0 { "; " } else { "" }) + "dropped " + item_line(gone);
     }
-    return StatusEdit { status: stamped(res, now), dropped: said };
+    return StatusEdit {
+        status: stamped(res, now),
+        dropped: said,
+        id: fresh.id,
+        pri: pri,
+        clamped: clamped,
+        gone: gone_items,
+    };
+}
+
+/// What a status hand did, as the thread that called it reads it at once:
+/// the key, and for an entry its id and rank (and whether the rank was
+/// brought into 0..3), and each entry the cap pushed out, with why.
+fn declared_json(d: Declare, e: StatusEdit) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.bool_field("noted", true);
+    b.string_field("key", std::str::trim(d.key));
+    if len(e.id) > 0 {
+        b.string_field("id", e.id);
+        b.int_field("pri", e.pri);
+        if e.clamped {
+            b.bool_field("clamped", true);
+        }
+    }
+    if e.gone.count() > 0 {
+        b.begin_array_field("dropped");
+        for g in e.gone {
+            b.begin_object();
+            b.string_field("id", g.id);
+            b.int_field("pri", g.pri);
+            b.string_field("text", g.text);
+            b.string_field("why", "over the cap of " + to_string(cap_of(std::str::trim(d.key))));
+            b.end_object();
+        }
+        b.end_array();
+    }
+    b.end_object();
+    return b.result();
 }
 
 /// What a list holds after one entry joins it, and what the cap pushed out.

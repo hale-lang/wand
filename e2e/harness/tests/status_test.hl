@@ -94,7 +94,13 @@ fn main() {
         + e2e::say("raise concerns", "Raised.");
     w.script(rules);
     let raised = w.prompt("raise concerns");
-    let after = w.status_of(me, "refused");
+    let mut after = w.status_of(me, "concerns");
+    let mut tries = 0;
+    while after.dropped.count() == 0 && tries < 30 {
+        std::time::sleep(100ms);
+        after = w.status_of(me, "concerns");
+        tries = tries + 1;
+    }
     std::test::assert_eq_int(
         core::field_of(after, "concerns").items.count(),
         core::CONCERNS_CAP,
@@ -102,10 +108,14 @@ fn main() {
     );
     let dropped = after.dropped.at(0) or core::Dropped { };
     std::test::assert_eq_str(dropped.item.text, "concern 0", "the least urgent was pushed out");
+    // the thread reads at once what each status hand did: what the cap pushed out, and a refusal
     std::test::assert(
-        core::field_of(after, "refused").text.contains("no entry C-99"),
-        "a drop of an entry that is not there is kept as refused: "
-            + core::field_of(after, "refused").text,
+        len(w.request_with("concern 0\\\", \\\"why\\\": \\\"over the cap of 3")) > 0,
+        "the call that pushed one out says which, and why",
+    );
+    std::test::assert(
+        len(w.request_with("refused: concerns has no entry C-99")) > 0,
+        "a drop of an entry that is not there is refused at once",
     );
     let asked = w.asked("raise concerns");
     std::test::assert(

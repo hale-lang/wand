@@ -372,6 +372,11 @@ fn ask_thread(session: Session,
         cache_key: thread_cache_key(session.cache_key(id), thread),
         thread: thread,
         purpose: purpose,
+        status: if session.keeps_status(id, thread) {
+            session.statuses.of(thread)
+        } else {
+            core::Status { }
+        },
     };
     session.send_ask(ask);
 }
