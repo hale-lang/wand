@@ -311,6 +311,8 @@ locus Wand {
         publish link::Retarget;
     }
 
+    // ---- start, and the agents on this host ---------------------------------
+
     fn init(s: tui::Screen) {
         self.started = core::clock();
         if std::env::var_exists("WAND_NO_SPLASH") || self.offline || self.nerves {
@@ -341,8 +343,6 @@ locus Wand {
             self.open_setup(false);
         }
     }
-
-    // ---- the agents on this host ----------------------------------------------------
 
     /// The agents on this host: the agent lists them, live or not; a screen
     /// with no agent reads the records itself and knows only who ended.
@@ -685,61 +685,6 @@ locus Wand {
         return "";
     }
 
-    /// New settings take effect everywhere at once: the palette follows, and
-    /// the session is told to read the file again.
-    fn adopt(s: core::Settings) {
-        self.settings = s;
-        self.pal = core::palette_of(s);
-        self.pals = core::empty_palettes();
-        for pane in std::str::split(core::PANES, ",") {
-            let one = core::palette_for(s, pane);
-            self.pals.push(one) or discard;
-        }
-    }
-
-    /// A hand as the toolset lists it, by name.
-    fn tool_named(name: String) -> core::Tool {
-        let n = self.tools.len();
-        let mut i = 0;
-        while i < n {
-            let t = self.tools.get(i) or core::Tool { };
-            if t.name == name {
-                return t;
-            }
-            i = i + 1;
-        }
-        return core::Tool { name: name };
-    }
-
-    fn default_policy(name: String) -> core::Policy {
-        return self.tool_named(name).policy;
-    }
-
-    /// Hands the agent offers beyond its own, the MCP servers' tools: rows of
-    /// the toolset, asking by default, their policy set here like any other.
-    // @unbounded: one row per tool offered
-    @unbounded
-    fn on_offered(o: core::Offered) {
-        for line in std::str::lines(o.rows) {
-            let (name, about) = std::str::cut(line, "\t") or { continue; };
-            if len(std::str::trim(name)) == 0 || self.tool_index(name) >= 0 {
-                continue;
-            }
-            self.tools.push(
-                core::Tool { name: name, family: "mcp", policy: core::Policy::Ask, about: about },
-            );
-        }
-    }
-
-    /// The hand's effective policy: the person's row, else its default.
-    fn policy_of(name: String) -> core::Policy {
-        let row = core::tool_setting(self.settings, name);
-        if core::policy_set(row.policy) {
-            return row.policy;
-        }
-        return self.default_policy(name);
-    }
-
     /// The gateway and model behind a role, for a label.
     fn target(role: String) -> String {
         let ep = core::endpoint_for(self.settings, role);
@@ -765,7 +710,59 @@ locus Wand {
         };
     }
 
-    // ---- the mirror ---------------------------------------------------------------
+    /// Follow another agent, by id, if it is listed and has not ended.
+    fn follow_agent(id: String) {
+        if self.nerves {
+            let r = self.listed(id);
+            if len(r.id) == 0 {
+                self.say_flash("no agent " + id + " in the last listing; :agents lists them");
+            } else {
+                self.attach(r);
+            }
+            return;
+        }
+        if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
+            self.say_flash("no agent " + id + " here; :agents lists them");
+            return;
+        }
+        let r = core::read_record(self.agents_root, id);
+        if core::is_set(r.ended) {
+            self.say_flash("agent " + id + " has ended; open its record from :agents");
+        } else {
+            self.attach(r); // whether it answers, the link will say
+        }
+    }
+
+    /// A thread's reasoning as it streams: one event per run, growing. Returns
+    /// how many chars it holds now.
+    fn target_id() -> String {
+        // a page opened from a session acts on that session, not on the list's row
+        if self.view == View::Conversation || self.view == View::Config || self.view == View::Person
+            || self.view == View::Hat || self.view == View::Hats || self.view == View::Rostered
+            || self.view == View::Roster
+        {
+            return self.current;
+        }
+        return self.visible_id(self.selected);
+    }
+
+    // ---- what the agent says ------------------------------------------------
+
+    /// Hands the agent offers beyond its own, the MCP servers' tools: rows of
+    /// the toolset, asking by default, their policy set here like any other.
+    // @unbounded: one row per tool offered
+    @unbounded
+    fn on_offered(o: core::Offered) {
+        for line in std::str::lines(o.rows) {
+            let (name, about) = std::str::cut(line, "\t") or { continue; };
+            if len(std::str::trim(name)) == 0 || self.tool_index(name) >= 0 {
+                continue;
+            }
+            self.tools.push(
+                core::Tool { name: name, family: "mcp", policy: core::Policy::Ask, about: about },
+            );
+        }
+    }
 
     /// A row the session appended: fold it into the mirror.
     fn on_row(r: core::Row) {
@@ -970,6 +967,65 @@ locus Wand {
         let t = self.record.turn_of(id, n);
         return t.state == core::TurnState::Running;
     }
+
+    /// The listing came back: the roles bind from it, and the test step reads ok.
+    // @unbounded: one listing per test asked for, a line of model ids
+    @unbounded
+    fn on_models(l: core::ModelsListing) {
+        if self.view == View::Gateway && l.base == self.gateway_edit().base {
+            // the gateway page's test: what the gateway serves, nothing bound
+            self.gw_test = if len(l.error) > 0 {
+                l.error
+            } else if self.gateway_edit().backend == core::Backend::Cli {
+                let (first, _) = std::str::cut(l.lines, "\t") or { (l.lines, "") };
+                "ok: the command answered: " + first
+            } else {
+                "ok: " + to_string(core::word_count(core::listed_ids(l.lines))) + " models  "
+                    + core::listed_ids(l.lines)
+            };
+            return;
+        }
+        if l.base != self.settings.base {
+            return; // an older ask
+        }
+        if len(l.error) > 0 {
+            self.setup.test = l.error;
+            return;
+        }
+        self.setup.models = l.lines;
+        self.setup.test = "ok";
+        self.save_and_adopt(core::bind_roles(self.settings, l.lines));
+    }
+
+    /// Whether a layout node shows now.
+
+    /// A status record heard: kept over an older copy of itself.
+    fn on_status(st: core::Status) {
+        self.take_status(st);
+    }
+
+    // @unbounded: one record per thread and agent heard, kept as each comes again
+    @unbounded
+    fn take_status(st: core::Status) {
+        if len(st.id) == 0 {
+            return;
+        }
+        let n = self.statuses.len();
+        let mut i = 0;
+        while i < n {
+            let r = self.statuses.get(i) or core::Status { };
+            if r.id == st.id {
+                if core::newer(st, r) || st.at > r.at {
+                    self.statuses.set(i, st) or discard;
+                }
+                return;
+            }
+            i = i + 1;
+        }
+        self.statuses.push(st);
+    }
+
+    // ---- keys, the mouse and the command line -------------------------------
 
     fn update(e: tui::Event, s: tui::Screen) -> Bool {
         if self.splash && e.kind == "key" {
@@ -1509,29 +1565,6 @@ locus Wand {
         };
     }
 
-    /// Follow another agent, by id, if it is listed and has not ended.
-    fn follow_agent(id: String) {
-        if self.nerves {
-            let r = self.listed(id);
-            if len(r.id) == 0 {
-                self.say_flash("no agent " + id + " in the last listing; :agents lists them");
-            } else {
-                self.attach(r);
-            }
-            return;
-        }
-        if !std::io::fs::file_exists(core::record_path(self.agents_root, id)) {
-            self.say_flash("no agent " + id + " here; :agents lists them");
-            return;
-        }
-        let r = core::read_record(self.agents_root, id);
-        if core::is_set(r.ended) {
-            self.say_flash("agent " + id + " has ended; open its record from :agents");
-        } else {
-            self.attach(r); // whether it answers, the link will say
-        }
-    }
-
     fn list_key(e: tui::Event, s: tui::Screen) -> Bool {
         let n = self.visible_count();
         if len(self.confirm_delete) > 0 && !ui::typed(e, b'd') && !ui::pressed(e, ui::Key::Esc) {
@@ -1844,8 +1877,6 @@ locus Wand {
         return n;
     }
 
-    // ---- help ----------------------------------------------------------------------
-
     fn help_key(e: tui::Event) -> Bool {
         if ui::pressed(e, ui::Key::Esc) || ((ui::typed(e, b'q') || ui::typed(e, b'?'))) {
             self.view = if self.back == View::Help { View::Conversations } else { self.back };
@@ -1854,47 +1885,384 @@ locus Wand {
         return false;
     }
 
-    fn draw_help(s: tui::Screen, y: Int, w: Int, h: Int) {
-        ui::draw_title(s, 0, y, w, "Help   esc to go back");
-        let mut row = y + 2;
-        s.put(2, row, "In a session", -1, -1, BOLD);
-        row = row + 1;
-        for line in std::str::lines(SESSION_KEYS) {
-            s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
-            row = row + 1;
+    fn turn_key(e: tui::Event, s: tui::Screen) -> Bool {
+        if ui::pressed(e, ui::Key::Esc) {
+            self.view = if self.back == View::Events { View::Events } else { View::Conversation };
+            self.back = View::Conversations;
+            return false;
         }
-        row = row + 1;
-        s.put(2, row, "In the list of sessions", -1, -1, BOLD);
-        row = row + 1;
-        for line in std::str::lines(LIST_KEYS) {
-            s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
-            row = row + 1;
-        }
-        row = row + 1;
-        s.put(2, row, "/ commands   this session   (tab completes)", -1, -1, BOLD);
-        row = row + 1;
-        for line in std::str::lines(core::SESSION_COMMANDS) {
-            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
-            s.put(4, row, ui::fit("/" + name, 22), self.pal.prompt, -1, 0);
-            s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
-            row = row + 1;
-            if row >= y + h - 1 {
-                break;
+        let n = self.record.event_count(self.current, self.open_turn);
+        if ui::down(e) {
+            if self.event_sel + 1 < n {
+                self.event_sel = self.event_sel + 1;
             }
         }
-        row = row + 1;
-        s.put(2, row, ": commands   wand, and the other sessions", -1, -1, BOLD);
-        row = row + 1;
-        for line in std::str::lines(core::WAND_COMMANDS) {
-            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
-            s.put(4, row, ui::fit(":" + name, 22), self.pal.prompt, -1, 0);
-            s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
-            row = row + 1;
-            if row >= y + h - 1 {
-                break;
+        if ui::up(e) {
+            if self.event_sel > 0 {
+                self.event_sel = self.event_sel - 1;
             }
+        }
+        return false;
+    }
+
+    /// A person's prompt begins a turn: an entry, one streamed model call
+    /// with the conversation so far, and an exit that fills as the deltas
+    /// arrive. With no backend the turn says so.
+    fn ui_command(text: String) {
+        let (word, value) = text.trim().cut(" ") or(text.trim(), "");
+        let verb = ui::ui_verb(word);
+        let v = value.trim();
+        if verb == ui::UiVerb::Here {
+            self.lay_out_here(v);
+            return;
+        }
+        let change = ui::ui_change(self.settings, verb, v, self.side_w);
+        if change.changed {
+            let why = core::save_settings(change.settings);
+            if len(why) > 0 {
+                self.say_flash(why);
+                return;
+            }
+            self.adopt(change.settings);
+            if change.side_w >= 0 {
+                self.side_w = change.side_w;
+            }
+            if change.agent_reads && !self.offline {
+                self.send("", "settings"); // the agent reads the file again
+            }
+        }
+        self.say_flash(change.said);
+    }
+
+    /// A layout for this screen alone: not saved, and over the settings' while it is set.
+    fn lay_out_here(spec: String) {
+        if len(spec) == 0 || spec == "default" {
+            self.local_spec = "";
+            self.say_flash("this screen follows the settings' layout again");
+            return;
+        }
+        let parsed = core::parse_layout(spec);
+        if len(parsed.why) > 0 {
+            self.say_flash(parsed.why);
+            return;
+        }
+        self.local_spec = spec;
+        self.say_flash("layout set for this screen alone");
+    }
+
+    /// The themes defined on the fly, as ` name name`.
+    fn defined_themes() -> String {
+        let mut out = "";
+        for t in self.settings.themes {
+            out = out + " " + t.name;
+        }
+        return out;
+    }
+
+    fn say_flash(text: String) {
+        self.flash = text;
+        self.flash_until = core::clock() + 3s;
+    }
+
+    /// The pane after the focused one, in the layout's order; the prompt closes the ring.
+    fn next_focus() -> ui::Focus {
+        return ui::next_focus(self.focus_order, self.focus);
+    }
+
+    /// In a focused log, file or watch pane: the arrows and the page keys scroll it.
+    fn extra_pane_key(e: tui::Event) -> Bool {
+        if ui::up(e) {
+            self.pane_scroll = self.pane_scroll + 1;
+        } else if ui::down(e) {
+            self.pane_scroll = if self.pane_scroll > 0 { self.pane_scroll - 1 } else { 0 };
+        } else if ui::pressed(e, ui::Key::Pgup) {
+            self.pane_scroll = self.pane_scroll + 10;
+        } else if ui::pressed(e, ui::Key::Pgdn) {
+            self.pane_scroll = if self.pane_scroll > 10 { self.pane_scroll - 10 } else { 0 };
+        } else if ui::pressed(e, ui::Key::End) || ui::pressed(e, ui::Key::Enter) {
+            self.pane_scroll = 0;
+        }
+        return false;
+    }
+
+    // ---- settings and policy ------------------------------------------------
+
+    /// New settings take effect everywhere at once: the palette follows, and
+    /// the session is told to read the file again.
+    fn adopt(s: core::Settings) {
+        self.settings = s;
+        self.pal = core::palette_of(s);
+        self.pals = core::empty_palettes();
+        for pane in std::str::split(core::PANES, ",") {
+            let one = core::palette_for(s, pane);
+            self.pals.push(one) or discard;
         }
     }
+
+    /// A hand as the toolset lists it, by name.
+    fn tool_named(name: String) -> core::Tool {
+        let n = self.tools.len();
+        let mut i = 0;
+        while i < n {
+            let t = self.tools.get(i) or core::Tool { };
+            if t.name == name {
+                return t;
+            }
+            i = i + 1;
+        }
+        return core::Tool { name: name };
+    }
+
+    fn default_policy(name: String) -> core::Policy {
+        return self.tool_named(name).policy;
+    }
+
+    /// The hand's effective policy: the person's row, else its default.
+    fn policy_of(name: String) -> core::Policy {
+        let row = core::tool_setting(self.settings, name);
+        if core::policy_set(row.policy) {
+            return row.policy;
+        }
+        return self.default_policy(name);
+    }
+
+    /// The policy of every marked hand, or of the selected hand when none is
+    /// marked, set and saved in one write. "" clears the override.
+    fn set_policy_here(word: String) {
+        if self.showing_admin() {
+            self.say_flash(
+                "the admin's hands have no policy of their own: writes follow the approve mode (/auto)",
+            );
+            return;
+        }
+        let to = self.pov_person();
+        if len(to.name) > 0 {
+            // a participant's point of view: x takes the hands from it, ⌫ gives them back
+            if word != "denied" && word != "" {
+                self.say_flash(
+                    "a policy is the session's (:pov off); here x takes a hand from " + to.name
+                        + " and ⌫ gives it back",
+                );
+                return;
+            }
+            let mut spec = "";
+            let mut k = 0;
+            while k < self.tools.len() {
+                let t = self.tools.get(k) or core::Tool { };
+                if hands::wired(t.name)
+                    && ((self.marks.count() > 0 && self.marks.is_marked(t.name))
+                            || (self.marks.count() == 0 && k == self.marks.sel))
+                {
+                    spec = spec + (if len(spec) > 0 { " " } else { "" })
+                        + (if word == "denied" { "-" } else { "+" }) + t.name;
+                }
+                k = k + 1;
+            }
+            if len(spec) > 0 {
+                self.send(self.target_id(), "meta tools " + to.name + " " + spec);
+            }
+            return;
+        }
+        let n = self.tools.len();
+        let any_marked = self.marks.count() > 0;
+        let mut next = self.settings;
+        let mut count = 0;
+        let mut i = 0;
+        while i < n {
+            let t = self.tools.get(i) or core::Tool { };
+            if (any_marked && self.marks.is_marked(t.name))
+                || (!any_marked && i == self.marks.sel)
+            {
+                let mut row = core::tool_setting(next, t.name);
+                row.policy = core::Policy::parse(word); // "" gives the hand its default back
+                next = core::with_tool(next, row);
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        let why = core::save_settings(next);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.adopt(next);
+        let what = if len(word) == 0 { "default" } else { word };
+        let mut unwired = 0;
+        i = 0;
+        while i < n {
+            let t = self.tools.get(i) or core::Tool { };
+            if (
+                (any_marked && self.marks.is_marked(t.name)) || (!any_marked && i == self.marks.sel)
+            )
+                && !(hands::wired(t.name) || t.family == "mcp")
+            {
+                unwired = unwired + 1;
+            }
+            i = i + 1;
+        }
+        let note = if unwired > 0 {
+            "  (" + to_string(unwired) + " not built yet: kept for when they are)"
+        } else {
+            ""
+        };
+        self.say_flash(
+            to_string(count) + (if count == 1 { " hand → " } else { " hands → " }) + what + note,
+        );
+    }
+
+    /// `/admin` switches the session to the admin position; `/admin off`
+    /// switches it back. Persistent: it is a field of the session.
+    fn set_roots(text: String) {
+        let (verb, rest) = std::str::cut(std::str::trim(text), " ") or {
+            (std::str::trim(text), "")
+        };
+        if len(verb) == 0 {
+            self.say_flash(
+                if len(self.settings.read_roots) == 0 {
+                    "read roots: none (this tree only)"
+                } else {
+                    "read roots: " + self.settings.read_roots
+                },
+            );
+            return;
+        }
+        let mut s = self.settings;
+        if verb == "clear" {
+            s.read_roots = "";
+        } else if verb == "add" && len(std::str::trim(rest)) > 0 {
+            let raw = std::str::trim(rest);
+            let path = if std::str::starts_with(raw, "~") {
+                std::env::var("HOME") + std::str::trim_prefix(raw, "~")
+            } else {
+                raw
+            };
+            if !std::str::starts_with(path, "/") {
+                self.say_flash("a read root is an absolute path (or starts with ~)");
+                return;
+            }
+            if !std::io::fs::file_exists(path) {
+                self.say_flash("no such directory: " + path);
+                return;
+            }
+            s.read_roots = if len(s.read_roots) == 0 { path } else { s.read_roots + ";" + path };
+        } else {
+            self.say_flash("roots add <path>  ·  roots clear  ·  roots");
+            return;
+        }
+        let why = core::save_settings(s);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.adopt(s);
+        self.say_flash(
+            if len(s.read_roots) == 0 {
+                "read roots cleared"
+            } else {
+                "read roots: " + s.read_roots
+            },
+        );
+    }
+
+    /// `:role`: the roles bound, or one bound to a model (`default` unbinds it).
+    fn bind_role(rest: String) {
+        let (role, model0) = rest.trim().cut(" ") or(rest.trim(), "");
+        if len(role) == 0 {
+            self.say_flash("roles: " + core::roles_line(self.settings));
+            return;
+        }
+        let model = if model0.trim() == "default" { "" } else { model0.trim() };
+        if len(model0.trim()) == 0 {
+            self.say_flash(
+                f"{role}: {core::role_text(self.settings, role)}  (:role {role} <model@gateway> binds it)",
+            );
+            return;
+        }
+        let why = core::role_refusal(self.settings, role, model);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.save_and_adopt(core::with_role(self.settings, role, model));
+        self.reload_session();
+        self.say_flash(f"{role} → {core::role_text(self.settings, role)}");
+    }
+
+    /// The approve mode: a word, or the next one in the cycle ask → auto → all.
+    fn set_approve(word: String) {
+        let w = std::str::trim(word);
+        let next = if len(w) > 0 {
+            core::Approve::parse(w)
+        } else {
+            core::approve_next(self.settings.approve)
+        };
+        if !core::approve_known(next) {
+            self.say_flash("approve is one of: ask, auto, all");
+            return;
+        }
+        let mut s = self.settings;
+        s.approve = next;
+        let why = core::save_settings(s);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.adopt(s);
+        self.reload_session();
+        self.say_flash(f"approve: {core::Approve::name(next)}  ({core::approve_meaning(next)})");
+    }
+
+    /// The approve mode answers a waiting ask itself when it can: `all`
+    /// answers everything, `auto` everything but the ops position's own asks.
+    /// Called when an ask arrives and when the mode changes, so a change made
+    /// while a turn runs reaches the ask that is waiting and every later one.
+    fn refresh_offer() {
+        let c = self.record.conversations.get(
+            self.record.index_of(self.current),
+        ) or core::Conversation { };
+        if c.confidence >= core::strong(self.settings) && len(c.suggestion) > 0 {
+            self.offer = c.suggestion + "   (tab to accept)";
+        } else {
+            self.offer = "new prompt";
+        }
+    }
+
+    fn save_tool_setting(value: String) {
+        let edit = ui::tool_edited(
+            self.settings,
+            self.open_tool,
+            ui::tool_row(self.config_field),
+            value,
+        );
+        if len(edit.why) > 0 {
+            self.say_flash(edit.why);
+            return;
+        }
+        let why = core::save_settings(edit.settings);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.adopt(edit.settings);
+        self.say_flash("saved " + self.open_tool);
+    }
+
+    fn save_setting(value: String) {
+        let edit = ui::setting_edited(self.settings, ui::setting_row(self.config_field), value);
+        if len(edit.why) > 0 {
+            self.say_flash(edit.why);
+            return;
+        }
+        let why = core::save_settings(edit.settings);
+        if len(why) > 0 {
+            self.say_flash(why);
+            return;
+        }
+        self.adopt(edit.settings);
+        self.say_flash("saved to " + core::settings_path());
+    }
+
+    // ---- the event log and the toolset --------------------------------------
 
     fn log_pane_key(e: tui::Event, s: tui::Screen) -> Bool {
         if ui::up(e) {
@@ -2117,111 +2485,303 @@ locus Wand {
         return false;
     }
 
-    /// The policy of every marked hand, or of the selected hand when none is
-    /// marked, set and saved in one write. "" clears the override.
-    fn set_policy_here(word: String) {
-        if self.showing_admin() {
-            self.say_flash(
-                "the admin's hands have no policy of their own: writes follow the approve mode (/auto)",
-            );
-            return;
-        }
-        let to = self.pov_person();
-        if len(to.name) > 0 {
-            // a participant's point of view: x takes the hands from it, ⌫ gives them back
-            if word != "denied" && word != "" {
-                self.say_flash(
-                    "a policy is the session's (:pov off); here x takes a hand from " + to.name
-                        + " and ⌫ gives it back",
-                );
-                return;
-            }
-            let mut spec = "";
-            let mut k = 0;
-            while k < self.tools.len() {
-                let t = self.tools.get(k) or core::Tool { };
-                if hands::wired(t.name)
-                    && ((self.marks.count() > 0 && self.marks.is_marked(t.name))
-                            || (self.marks.count() == 0 && k == self.marks.sel))
-                {
-                    spec = spec + (if len(spec) > 0 { " " } else { "" })
-                        + (if word == "denied" { "-" } else { "+" }) + t.name;
-                }
-                k = k + 1;
-            }
-            if len(spec) > 0 {
-                self.send(self.target_id(), "meta tools " + to.name + " " + spec);
-            }
-            return;
-        }
-        let n = self.tools.len();
-        let any_marked = self.marks.count() > 0;
-        let mut next = self.settings;
-        let mut count = 0;
-        let mut i = 0;
-        while i < n {
-            let t = self.tools.get(i) or core::Tool { };
-            if (any_marked && self.marks.is_marked(t.name))
-                || (!any_marked && i == self.marks.sel)
-            {
-                let mut row = core::tool_setting(next, t.name);
-                row.policy = core::Policy::parse(word); // "" gives the hand its default back
-                next = core::with_tool(next, row);
-                count = count + 1;
-            }
-            i = i + 1;
-        }
-        let why = core::save_settings(next);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.adopt(next);
-        let what = if len(word) == 0 { "default" } else { word };
-        let mut unwired = 0;
-        i = 0;
-        while i < n {
-            let t = self.tools.get(i) or core::Tool { };
-            if (
-                (any_marked && self.marks.is_marked(t.name)) || (!any_marked && i == self.marks.sel)
-            )
-                && !(hands::wired(t.name) || t.family == "mcp")
-            {
-                unwired = unwired + 1;
-            }
-            i = i + 1;
-        }
-        let note = if unwired > 0 {
-            "  (" + to_string(unwired) + " not built yet: kept for when they are)"
-        } else {
-            ""
-        };
-        self.say_flash(
-            to_string(count) + (if count == 1 { " hand → " } else { " hands → " }) + what + note,
-        );
-    }
-
-    fn turn_key(e: tui::Event, s: tui::Screen) -> Bool {
+    fn events_key(e: tui::Event) -> Bool {
+        let n = self.record.events.len();
         if ui::pressed(e, ui::Key::Esc) {
-            self.view = if self.back == View::Events { View::Events } else { View::Conversation };
-            self.back = View::Conversations;
+            self.view = View::Conversations;
             return false;
         }
-        let n = self.record.event_count(self.current, self.open_turn);
         if ui::down(e) {
-            if self.event_sel + 1 < n {
-                self.event_sel = self.event_sel + 1;
+            if self.event_row + 1 < n {
+                self.event_row = self.event_row + 1;
             }
         }
         if ui::up(e) {
-            if self.event_sel > 0 {
-                self.event_sel = self.event_sel - 1;
+            if self.event_row > 0 {
+                self.event_row = self.event_row - 1;
             }
+        }
+        if ui::pressed(e, ui::Key::Enter) && n > 0 {
+            let ev = self.record.events.get(self.event_row) or core::TurnEvent { };
+            self.current = ev.conv;
+            self.open_turn = ev.turn;
+            self.event_sel = ev.seq - 1;
+            self.back = View::Events;
+            self.view = View::Turn;
         }
         return false;
     }
 
-    // ---- workflows -------------------------------------------------------------
+    fn draw_events(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let n = self.record.events.len();
+        ui::draw_title(s, 0, y, w, "Events(all)[" + to_string(n) + "]   every session, in order");
+        if n == 0 {
+            s.put(1, y + 2, "no events yet", -1, -1, DIM);
+            return;
+        }
+        let rows = h - 1;
+        let mut first = 0;
+        if self.event_row >= rows {
+            first = self.event_row - rows + 1;
+        }
+        let mut i = first;
+        while i < n && i - first < rows {
+            let e = self.record.events.get(i) or core::TurnEvent { };
+            s.put(1, y + 1 + (i - first), ui::fit(e.conv, 4), -1, -1, DIM);
+            ui::draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row, self.pal);
+            i = i + 1;
+        }
+    }
+
+    /// How long the model has been thinking on the turn's open round, as
+    /// text; "" when no round is open.
+    fn open_round_since(id: String, n: Int) -> String {
+        let total = self.record.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.record.events.get(k) or core::TurnEvent { };
+            if e.conv == id
+                && e.turn == n
+                && e.kind == core::EventKind::Model
+                && e.status == "calling…"
+            {
+                return e.purpose + " thinking " + core::dur_text(e.at, core::clock());
+            }
+            k = k + 1;
+        }
+        return "";
+    }
+
+    /// How many tool calls a turn has made.
+    fn turn_calls(id: String, n: Int) -> Int {
+        let total = self.record.events.len();
+        let mut count = 0;
+        let mut k = 0;
+        while k < total {
+            let e = self.record.events.get(k) or core::TurnEvent { };
+            if e.conv == id && e.turn == n && e.kind == core::EventKind::Call {
+                count = count + 1;
+            }
+            k = k + 1;
+        }
+        return count;
+    }
+
+    /// What a reply line says before any text has arrived.
+    fn waiting_text(e: core::TurnEvent) -> String {
+        if self.agent_down
+            && (std::str::starts_with(e.status, "thinking") || e.status == "streaming")
+        {
+            return "(interrupted: the agent is gone; open the session again to carry on)";
+        }
+        if std::str::starts_with(e.status, "thinking") {
+            let spin = ui::spinner(self.ticks);
+            return spin + " thinking…";
+        }
+        if e.status == "streaming" {
+            let calls = self.turn_calls(e.conv, e.turn);
+            if calls > 0 {
+                let spin = ui::spinner(self.ticks);
+                let open_round = self.open_round_since(e.conv, e.turn);
+                return spin + " working…  " + to_string(calls) + " tool calls so far"
+                    + (if len(open_round) > 0 { "  ·  " + open_round } else { "" })
+                    + "  (round budget " + to_string(self.settings.max_rounds) + ")";
+            }
+            return "…";
+        }
+        if e.status == "interrupted" {
+            return "(interrupted: wand quit while this was streaming)";
+        }
+        return "";
+    }
+
+    /// The session's event log: everything that happened, in order, one
+    /// colored line each. Follows the tail until a row is selected.
+    fn draw_events_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("events");
+        let n = self.conv_event_count(self.current);
+        let rows_here = h - 1;
+        let pinned = self.ev_sel >= 0 && self.ev_sel < n - 1;
+        let newer = if pinned { n - 1 - self.ev_sel } else { 0 };
+        let whose = if len(self.pov) > 0 { " · " + self.pov } else { "" };
+        let title = if pinned {
+            "Events[" + to_string(n) + "]" + whose + "  pinned on #" + to_string(self.ev_sel + 1)
+                + " · "
+                + to_string(newer)
+                + " newer below · end follows"
+        } else {
+            "Events[" + to_string(n) + "]" + whose
+        };
+        self.draw_pane_title(s, x, y, w, title, self.focus == ui::Focus::Events || pinned);
+        if n == 0 {
+            s.put(x, y + 1, "nothing yet", -1, -1, DIM);
+            return;
+        }
+        let rows = h - 1;
+        let mut first = if self.ev_sel < 0 { n - rows } else { self.ev_sel - rows + 1 };
+        if first < 0 {
+            first = 0;
+        }
+        self.events_y = y;
+        self.events_rows = rows;
+        self.events_first = first;
+        self.events_x0 = x;
+        self.events_x1 = x + w;
+        let mut i = first;
+        while i < n && i - first < rows {
+            let e = self.conv_event_at(self.current, i);
+            let selected = self.focus == ui::Focus::Events && self.ev_sel == i;
+            ui::draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
+            i = i + 1;
+        }
+    }
+
+    fn draw_tools_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let pal = self.pal_of("tools");
+        let admin = self.showing_admin();
+        let n = self.shown_len();
+        let marked = self.marks.count();
+        let to = self.pov_person();
+        let focused = self.focus == ui::Focus::Tools;
+        let title = ui::tools_title(n, marked, admin, self.settings.approve, to, focused);
+        self.draw_pane_title(s, x, y, w, title, focused);
+        // the scoreboard: this session's calls per hand, which are in flight, and when each last ran
+        let mut counts: bounded[Int; 64] = [];
+        let mut busy: bounded[Bool; 64] = [];
+        let mut last: bounded[Time; 64] = [];
+        let mut i = 0;
+        while i < n {
+            counts.push(0) or discard;
+            busy.push(false) or discard;
+            last.push(core::EPOCH) or discard;
+            i = i + 1;
+        }
+        let total = self.record.events.len();
+        let mut k = 0;
+        while k < total {
+            let e = self.record.events.get(k) or core::TurnEvent { };
+            if e.conv == self.current && e.kind == core::EventKind::Call
+                && (len(self.pov) == 0 || (self.owned.get(e.turn) or 0) == 1)
+            {
+                let at = self.tool_index(e.purpose);
+                if at >= 0 {
+                    counts.set(at, (counts.at(at) or 0) + 1) or discard;
+                    if e.status == "running" || e.status == "waiting for you" {
+                        busy.set(at, true) or discard;
+                    }
+                    if e.at > (last.at(at) or core::EPOCH) {
+                        last.set(at, e.at) or discard;
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        let rows = h - 1;
+        let mut first = 0;
+        if self.marks.sel >= rows {
+            first = self.marks.sel - rows + 1;
+        }
+        self.tools_y = y;
+        self.tools_rows = rows;
+        self.tools_first = first;
+        self.tools_x0 = x;
+        self.tools_x1 = x + w;
+        let mut lines: bounded[ui::ToolLine; 128] = [];
+        for at in first..n {
+            if at - first >= rows {
+                break;
+            }
+            let t = self.shown_tool(at);
+            lines.push(ui::ToolLine {
+                tool: t,
+                shown: ui::shown_policy(
+                    t,
+                    self.policy_of(t.name),
+                    admin,
+                    self.settings.approve,
+                    to,
+                ),
+                marked: self.marks.is_marked(t.name),
+                busy: busy.at(at) or false,
+                calls: counts.at(at) or 0,
+                last: last.at(at) or core::EPOCH,
+            }) or { break; };
+        }
+        ui::draw_tools(
+            s,
+            x,
+            y + 1,
+            w,
+            rows,
+            lines,
+            first,
+            if focused { self.marks.sel } else { -1 },
+            self.ticks,
+            core::clock(),
+            pal,
+        );
+    }
+
+    /// Whether the toolset pane shows the admin's hands: the session is in admin.
+    fn showing_admin() -> Bool {
+        let c = self.record.conversations.get(
+            self.record.index_of(self.current),
+        ) or core::Conversation { };
+        return c.admin;
+    }
+
+    fn shown_len() -> Int {
+        return if self.showing_admin() { self.admin_tools.len() } else { self.tools.len() };
+    }
+
+    /// The names of the hands the toolset pane shows, in order.
+    fn shown_names() -> bounded[String; 256] {
+        let mut out: bounded[String; 256] = [];
+        for i in 0..self.shown_len() {
+            out.push(self.shown_tool(i).name) or { break; };
+        }
+        return out;
+    }
+
+    fn shown_tool(i: Int) -> core::Tool {
+        return if self.showing_admin() {
+            self.admin_tools.get(i) or core::Tool { }
+        } else {
+            self.tools.get(i) or core::Tool { }
+        };
+    }
+
+    /// A hand's position in the toolset, by name; -1 when it is not listed.
+    fn tool_index(name: String) -> Int {
+        let n = self.shown_len();
+        let mut i = 0;
+        while i < n {
+            let t = self.shown_tool(i);
+            if t.name == name {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /// One turn, in full: its events as a table, the selected event's detail
+    /// below it.
+    fn draw_turn(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let t = self.record.turn_of(self.current, self.open_turn);
+        let n = self.record.event_count(t.conv, t.n);
+        let mut list = ui::turn_listing(t, w);
+        list.first = ui::window_first(self.event_sel, ui::turn_table_rows(n, h));
+        for at in list.first..n {
+            list.rows.push(core::event_cells(self.record.event_at(t.conv, t.n, at), t.started)) or {
+                break;
+            };
+        }
+        let chosen = self.record.event_at(t.conv, t.n, self.event_sel);
+        ui::draw_turn_page(s, y, w, h, list, n, self.event_sel, chosen, self.pal);
+    }
+
+    // ---- workflows, goals and review ----------------------------------------
 
     /// A session's workflow at its latest revision.
     fn workflow_key(e: tui::Event) -> Bool {
@@ -2335,113 +2895,104 @@ locus Wand {
         ui::draw_listing(s, y, w, h, list, self.amend_sel, self.pal);
     }
 
-    // ---- the event log -------------------------------------------------------
+    /// The workflow as a pipeline across the screen: every step in order with
+    /// its state, the active one lit, the performer under each.
+    ///
+    ///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
+    ///     planner      assignee         reviewer      lead
 
-    fn events_key(e: tui::Event) -> Bool {
-        let n = self.record.events.len();
-        if ui::pressed(e, ui::Key::Esc) {
-            self.view = View::Conversations;
-            return false;
-        }
-        if ui::down(e) {
-            if self.event_row + 1 < n {
-                self.event_row = self.event_row + 1;
+    /// Whether the layout in force shows the plan now: a `flow` or `strip` pane
+    /// whose own condition, and every split's above it, holds.
+    fn plan_in_layout(total_w: Int, goal: Bool) -> Bool {
+        for n in self.lay.nodes {
+            if n.kind != "pane" || (n.name != "flow" && n.name != "strip") {
+                continue;
             }
-        }
-        if ui::up(e) {
-            if self.event_row > 0 {
-                self.event_row = self.event_row - 1;
+            let mut shown = self.node_shown(n, total_w, goal);
+            let mut up = n.parent;
+            let mut hops = 0;
+            while shown && up >= 0 && hops < 8 {
+                let par = self.lay.nodes.at(up) or core::LayoutNode { };
+                shown = self.node_shown(par, total_w, goal);
+                up = par.parent;
+                hops = hops + 1;
             }
-        }
-        if ui::pressed(e, ui::Key::Enter) && n > 0 {
-            let ev = self.record.events.get(self.event_row) or core::TurnEvent { };
-            self.current = ev.conv;
-            self.open_turn = ev.turn;
-            self.event_sel = ev.seq - 1;
-            self.back = View::Events;
-            self.view = View::Turn;
+            if shown {
+                return true;
+            }
         }
         return false;
     }
 
-    fn draw_events(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let n = self.record.events.len();
-        ui::draw_title(s, 0, y, w, "Events(all)[" + to_string(n) + "]   every session, in order");
-        if n == 0 {
-            s.put(1, y + 2, "no events yet", -1, -1, DIM);
-            return;
-        }
-        let rows = h - 1;
-        let mut first = 0;
-        if self.event_row >= rows {
-            first = self.event_row - rows + 1;
-        }
-        let mut i = first;
-        while i < n && i - first < rows {
-            let e = self.record.events.get(i) or core::TurnEvent { };
-            s.put(1, y + 1 + (i - first), ui::fit(e.conv, 4), -1, -1, DIM);
-            ui::draw_event_row(s, 6, y + 1 + (i - first), w - 7, e, i == self.event_row, self.pal);
-            i = i + 1;
-        }
-    }
-
-    // ---- turns ---------------------------------------------------------------
-
-    /// A person's prompt begins a turn: an entry, one streamed model call
-    /// with the conversation so far, and an exit that fills as the deltas
-    /// arrive. With no backend the turn says so.
-    fn ui_command(text: String) {
-        let (word, value) = text.trim().cut(" ") or(text.trim(), "");
-        let verb = ui::ui_verb(word);
-        let v = value.trim();
-        if verb == ui::UiVerb::Here {
-            self.lay_out_here(v);
-            return;
-        }
-        let change = ui::ui_change(self.settings, verb, v, self.side_w);
-        if change.changed {
-            let why = core::save_settings(change.settings);
-            if len(why) > 0 {
-                self.say_flash(why);
-                return;
-            }
-            self.adopt(change.settings);
-            if change.side_w >= 0 {
-                self.side_w = change.side_w;
-            }
-            if change.agent_reads && !self.offline {
-                self.send("", "settings"); // the agent reads the file again
+    /// One line under the title: the goal, how far the plan is, and who is at work.
+    fn draw_goal_line(s: tui::Screen, y: Int, w: Int, c: core::Conversation) {
+        let wf = self.record.workflow_of(c.id);
+        let r = self.record.run_of(c.id);
+        let n = wf.steps.count();
+        let mut done = 0;
+        for st in r.states {
+            if st == core::StepState::Done {
+                done = done + 1;
             }
         }
-        self.say_flash(change.said);
+        let busy = self.record.threads_in_flight(c.id);
+        let tail = "  ·  " + to_string(done) + "/" + to_string(n)
+            + (if len(busy) > 0 { "  ·  ◐ " + std::str::replace(busy, ",", " ") } else { "" });
+        let head = if c.mode == core::Mode::Goal && len(c.goal) > 0 {
+            "Goal: " + std::str::replace(c.goal, "\n", " ")
+        } else {
+            wf.id + "@" + to_string(wf.revision)
+        };
+        let room = w - 4 - tui::str_width(tail);
+        s.put(
+            2,
+            y,
+            ui::fit(head, if room > 10 { room } else { 10 }),
+                -1,
+                -1,
+            if c.mode == core::Mode::Goal { BOLD } else { DIM },
+        );
+        s.put(
+            2 + tui::str_width(ui::fit(head, if room > 10 { room } else { 10 })),
+            y,
+            tail,
+            self.pal_of("strip").prompt,
+                -1,
+            0,
+        );
     }
 
-    /// A layout for this screen alone: not saved, and over the settings' while it is set.
-    fn lay_out_here(spec: String) {
-        if len(spec) == 0 || spec == "default" {
-            self.local_spec = "";
-            self.say_flash("this screen follows the settings' layout again");
-            return;
-        }
-        let parsed = core::parse_layout(spec);
-        if len(parsed.why) > 0 {
-            self.say_flash(parsed.why);
-            return;
-        }
-        self.local_spec = spec;
-        self.say_flash("layout set for this screen alone");
+    fn draw_workflow_strip(s: tui::Screen, x0: Int, y: Int, w: Int) {
+        ui::draw_strip(
+            s,
+            x0,
+            y,
+            w,
+            self.record.workflow_of(self.current),
+            self.record.run_of(self.current),
+            self.pal_of("strip"),
+        );
     }
 
-    /// The themes defined on the fly, as ` name name`.
-    fn defined_themes() -> String {
-        let mut out = "";
-        for t in self.settings.themes {
-            out = out + " " + t.name;
-        }
-        return out;
+    /// The plan as a graph down the side column: one line per step, a stage's
+    /// members bracketed together, the active step lit, what a done step found
+    /// in grey after it, a route's targets and a loop's turn marked.
+    fn draw_flow_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
+        let flow = self.record.workflow_of(self.current);
+        let r = self.record.run_of(self.current);
+        self.draw_pane_title(s, x, y, w, ui::flow_title(flow, r), self.focus == ui::Focus::Flow);
+        ui::draw_flow(s, x, y + 1, w, h - 1, flow, r, self.pal_of("flow"));
     }
 
-    // ---- setup ----------------------------------------------------------------
+    fn flow_pane_key(e: tui::Event) -> Bool {
+        if ui::pressed(e, ui::Key::Enter) {
+            self.back = self.view;
+            self.view = View::Workflow;
+        }
+        return false;
+    }
+
+    // ---- setup --------------------------------------------------------------
 
     /// Open the walk at its first step. `reconfigure` is true from `/setup`
     /// on a harness that already has a backend: esc then leaves instead of
@@ -2640,35 +3191,6 @@ locus Wand {
         self.send("", "setup " + self.settings.base + " " + self.settings.key_slot);
     }
 
-    /// The listing came back: the roles bind from it, and the test step reads ok.
-    // @unbounded: one listing per test asked for, a line of model ids
-    @unbounded
-    fn on_models(l: core::ModelsListing) {
-        if self.view == View::Gateway && l.base == self.gateway_edit().base {
-            // the gateway page's test: what the gateway serves, nothing bound
-            self.gw_test = if len(l.error) > 0 {
-                l.error
-            } else if self.gateway_edit().backend == core::Backend::Cli {
-                let (first, _) = std::str::cut(l.lines, "\t") or { (l.lines, "") };
-                "ok: the command answered: " + first
-            } else {
-                "ok: " + to_string(core::word_count(core::listed_ids(l.lines))) + " models  "
-                    + core::listed_ids(l.lines)
-            };
-            return;
-        }
-        if l.base != self.settings.base {
-            return; // an older ask
-        }
-        if len(l.error) > 0 {
-            self.setup.test = l.error;
-            return;
-        }
-        self.setup.models = l.lines;
-        self.setup.test = "ok";
-        self.save_and_adopt(core::bind_roles(self.settings, l.lines));
-    }
-
     /// Save, adopt, and say so only when the save failed.
 
     /// A screen that asked its agent to quit waits, a few seconds at most, for
@@ -2730,137 +3252,7 @@ locus Wand {
         );
     }
 
-    // ---- admin ----------------------------------------------------------------
-
-    /// `/admin` switches the session to the admin position; `/admin off`
-    /// switches it back. Persistent: it is a field of the session.
-    fn set_roots(text: String) {
-        let (verb, rest) = std::str::cut(std::str::trim(text), " ") or {
-            (std::str::trim(text), "")
-        };
-        if len(verb) == 0 {
-            self.say_flash(
-                if len(self.settings.read_roots) == 0 {
-                    "read roots: none (this tree only)"
-                } else {
-                    "read roots: " + self.settings.read_roots
-                },
-            );
-            return;
-        }
-        let mut s = self.settings;
-        if verb == "clear" {
-            s.read_roots = "";
-        } else if verb == "add" && len(std::str::trim(rest)) > 0 {
-            let raw = std::str::trim(rest);
-            let path = if std::str::starts_with(raw, "~") {
-                std::env::var("HOME") + std::str::trim_prefix(raw, "~")
-            } else {
-                raw
-            };
-            if !std::str::starts_with(path, "/") {
-                self.say_flash("a read root is an absolute path (or starts with ~)");
-                return;
-            }
-            if !std::io::fs::file_exists(path) {
-                self.say_flash("no such directory: " + path);
-                return;
-            }
-            s.read_roots = if len(s.read_roots) == 0 { path } else { s.read_roots + ";" + path };
-        } else {
-            self.say_flash("roots add <path>  ·  roots clear  ·  roots");
-            return;
-        }
-        let why = core::save_settings(s);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.adopt(s);
-        self.say_flash(
-            if len(s.read_roots) == 0 {
-                "read roots cleared"
-            } else {
-                "read roots: " + s.read_roots
-            },
-        );
-    }
-
-    /// `:role`: the roles bound, or one bound to a model (`default` unbinds it).
-    fn bind_role(rest: String) {
-        let (role, model0) = rest.trim().cut(" ") or(rest.trim(), "");
-        if len(role) == 0 {
-            self.say_flash("roles: " + core::roles_line(self.settings));
-            return;
-        }
-        let model = if model0.trim() == "default" { "" } else { model0.trim() };
-        if len(model0.trim()) == 0 {
-            self.say_flash(
-                f"{role}: {core::role_text(self.settings, role)}  (:role {role} <model@gateway> binds it)",
-            );
-            return;
-        }
-        let why = core::role_refusal(self.settings, role, model);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.save_and_adopt(core::with_role(self.settings, role, model));
-        self.reload_session();
-        self.say_flash(f"{role} → {core::role_text(self.settings, role)}");
-    }
-
-    /// The approve mode: a word, or the next one in the cycle ask → auto → all.
-    fn set_approve(word: String) {
-        let w = std::str::trim(word);
-        let next = if len(w) > 0 {
-            core::Approve::parse(w)
-        } else {
-            core::approve_next(self.settings.approve)
-        };
-        if !core::approve_known(next) {
-            self.say_flash("approve is one of: ask, auto, all");
-            return;
-        }
-        let mut s = self.settings;
-        s.approve = next;
-        let why = core::save_settings(s);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.adopt(s);
-        self.reload_session();
-        self.say_flash(f"approve: {core::Approve::name(next)}  ({core::approve_meaning(next)})");
-    }
-
-    /// The approve mode answers a waiting ask itself when it can: `all`
-    /// answers everything, `auto` everything but the ops position's own asks.
-    /// Called when an ask arrives and when the mode changes, so a change made
-    /// while a turn runs reaches the ask that is waiting and every later one.
-    fn refresh_offer() {
-        let c = self.record.conversations.get(
-            self.record.index_of(self.current),
-        ) or core::Conversation { };
-        if c.confidence >= core::strong(self.settings) && len(c.suggestion) > 0 {
-            self.offer = c.suggestion + "   (tab to accept)";
-        } else {
-            self.offer = "new prompt";
-        }
-    }
-
-    /// A thread's reasoning as it streams: one event per run, growing. Returns
-    /// how many chars it holds now.
-    fn target_id() -> String {
-        // a page opened from a session acts on that session, not on the list's row
-        if self.view == View::Conversation || self.view == View::Config || self.view == View::Person
-            || self.view == View::Hat || self.view == View::Hats || self.view == View::Rostered
-            || self.view == View::Roster
-        {
-            return self.current;
-        }
-        return self.visible_id(self.selected);
-    }
+    // ---- the configuration pages --------------------------------------------
 
     fn open_config(id: String) {
         if self.record.index_of(id) < 0 {
@@ -3228,27 +3620,20 @@ locus Wand {
         );
     }
 
-    fn save_tool_setting(value: String) {
-        let edit = ui::tool_edited(
-            self.settings,
-            self.open_tool,
-            ui::tool_row(self.config_field),
-            value,
+    fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
+        ui::draw_form(
+            s,
+            y,
+            w,
+            self.page_form(),
+            self.config_field,
+            self.editing,
+            self.edit,
+            self.pal,
         );
-        if len(edit.why) > 0 {
-            self.say_flash(edit.why);
-            return;
-        }
-        let why = core::save_settings(edit.settings);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.adopt(edit.settings);
-        self.say_flash("saved " + self.open_tool);
     }
 
-    // ---- the gateway page ---------------------------------------------------------
+    // ---- gateways and MCP servers -------------------------------------------
 
     /// The gateway the page edits: the one open, or a blank voice one to name.
     fn gateway_edit() -> core::Endpoint {
@@ -3365,8 +3750,6 @@ locus Wand {
             self.gw_sel = self.gateway_rows();
         }
     }
-
-    // ---- the gateways list and the MCP servers list ---------------------------------
 
     /// The list of things kept that is in view, for drawing `w` wide.
     fn listing(w: Int) -> ui::Listing {
@@ -3500,8 +3883,6 @@ locus Wand {
         return false;
     }
 
-    // ---- the MCP server page --------------------------------------------------------
-
     fn mcp_edit() -> core::McpServer {
         return ui::mcp_open(self.settings, self.open_mcp);
     }
@@ -3608,507 +3989,7 @@ locus Wand {
         }
     }
 
-    fn save_setting(value: String) {
-        let edit = ui::setting_edited(self.settings, ui::setting_row(self.config_field), value);
-        if len(edit.why) > 0 {
-            self.say_flash(edit.why);
-            return;
-        }
-        let why = core::save_settings(edit.settings);
-        if len(why) > 0 {
-            self.say_flash(why);
-            return;
-        }
-        self.adopt(edit.settings);
-        self.say_flash("saved to " + core::settings_path());
-    }
-
-    fn draw_config(s: tui::Screen, y: Int, w: Int, h: Int) {
-        ui::draw_form(
-            s,
-            y,
-            w,
-            self.page_form(),
-            self.config_field,
-            self.editing,
-            self.edit,
-            self.pal,
-        );
-    }
-
-    // ---- conversations -------------------------------------------------------
-
-    fn matches(c: core::Conversation) -> Bool {
-        if len(self.filter) == 0 {
-            return true;
-        }
-        return std::str::contains(c.title, self.filter) || std::str::contains(c.id, self.filter);
-    }
-
-    fn visible_count() -> Int {
-        let n = self.record.conversations.len();
-        let mut count = 0;
-        let mut i = 0;
-        while i < n {
-            let c = self.record.conversations.get(i) or core::Conversation { id: "" };
-            if self.matches(c) {
-                count = count + 1;
-            }
-            i = i + 1;
-        }
-        return count;
-    }
-
-    /// The id of the `k`th visible conversation, or "".
-    fn visible_id(k: Int) -> String {
-        let n = self.record.conversations.len();
-        let mut seen = 0;
-        let mut i = 0;
-        while i < n {
-            let c = self.record.conversations.get(i) or core::Conversation { id: "" };
-            if self.matches(c) {
-                if seen == k {
-                    return c.id;
-                }
-                seen = seen + 1;
-            }
-            i = i + 1;
-        }
-        return "";
-    }
-
-    fn say_flash(text: String) {
-        self.flash = text;
-        self.flash_until = core::clock() + 3s;
-    }
-
-    // ---- view ----------------------------------------------------------------
-
-    fn view(s: tui::Screen) {
-        self.refresh_index();
-        s.clear();
-        let w = s.w;
-        let h = s.h;
-        if h < 10 || w < 40 {
-            s.print(0, 0, "wand: terminal too small");
-            return;
-        }
-        if self.splash {
-            if core::clock() - self.started < 1600ms {
-                self.draw_splash(s, w, h);
-                return;
-            }
-            self.splash = false;
-        }
-        self.draw_header(s, w);
-        // whatever waits for the person, on every page, blinking on the header's spare row
-        ui::draw_alert(
-            s,
-            w,
-            HEADER_ROWS - 1,
-            ui::alert_text(
-                if self.asks.waiting() { self.asks.pending.name } else { "" },
-                self.record.pending_amendments(""),
-            ),
-            (self.ticks / 5) % 2 == 0,
-            self.pal,
-        );
-        let body_y = HEADER_ROWS + 1;
-        let body_h = h - body_y - 1;
-        match self.view {
-            .Conversation -> self.draw_conversation(s, body_y, w, body_h),
-            .Turn -> self.draw_turn(s, body_y, w, body_h),
-            .Events -> self.draw_events(s, body_y, w, body_h),
-            .Workflow -> self.draw_workflow(s, body_y, w, body_h),
-            .Review -> self.draw_review(s, body_y, w, body_h),
-            .Help -> self.draw_help(s, body_y, w, body_h),
-            .Agents -> self.draw_agents(s, body_y, w, body_h),
-            .Everywhere -> self.draw_everywhere(s, body_y, w, body_h),
-            .Usage -> self.draw_usage(s, body_y, w, body_h),
-            .Event -> self.draw_event_view(s, body_y, w, body_h),
-            .Setup -> self.draw_setup(s, body_y, w, body_h),
-            .Gateways | .Mcps | .Hats | .Roster -> ui::draw_listing(
-                s,
-                body_y,
-                w,
-                body_h,
-                self.listing(w),
-                self.listing_sel(),
-                self.pal,
-            ),
-            .Config
-                | .Settings
-                | .Tool
-                | .Gateway
-                | .Mcp
-                | .Hat
-                | .Rostered
-                | .Person -> self.draw_config(
-                    s,
-                    body_y,
-                    w,
-                    body_h,
-                ),
-            _ -> self.draw_conversations(s, body_y, w, body_h),
-        }
-        self.draw_crumbs(s, h - 1, w);
-        if self.line != ui::CommandLine::Closed {
-            self.draw_command_line(s, w);
-        }
-    }
-
-    /// The command line over the top of the body: it wraps and grows downward
-    /// as it is typed, and the palette of commands follows under it.
-    fn draw_command_line(s: tui::Screen, w: Int) {
-        let label = ui::line_label(self.line);
-        let px = 2 + tui::str_width(label);
-        let avail = w - px - 1;
-        let text = self.prompt_input.value;
-        let lines = if len(text) == 0 { 1 } else { ui::wrapped_count(text, avail) };
-        let most = ui::line_rows(self.line);
-        let rows = if lines > most { most } else { lines };
-        s.fill(0, HEADER_ROWS, w, rows, -1);
-        s.put(1, HEADER_ROWS, label, self.pal.prompt, -1, BOLD);
-        if len(text) == 0 {
-            self.prompt_input.draw(s, px, HEADER_ROWS, avail);
-        } else {
-            let _ = ui::draw_wrapped_bg(
-                s,
-                px,
-                HEADER_ROWS,
-                avail,
-                text,
-                lines - rows,
-                rows,
-                    -1,
-                    -1,
-                0,
-            );
-            if self.prompt_input.focus {
-                s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
-            }
-        }
-        if self.line == ui::CommandLine::Revise {
-            s.fill(0, HEADER_ROWS + rows, w, 1, -1);
-            s.put(
-                1,
-                HEADER_ROWS + rows,
-                "enter saves  ·  ctrl-u clears  ·  a line break is \\n  ·  esc leaves it as it was",
-                    -1,
-                    -1,
-                DIM,
-            );
-        } else if ui::takes_command(self.line) {
-            self.draw_palette(s, HEADER_ROWS + rows, w);
-        }
-    }
-
-    /// Two lines of context on the left, key hints in the middle, the name
-    /// on the right, as k9s lays its header out.
-
-    /// The spell: the wand rises from the lower left for a few frames, sparks
-    /// fly off its tip, then draw in to the middle where the name appears a
-    /// letter at a time, with a word under it; all from the tick count and
-    /// the clock, so a slow terminal still sees the whole of it.
-    fn draw_splash(s: tui::Screen, w: Int, h: Int) {
-        let since = core::clock() - self.started;
-        if ui::splash_turned(since) && self.splash_turn < 0 {
-            self.splash_turn = self.ticks; // the frame the sparks begin to draw in
-        }
-        ui::draw_splash(s, w, h, self.ticks, since, self.splash_turn);
-    }
-
-    fn draw_header(s: tui::Screen, w: Int) {
-        // the tree of the agent followed, which an attach changes
-        let tree = if len(self.workspace) > 1 { self.workspace } else { std::env::var("PWD") };
-        ui::draw_header(s, w, tree, self.settings, self.position_note(), self.agent_down, self.pal);
-    }
-
-    fn draw_conversations(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let mut list = ui::conversations_listing(self.filter, self.visible_count(), w);
-        list.first = ui::window_first(self.selected, ui::listing_room(h));
-        let now = core::clock();
-        let mut seen = 0;
-        for at in 0..self.record.conversations.len() {
-            let c = self.record.conversations.get(at) or core::Conversation { id: "" };
-            if !self.matches(c) {
-                continue;
-            }
-            if seen >= list.first {
-                list.rows.push(ui::conversation_cells(c, now)) or { break; };
-            }
-            seen = seen + 1;
-        }
-        ui::draw_listing(s, y, w, h, list, self.selected, self.pal);
-    }
-
-    /// The conversation: the transcript on the left (entries and exits), and
-    /// on the right the turns above the toolset. Below, the prompt line. On a
-    /// narrow terminal the right column is dropped; tab still reaches it.
-    /// The session: its title, the workflow strip (where we are), then the
-    /// transcript on the left and, on the right, the turns above the toolset.
-    /// Below, the prompt line. On a narrow terminal the right column is
-    /// dropped; tab still reaches it.
-    fn draw_conversation(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let i = self.record.index_of(self.current);
-        let c = self.record.conversations.get(i) or core::Conversation {
-            id: self.current,
-            title: "?",
-        };
-        ui::draw_title(
-            s,
-            0,
-            y,
-            w,
-            ui::conversation_title(
-                c,
-                self.record.turn_count(c.id),
-                self.record.pending_amendments(c.id),
-            ),
-        );
-        self.layout_in_force();
-        // when the layout shows the plan (the flow pane, or the strip as a pane of its
-        // own), the strip across the top would say it twice: one line says where the
-        // session stands instead, and the panes get the rows back
-        let goal = c.mode == core::Mode::Goal
-            && self.record.workflow_of(self.current).steps.count() > 0;
-        let plan_shown = w >= 100 && self.plan_in_layout(w, goal);
-        if plan_shown {
-            self.draw_goal_line(s, y + 1, w, c);
-        } else {
-            self.draw_workflow_strip(s, 0, y + 1, w);
-        }
-        let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
-        // the prompt wraps and grows downward as it is typed, up to five rows; the
-        // panes above give the room
-        let prefix = ui::prompt_prefix(c, self.pov_person().name);
-        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
-        let avail = w - px - 1;
-        let ask_lines = if len(self.ask.value) == 0 {
-            1
-        } else {
-            ui::wrapped_count(self.ask.value, avail)
-        };
-        let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
-        let ask_y = y + h - ask_rows;
-        let pane_h = ask_y - top - 1;
-        self.forget_places();
-        if w < 100 {
-            // too narrow for splits: the transcript alone
-            self.place_pane(s, core::LayoutNode { name: "transcript" }, 0, top, w, pane_h);
-        } else {
-            self.place(s, 0, 0, top, w, pane_h, w, goal, 0);
-        }
-        self.draw_prompt(s, c, prefix, px, avail, ask_y, ask_lines, ask_rows, w);
-    }
-
-    /// The layout in force: this screen's own, else the settings' spec, else
-    /// the shipped one for the layout and side. Parsed once per change; a spec
-    /// that does not parse falls back to the shipped side layout.
-    fn layout_in_force() {
-        let src = if len(self.local_spec) > 0 {
-            self.local_spec
-        } else if len(self.settings.ui.spec) > 0 {
-            self.settings.ui.spec
-        } else {
-            core::preset_layout(self.settings.ui.layout, self.settings.ui.orientation)
-        };
-        if src != self.lay_src {
-            let parsed = core::parse_layout(src);
-            self.lay = if len(parsed.why) == 0 {
-                parsed
-            } else {
-                core::parse_layout(core::preset_layout("side", "right"))
-            };
-            self.lay_src = src;
-            self.size_over.clear();
-            self.deck_open.clear();
-            self.folded.clear();
-            self.bar_seen.clear();
-            let mut z = 0;
-            while z < 48 {
-                self.size_over.push(0 - 1) or discard;
-                self.deck_open.push(0 - 1) or discard;
-                self.folded.push(false) or discard;
-                self.bar_seen.push("") or discard;
-                z = z + 1;
-            }
-        }
-    }
-
-    /// Where the last frame put its panes and borders, forgotten before the
-    /// next is placed.
-    fn forget_places() {
-        self.events_x0 = 0;
-        self.events_x1 = 0;
-        self.tools_x0 = 0;
-        self.tools_x1 = 0;
-        self.sep_x = -1;
-        self.focus_order.clear();
-        self.bounds.clear();
-        self.bar_hits.clear();
-        self.placed.clear();
-    }
-
-    /// The prompt at the foot of the view: the prefix says which thread is
-    /// listening, and what is typed wraps over up to five rows, its last
-    /// rows shown so the cursor's line is on screen.
-    fn draw_prompt(
-        s: tui::Screen,
-        c: core::Conversation,
-        prefix: String,
-        px: Int,
-        avail: Int,
-        ask_y: Int,
-        ask_lines: Int,
-        ask_rows: Int,
-        w: Int
-    ) {
-        self.ask_row = ask_y;
-        self.ask_rows = ask_rows;
-        self.ask.placeholder = self.offer;
-        // the prompt line says which thread is listening; admin is unmistakable: a
-        // reversed band in the bad color across the whole box, whatever the theme
-        if c.admin {
-            s.fill(0, ask_y, w, ask_rows, self.pal.bad);
-            s.put(1, ask_y, prefix, 231, self.pal.bad, BOLD);
-            s.put(1 + tui::str_width(prefix) + 1, ask_y, ">", 231, self.pal.bad, BOLD);
-        } else {
-            s.put(
-                1,
-                ask_y,
-                prefix,
-                if self.focus == ui::Focus::Ask { self.pal.prompt } else { -1 },
-                    -1,
-                BOLD,
-            );
-        }
-        if len(self.ask.value) == 0 {
-            self.ask.draw(s, px, ask_y, avail);
-        } else {
-            // the last rows of the wrapped prompt, so the cursor's line is always on screen
-            let skip = ask_lines - ask_rows;
-            let fg = if c.admin { 231 } else { -1 };
-            let bg = if c.admin { self.pal.bad } else { -1 };
-            let _ = ui::draw_wrapped_bg(
-                s,
-                px,
-                ask_y,
-                avail,
-                self.ask.value,
-                skip,
-                ask_rows,
-                fg,
-                bg,
-                0,
-            );
-            if self.ask.focus {
-                s.set_cursor(px + last_line_width(self.ask.value, avail), ask_y + ask_rows - 1);
-            }
-        }
-    }
-
-    /// The workflow as a pipeline across the screen: every step in order with
-    /// its state, the active one lit, the performer under each.
-    ///
-    ///   ✓ Plan  ─▶  ● Implement  ─▶  ○ Review  ─▶  ○ Merge      change-request@2 · step 2/4
-    ///     planner      assignee         reviewer      lead
-
-    /// Whether the layout in force shows the plan now: a `flow` or `strip` pane
-    /// whose own condition, and every split's above it, holds.
-    fn plan_in_layout(total_w: Int, goal: Bool) -> Bool {
-        for n in self.lay.nodes {
-            if n.kind != "pane" || (n.name != "flow" && n.name != "strip") {
-                continue;
-            }
-            let mut shown = self.node_shown(n, total_w, goal);
-            let mut up = n.parent;
-            let mut hops = 0;
-            while shown && up >= 0 && hops < 8 {
-                let par = self.lay.nodes.at(up) or core::LayoutNode { };
-                shown = self.node_shown(par, total_w, goal);
-                up = par.parent;
-                hops = hops + 1;
-            }
-            if shown {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /// One line under the title: the goal, how far the plan is, and who is at work.
-    fn draw_goal_line(s: tui::Screen, y: Int, w: Int, c: core::Conversation) {
-        let wf = self.record.workflow_of(c.id);
-        let r = self.record.run_of(c.id);
-        let n = wf.steps.count();
-        let mut done = 0;
-        for st in r.states {
-            if st == core::StepState::Done {
-                done = done + 1;
-            }
-        }
-        let busy = self.record.threads_in_flight(c.id);
-        let tail = "  ·  " + to_string(done) + "/" + to_string(n)
-            + (if len(busy) > 0 { "  ·  ◐ " + std::str::replace(busy, ",", " ") } else { "" });
-        let head = if c.mode == core::Mode::Goal && len(c.goal) > 0 {
-            "Goal: " + std::str::replace(c.goal, "\n", " ")
-        } else {
-            wf.id + "@" + to_string(wf.revision)
-        };
-        let room = w - 4 - tui::str_width(tail);
-        s.put(
-            2,
-            y,
-            ui::fit(head, if room > 10 { room } else { 10 }),
-                -1,
-                -1,
-            if c.mode == core::Mode::Goal { BOLD } else { DIM },
-        );
-        s.put(
-            2 + tui::str_width(ui::fit(head, if room > 10 { room } else { 10 })),
-            y,
-            tail,
-            self.pal_of("strip").prompt,
-                -1,
-            0,
-        );
-    }
-
-    fn draw_workflow_strip(s: tui::Screen, x0: Int, y: Int, w: Int) {
-        ui::draw_strip(
-            s,
-            x0,
-            y,
-            w,
-            self.record.workflow_of(self.current),
-            self.record.run_of(self.current),
-            self.pal_of("strip"),
-        );
-    }
-
-    /// The plan as a graph down the side column: one line per step, a stage's
-    /// members bracketed together, the active step lit, what a done step found
-    /// in grey after it, a route's targets and a loop's turn marked.
-    fn draw_flow_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let flow = self.record.workflow_of(self.current);
-        let r = self.record.run_of(self.current);
-        self.draw_pane_title(s, x, y, w, ui::flow_title(flow, r), self.focus == ui::Focus::Flow);
-        ui::draw_flow(s, x, y + 1, w, h - 1, flow, r, self.pal_of("flow"));
-    }
-
-    /// Enter on the flow pane opens the plan in full.
-    /// The palette a pane draws with: its own when the theme names one, else the theme's.
-    fn pal_of(pane: String) -> core::Palette {
-        let mut i = 0;
-        for name in std::str::split(core::PANES, ",") {
-            if name == pane {
-                return self.pals.at(i) or self.pal;
-            }
-            i = i + 1;
-        }
-        return self.pal;
-    }
+    // ---- hats, participants and the roster ----------------------------------
 
     /// Rows the participants pane takes: a title and a row each, at most eight.
     fn people_rows() -> Int {
@@ -4295,8 +4176,6 @@ locus Wand {
         }
         return false;
     }
-
-    // ---- hats and the roster ---------------------------------------------------------
 
     /// `  ·  as position:<p> (card <id>)` on the header while the session is attached.
     fn position_note() -> String {
@@ -4545,86 +4424,126 @@ locus Wand {
         self.send(self.target_id(), said.line);
     }
 
-    fn flow_pane_key(e: tui::Event) -> Bool {
-        if ui::pressed(e, ui::Key::Enter) {
-            self.back = self.view;
-            self.view = View::Workflow;
+    // ---- conversations ------------------------------------------------------
+
+    fn matches(c: core::Conversation) -> Bool {
+        if len(self.filter) == 0 {
+            return true;
         }
-        return false;
+        return std::str::contains(c.title, self.filter) || std::str::contains(c.id, self.filter);
     }
 
-    /// A press on a boundary between two panes starts dragging it: a divider's
-    /// column between neighbours side by side, a pane's title row between
-    /// neighbours stacked.
-    fn grab_boundary(ex: Int, ey: Int) -> Bool {
-        for b in self.bounds {
-            if core::boundary_hit(b, ex, ey) {
-                self.held = b;
-                self.holding = true;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /// The dragged boundary follows the pointer: the pane before it takes the
-    /// cells up to it, and the one after takes the rest unless it shares.
-    fn drag_boundary(ex: Int, ey: Int) {
-        let b = self.held;
-        let moved = core::boundary_moved(b, ex, ey);
-        self.size_over.set(b.prev, moved.before) or discard;
-        let after = self.lay.nodes.at(b.next) or core::LayoutNode { };
-        if len(after.size) > 0 || (self.size_over.at(b.next) or - 1) >= 0 {
-            self.size_over.set(b.next, moved.after) or discard;
-        }
-        self.dragging = true;
-    }
-
-    /// The drag ends: the sizes go into the layout's spec, for this screen when
-    /// it has a layout of its own, else into the settings, so they stay.
-    fn drop_boundary() {
-        self.holding = false;
-        let spec = core::layout_text(self.lay, self.size_over, 0, 0);
-        if len(core::parse_layout(spec).why) > 0 {
-            return;
-        }
-        if len(self.local_spec) > 0 {
-            self.local_spec = spec;
-            return;
-        }
-        let mut next = self.settings;
-        next.ui.spec = spec;
-        self.save_and_adopt(next);
-    }
-
-    /// Whether a layout node shows now.
-    // ---- the organization, decks and bars --------------------------------------
-
-    /// A status record heard: kept over an older copy of itself.
-    fn on_status(st: core::Status) {
-        self.take_status(st);
-    }
-
-    // @unbounded: one record per thread and agent heard, kept as each comes again
-    @unbounded
-    fn take_status(st: core::Status) {
-        if len(st.id) == 0 {
-            return;
-        }
-        let n = self.statuses.len();
+    fn visible_count() -> Int {
+        let n = self.record.conversations.len();
+        let mut count = 0;
         let mut i = 0;
         while i < n {
-            let r = self.statuses.get(i) or core::Status { };
-            if r.id == st.id {
-                if core::newer(st, r) || st.at > r.at {
-                    self.statuses.set(i, st) or discard;
-                }
-                return;
+            let c = self.record.conversations.get(i) or core::Conversation { id: "" };
+            if self.matches(c) {
+                count = count + 1;
             }
             i = i + 1;
         }
-        self.statuses.push(st);
+        return count;
     }
+
+    /// The id of the `k`th visible conversation, or "".
+    fn visible_id(k: Int) -> String {
+        let n = self.record.conversations.len();
+        let mut seen = 0;
+        let mut i = 0;
+        while i < n {
+            let c = self.record.conversations.get(i) or core::Conversation { id: "" };
+            if self.matches(c) {
+                if seen == k {
+                    return c.id;
+                }
+                seen = seen + 1;
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+
+    fn draw_conversations(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let mut list = ui::conversations_listing(self.filter, self.visible_count(), w);
+        list.first = ui::window_first(self.selected, ui::listing_room(h));
+        let now = core::clock();
+        let mut seen = 0;
+        for at in 0..self.record.conversations.len() {
+            let c = self.record.conversations.get(at) or core::Conversation { id: "" };
+            if !self.matches(c) {
+                continue;
+            }
+            if seen >= list.first {
+                list.rows.push(ui::conversation_cells(c, now)) or { break; };
+            }
+            seen = seen + 1;
+        }
+        ui::draw_listing(s, y, w, h, list, self.selected, self.pal);
+    }
+
+    /// The conversation: the transcript on the left (entries and exits), and
+    /// on the right the turns above the toolset. Below, the prompt line. On a
+    /// narrow terminal the right column is dropped; tab still reaches it.
+    /// The session: its title, the workflow strip (where we are), then the
+    /// transcript on the left and, on the right, the turns above the toolset.
+    /// Below, the prompt line. On a narrow terminal the right column is
+    /// dropped; tab still reaches it.
+    fn draw_conversation(s: tui::Screen, y: Int, w: Int, h: Int) {
+        let i = self.record.index_of(self.current);
+        let c = self.record.conversations.get(i) or core::Conversation {
+            id: self.current,
+            title: "?",
+        };
+        ui::draw_title(
+            s,
+            0,
+            y,
+            w,
+            ui::conversation_title(
+                c,
+                self.record.turn_count(c.id),
+                self.record.pending_amendments(c.id),
+            ),
+        );
+        self.layout_in_force();
+        // when the layout shows the plan (the flow pane, or the strip as a pane of its
+        // own), the strip across the top would say it twice: one line says where the
+        // session stands instead, and the panes get the rows back
+        let goal = c.mode == core::Mode::Goal
+            && self.record.workflow_of(self.current).steps.count() > 0;
+        let plan_shown = w >= 100 && self.plan_in_layout(w, goal);
+        if plan_shown {
+            self.draw_goal_line(s, y + 1, w, c);
+        } else {
+            self.draw_workflow_strip(s, 0, y + 1, w);
+        }
+        let top = if plan_shown { y + 3 } else { y + 4 }; // title, the line or the strip's two, one blank
+        // the prompt wraps and grows downward as it is typed, up to five rows; the
+        // panes above give the room
+        let prefix = ui::prompt_prefix(c, self.pov_person().name);
+        let px = 2 + tui::str_width(prefix) + (if c.admin { 2 } else { 0 });
+        let avail = w - px - 1;
+        let ask_lines = if len(self.ask.value) == 0 {
+            1
+        } else {
+            ui::wrapped_count(self.ask.value, avail)
+        };
+        let ask_rows = if ask_lines > 5 { 5 } else { ask_lines };
+        let ask_y = y + h - ask_rows;
+        let pane_h = ask_y - top - 1;
+        self.forget_places();
+        if w < 100 {
+            // too narrow for splits: the transcript alone
+            self.place_pane(s, core::LayoutNode { name: "transcript" }, 0, top, w, pane_h);
+        } else {
+            self.place(s, 0, 0, top, w, pane_h, w, goal, 0);
+        }
+        self.draw_prompt(s, c, prefix, px, avail, ask_y, ask_lines, ask_rows, w);
+    }
+
+    // ---- the organization, decks and bars -----------------------------------
 
     /// Every record heard, as the pane and the bars read them.
     fn org_records() -> bounded[core::Status; 64] {
@@ -4985,6 +4904,113 @@ locus Wand {
         ui::draw_org(s, x, y + 1, w, h - 1, rows, self.org_sel, focused, self.pal);
     }
 
+    // ---- the layout ---------------------------------------------------------
+
+    /// The layout in force: this screen's own, else the settings' spec, else
+    /// the shipped one for the layout and side. Parsed once per change; a spec
+    /// that does not parse falls back to the shipped side layout.
+    fn layout_in_force() {
+        let src = if len(self.local_spec) > 0 {
+            self.local_spec
+        } else if len(self.settings.ui.spec) > 0 {
+            self.settings.ui.spec
+        } else {
+            core::preset_layout(self.settings.ui.layout, self.settings.ui.orientation)
+        };
+        if src != self.lay_src {
+            let parsed = core::parse_layout(src);
+            self.lay = if len(parsed.why) == 0 {
+                parsed
+            } else {
+                core::parse_layout(core::preset_layout("side", "right"))
+            };
+            self.lay_src = src;
+            self.size_over.clear();
+            self.deck_open.clear();
+            self.folded.clear();
+            self.bar_seen.clear();
+            let mut z = 0;
+            while z < 48 {
+                self.size_over.push(0 - 1) or discard;
+                self.deck_open.push(0 - 1) or discard;
+                self.folded.push(false) or discard;
+                self.bar_seen.push("") or discard;
+                z = z + 1;
+            }
+        }
+    }
+
+    /// Where the last frame put its panes and borders, forgotten before the
+    /// next is placed.
+    fn forget_places() {
+        self.events_x0 = 0;
+        self.events_x1 = 0;
+        self.tools_x0 = 0;
+        self.tools_x1 = 0;
+        self.sep_x = -1;
+        self.focus_order.clear();
+        self.bounds.clear();
+        self.bar_hits.clear();
+        self.placed.clear();
+    }
+
+    /// Enter on the flow pane opens the plan in full.
+    /// The palette a pane draws with: its own when the theme names one, else the theme's.
+    fn pal_of(pane: String) -> core::Palette {
+        let mut i = 0;
+        for name in std::str::split(core::PANES, ",") {
+            if name == pane {
+                return self.pals.at(i) or self.pal;
+            }
+            i = i + 1;
+        }
+        return self.pal;
+    }
+
+    /// A press on a boundary between two panes starts dragging it: a divider's
+    /// column between neighbours side by side, a pane's title row between
+    /// neighbours stacked.
+    fn grab_boundary(ex: Int, ey: Int) -> Bool {
+        for b in self.bounds {
+            if core::boundary_hit(b, ex, ey) {
+                self.held = b;
+                self.holding = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The dragged boundary follows the pointer: the pane before it takes the
+    /// cells up to it, and the one after takes the rest unless it shares.
+    fn drag_boundary(ex: Int, ey: Int) {
+        let b = self.held;
+        let moved = core::boundary_moved(b, ex, ey);
+        self.size_over.set(b.prev, moved.before) or discard;
+        let after = self.lay.nodes.at(b.next) or core::LayoutNode { };
+        if len(after.size) > 0 || (self.size_over.at(b.next) or - 1) >= 0 {
+            self.size_over.set(b.next, moved.after) or discard;
+        }
+        self.dragging = true;
+    }
+
+    /// The drag ends: the sizes go into the layout's spec, for this screen when
+    /// it has a layout of its own, else into the settings, so they stay.
+    fn drop_boundary() {
+        self.holding = false;
+        let spec = core::layout_text(self.lay, self.size_over, 0, 0);
+        if len(core::parse_layout(spec).why) > 0 {
+            return;
+        }
+        if len(self.local_spec) > 0 {
+            self.local_spec = spec;
+            return;
+        }
+        let mut next = self.settings;
+        next.ui.spec = spec;
+        self.save_and_adopt(next);
+    }
+
     fn node_shown(n: core::LayoutNode, total_w: Int, goal: Bool) -> Bool {
         return match n.when {
             "goal" -> goal,
@@ -5227,6 +5253,252 @@ locus Wand {
         }
     }
 
+    fn draw_pane_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String, focused: Bool) {
+        ui::draw_pane_title(s, x, y, w, title, focused, self.pal);
+    }
+
+    // ---- drawing ------------------------------------------------------------
+
+    fn draw_help(s: tui::Screen, y: Int, w: Int, h: Int) {
+        ui::draw_title(s, 0, y, w, "Help   esc to go back");
+        let mut row = y + 2;
+        s.put(2, row, "In a session", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(SESSION_KEYS) {
+            s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
+            row = row + 1;
+        }
+        row = row + 1;
+        s.put(2, row, "In the list of sessions", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(LIST_KEYS) {
+            s.put(4, row, ui::fit(line, w - 5), -1, -1, 0);
+            row = row + 1;
+        }
+        row = row + 1;
+        s.put(2, row, "/ commands   this session   (tab completes)", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(core::SESSION_COMMANDS) {
+            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+            s.put(4, row, ui::fit("/" + name, 22), self.pal.prompt, -1, 0);
+            s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
+            row = row + 1;
+            if row >= y + h - 1 {
+                break;
+            }
+        }
+        row = row + 1;
+        s.put(2, row, ": commands   wand, and the other sessions", -1, -1, BOLD);
+        row = row + 1;
+        for line in std::str::lines(core::WAND_COMMANDS) {
+            let (name, about) = std::str::cut(line, "\t") or { (line, "") };
+            s.put(4, row, ui::fit(":" + name, 22), self.pal.prompt, -1, 0);
+            s.put(26, row, ui::fit(about, w - 27), -1, -1, 0);
+            row = row + 1;
+            if row >= y + h - 1 {
+                break;
+            }
+        }
+    }
+
+    fn view(s: tui::Screen) {
+        self.refresh_index();
+        s.clear();
+        let w = s.w;
+        let h = s.h;
+        if h < 10 || w < 40 {
+            s.print(0, 0, "wand: terminal too small");
+            return;
+        }
+        if self.splash {
+            if core::clock() - self.started < 1600ms {
+                self.draw_splash(s, w, h);
+                return;
+            }
+            self.splash = false;
+        }
+        self.draw_header(s, w);
+        // whatever waits for the person, on every page, blinking on the header's spare row
+        ui::draw_alert(
+            s,
+            w,
+            HEADER_ROWS - 1,
+            ui::alert_text(
+                if self.asks.waiting() { self.asks.pending.name } else { "" },
+                self.record.pending_amendments(""),
+            ),
+            (self.ticks / 5) % 2 == 0,
+            self.pal,
+        );
+        let body_y = HEADER_ROWS + 1;
+        let body_h = h - body_y - 1;
+        match self.view {
+            .Conversation -> self.draw_conversation(s, body_y, w, body_h),
+            .Turn -> self.draw_turn(s, body_y, w, body_h),
+            .Events -> self.draw_events(s, body_y, w, body_h),
+            .Workflow -> self.draw_workflow(s, body_y, w, body_h),
+            .Review -> self.draw_review(s, body_y, w, body_h),
+            .Help -> self.draw_help(s, body_y, w, body_h),
+            .Agents -> self.draw_agents(s, body_y, w, body_h),
+            .Everywhere -> self.draw_everywhere(s, body_y, w, body_h),
+            .Usage -> self.draw_usage(s, body_y, w, body_h),
+            .Event -> self.draw_event_view(s, body_y, w, body_h),
+            .Setup -> self.draw_setup(s, body_y, w, body_h),
+            .Gateways | .Mcps | .Hats | .Roster -> ui::draw_listing(
+                s,
+                body_y,
+                w,
+                body_h,
+                self.listing(w),
+                self.listing_sel(),
+                self.pal,
+            ),
+            .Config
+                | .Settings
+                | .Tool
+                | .Gateway
+                | .Mcp
+                | .Hat
+                | .Rostered
+                | .Person -> self.draw_config(
+                    s,
+                    body_y,
+                    w,
+                    body_h,
+                ),
+            _ -> self.draw_conversations(s, body_y, w, body_h),
+        }
+        self.draw_crumbs(s, h - 1, w);
+        if self.line != ui::CommandLine::Closed {
+            self.draw_command_line(s, w);
+        }
+    }
+
+    /// The command line over the top of the body: it wraps and grows downward
+    /// as it is typed, and the palette of commands follows under it.
+    fn draw_command_line(s: tui::Screen, w: Int) {
+        let label = ui::line_label(self.line);
+        let px = 2 + tui::str_width(label);
+        let avail = w - px - 1;
+        let text = self.prompt_input.value;
+        let lines = if len(text) == 0 { 1 } else { ui::wrapped_count(text, avail) };
+        let most = ui::line_rows(self.line);
+        let rows = if lines > most { most } else { lines };
+        s.fill(0, HEADER_ROWS, w, rows, -1);
+        s.put(1, HEADER_ROWS, label, self.pal.prompt, -1, BOLD);
+        if len(text) == 0 {
+            self.prompt_input.draw(s, px, HEADER_ROWS, avail);
+        } else {
+            let _ = ui::draw_wrapped_bg(
+                s,
+                px,
+                HEADER_ROWS,
+                avail,
+                text,
+                lines - rows,
+                rows,
+                    -1,
+                    -1,
+                0,
+            );
+            if self.prompt_input.focus {
+                s.set_cursor(px + last_line_width(text, avail), HEADER_ROWS + rows - 1);
+            }
+        }
+        if self.line == ui::CommandLine::Revise {
+            s.fill(0, HEADER_ROWS + rows, w, 1, -1);
+            s.put(
+                1,
+                HEADER_ROWS + rows,
+                "enter saves  ·  ctrl-u clears  ·  a line break is \\n  ·  esc leaves it as it was",
+                    -1,
+                    -1,
+                DIM,
+            );
+        } else if ui::takes_command(self.line) {
+            self.draw_palette(s, HEADER_ROWS + rows, w);
+        }
+    }
+
+    /// Two lines of context on the left, key hints in the middle, the name
+    /// on the right, as k9s lays its header out.
+
+    /// The spell: the wand rises from the lower left for a few frames, sparks
+    /// fly off its tip, then draw in to the middle where the name appears a
+    /// letter at a time, with a word under it; all from the tick count and
+    /// the clock, so a slow terminal still sees the whole of it.
+    fn draw_splash(s: tui::Screen, w: Int, h: Int) {
+        let since = core::clock() - self.started;
+        if ui::splash_turned(since) && self.splash_turn < 0 {
+            self.splash_turn = self.ticks; // the frame the sparks begin to draw in
+        }
+        ui::draw_splash(s, w, h, self.ticks, since, self.splash_turn);
+    }
+
+    fn draw_header(s: tui::Screen, w: Int) {
+        // the tree of the agent followed, which an attach changes
+        let tree = if len(self.workspace) > 1 { self.workspace } else { std::env::var("PWD") };
+        ui::draw_header(s, w, tree, self.settings, self.position_note(), self.agent_down, self.pal);
+    }
+
+    /// The prompt at the foot of the view: the prefix says which thread is
+    /// listening, and what is typed wraps over up to five rows, its last
+    /// rows shown so the cursor's line is on screen.
+    fn draw_prompt(
+        s: tui::Screen,
+        c: core::Conversation,
+        prefix: String,
+        px: Int,
+        avail: Int,
+        ask_y: Int,
+        ask_lines: Int,
+        ask_rows: Int,
+        w: Int
+    ) {
+        self.ask_row = ask_y;
+        self.ask_rows = ask_rows;
+        self.ask.placeholder = self.offer;
+        // the prompt line says which thread is listening; admin is unmistakable: a
+        // reversed band in the bad color across the whole box, whatever the theme
+        if c.admin {
+            s.fill(0, ask_y, w, ask_rows, self.pal.bad);
+            s.put(1, ask_y, prefix, 231, self.pal.bad, BOLD);
+            s.put(1 + tui::str_width(prefix) + 1, ask_y, ">", 231, self.pal.bad, BOLD);
+        } else {
+            s.put(
+                1,
+                ask_y,
+                prefix,
+                if self.focus == ui::Focus::Ask { self.pal.prompt } else { -1 },
+                    -1,
+                BOLD,
+            );
+        }
+        if len(self.ask.value) == 0 {
+            self.ask.draw(s, px, ask_y, avail);
+        } else {
+            // the last rows of the wrapped prompt, so the cursor's line is always on screen
+            let skip = ask_lines - ask_rows;
+            let fg = if c.admin { 231 } else { -1 };
+            let bg = if c.admin { self.pal.bad } else { -1 };
+            let _ = ui::draw_wrapped_bg(
+                s,
+                px,
+                ask_y,
+                avail,
+                self.ask.value,
+                skip,
+                ask_rows,
+                fg,
+                bg,
+                0,
+            );
+            if self.ask.focus {
+                s.set_cursor(px + last_line_width(self.ask.value, avail), ask_y + ask_rows - 1);
+            }
+        }
+    }
+
     /// A graph in a pane: the session's run (`graph`), or one an agent posted (`graph[name]`).
     fn draw_graph_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int, name: String) {
         let g = if len(name) == 0 {
@@ -5254,11 +5526,6 @@ locus Wand {
         if ui::draw_graph(s, x, y + 1, w, h - 1, g, self.pal) == 0 {
             s.put(x, y + 1, ui::fit("too small for this graph", w), -1, -1, DIM);
         }
-    }
-
-    /// The pane after the focused one, in the layout's order; the prompt closes the ring.
-    fn next_focus() -> ui::Focus {
-        return ui::next_focus(self.focus_order, self.focus);
     }
 
     /// A view of the event log: the events whose kind, thread, purpose or status
@@ -5345,26 +5612,6 @@ locus Wand {
         ui::draw_file(s, x, y + 1, w, h - 1, self.file_text_of(path), back);
     }
 
-    /// In a focused log, file or watch pane: the arrows and the page keys scroll it.
-    fn extra_pane_key(e: tui::Event) -> Bool {
-        if ui::up(e) {
-            self.pane_scroll = self.pane_scroll + 1;
-        } else if ui::down(e) {
-            self.pane_scroll = if self.pane_scroll > 0 { self.pane_scroll - 1 } else { 0 };
-        } else if ui::pressed(e, ui::Key::Pgup) {
-            self.pane_scroll = self.pane_scroll + 10;
-        } else if ui::pressed(e, ui::Key::Pgdn) {
-            self.pane_scroll = if self.pane_scroll > 10 { self.pane_scroll - 10 } else { 0 };
-        } else if ui::pressed(e, ui::Key::End) || ui::pressed(e, ui::Key::Enter) {
-            self.pane_scroll = 0;
-        }
-        return false;
-    }
-
-    fn draw_pane_title(s: tui::Screen, x: Int, y: Int, w: Int, title: String, focused: Bool) {
-        ui::draw_pane_title(s, x, y, w, title, focused, self.pal);
-    }
-
     fn draw_transcript(s: tui::Screen, y: Int, w: Int, rows: Int) {
         let pal = self.pal_of("transcript");
         let n = self.transcript_count(self.current);
@@ -5418,254 +5665,6 @@ locus Wand {
                 drawn = drawn + 1; // the blank row after the entry
             }
         }
-    }
-
-    /// How long the model has been thinking on the turn's open round, as
-    /// text; "" when no round is open.
-    fn open_round_since(id: String, n: Int) -> String {
-        let total = self.record.events.len();
-        let mut k = 0;
-        while k < total {
-            let e = self.record.events.get(k) or core::TurnEvent { };
-            if e.conv == id
-                && e.turn == n
-                && e.kind == core::EventKind::Model
-                && e.status == "calling…"
-            {
-                return e.purpose + " thinking " + core::dur_text(e.at, core::clock());
-            }
-            k = k + 1;
-        }
-        return "";
-    }
-
-    /// How many tool calls a turn has made.
-    fn turn_calls(id: String, n: Int) -> Int {
-        let total = self.record.events.len();
-        let mut count = 0;
-        let mut k = 0;
-        while k < total {
-            let e = self.record.events.get(k) or core::TurnEvent { };
-            if e.conv == id && e.turn == n && e.kind == core::EventKind::Call {
-                count = count + 1;
-            }
-            k = k + 1;
-        }
-        return count;
-    }
-
-    /// What a reply line says before any text has arrived.
-    fn waiting_text(e: core::TurnEvent) -> String {
-        if self.agent_down
-            && (std::str::starts_with(e.status, "thinking") || e.status == "streaming")
-        {
-            return "(interrupted: the agent is gone; open the session again to carry on)";
-        }
-        if std::str::starts_with(e.status, "thinking") {
-            let spin = ui::spinner(self.ticks);
-            return spin + " thinking…";
-        }
-        if e.status == "streaming" {
-            let calls = self.turn_calls(e.conv, e.turn);
-            if calls > 0 {
-                let spin = ui::spinner(self.ticks);
-                let open_round = self.open_round_since(e.conv, e.turn);
-                return spin + " working…  " + to_string(calls) + " tool calls so far"
-                    + (if len(open_round) > 0 { "  ·  " + open_round } else { "" })
-                    + "  (round budget " + to_string(self.settings.max_rounds) + ")";
-            }
-            return "…";
-        }
-        if e.status == "interrupted" {
-            return "(interrupted: wand quit while this was streaming)";
-        }
-        return "";
-    }
-
-    /// The session's event log: everything that happened, in order, one
-    /// colored line each. Follows the tail until a row is selected.
-    fn draw_events_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let pal = self.pal_of("events");
-        let n = self.conv_event_count(self.current);
-        let rows_here = h - 1;
-        let pinned = self.ev_sel >= 0 && self.ev_sel < n - 1;
-        let newer = if pinned { n - 1 - self.ev_sel } else { 0 };
-        let whose = if len(self.pov) > 0 { " · " + self.pov } else { "" };
-        let title = if pinned {
-            "Events[" + to_string(n) + "]" + whose + "  pinned on #" + to_string(self.ev_sel + 1)
-                + " · "
-                + to_string(newer)
-                + " newer below · end follows"
-        } else {
-            "Events[" + to_string(n) + "]" + whose
-        };
-        self.draw_pane_title(s, x, y, w, title, self.focus == ui::Focus::Events || pinned);
-        if n == 0 {
-            s.put(x, y + 1, "nothing yet", -1, -1, DIM);
-            return;
-        }
-        let rows = h - 1;
-        let mut first = if self.ev_sel < 0 { n - rows } else { self.ev_sel - rows + 1 };
-        if first < 0 {
-            first = 0;
-        }
-        self.events_y = y;
-        self.events_rows = rows;
-        self.events_first = first;
-        self.events_x0 = x;
-        self.events_x1 = x + w;
-        let mut i = first;
-        while i < n && i - first < rows {
-            let e = self.conv_event_at(self.current, i);
-            let selected = self.focus == ui::Focus::Events && self.ev_sel == i;
-            ui::draw_event_row(s, x, y + 1 + (i - first), w, e, selected, pal);
-            i = i + 1;
-        }
-    }
-
-    fn draw_tools_pane(s: tui::Screen, x: Int, y: Int, w: Int, h: Int) {
-        let pal = self.pal_of("tools");
-        let admin = self.showing_admin();
-        let n = self.shown_len();
-        let marked = self.marks.count();
-        let to = self.pov_person();
-        let focused = self.focus == ui::Focus::Tools;
-        let title = ui::tools_title(n, marked, admin, self.settings.approve, to, focused);
-        self.draw_pane_title(s, x, y, w, title, focused);
-        // the scoreboard: this session's calls per hand, which are in flight, and when each last ran
-        let mut counts: bounded[Int; 64] = [];
-        let mut busy: bounded[Bool; 64] = [];
-        let mut last: bounded[Time; 64] = [];
-        let mut i = 0;
-        while i < n {
-            counts.push(0) or discard;
-            busy.push(false) or discard;
-            last.push(core::EPOCH) or discard;
-            i = i + 1;
-        }
-        let total = self.record.events.len();
-        let mut k = 0;
-        while k < total {
-            let e = self.record.events.get(k) or core::TurnEvent { };
-            if e.conv == self.current && e.kind == core::EventKind::Call
-                && (len(self.pov) == 0 || (self.owned.get(e.turn) or 0) == 1)
-            {
-                let at = self.tool_index(e.purpose);
-                if at >= 0 {
-                    counts.set(at, (counts.at(at) or 0) + 1) or discard;
-                    if e.status == "running" || e.status == "waiting for you" {
-                        busy.set(at, true) or discard;
-                    }
-                    if e.at > (last.at(at) or core::EPOCH) {
-                        last.set(at, e.at) or discard;
-                    }
-                }
-            }
-            k = k + 1;
-        }
-        let rows = h - 1;
-        let mut first = 0;
-        if self.marks.sel >= rows {
-            first = self.marks.sel - rows + 1;
-        }
-        self.tools_y = y;
-        self.tools_rows = rows;
-        self.tools_first = first;
-        self.tools_x0 = x;
-        self.tools_x1 = x + w;
-        let mut lines: bounded[ui::ToolLine; 128] = [];
-        for at in first..n {
-            if at - first >= rows {
-                break;
-            }
-            let t = self.shown_tool(at);
-            lines.push(ui::ToolLine {
-                tool: t,
-                shown: ui::shown_policy(
-                    t,
-                    self.policy_of(t.name),
-                    admin,
-                    self.settings.approve,
-                    to,
-                ),
-                marked: self.marks.is_marked(t.name),
-                busy: busy.at(at) or false,
-                calls: counts.at(at) or 0,
-                last: last.at(at) or core::EPOCH,
-            }) or { break; };
-        }
-        ui::draw_tools(
-            s,
-            x,
-            y + 1,
-            w,
-            rows,
-            lines,
-            first,
-            if focused { self.marks.sel } else { -1 },
-            self.ticks,
-            core::clock(),
-            pal,
-        );
-    }
-
-    /// Whether the toolset pane shows the admin's hands: the session is in admin.
-    fn showing_admin() -> Bool {
-        let c = self.record.conversations.get(
-            self.record.index_of(self.current),
-        ) or core::Conversation { };
-        return c.admin;
-    }
-
-    fn shown_len() -> Int {
-        return if self.showing_admin() { self.admin_tools.len() } else { self.tools.len() };
-    }
-
-    /// The names of the hands the toolset pane shows, in order.
-    fn shown_names() -> bounded[String; 256] {
-        let mut out: bounded[String; 256] = [];
-        for i in 0..self.shown_len() {
-            out.push(self.shown_tool(i).name) or { break; };
-        }
-        return out;
-    }
-
-    fn shown_tool(i: Int) -> core::Tool {
-        return if self.showing_admin() {
-            self.admin_tools.get(i) or core::Tool { }
-        } else {
-            self.tools.get(i) or core::Tool { }
-        };
-    }
-
-    /// A hand's position in the toolset, by name; -1 when it is not listed.
-    fn tool_index(name: String) -> Int {
-        let n = self.shown_len();
-        let mut i = 0;
-        while i < n {
-            let t = self.shown_tool(i);
-            if t.name == name {
-                return i;
-            }
-            i = i + 1;
-        }
-        return -1;
-    }
-
-    /// One turn, in full: its events as a table, the selected event's detail
-    /// below it.
-    fn draw_turn(s: tui::Screen, y: Int, w: Int, h: Int) {
-        let t = self.record.turn_of(self.current, self.open_turn);
-        let n = self.record.event_count(t.conv, t.n);
-        let mut list = ui::turn_listing(t, w);
-        list.first = ui::window_first(self.event_sel, ui::turn_table_rows(n, h));
-        for at in list.first..n {
-            list.rows.push(core::event_cells(self.record.event_at(t.conv, t.n, at), t.started)) or {
-                break;
-            };
-        }
-        let chosen = self.record.event_at(t.conv, t.n, self.event_sel);
-        ui::draw_turn_page(s, y, w, h, list, n, self.event_sel, chosen, self.pal);
     }
 
     /// The commands the typed prefix matches, under the prompt line.
@@ -5760,7 +5759,7 @@ locus Wand {
         return crumbs;
     }
 
-    // ---- helpers -------------------------------------------------------------
+    // ---- the transcript -----------------------------------------------------
 
     /// The transcript's text column, in cells, for the current layout.
     fn transcript_width(s: tui::Screen) -> Int {
@@ -5938,7 +5937,6 @@ locus Wand {
         }
         self.offset = top;
     }
-
 }
 
 // ---- the law -------------------------------------------------------------------
