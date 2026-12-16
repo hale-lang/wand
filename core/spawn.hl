@@ -490,7 +490,7 @@ fn member_launch(
     l.id = host + "-" + me + "-" + conv + "-s" + to_string(k + 1);
     l.session = conv + ".s" + to_string(k + 1) + "." + me;
     l.mode = "goal";
-    l.identity = "member of " + conv;
+    l.identity = st.name; // the step it performs is the position it works
     l.admin = false;
     l.brief = member_brief(goal, st);
     return l;

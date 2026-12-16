@@ -256,6 +256,15 @@ locus OrgSource {
         if what == "self" {
             return Loaded { text: readout(self.me) };
         }
+        if what == "chart" {
+            // the position's thoughts on the organization's chart, when it is attached to one
+            for r in self.seen.records {
+                if r.id == "chart" {
+                    return Loaded { text: readout(r) };
+                }
+            }
+            return Loaded { };
+        }
         if what == "parent" || what == "children" {
             let mut out = std::str::builder_new();
             for r in self.seen.records {
@@ -273,7 +282,7 @@ locus OrgSource {
         if std::str::contains(what, "/") {
             return Loaded { text: scope_value(self.me, self.seen.records, what) };
         }
-        return Loaded { why: "org: reads view, self, parent, children, or <scope>/<key>" };
+        return Loaded { why: "org: reads view, self, parent, children, chart, or <scope>/<key>" };
     }
 
     fn runs(kind: String, arg: String) -> Bool {

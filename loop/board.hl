@@ -50,6 +50,30 @@ fn head_verb(a: Attached, args: String) -> HeadSaid {
     return HeadSaid { ok: true, json: line, reason: reason };
 }
 
+/// One of the head's commands, called through the toolchain against its API
+/// (`hale api call`), as the position the session acts as. The bearer is the
+/// environment's (HALE_API_BEARER, as `hale dna` logs in): wand never holds it.
+fn head_call(a: Attached, member: String, payload: String) -> HeadSaid {
+    if len(a.api) == 0 {
+        return HeadSaid { reason: "no head API is named" };
+    }
+    let out = std::process::run_with(
+        a.hale + "\napi\ncall\n" + a.api + "\n" + member + "\n--json\n" + payload,
+        std::process::SpawnOptions { cwd: a.tree, timeout: 30s },
+    ) or {
+        return HeadSaid { reason: "cannot run " + a.hale + ": " + err.kind };
+    };
+    let line = std::str::trim(out.stdout);
+    if out.code != 0 {
+        let why = std::str::trim(out.stderr);
+        return HeadSaid {
+            json: line,
+            reason: if len(why) > 0 { why } else { "exit " + to_string(out.code) },
+        };
+    }
+    return HeadSaid { ok: true, json: line };
+}
+
 /// Whether the tree is grafted into an organization.
 fn grafted(tree: String) -> Bool {
     return std::io::fs::file_exists(tree + "/vendor/dna")
@@ -157,6 +181,13 @@ interface Board {
     fn close(card: String, note: String) -> HeadSaid;
     /// A card handed back to the position's queue.
     fn hand_back(card: String) -> HeadSaid;
+    /// A thought of the position's own written on the chart: `concern` (filed
+    /// with the position above) or `initiative`, at a rank (1 first).
+    fn think(class: String, text: String, rank: Int) -> HeadSaid;
+    /// A thought taken off the chart, by the id the chart gave it.
+    fn unthink(id: String) -> HeadSaid;
+    /// The thoughts bound to the position, as the chart holds them.
+    fn chart() -> HeadSaid;
 }
 
 /// A session of its own: goals stay in the session.
@@ -191,6 +222,18 @@ locus OwnBoard {
     }
 
     fn hand_back(card: String) -> HeadSaid {
+        return HeadSaid { reason: "not attached" };
+    }
+
+    fn think(class: String, text: String, rank: Int) -> HeadSaid {
+        return HeadSaid { reason: "not attached" };
+    }
+
+    fn unthink(id: String) -> HeadSaid {
+        return HeadSaid { reason: "not attached" };
+    }
+
+    fn chart() -> HeadSaid {
         return HeadSaid { reason: "not attached" };
     }
 }
@@ -241,6 +284,39 @@ locus OrgBoard {
             a,
             "task\nreassign\n" + card + "\n--to\nposition:" + a.position + "\n--as\n" + a.person,
         );
+    }
+
+    fn think(class: String, text: String, rank: Int) -> HeadSaid {
+        let a = self.attached;
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("request_id", "wand-" + core::fresh_token()[0..16]);
+        b.string_field(if class == "concern" { "from" } else { "at" }, a.position);
+        b.string_field("text", text);
+        b.string_field("rank", to_string(if rank < 1 { 1 } else { rank }));
+        b.end_object();
+        return head_call(
+            a,
+            if class == "concern" { "Commands::file_concern" } else { "Commands::add_initiative" },
+            b.result(),
+        );
+    }
+
+    fn unthink(id: String) -> HeadSaid {
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("request_id", "wand-" + core::fresh_token()[0..16]);
+        b.string_field("id", id);
+        b.end_object();
+        return head_call(self.attached, "Commands::drop_thought", b.result());
+    }
+
+    fn chart() -> HeadSaid {
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("position", self.attached.position);
+        b.end_object();
+        return head_call(self.attached, "Commands::thoughts", b.result());
     }
 }
 

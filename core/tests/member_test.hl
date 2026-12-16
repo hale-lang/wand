@@ -13,8 +13,8 @@ fn main() {
     std::test::assert_eq_str(l.id, "mbp-4242-c3-s2", "named by host, process, session and step");
     std::test::assert_eq_str(l.session, "c3.s2.4242", "with a session file of its own");
     std::test::assert(
-        l.mode == "goal" && !l.admin && l.identity == "member of c3",
-        "a goal, no admin, a member",
+        l.mode == "goal" && !l.admin && l.identity == "Survey",
+        "a goal, no admin, and its step for a position",
     );
     std::test::assert(
         l.workspace == "/work/repo" && l.allowed == "Files::read" && l.parent == "a1",

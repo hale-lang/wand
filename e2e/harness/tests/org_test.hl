@@ -99,6 +99,25 @@ fn main() {
         "the agent hears the answer as a turn",
     );
 
+    // a client knows a session from the API alone: its record, and the streams to follow
+    let first = w.admin("record", "{\"conv\":\"" + w.conv + "\",\"max\":2048}");
+    let next = std::str::parse_int(std::json::find_field_raw(first, "next").trim()) or 0;
+    let size = std::str::parse_int(std::json::find_field_raw(first, "size").trim()) or 0;
+    std::test::assert(next > 0 && next <= size, "the record is read from its start: " + first);
+    std::test::assert(std::json::find_string_field(first, "rows").contains("\"kind\""), "as rows");
+    let rest = w.admin("record", "{\"conv\":\"" + w.conv + "\",\"from\":" + to_string(next) + "}");
+    std::test::assert(
+        (std::str::parse_int(std::json::find_field_raw(rest, "next").trim()) or 0) == size,
+        "and on from where it left off, to its end",
+    );
+    let streams = w.admin("streams", "{}");
+    std::test::assert(
+        streams.contains("wand.row")
+            && streams.contains("wand.status")
+            && streams.contains("model::StreamDelta"),
+        "the streams are described by subject and type",
+    );
+
     // what an upstream may not do is refused with why
     std::test::assert(
         w.org("goal", "{}").contains("refused"),

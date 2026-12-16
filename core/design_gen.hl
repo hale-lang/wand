@@ -801,6 +801,34 @@ const DESIGN: String = """
     So anything that speaks MCP can start a wand agent, give it goals, watch its
     records and answer its questions, without knowing anything else about it.
 
+    Every member says what it is the same way, at every level: its record keeps
+    a `position` and a `charter`. Main's position is the organization's when the
+    session is attached, else what the agent was started as (a step an agent
+    was started to perform is its position), else its hat; a participant's is
+    its name and hat, its charter its brief.
+
+    A client that drives an agent needs nothing but its surfaces. Besides `Org`
+    and `Control`, the Admin surface gives `Admin::record` (a session's record,
+    its rows as it keeps them, from a byte cursor on, with `next` to read on
+    from) and `Admin::streams` (each stream the hub says: its subject, what it
+    is for, its payload's type and an example payload), so a screen built from
+    scratch reads history and follows events without the agent's files or code.
+
+    Attached to an organization, the agent writes main's own concerns and
+    initiatives on the chart too, as the position it acts as
+    (`Commands::file_concern`, `Commands::add_initiative`, `Commands::drop_thought`
+    through `hale api call`, under the bearer the environment gives the
+    toolchain; wand never holds it), and reads the position's thoughts every
+    half minute into a `chart` record: `org:chart` reads it in a hat and
+    `chart/goals` wakes on it. The built-in `member` hat does both.
+
+    Organization and administration are two layers. Administration (`Admin`,
+    `Control`) runs the harness: settings, gateways, hats, sessions, agents;
+    it is imperative, for whoever holds the agent's bearer. The organization
+    (`Org`, the `Status` hands) is state each member writes in its own scope
+    and reads, when its hat says, in its neighbours'. A hat is where they meet:
+    administered, and deciding how its wearer takes part.
+
     ## Under an organization
 
     Everything above runs on its own. wand also plugs into a Hale

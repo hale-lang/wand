@@ -11,6 +11,10 @@ api Admin {
     rpc Admin::sessions;
     /// A session's latest events as the log shows them: `conv`, optional `last`, optional `kinds`.
     rpc Admin::events;
+    /// A session's record, its rows as it keeps them, from a place in it on (`from`, in bytes; 0 its start) and at most `max` bytes of whole rows, with where to read on (`next`) and how long it is: what a client reads to know a session without its files.
+    rpc Admin::record;
+    /// The streams the agent says on its hub: each one's subject, what it is for, its payload's type and an example payload with every field at its default; subscribe on the hub to follow one.
+    rpc Admin::streams;
     /// The settings file as it is.
     rpc Admin::settings_get;
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
@@ -125,6 +129,118 @@ locus Admin {
             n = n + 1;
         }
         return core::SessionsOut { sessions: std::str::builder_finish(out), count: n };
+    }
+
+    fn record(req: core::RecordReq) -> core::RecordOut fallible(hands::HandError) {
+        let text = core::read_conversation(core::wand_dir(), std::str::trim(req.conv));
+        if len(text) == 0 {
+            fail hands::HandError { kind: "not_found", reason: "no session " + req.conv };
+        }
+        let size = len(text);
+        let from = if req.from < 0 { 0 } else if req.from > size { size } else { req.from };
+        let max = if req.max < 1024 { 1024 } else if req.max > 1048576 { 1048576 } else { req.max };
+        let mut end = if from + max > size { size } else { from + max };
+        if end < size {
+            // whole rows only: back to the last line break in reach
+            let cut = std::str::last_index_of(text[from..end], "\n");
+            end = if cut >= 0 { from + cut + 1 } else { from };
+        }
+        return core::RecordOut { rows: text[from..end], next: end, size: size };
+    }
+
+    fn streams(req: core::StreamsReq) -> core::StreamsOut fallible(hands::HandError) {
+        let b = std::json::Builder { };
+        b.begin_array();
+        stream_row(
+            b,
+            "wand.row",
+            "RowAppended",
+            "core::Row",
+            "a row of the record as it is written: a conversation, a turn, an event, a run, a participant, a proposal; a later row of the same thing replaces an earlier",
+            core::Row::api_encode(core::Row { }),
+        );
+        stream_row(
+            b,
+            "wand.model.delta",
+            "DeltaArrived",
+            "model::StreamDelta",
+            "what a model is saying as it says it, a piece at a time, and the end of a call",
+            model::StreamDelta::api_encode(model::StreamDelta { }),
+        );
+        stream_row(
+            b,
+            "wand.tool",
+            "ToolHappened",
+            "core::ToolCalled",
+            "a tool call as it starts, waits for the person, and ends",
+            core::ToolCalled::api_encode(core::ToolCalled { }),
+        );
+        stream_row(
+            b,
+            "wand.status",
+            "StatusSaid",
+            "core::Status",
+            "a status record as it changes: an agent's or a participant's fields, its goals, concerns and initiatives",
+            core::Status::api_encode(core::Status { }),
+        );
+        stream_row(
+            b,
+            "wand.notice",
+            "Notice",
+            "core::Said",
+            "a line the session says to whoever watches",
+            core::Said::api_encode(core::Said { }),
+        );
+        stream_row(
+            b,
+            "wand.opened",
+            "Opened",
+            "core::Where",
+            "a session opened, or switched to",
+            core::Where::api_encode(core::Where { }),
+        );
+        stream_row(
+            b,
+            "wand.removed",
+            "Removed",
+            "core::Where",
+            "a session removed; an empty one is several, read the record again",
+            core::Where::api_encode(core::Where { }),
+        );
+        stream_row(
+            b,
+            "wand.admin",
+            "AdminActed",
+            "core::AdminAction",
+            "an admin write, by the admin thread or a caller over MCP",
+            core::AdminAction::api_encode(core::AdminAction { }),
+        );
+        stream_row(
+            b,
+            "wand.agents",
+            "AgentsListed",
+            "core::AgentsListing",
+            "the agents on the host, each live or not",
+            core::AgentsListing::api_encode(core::AgentsListing { }),
+        );
+        stream_row(
+            b,
+            "wand.hands",
+            "HandsOffered",
+            "core::Offered",
+            "the hands the agent offers beyond its own: the MCP servers' tools",
+            core::Offered::api_encode(core::Offered { }),
+        );
+        stream_row(
+            b,
+            "wand.setup.models",
+            "ModelsListed",
+            "core::ModelsListing",
+            "a gateway's models, as a setup asked for them",
+            core::ModelsListing::api_encode(core::ModelsListing { }),
+        );
+        b.end_array();
+        return core::StreamsOut { streams: b.result() };
     }
 
     fn events(req: core::EventsReq) -> core::EventsOut fallible(hands::HandError) {
@@ -1241,12 +1357,24 @@ fn one_line(summary: String, fallback: String) -> String {
     return if len(t) > 0 { core::head_text(t, 200) } else { fallback };
 }
 
+/// The hats kept, then the built-in ones a kept hat of the same name does not
+/// take the place of; each named once.
 fn hat_names(s: core::Settings) -> String {
     let mut out = "";
+    let mut kept = ",";
     for h in s.hats {
         out = out + (if len(out) > 0 { ", " } else { "" }) + h.name;
+        kept = kept + h.name + ",";
     }
-    return (if len(out) > 0 { out + ", " } else { "" }) + core::BUILTIN_HATS + " (built in)";
+    let mut builtin = "";
+    for b in std::str::split(core::BUILTIN_HATS, ",") {
+        let name = std::str::trim(b);
+        if len(name) > 0 && !std::str::contains(kept, "," + name + ",") {
+            builtin = builtin + (if len(builtin) > 0 { ", " } else { "" }) + name;
+        }
+    }
+    return out + (if len(out) > 0 && len(builtin) > 0 { ", " } else { "" })
+        + (if len(builtin) > 0 { builtin + " (built in)" } else { "" });
 }
 
 fn flow_names(s: core::Settings) -> String {
@@ -1434,4 +1562,22 @@ fn ledger_append(conv: String, name: String, changed: String) -> String {
         return "cannot write the ledger: " + err.kind;
     };
     return "";
+}
+
+/// One stream described, as `Admin::streams` lists it.
+fn stream_row(
+    b: std::json::Builder,
+    subject: String,
+    topic: String,
+    kind: String,
+    what: String,
+    example: String
+) {
+    b.begin_object();
+    b.string_field("subject", subject);
+    b.string_field("topic", topic);
+    b.string_field("type", kind);
+    b.string_field("for", what);
+    b.raw_field("example", example);
+    b.end_object();
 }

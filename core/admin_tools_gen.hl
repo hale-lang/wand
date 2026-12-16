@@ -516,6 +516,34 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__record",
+          "description": "A session's record, its rows as it keeps them, from a place in it on (`from`, in bytes; 0 its start) and at most `max` bytes of whole rows, with where to read on (`next`) and how long it is: what a client reads to know a session without its files.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "conv": {
+                "type": "string",
+                "description": "The session, `c4`."
+              },
+              "from": {
+                "type": "integer",
+                "description": "Where to read from, in bytes into the record; 0 is its start."
+              },
+              "max": {
+                "type": "integer",
+                "description": "At most this many bytes of rows, whole rows only."
+              }
+            },
+            "required": [
+              "conv"
+            ],
+            "description": "A session's record from a place in it on: what a client reads to know a\nsession without its files, and reads again from `next` for what came after."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__role_bind",
           "description": "Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; \"\" unbinds it).",
           "parameters": {
@@ -586,6 +614,19 @@ const ADMIN_TOOLS_JSON: String = """
               "value"
             ],
             "description": "One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__streams",
+          "description": "The streams the agent says on its hub: each one's subject, what it is for, its payload's type and an example payload with every field at its default; subscribe on the hub to follow one.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "description": "No question: every stream there is."
           }
         }
       },

@@ -3,6 +3,42 @@
 import ".." as core;
 
 fn main() {
+    // the position's thoughts on the chart, as the head answers them, as a record
+    {
+        let answer = "{\"ok\": true, \"position\": \"lead\", "
+            + "\"goals\": \"[{\\\"id\\\": \\\"t1\\\", \\\"class\\\": \\\"goal\\\", \\\"author\\\": \\\"cto\\\", \\\"text\\\": \\\"ship the split\\\", \\\"rank\\\": \\\"1\\\", \\\"held\\\": true}, "
+            + "{\\\"id\\\": \\\"t0\\\", \\\"text\\\": \\\"let go\\\", \\\"rank\\\": \\\"2\\\", \\\"held\\\": false}]\", "
+            + "\"concerns\": \"[]\", \"initiatives\": \"[]\"}";
+        let r = core::chart_record(answer, "a1", `2026-12-16T10:00:00Z`);
+        let goals = core::field_of(r, "goals");
+        std::test::assert(
+            r.id == "chart" && goals.items.count() == 1,
+            "the held goal, not the one let go",
+        );
+        let g = goals.items.at(0) or core::Item { };
+        std::test::assert(
+            g.text == "ship the split" && g.to == "a1" && g.id == "t1",
+            "bound to the agent, by the chart's id",
+        );
+        let me = core::Status { id: "a1", parent: "person" };
+        let mut v = core::Visible { };
+        v.records.push(r) or discard;
+        std::test::assert(
+            core::scope_value(me, v.records, "chart/goals").contains("ship the split"),
+            "a hat can wake on chart/goals",
+        );
+        std::test::assert(
+            core::load_source_as(
+                core::Settings { },
+                "org:chart",
+                ".",
+                me,
+                v,
+            ).text.contains("ship the split"),
+            "and read org:chart",
+        );
+    }
+
     // a hat says what wakes its wearer, and keeps it when it is written back
     let hat = "# Work\n<!-- source: org:view | every turn -->\n<!-- wake: parent/goals, children/concerns -->\nwords\n";
     std::test::assert_eq_str(
@@ -22,8 +58,8 @@ fn main() {
     );
     std::test::assert_eq_str(
         core::worn_wakes(core::Settings { }, "member"),
-        "parent/goals,children/concerns",
-        "the built-in member hat watches its goals and its children's concerns",
+        "parent/goals,children/concerns,chart/goals",
+        "the built-in member hat watches its goals, its children's concerns, and the chart's goals",
     );
 
     // the organization as a wearer sees it, by scope and key
