@@ -67,8 +67,6 @@ fn run_command(
 /// line) comes to exist: a person, or an agent driving this one, asked for
 /// it to stop. A command run as `sh -c` starts a process group of its own,
 /// and the group is what is stopped, TERM and then KILL.
-// @unbounded: one command's run, polled until it ends; what it prints is kept up to KEPT_MAX
-@unbounded
 fn run_stoppable(
     argv: String,
     cwd: String,

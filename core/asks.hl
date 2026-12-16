@@ -43,8 +43,6 @@ locus Asks {
 
     /// A call answered, or gone: off the queue, and when it was the pending
     /// one, the oldest queued becomes pending. True when one did.
-    // @unbounded: at most eight calls, rebuilt when one is answered
-    @unbounded
     fn settle(path: String) -> Bool {
         self.queue = without(self.queue, path);
         if self.pending.ask_path != path {
@@ -56,8 +54,6 @@ locus Asks {
 
     /// Every call of turn `n` dropped, as when the turn is cancelled. True
     /// when another became pending.
-    // @unbounded: at most eight calls, rebuilt when a turn is cancelled
-    @unbounded
     fn drop_turn(n: Int) -> Bool {
         let mut keep: bounded[ToolCalled; 8] = [];
         for q in self.queue {
@@ -73,8 +69,6 @@ locus Asks {
     }
 
     /// Nothing waits: the oldest queued call becomes pending. True when one did.
-    // @unbounded: at most eight calls, rebuilt when one moves up
-    @unbounded
     fn promote() -> Bool {
         if self.waiting() || self.queue.count() == 0 {
             return false;

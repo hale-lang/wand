@@ -302,8 +302,6 @@ locus Caller {
     }
 
     /// A command up as a call; its reply read before the next.
-    // @unbounded: one frame per command sent, a few hundred bytes each
-    @unbounded
     fn on_command(a: core::Ask) {
         if len(self.url) == 0 || (len(self.agent) > 0 && a.agent != self.agent) {
             return;

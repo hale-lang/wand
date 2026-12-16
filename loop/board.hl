@@ -82,8 +82,6 @@ fn person_named(l: core::Launch) -> String {
 }
 
 /// The probe: a grafted tree, a person, a position they hold in the chart.
-// @unbounded: one pass over the chart's positions
-@unbounded
 fn probe_attach(tree: String, l: core::Launch) -> Attached {
     let mut a = Attached {
         tree: tree,
@@ -195,8 +193,6 @@ fn position_name(e: String) -> String {
     };
 }
 
-// @unbounded: one pass over a position's holders
-@unbounded
 fn holds(holders: String, person: String) -> Bool {
     let bare = std::str::trim_prefix(std::str::trim_prefix(person, "person:"), "user:");
     let mut it = std::json::array_first(holders);
@@ -213,8 +209,6 @@ fn holds(holders: String, person: String) -> Bool {
     return false;
 }
 
-// @unbounded: one pass over a verb's output lines
-@unbounded
 fn last_json_line(text: String) -> String {
     let mut found = "";
     for line in std::str::lines(text) {

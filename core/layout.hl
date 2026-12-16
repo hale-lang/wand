@@ -268,8 +268,6 @@ const LAYOUT_HELP: String = "a tree of splits: row(a, b) side by side, col(a, b)
 /// A layout written back in the grammar, with the sizes in `over` (cells, by
 /// node; negative for none) in place of the ones it was parsed with: what a
 /// boundary dragged on screen becomes.
-// @unbounded: one pass per node of a layout of at most 48
-@unbounded
 fn layout_text(l: Layout, over: bounded[Int; 48], i: Int, depth: Int) -> String {
     let n = l.nodes.at(i) or LayoutNode { };
     let cells = over.at(i) or - 1;

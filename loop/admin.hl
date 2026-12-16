@@ -720,7 +720,9 @@ locus Admin {
         std::io::fs::write_file(path + ".new", core::Graph::api_encode(req.graph)) or {
             fail hands::HandError { kind: "failed", reason: "could not write " + path };
         };
-        std::io::fs::rename(path + ".new", path) or discard;
+        std::io::fs::rename(path + ".new", path) or {
+            fail hands::HandError { kind: "failed", reason: "could not write " + path };
+        };
         return self.acted(
             "Admin::graph_set",
             f"graph {name}: {req.graph.nodes.count()} nodes; a layout shows it as graph[{name}]",
@@ -1232,8 +1234,6 @@ fn flow_names(s: core::Settings) -> String {
 }
 
 /// The names of a session's participants that have not left, space-separated.
-// @unbounded: one name per participant row of a session
-@unbounded
 fn team_names(record: String) -> String {
     let mut out = "";
     for line in std::str::lines(record) {
@@ -1252,8 +1252,6 @@ fn team_names(record: String) -> String {
 }
 
 /// A session's participants as its record last has them, a line each.
-// @unbounded: one line per participant of a session
-@unbounded
 fn team_text(record: String) -> String {
     let mut names: bounded[String; 64] = [];
     let mut rows: bounded[String; 64] = [];

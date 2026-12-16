@@ -25,8 +25,6 @@ fn shell_break(b: Int) -> Bool {
 /// and double quotes, backslash escapes, the operators, and here-document
 /// bodies left out (they are data for the command that reads them, unless that
 /// command is a shell).
-// @unbounded: one command's words, capped at the list's 256
-@unbounded
 fn shell_words(command: String) -> bounded[ShellWord; 256] {
     let mut out: bounded[ShellWord; 256] = [];
     let view = std::str::bytes_view(command);
@@ -371,8 +369,6 @@ fn covered_by_hand(command: String) -> String {
 /// The scripts a command names that exist in the tree, with their text, so
 /// whoever rules on the command reads what it is about to run; at most two,
 /// 4 KiB each. A script named by its absolute path inside the tree counts.
-// @unbounded: at most two scripts of 4 KiB
-@unbounded
 fn scripts_named(root: String, command: String) -> String {
     let base = std::str::trim_suffix(root, "/");
     let mut out = "";

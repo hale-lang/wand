@@ -939,8 +939,6 @@ locus Wand {
     }
 
     /// The live pieces of a turn, joined: what its open call has said so far.
-    // @unbounded: one pass over the live rows a frame
-    @unbounded
     fn live_text(key: String) -> String {
         let mut out = std::str::builder_new();
         let mut i = 0;
@@ -2499,9 +2497,6 @@ locus Wand {
     /// A person's prompt begins a turn: an entry, one streamed model call
     /// with the conversation so far, and an exit that fills as the deltas
     /// arrive. With no backend the turn says so.
-    // @unbounded: the log grows with the session, one row per thing that happened
-    @unbounded
-
     fn ui_command(text: String) {
         let (word, value) = text.trim().cut(" ") or(text.trim(), "");
         let verb = ui::ui_verb(word);
@@ -2973,9 +2968,6 @@ locus Wand {
 
     /// A thread's reasoning as it streams: one event per run, growing. Returns
     /// how many chars it holds now.
-    // @unbounded: one event per run that reasons
-    @unbounded
-
     fn target_id() -> String {
         // a page opened from a session acts on that session, not on the list's row
         if self.view == View::Conversation || self.view == View::Config || self.view == View::Person
@@ -3764,9 +3756,6 @@ locus Wand {
 
     // ---- conversations -------------------------------------------------------
 
-    // @unbounded: the log grows with the session, one row per thing that happened
-    @unbounded
-
     fn matches(c: core::Conversation) -> Bool {
         if len(self.filter) == 0 {
             return true;
@@ -4147,8 +4136,6 @@ locus Wand {
 
     /// Whether the layout in force shows the plan now: a `flow` or `strip` pane
     /// whose own condition, and every split's above it, holds.
-    // @unbounded: one pass over a layout of at most 48 nodes, each walking up at most seven splits
-    @unbounded
     fn plan_in_layout(total_w: Int, goal: Bool) -> Bool {
         for n in self.lay.nodes {
             if n.kind != "pane" || (n.name != "flow" && n.name != "strip") {
@@ -4773,8 +4760,6 @@ locus Wand {
     /// A press on a boundary between two panes starts dragging it: a divider's
     /// column between neighbours side by side, a pane's title row between
     /// neighbours stacked.
-    // @unbounded: at most 32 boundaries a frame
-    @unbounded
     fn grab_boundary(ex: Int, ey: Int) -> Bool {
         for b in self.bounds {
             if core::boundary_hit(b, ex, ey) {
@@ -4859,8 +4844,6 @@ locus Wand {
 
     /// The host's agents' books from the registry, and the shared folder's
     /// plain status files when the settings name one: read every few seconds.
-    // @unbounded: one book per agent registered, one record per file in the folder
-    @unbounded
     fn read_org() {
         self.org_read = core::clock();
         if !self.nerves && len(self.agents_root) > 0 {
@@ -5011,8 +4994,6 @@ locus Wand {
     }
 
     /// A deck: one child open, the rest one row each as bars, in their order.
-    // @unbounded: one pass per child of a deck of at most sixteen
-    @unbounded
     fn place_deck(
         s: tui::Screen,
         i: Int,
@@ -5393,8 +5374,6 @@ locus Wand {
     }
 
     /// A pane drawn in its rectangle, one cell in from each side, and noted in the focus order.
-    // @unbounded: the focus order is reset every frame and holds at most six names
-    @unbounded
     fn place_pane(s: tui::Screen, n: core::LayoutNode, x0: Int, y: Int, w0: Int, h: Int) {
         let x = x0 + 1;
         let w = w0 - 2;
@@ -5488,8 +5467,6 @@ locus Wand {
 
     /// A view of the event log: the events whose kind, thread, purpose or status
     /// holds one of the words, latest at the bottom.
-    // @unbounded: a walk back over the session's events until the pane is full
-    @unbounded
     fn draw_log_pane(
         s: tui::Screen,
         x: Int,
@@ -5523,8 +5500,6 @@ locus Wand {
     }
 
     /// The text of a file in the agent's tree, read again every three seconds or so.
-    // @unbounded: at most six files are kept
-    @unbounded
     fn file_text_of(path: String) -> String {
         let n = self.file_paths.count();
         let mut i = 0;
@@ -5554,8 +5529,6 @@ locus Wand {
     }
 
     /// The tail of a file in the agent's tree; focused, the arrows scroll it back.
-    // @unbounded: one pass over the file's lines, the last 512 kept
-    @unbounded
     fn draw_file_pane(
         s: tui::Screen,
         x: Int,
@@ -6016,9 +5989,6 @@ locus Wand {
     }
 
     /// Rebuild the two indexes when the log grew or the session changed.
-    // @unbounded: one Int per event of the session, reused across rebuilds
-    @unbounded
-
     fn refresh_index() {
         let total = self.record.events.len();
         if total == self.index_len && self.current == self.index_conv
