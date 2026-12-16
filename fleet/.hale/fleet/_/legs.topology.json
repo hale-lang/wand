@@ -2884,14 +2884,14 @@
     {"id": 4, "path": "core/asks.hl", "digest": "075158827ddb0a12"},
     {"id": 5, "path": "core/commands.hl", "digest": "ead1bea3798bb261"},
     {"id": 6, "path": "core/conversations.hl", "digest": "0dfd8c429e4191b9"},
-    {"id": 7, "path": "core/design_gen.hl", "digest": "dcb588362f7dd0b6"},
+    {"id": 7, "path": "core/design_gen.hl", "digest": "f10223fed38e966b"},
     {"id": 8, "path": "core/everywhere.hl", "digest": "07c168e86868fb37"},
     {"id": 9, "path": "core/graph.hl", "digest": "fb1d0106dbab6090"},
     {"id": 10, "path": "core/hat_ask.hl", "digest": "7ed4806cf66d5ae0"},
     {"id": 11, "path": "core/hats.hl", "digest": "915396e99d3d046c"},
     {"id": 12, "path": "core/host.hl", "digest": "3caa1da4f824f6b1"},
     {"id": 13, "path": "core/judges.hl", "digest": "d3c750478eb1a53f"},
-    {"id": 14, "path": "core/kb_gen.hl", "digest": "776e4f30dc79f4a6"},
+    {"id": 14, "path": "core/kb_gen.hl", "digest": "272767906dc404b9"},
     {"id": 15, "path": "core/layout.hl", "digest": "978c38a4c1dbb53e"},
     {"id": 16, "path": "core/meta.hl", "digest": "7e18c9f977be8eb0"},
     {"id": 17, "path": "core/outcome.hl", "digest": "8b517fccde76b747"},
@@ -6493,5 +6493,5 @@
     ]
   },
   "verdict": "clean",
-  "artifact_digest": "d62dea419e7f6250"
+  "artifact_digest": "311313ffdfef7e06"
 }

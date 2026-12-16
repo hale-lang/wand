@@ -1,68 +1,46 @@
-// An attached session's thoughts on the organization's chart, against a
-// stand-in head that serves the head's own commands and shapes behind a
-// bearer: written, read back, dropped, and refused with why. Each goes
-// through `hale api call`, with the bearer reaching it only through the
-// environment the toolchain runs in, as the agent never holds one.
+// An attached session's thoughts on the organization's chart, through the
+// toolchain's own verbs (`hale dna work concern|initiative|thought-drop|
+// thoughts`), which hold the head, the login and the retries when the record
+// moves: wand only says what to write, as the position it acts as. A
+// stand-in toolchain answers in the verbs' shapes and keeps every argv it
+// was given: written, read back by id and rank, dropped, refused with why,
+// and never a bearer on a command line.
 import ".." as e2e;
 import "../../../loop" as loop;
 import "../../../core" as core;
-
-fn board(port: Int, hale: String, tree: String) -> loop::OrgBoard {
-    return loop::OrgBoard {
-        attached: loop::Attached {
-            on: true,
-            org: "toy",
-            person: "person",
-            position: "web",
-            api: "http://127.0.0.1:" + to_string(port),
-            hale: hale,
-            tree: tree,
-        },
-    };
-}
 
 fn main() {
     let pid = std::process::pid();
     let root = "/tmp/wand-e2e-" + to_string(pid) + "-chart";
     std::process::run("rm\n-rf\n" + root) or discard;
     std::io::fs::mkdir(root) or discard;
-    // between the gateways' ports and the agents'
-    let port = 25000 + pid - (pid / 4000) * 4000;
-    let token = "stand-in-" + to_string(pid);
-    let head = std::process::spawn(
-        e2e::binary("WAND_E2E_HEAD", "e2e/head/head") + "\n" + to_string(port) + "\n" + token,
-    ) or {
-        std::test::assert(false, "the stand-in head did not start: " + err.kind);
-        return;
-    };
-
-    // the person's toolchain: `hale` with the bearer in its environment
     let hale = root + "/hale";
     std::io::fs::write_file(
         hale,
-        "#!/bin/sh\nHALE_API_BEARER=" + token + " exec hale \"$@\"\n",
+        "#!/bin/sh\nSTAND_IN_DIR=" + root + " exec \"" + e2e::repository()
+            + "/e2e/toolchain/hale\" \"$@\"\n",
     ) or discard;
     std::process::run("chmod\n+x\n" + hale) or discard;
-    let b = board(port, hale, root);
-
-    let mut up = b.chart();
-    let mut tries = 0;
-    while !up.ok && tries < 50 {
-        std::time::sleep(200ms);
-        up = b.chart();
-        tries = tries + 1;
-    }
-    std::test::assert(up.ok, "the chart answers: " + up.reason);
+    let b = loop::OrgBoard {
+        attached: loop::Attached {
+            on: true,
+            org: "toy",
+            person: "person",
+            position: "web",
+            api: "http://127.0.0.1:1",
+            hale: hale,
+            tree: root,
+        },
+    };
 
     // written as the position, named by the id the chart gave it
-    let mine = b.think("initiative", "Write the API's examples first.", 2);
+    let mine = b.think("initiative", "Write the API's examples first.\nBefore the code.", 2);
     let id = std::json::find_string_field(mine.json, "id");
     std::test::assert(
-        mine.ok && len(id) > 0,
+        mine.ok && id == "t1",
         "an initiative is written on the chart: " + mine.reason,
     );
-    let filed = b.think("concern", "The API has no examples.", 1);
-    std::test::assert(filed.ok, "a concern is filed: " + filed.reason);
+    std::test::assert(b.think("concern", "The API has no examples.", 1).ok, "a concern is filed");
 
     // read back as the record a hat reads and wakes on
     let read = b.chart();
@@ -71,47 +49,45 @@ fn main() {
     let it = held.items.at(0) or core::Item { };
     std::test::assert(
         read.ok && held.items.count() == 1 && it.id == id && it.pri == 2
-            && it.text == "Write the API's examples first.",
-        "the chart holds it, by its id and rank: " + read.json,
-    );
-    std::test::assert(
-        core::field_of(r, "concerns").items.count() == 0,
-        "a concern is filed with the position above, not kept at this one",
+            && it.text == "Write the API's examples first. Before the code.",
+        "the chart holds it, by its id and rank, on one line: " + read.json,
     );
 
     // dropped there when dropped here
-    let gone = b.unthink(id);
-    std::test::assert(gone.ok, "the initiative is dropped: " + gone.reason);
+    std::test::assert(b.unthink(id).ok, "the initiative is dropped");
     let after = core::chart_record(b.chart().json, "a1", core::clock());
     std::test::assert(
         core::field_of(after, "initiatives").items.count() == 0,
         "and is off the chart",
     );
 
-    // a refusal is a failure with the head's why, though the call answered
+    // a refusal is a failure with the head's why
     let empty = b.think("initiative", "  ", 1);
     std::test::assert(
-        !empty.ok && empty.reason.contains("author and words"),
+        !empty.ok && empty.reason.contains("says what it is"),
         "a refusal says why: " + empty.reason,
     );
+    std::test::assert(!b.unthink("t99").ok, "a thought that is not there is not dropped");
 
-    // without the bearer in its environment, the toolchain is not let in
-    let plain = std::io::fs::read_file(hale) or "";
-    std::io::fs::write_file(
-        hale,
-        "#!/bin/sh\nunset HALE_API_BEARER\nexec hale \"$@\"\n",
-    ) or discard;
-    let shut = b.think("initiative", "Something.", 1);
-    std::test::assert(!shut.ok, "no bearer, no write: " + shut.json);
-    std::io::fs::write_file(hale, plain) or discard;
+    // what wand asked of the toolchain: the verbs, as the position, at the head's API
+    let argv = std::io::fs::read_file(root + "/argv.log") or "";
+    std::test::assert(
+        argv.contains(
+            "dna work initiative --text Write the API's examples first. Before the code. --rank 2 --as position:web --api http://127.0.0.1:1",
+        ),
+        "an initiative, as the position, at the API: " + argv,
+    );
+    std::test::assert(
+        argv.contains("dna work concern --text The API has no examples."),
+        "a concern",
+    );
+    std::test::assert(
+        argv.contains("dna work thought-drop --id t1 --as position:web"),
+        "a drop by id",
+    );
+    std::test::assert(argv.contains("dna work thoughts --position position:web"), "the chart read");
+    std::test::assert(!argv.contains("bearer") && !argv.contains("BEARER"), "and never a bearer");
 
-    let mut h = head;
-    std::process::signal(h, 15) or discard;
-    let mut waited = 0;
-    while (std::process::try_wait(h) or - 3) == -2 && waited < 50 {
-        std::time::sleep(100ms);
-        waited = waited + 1;
-    }
     if !std::env::var_exists("WAND_E2E_KEEP") {
         std::process::run("rm\n-rf\n" + root) or discard;
     }

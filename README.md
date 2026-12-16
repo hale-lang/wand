@@ -824,12 +824,14 @@ alone; `Admin` and `Org` are each served over MCP on a port of their own
 (`Admin::settings_put` is the same save for a harness).
 
 Attached to an organization, the agent writes main's own concerns and
-initiatives on the chart too, as the position it acts as
-(`Commands::file_concern`, `Commands::add_initiative`, `Commands::drop_thought`
-through `hale api call`, under the bearer the environment gives the
-toolchain; wand never holds it), and reads the position's thoughts every
-half minute into a `chart` record: `org:chart` reads it in a hat and
-`chart/goals` wakes on it. The built-in `member` hat does both.
+initiatives on the chart too, as the position it acts as, through the
+toolchain's own verbs (`hale dna work concern`, `initiative`,
+`thought-drop`, `thoughts`, in toolchains after 0.46.0), which hold the
+head, the login and the retries when the record moves; wand holds none of
+them. It reads the position's thoughts every half minute into a `chart`
+record: `org:chart` reads it in a hat and `chart/goals` wakes on it. The
+built-in `member` hat does both. On a toolchain without the verbs, the
+trouble is said once.
 
 Organization and administration are two layers. Administration (`Admin`,
 `Control`) runs the harness: settings, gateways, hats, sessions, agents;
