@@ -20,6 +20,8 @@ api Admin {
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
     /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.
     rpc Admin::settings_set;
+    /// The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent: how a screen changes what the agent runs by, never writing the file under it.
+    rpc Admin::settings_put;
     /// Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; "" unbinds it).
     rpc Admin::role_bind;
     /// Set a hand's policy: `tool` (a row such as Files::write), `policy` (declared, ask, denied, or default to clear).
@@ -458,6 +460,32 @@ locus Admin {
             fail hands::HandError { kind: "failed", reason: why };
         }
         return self.acted("Admin::settings_set", f + ": " + before + " → " + v, "", "", "");
+    }
+
+    fn settings_put(req: core::SettingsDoc) -> core::ChangeOut fallible(hands::HandError) {
+        if !std::str::starts_with(std::str::trim(req.settings), "{") {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "settings are the settings file's JSON, an object",
+            };
+        }
+        let s = core::Settings::api_decode(req.settings) or {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "settings are the settings file's JSON: " + err.kind,
+            };
+        };
+        let why = core::save_settings(s);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        return self.acted(
+            "Admin::settings_put",
+            "the settings, as a screen saved them",
+            "",
+            "",
+            "",
+        );
     }
 
     fn role_bind(req: core::RoleReq) -> core::ChangeOut fallible(hands::HandError) {

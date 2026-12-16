@@ -74,7 +74,11 @@ fn main() {
         "meta",
         "a participant's record is its thread's",
     );
-    std::test::assert(st.listing(now).contains("a1  "), "status lists the agent's record");
+    std::test::assert(st.listing(now).contains("a1"), "status lists the agent's record");
+    std::test::assert(
+        !st.listing(now).contains("\n") && st.listing(now).contains(" · person"),
+        "on one line, a record from the next by a separator: " + st.listing(now),
+    );
 
     let d = loop::declaration("Status::set", r#"{"key":"now","text":"reading"}"#);
     std::test::assert(d.op == "set" && d.key == "now" && d.text == "reading", "a set");

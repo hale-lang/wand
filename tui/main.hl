@@ -421,6 +421,23 @@ locus Wand {
     }
 
     /// What the screen asks the session to do.
+    /// Settings kept: by the agent this screen follows (its Admin row saves
+    /// them, so the screen never writes the file under it), or by the screen
+    /// itself when no agent is behind it here (read-only, or across the
+    /// nerves, where the file is this machine's). "" when they are on their
+    /// way; a refusal arrives as a notice.
+    fn keep_settings(next: core::Settings) -> String {
+        if self.offline || self.nerves {
+            return core::save_settings(next);
+        }
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("settings", core::Settings::api_encode(next));
+        b.end_object();
+        core::Command <- core::Ask { call: "Desk::settings_put", payload: b.result() };
+        return "";
+    }
+
     fn send(conv: String, text: String) {
         if self.offline {
             self.say_flash("this record is read-only; :agents lists the live agents");

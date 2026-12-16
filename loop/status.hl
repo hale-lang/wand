@@ -248,13 +248,19 @@ locus Statuses {
     }
 
     /// Each record as `status` lists it: its id, how alive it is, and its bar.
+    /// Every record on one line, ` · ` between them, each named by its id
+    /// and, when it says one, its position: what `/status` says.
     fn listing(now: Time) -> String {
-        let mut lines = "";
+        let mut line = "";
         for s in self.all() {
-            lines = lines + (if len(lines) > 0 { "\n" } else { "" }) + s.id + "  "
-                + core::liveness(s, now) + "  " + core::bar_line(s);
+            let position = core::field_of(s, "position").text;
+            let bar = core::bar_line(s);
+            line = line + (if len(line) > 0 { " · " } else { "" }) + s.id
+                + (if len(position) > 0 && position != s.id { " (" + position + ")" } else { "" })
+                + "  "
+                + core::liveness(s, now) + (if len(bar) > 0 && !s.ended { "  " + bar } else { "" });
         }
-        return lines;
+        return line;
     }
 
     /// A goal the person binds to this agent (`drop <id>` takes one away), in
@@ -294,7 +300,7 @@ locus Statuses {
     fn read_copies(root: String) {
         self.copies.clear();
         if len(self.parent) > 0 && self.parent != "person" {
-            let p = core::status_book_record(root, self.parent);
+            let p = core::status_seen(root, core::read_record(root, self.parent));
             if len(p.id) > 0 {
                 self.copies.push(p);
             }
@@ -307,7 +313,7 @@ locus Statuses {
             if rec.parent != self.agent || core::is_set(rec.ended) {
                 continue;
             }
-            let c = core::status_book_record(root, id);
+            let c = core::status_seen(root, rec);
             if len(c.id) > 0 {
                 self.copies.push(c);
             }

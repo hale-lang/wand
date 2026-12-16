@@ -37,6 +37,10 @@ type Ask {
     text: String = "";
     /// The agent the command is for, where one voice speaks for many; "" is the only one.
     agent: String = "";
+    /// A row of the agent's to call instead of a verb (`Admin::settings_put`),
+    /// with its payload; "" is a verb, `text`.
+    call: String = "";
+    payload: String = "";
 }
 
 topic Command {

@@ -790,7 +790,7 @@ An agent is a member of whatever is above it, and an organization to what
 is under it: the person at a screen, the agent that started it, a DNA head,
 or an upstream that knows nothing about wand. Its `Org` surface is that one
 contract, served over MCP (its address is `mcp_org` in the agent's registry
-record, under the same bearer as the others) and on the hub:
+record, under the same bearer as the others):
 
 | Row | What it does |
 |---|---|
@@ -817,9 +817,11 @@ scratch reads history and follows events without the agent's files or code.
 `Control` drives a session with typed verbs (`Desk::prompt`, `Desk::answer`,
 `Desk::cancel`, `Desk::new_session`, `Desk::open`, `Desk::goal`,
 `Desk::wear`, `Desk::quit_agent`), each checked before the session hears it,
-beside the text verbs of `Desk::command`; and the Admin rows are served on
-the hub as well as over MCP, so a screen changes settings through
-`Admin::settings_set` and the like rather than by writing the file.
+beside the text verbs of `Desk::command`, and `Desk::settings_put` saves
+the settings whole as a screen edited them, so a screen changes what the
+agent runs by without writing the file under it. The hub carries `Control`
+alone; `Admin` and `Org` are each served over MCP on a port of their own
+(`Admin::settings_put` is the same save for a harness).
 
 Attached to an organization, the agent writes main's own concerns and
 initiatives on the chart too, as the position it acts as

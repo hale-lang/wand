@@ -595,6 +595,23 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__settings_put",
+          "description": "The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent: how a screen changes what the agent runs by, never writing the file under it.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "settings": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "description": "The settings whole, as a screen holds them: the JSON the settings file\nkeeps, hats included (each kept in a file of its own)."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__settings_set",
           "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.",
           "parameters": {

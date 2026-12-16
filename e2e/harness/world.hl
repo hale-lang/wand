@@ -47,6 +47,8 @@ locus World {
         admin_url: String = "";
         org_url: String = "";
         control_url: String = "";
+        /// The hub a screen attaches to, `ws://127.0.0.1:<port>`.
+        hub_url: String = "";
         token: String = "";
         gateway: std::process::Child = std::process::Child { };
         agent: std::process::Child = std::process::Child { };
@@ -127,6 +129,7 @@ locus World {
                     self.admin_url = r.mcp;
                     self.org_url = r.mcp_org;
                     self.control_url = r.mcp_control;
+                    self.hub_url = r.hub;
                     self.token = (std::io::fs::read_file(r.token_file) or "").trim();
                 }
             }

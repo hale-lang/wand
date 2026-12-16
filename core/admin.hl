@@ -48,6 +48,12 @@ type RecordOut {
     size: Int = 0;
 }
 
+/// The settings whole, as a screen holds them: the JSON the settings file
+/// keeps, hats included (each kept in a file of its own).
+type SettingsDoc {
+    settings: String = "";
+}
+
 /// No question: every stream there is.
 type StreamsReq {
 }

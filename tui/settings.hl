@@ -86,7 +86,7 @@ fn set_policy_here(wand: Wand, word: String) {
         }
         i = i + 1;
     }
-    let why = core::save_settings(next);
+    let why = wand.keep_settings(next);
     if len(why) > 0 {
         wand.say_flash(why);
         return;
@@ -156,7 +156,7 @@ fn set_roots(wand: Wand, text: String) {
         wand.say_flash("roots add <path>  ·  roots clear  ·  roots");
         return;
     }
-    let why = core::save_settings(s);
+    let why = wand.keep_settings(s);
     if len(why) > 0 {
         wand.say_flash(why);
         return;
@@ -209,7 +209,7 @@ fn set_approve(wand: Wand, word: String) {
     }
     let mut s = wand.settings;
     s.approve = next;
-    let why = core::save_settings(s);
+    let why = wand.keep_settings(s);
     if len(why) > 0 {
         wand.say_flash(why);
         return;
@@ -245,7 +245,7 @@ fn save_tool_setting(wand: Wand, value: String) {
         wand.say_flash(edit.why);
         return;
     }
-    let why = core::save_settings(edit.settings);
+    let why = wand.keep_settings(edit.settings);
     if len(why) > 0 {
         wand.say_flash(why);
         return;
@@ -261,7 +261,7 @@ fn save_setting(wand: Wand, value: String) {
         wand.say_flash(edit.why);
         return;
     }
-    let why = core::save_settings(edit.settings);
+    let why = wand.keep_settings(edit.settings);
     if len(why) > 0 {
         wand.say_flash(why);
         return;

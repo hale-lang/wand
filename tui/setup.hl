@@ -215,7 +215,7 @@ fn await_agent_end(wand: Wand) {
 }
 
 fn save_and_adopt(wand: Wand, next: core::Settings) {
-    let why = core::save_settings(next);
+    let why = wand.keep_settings(next);
     if len(why) > 0 {
         wand.say_flash(why);
     }

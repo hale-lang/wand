@@ -1017,6 +1017,16 @@ fn read_status_book(root: String, id: String) -> StatusBook {
 }
 
 /// The agent's own record from its book; an empty one when it has none.
+/// An agent's own record as another sees it: marked ended once the process
+/// behind it is gone, so a killed agent never shows its last live fields.
+fn status_seen(root: String, rec: AgentRecord) -> Status {
+    let mut s = status_book_record(root, rec.id);
+    if len(s.id) > 0 && !s.ended && !alive(rec) {
+        s.ended = true;
+    }
+    return s;
+}
+
 fn status_book_record(root: String, id: String) -> Status {
     for s in read_status_book(root, id).records {
         if s.id == id {
