@@ -1,0 +1,46 @@
+// A client drives a session through typed verbs alone: a prompt, a refusal
+// of what is not a verb's shape, and a hat put on and taken off.
+import ".." as e2e;
+
+fn main() {
+    let w = e2e::World { name: "session-api" };
+    let _ = w.new_session();
+    w.script(e2e::say("typed hello", "Hello back."));
+    let before = w.requests();
+    let r = w.rpc(w.control_url, "Desk__prompt", "{\"text\":\"typed hello\"}");
+    std::test::assert(
+        !r.contains("isError\":true") && !r.contains("\"error\""),
+        "a typed prompt is taken: " + r,
+    );
+    let mut tries = 0;
+    while len(w.request_with("typed hello")) == 0 && tries < 100 {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(w.requests() > before, "and becomes a turn");
+    let _ = w.settle();
+
+    // what is not a verb's shape is refused with why
+    std::test::assert(
+        w.rpc(w.control_url, "Desk__answer", "{\"word\":\"maybe\"}").contains("yes or no"),
+        "an answer is yes or no",
+    );
+    std::test::assert(
+        w.rpc(w.control_url, "Desk__prompt", "{\"text\":\"  \"}").contains("a prompt has words"),
+        "a prompt has words",
+    );
+    std::test::assert(
+        w.rpc(w.control_url, "Desk__goal", "{}").contains("objective, or stop"),
+        "a goal is its objective, or stop",
+    );
+
+    // a hat put on through its verb is the session's
+    let _ = w.rpc(w.control_url, "Desk__wear", "{\"name\":\"hale\"}");
+    tries = 0;
+    while w.conversation().hat != "hale" && tries < 50 {
+        std::time::sleep(100ms);
+        let _ = w.load();
+        tries = tries + 1;
+    }
+    std::test::assert_eq_str(w.conversation().hat, "hale", "the session wears the hat");
+}

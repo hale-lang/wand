@@ -74,6 +74,40 @@ fn head_call(a: Attached, member: String, payload: String) -> HeadSaid {
     return HeadSaid { ok: true, json: line };
 }
 
+/// A head command's reply read for what it did: `hale api call` exits 0 for any
+/// reply, a refusal too, so a write is done only when the reply is `ok` and
+/// its structure `saved`. The thought a bind wrote is named by the structure's
+/// `request_id`, given back as `id`.
+fn command_said(said: HeadSaid) -> HeadSaid {
+    if !said.ok {
+        return said;
+    }
+    let structure = std::json::find_field_raw(
+        std::json::find_field_raw(said.json, "receipt"),
+        "structure",
+    );
+    let state = std::json::find_string_field(structure, "state");
+    if std::json::find_field_raw(said.json, "ok").trim() != "true" || state != "saved" {
+        let why = std::json::find_string_field(structure, "why");
+        let code = std::json::find_string_field(said.json, "code");
+        return HeadSaid {
+            json: said.json,
+            reason: if len(why) > 0 {
+                why
+            } else if len(code) > 0 {
+                code
+            } else {
+                "the head did not save it (" + state + ")"
+            },
+        };
+    }
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("id", std::json::find_string_field(structure, "request_id"));
+    b.end_object();
+    return HeadSaid { ok: true, json: b.result() };
+}
+
 /// Whether the tree is grafted into an organization.
 fn grafted(tree: String) -> Bool {
     return std::io::fs::file_exists(tree + "/vendor/dna")
@@ -295,10 +329,16 @@ locus OrgBoard {
         b.string_field("text", text);
         b.string_field("rank", to_string(if rank < 1 { 1 } else { rank }));
         b.end_object();
-        return head_call(
-            a,
-            if class == "concern" { "Commands::file_concern" } else { "Commands::add_initiative" },
-            b.result(),
+        return command_said(
+            head_call(
+                a,
+                if class == "concern" {
+                    "Commands::file_concern"
+                } else {
+                    "Commands::add_initiative"
+                },
+                b.result(),
+            ),
         );
     }
 
@@ -308,7 +348,7 @@ locus OrgBoard {
         b.string_field("request_id", "wand-" + core::fresh_token()[0..16]);
         b.string_field("id", id);
         b.end_object();
-        return head_call(self.attached, "Commands::drop_thought", b.result());
+        return command_said(head_call(self.attached, "Commands::drop_thought", b.result()));
     }
 
     fn chart() -> HeadSaid {
@@ -316,7 +356,15 @@ locus OrgBoard {
         b.begin_object();
         b.string_field("position", self.attached.position);
         b.end_object();
-        return head_call(self.attached, "Commands::thoughts", b.result());
+        let said = head_call(self.attached, "Commands::thoughts", b.result());
+        if said.ok && std::json::find_field_raw(said.json, "ok").trim() != "true" {
+            let why = std::json::find_string_field(said.json, "why");
+            return HeadSaid {
+                json: said.json,
+                reason: if len(why) > 0 { why } else { "the chart did not say" },
+            };
+        }
+        return said;
     }
 }
 

@@ -18,7 +18,7 @@ api Admin {
     /// The settings file as it is.
     rpc Admin::settings_get;
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
-    /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at) and `value`.
+    /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.
     rpc Admin::settings_set;
     /// Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; "" unbinds it).
     rpc Admin::role_bind;
@@ -357,6 +357,7 @@ locus Admin {
             || f == "max_rounds"
             || f == "suggest_strength"
             || f == "compact_at"
+            || f == "plan_large"
         {
             let n = std::str::parse_int(v) or {
                 fail hands::HandError { kind: "refused", reason: f + " is a number" };
@@ -367,6 +368,8 @@ locus Admin {
                 s.max_rounds = n;
             } else if f == "suggest_strength" {
                 s.suggest_strength = n;
+            } else if f == "plan_large" {
+                s.plan_large = n;
             } else {
                 s.compact_at = n;
             }
@@ -447,7 +450,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at",
+                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large",
             };
         }
         let why = core::save_settings(s);
@@ -1342,6 +1345,7 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "admin_hello" -> core::Switch::name(s.admin_hello),
         "proposals" -> core::Proposals::name(s.proposals),
         "compact_at" -> to_string(s.compact_at),
+        "plan_large" -> to_string(s.plan_large),
         "endpoint" -> endpoints_text(s),
         "gateway" -> s.gateway,
         "mcp" -> mcps_text(s),

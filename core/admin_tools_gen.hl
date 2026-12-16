@@ -596,7 +596,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__settings_set",
-          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at) and `value`.",
+          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.",
           "parameters": {
             "type": "object",
             "properties": {

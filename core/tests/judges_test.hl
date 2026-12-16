@@ -3,6 +3,27 @@
 import ".." as core;
 
 fn main() {
+    // a large change request is the planner's to shape first; a small one, or any other kind, is not
+    let mut s = core::Settings { };
+    s.plan_large = 2000;
+    let mut spec = "";
+    for _ in 0..60 {
+        spec = spec + "a requirement the change must meet, and its gate. ";
+    }
+    std::test::assert(
+        core::plans_first(s, "change-request", spec),
+        "a large change goes to the planner first",
+    );
+    std::test::assert(
+        !core::plans_first(s, "change-request", "rename the flag"),
+        "a small one does not",
+    );
+    std::test::assert(!core::plans_first(s, "answer", spec), "nor a long question");
+    std::test::assert(
+        !core::plans_first(core::Settings { }, "change-request", spec),
+        "and it is off until set",
+    );
+
     let kind = core::kind_ask("fix the parser");
     std::test::assert(
         kind.contains("<ask>\nfix the parser\n</ask>"),

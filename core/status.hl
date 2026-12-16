@@ -1155,7 +1155,7 @@ fn chart_record(answer: String, agent: String, now: Time) -> Status {
             }
             f.items.push(Item {
                 id: std::json::find_string_field(e, "id"),
-                pri: std::str::parse_int(std::json::find_string_field(e, "rank").trim()) or 1,
+                pri: std::str::parse_int(std::json::find_field_raw(e, "rank").trim()) or 1,
                 text: std::json::find_string_field(e, "text"),
                 state: "open",
                 to: if key == "goals" { agent } else { std::json::find_string_field(e, "author") },
