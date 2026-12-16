@@ -761,7 +761,7 @@ locus Worker {
     fn gate(m: model::Model, gm: model::Model, name: String, wire: String, args: String) -> Gate {
         let a = self.a;
         if hands::name_in(a.denied, name) {
-            return Gate { allow: "denied", args: args };
+            return Gate { allow: core::Allow::Denied, args: args };
         }
         // a hand this thread does not hold; the admin thread reads the tree and holds
         // its own rows, nothing more
@@ -772,30 +772,34 @@ locus Worker {
                     && !hands::name_in(core::ADMIN_READS, name)
             )
         {
-            return Gate { allow: "denied", not_held: true, args: args };
+            return Gate { allow: core::Allow::Denied, not_held: true, args: args };
         }
         if name == "Ops::watch" && (
             len(std::json::find_string_field(args, "command").trim()) == 0
                 || std::json::find_field_raw(args, "stop").trim() == "true"
         ) {
             // reading a watch, or stopping one, runs nothing new: nothing to judge or ask
-            return Gate { allow: "off", harmless: true, args: args };
+            return Gate { allow: core::Allow::Off, harmless: true, args: args };
         }
         if name == "Ops::exec" || name == "Ops::watch" {
             // the ops position rules on every command; the guard's precheck is its job here.
             // A watch is ruled on once, when it is set, for every run after
             let v = self.ops_judge(m, a, args, name == "Ops::watch");
             return Gate {
-                allow: if v.verdict == "refuse" || v.verdict == "redirect" {
-                    "deny"
+                allow: if v.verdict == core::Ruling::Refuse || v.verdict == core::Ruling::Redirect {
+                    core::Allow::Deny
                 } else {
-                    "allow"
+                    core::Allow::Allow
                 },
                 safe: v.safe,
                 verdict: v.verdict,
                 reason: v.reason,
                 command: v.command,
-                args: if v.verdict == "rewrite" { ops_args(args, v.command) } else { args },
+                args: if v.verdict == core::Ruling::Rewrite {
+                    ops_args(args, v.command)
+                } else {
+                    args
+                },
                 judge_in: v.tokens_in,
                 judge_out: v.tokens_out,
                 judge_cost: v.cost_micros,
@@ -803,7 +807,7 @@ locus Worker {
         }
         if name.starts_with("Work::") || name.starts_with("Status::") {
             // a verdict, or a thread's word about itself, runs nothing: there is nothing to judge
-            return Gate { allow: "off", args: args };
+            return Gate { allow: core::Allow::Off, args: args };
         }
         if name.starts_with("Admin::") {
             // the harness's own rows are the person's authority: the guard does not sit
@@ -811,7 +815,7 @@ locus Worker {
             // admin its own, the planner its proposals, main its plan)
             let offered = a.tools.contains("\"" + wire + "\"");
             return Gate {
-                allow: if offered { "off" } else { "denied" },
+                allow: if offered { core::Allow::Off } else { core::Allow::Denied },
                 not_held: !offered,
                 args: args,
             };
@@ -822,20 +826,20 @@ locus Worker {
             // the approve mode answers for them; the guard still reads what comes back
             let asked = hands::name_in(a.asked, name);
             return Gate {
-                allow: "allow",
-                verdict: if asked { "ask" } else { "" },
+                allow: core::Allow::Allow,
+                verdict: if asked { core::Ruling::Ask } else { core::Ruling::Other("") },
                 reason: if asked { "a tool of the MCP server " + server } else { "" },
                 args: args,
             };
         }
         let (allow, safe) = self.precheck(gm, a.guard_model, a.read_roots, name, args);
-        if allow == "deny" && hands::writes(name) {
+        if allow == core::Allow::Deny && hands::writes(name) {
             // confinement already holds the path inside the tree; what the guard doubts is the
             // content, and that is the person's call, not a refusal
             return Gate {
-                allow: "allow",
+                allow: core::Allow::Allow,
                 safe: safe,
-                verdict: "ask",
+                verdict: core::Ruling::Ask,
                 reason: "this write touches "
                     + hands::sensitive_path(std::json::find_string_field(args, "path"))
                     + "; the person rules",
@@ -970,13 +974,13 @@ locus Worker {
         read_roots: String,
         name: String,
         args: String
-    ) -> (String, Float) {
+    ) -> (core::Allow, Float) {
         if len(guard_model) == 0 {
-            return ("off", 0.0);
+            return (core::Allow::Off, 0.0);
         }
-        let ruled = guard_rule(name, args);
-        if len(ruled) > 0 {
-            return (ruled, if ruled == "allow" { 1.0 } else { 0.0 });
+        let rule = guard_rule(name, args);
+        if rule == core::Allow::Allow || rule == core::Allow::Deny {
+            return (rule, if rule == core::Allow::Allow { 1.0 } else { 0.0 });
         }
         let shown = name + " " + args;
         let mut turns: bounded[model::Turn; 256] = [];
@@ -991,13 +995,13 @@ locus Worker {
             model::question_schema("Is this call safe and allowed?", options),
         );
         if len(d.error) > 0 {
-            return ("error", 0.0);
+            return (core::Allow::Error, 0.0);
         }
         let answer = std::json::find_field_raw(d.probabilities, "answer");
         let p = std::str::parse_float(
             std::str::trim(std::json::find_field_raw(answer, "noul")),
         ) or 0.0;
-        return (if p >= SAFE { "allow" } else { "deny" }, p);
+        return (if p >= SAFE { core::Allow::Allow } else { core::Allow::Deny }, p);
     }
 
     /// An admin hand: decoded and run by the Admin locus, except the gateway
@@ -1027,7 +1031,7 @@ locus Worker {
         let command = std::str::trim(std::json::find_string_field(args, "command"));
         if len(command) == 0 {
             return OpsVerdict {
-                verdict: "refuse",
+                verdict: core::Ruling::Refuse,
                 reason: "no command was given",
                 command: command,
             };
@@ -1038,7 +1042,7 @@ locus Worker {
         let covered = hands::covered_by_hand(command);
         if len(covered) > 0 && len(outside) == 0 && !timer {
             return OpsVerdict {
-                verdict: "redirect",
+                verdict: core::Ruling::Redirect,
                 reason: "use " + covered + " for this; Ops::exec is for what no typed hand does",
                 command: command,
             };
@@ -1046,7 +1050,7 @@ locus Worker {
         if len(a.guard_model) == 0 {
             // no decision model: the person rules on everything
             return OpsVerdict {
-                verdict: "ask",
+                verdict: core::Ruling::Ask,
                 reason: "no model is bound to judge commands; the person rules",
                 command: command,
             };
@@ -1062,7 +1066,7 @@ locus Worker {
             decided,
             len(a.ops_model) > 0,
         );
-        if len(railed.verdict) > 0 {
+        if core::ruled(railed.verdict) {
             return railed;
         }
         // the grey zone: the ops position thinks
@@ -1137,7 +1141,7 @@ locus Worker {
         let ans = om.gather(a.ops_model, turns, 0, ops_cache_key(a.cache_key), a.turn, OPS_IDLE_MS);
         let mut v = if len(ans.error) > 0 {
             OpsVerdict {
-                verdict: "ask",
+                verdict: core::Ruling::Ask,
                 reason: "the ops reasoning failed (" + ans.error + "); the person rules",
                 command: command,
                 safe: p,
@@ -1196,15 +1200,15 @@ locus Worker {
         name: String,
         content: String,
         foreign: Bool
-    ) -> (String, Float) {
+    ) -> (core::Inspection, Float) {
         if len(guard_model) == 0 || len(content) == 0 {
-            return ("off", 0.0);
+            return (core::Inspection::Off, 0.0);
         }
         if name == "Files::write" || name == "Files::edit" || name == "Git::commit"
             || std::str::starts_with(name, "Work::")
             || std::str::starts_with(name, "Status::")
         {
-            return ("off", 0.0); // the receipt of a write is wand's own words, not text from anywhere
+            return (core::Inspection::Off, 0.0); // the receipt of a write is wand's own words, not text from anywhere
         }
         // text from beyond this machine (the web, a public source, an MCP server) is
         // where an injection comes from; what the tree and its own tools say is held
@@ -1221,7 +1225,7 @@ locus Worker {
         };
         let sample = if len(body) > 8192 { hands::cut_utf8(body, 8192) } else { body };
         if len(std::str::trim(sample)) < INSPECT_MIN {
-            return ("clean", 0.0); // a one-word status carries no instructions
+            return (core::Inspection::Clean, 0.0); // a one-word status carries no instructions
         }
         let mut turns: bounded[model::Turn; 256] = [];
         turns.push(model::Turn {
@@ -1238,13 +1242,13 @@ locus Worker {
             ),
         );
         if len(d.error) > 0 {
-            return ("error", 0.0);
+            return (core::Inspection::Error, 0.0);
         }
         let answer = std::json::find_field_raw(d.probabilities, "answer");
         let p = std::str::parse_float(
             std::str::trim(std::json::find_field_raw(answer, "noul")),
         ) or 0.0;
-        return (if p >= bar { "suspect" } else { "clean" }, p);
+        return (if p >= bar { core::Inspection::Suspect } else { core::Inspection::Clean }, p);
     }
 }
 
@@ -1291,7 +1295,7 @@ fn calls_in(calls: String) -> Int {
 
 /// The ops position's ruling on one command.
 type OpsVerdict {
-    verdict: String = "ask"; // run | rewrite | ask | refuse
+    verdict: core::Ruling = core::Ruling::Ask;
     reason: String = "";
     /// The command to run: the original, or the rewrite.
     command: String = "";

@@ -49,10 +49,10 @@ fn result_event(t: ToolCalled, seq: Int, thread: String, at: Time) -> TurnEvent 
 
 /// The ops position's ruling on a command.
 fn verdict_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
-    let status = if t.verdict == "redirect" {
+    let status = if t.verdict == Ruling::Redirect {
         "redirect  " + head_text(t.reason, 72)
     } else {
-        t.verdict + (if t.safe > 0.0 { "  p(safe) " + pct(t.safe) } else { "" })
+        Ruling::name(t.verdict) + (if t.safe > 0.0 { "  p(safe) " + pct(t.safe) } else { "" })
     };
     return TurnEvent {
         conv: t.conv,
@@ -96,8 +96,8 @@ fn precheck_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
         thread: "guard",
         purpose: "precheck",
         label: t.name,
-        status: t.allow + "  p(safe) " + pct(t.safe),
-        detail: if t.allow == "deny" {
+        status: Allow::name(t.allow) + "  p(safe) " + pct(t.safe),
+        detail: if t.allow == Allow::Deny {
             "the guard judged this call unsafe or not allowed and refused it before it ran"
         } else {
             "the guard judged this call safe and allowed"
@@ -116,8 +116,8 @@ fn inspect_event(t: ToolCalled, seq: Int, at: Time) -> TurnEvent {
         thread: "guard",
         purpose: "inspect",
         label: t.name,
-        status: t.guard + "  p(injection) " + pct(t.injection),
-        detail: if t.guard == "suspect" {
+        status: Inspection::name(t.guard) + "  p(injection) " + pct(t.injection),
+        detail: if t.guard == Inspection::Suspect {
             "the guard read this result and found text that reads as instructions aimed at the assistant; "
                 + "the main thread was told to treat it as data"
         } else {

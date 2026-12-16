@@ -2,6 +2,25 @@
 import ".." as core;
 
 fn main() {
+    // the gate's words are the same words on the wire as when they were strings
+    let wire = core::ToolCalled::api_encode(
+        core::ToolCalled { allow: core::Allow::Deny, guard: core::Inspection::Suspect },
+    );
+    std::test::assert(
+        wire.contains("\"allow\":\"deny\"") && wire.contains("\"guard\":\"suspect\"")
+            && wire.contains("\"verdict\":\"\""),
+        "a call's gate encodes as words",
+    );
+    let back = core::ToolCalled::api_decode(
+        "{\"allow\":\"denied\",\"verdict\":\"redirect\",\"guard\":\"clean\"}",
+    ) or core::ToolCalled { };
+    std::test::assert(
+        back.allow == core::Allow::Denied && back.verdict == core::Ruling::Redirect
+            && back.guard == core::Inspection::Clean,
+        "and a record written before reads back",
+    );
+    std::test::assert(!core::ruled(core::Ruling::Other("")), "no ruling is none");
+
     let at = `2026-12-15T10:00:00Z`;
     std::test::assert_eq_int(core::call_seq(0, 0), 1000, "the first call of the first round");
     std::test::assert_eq_int(core::call_seq(2, 3), 3015, "five rows a call, a thousand a round");
@@ -42,7 +61,7 @@ fn main() {
         turn: 3,
         name: "Ops::exec",
         command: "make",
-        verdict: "run",
+        verdict: core::Ruling::Run,
         reason: "a build",
         safe: 0.93,
     };
@@ -58,7 +77,7 @@ fn main() {
     std::test::assert(v.detail.ends_with("command: make"), "and why");
     let redirected = core::ToolCalled {
         command: "ls",
-        verdict: "redirect",
+        verdict: core::Ruling::Redirect,
         reason: "use Files::list for this",
     };
     std::test::assert(
@@ -89,7 +108,7 @@ fn main() {
     );
 
     let denied = core::precheck_event(
-        core::ToolCalled { name: "Web::fetch", allow: "deny", safe: 0.1 },
+        core::ToolCalled { name: "Web::fetch", allow: core::Allow::Deny, safe: 0.1 },
         1000,
         at,
     );
@@ -101,14 +120,14 @@ fn main() {
     );
     std::test::assert(
         core::precheck_event(
-            core::ToolCalled { allow: "allow", safe: 0.9 },
+            core::ToolCalled { allow: core::Allow::Allow, safe: 0.9 },
             1000,
             at,
         ).detail.contains("allowed"),
         "or an allowance",
     );
     let suspect = core::inspect_event(
-        core::ToolCalled { guard: "suspect", injection: 0.8 },
+        core::ToolCalled { guard: core::Inspection::Suspect, injection: 0.8 },
         1000,
         at,
     );
@@ -118,7 +137,7 @@ fn main() {
     );
     std::test::assert(
         core::inspect_event(
-            core::ToolCalled { guard: "clean" },
+            core::ToolCalled { guard: core::Inspection::Clean },
             1000,
             at,
         ).detail.contains("ordinary data"),

@@ -43,17 +43,23 @@ fn main() {
     );
 
     std::test::assert(
-        core::mode_answers(core::Approve::Auto, "", false),
+        core::mode_answers(core::Approve::Auto, core::Ruling::Other(""), false),
         "auto answers a policy ask",
     );
     std::test::assert(
-        !core::mode_answers(core::Approve::Auto, "ask", false),
+        !core::mode_answers(core::Approve::Auto, core::Ruling::Ask, false),
         "not the ops position's",
     );
-    std::test::assert(core::mode_answers(core::Approve::All, "ask", false), "all answers that too");
     std::test::assert(
-        !core::mode_answers(core::Approve::All, "", true),
+        core::mode_answers(core::Approve::All, core::Ruling::Ask, false),
+        "all answers that too",
+    );
+    std::test::assert(
+        !core::mode_answers(core::Approve::All, core::Ruling::Other(""), true),
         "no mode answers a change of scope",
     );
-    std::test::assert(!core::mode_answers(core::Approve::Ask, "", false), "ask answers nothing");
+    std::test::assert(
+        !core::mode_answers(core::Approve::Ask, core::Ruling::Other(""), false),
+        "ask answers nothing",
+    );
 }

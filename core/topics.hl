@@ -2,6 +2,61 @@
 // of tools, admin acts and model listings. What the loop says only to itself
 // is declared in the loop.
 
+/// The guard's word on a call before it runs.
+@wire_case(snake)
+type Allow = enum {
+    /// Nothing judged it: no guard is bound, or the call runs nothing new.
+    Off,
+    /// Judged, by a rule or the decision model, and let through.
+    Allow,
+    /// Refused by the guard or the ops position.
+    Deny,
+    /// Not this thread's to call, or denied by the person's settings.
+    Denied,
+    /// The decision model gave no answer.
+    Error,
+    Other(String) `json:",other"`,
+};
+
+/// The ops position's ruling on a command. `Other("")` is none: a hand
+/// that is not a command, or a ruling still to be made.
+@wire_case(snake)
+type Ruling = enum {
+    /// It runs as asked.
+    Run,
+    /// Another command runs in its place.
+    Rewrite,
+    /// The person rules.
+    Ask,
+    /// It does not run.
+    Refuse,
+    /// A typed hand does this; the call is refused and pointed at it.
+    Redirect,
+    Other(String) `json:",other"`,
+};
+
+/// Whether there is a ruling at all.
+fn ruled(r: Ruling) -> Bool {
+    return match r {
+        .Other(word) -> len(word) > 0,
+        _ -> true,
+    };
+}
+
+/// The guard's word on what a call gave back.
+@wire_case(snake)
+type Inspection = enum {
+    /// Not read: no guard is bound, or the result is wand's own words.
+    Off,
+    /// Ordinary data.
+    Clean,
+    /// Text that reads as instructions aimed at the assistant.
+    Suspect,
+    /// The decision model gave no answer.
+    Error,
+    Other(String) `json:",other"`,
+};
+
 /// One tool call of a turn, as it starts and as it ends.
 type ToolCalled {
     conv: String = "";
@@ -19,14 +74,14 @@ type ToolCalled {
     head: String = "";
     bytes: Int = 0;
     ms: Int = 0;
-    /// The guard before the call: allow | deny | off, with its probability that the call is safe.
-    allow: String = "off";
+    /// The guard before the call, with its probability that the call is safe.
+    allow: Allow = Allow::Off;
     safe: Float = 0.0;
-    /// The guard after the call: clean | suspect | off, with its probability of injection.
-    guard: String = "off";
+    /// The guard after the call, with its probability of injection.
+    guard: Inspection = Inspection::Off;
     injection: Float = 0.0;
-    /// The ops position's ruling on a command: run | rewrite | ask | refuse; "" for other hands.
-    verdict: String = "";
+    /// The ops position's ruling on a command; none for other hands.
+    verdict: Ruling = Ruling::Other("");
     /// Why, in the ops position's words; and the command as it actually ran after a rewrite.
     reason: String = "";
     command: String = "";

@@ -120,11 +120,11 @@ fn approve_known(a: Approve) -> Bool {
 /// policy ask but not the ops position's (`verdict` "ask"), `all` both. A
 /// change to the scope the person accepted (`scope`) no mode answers: what
 /// runs without them, and where, is theirs alone to widen.
-fn mode_answers(mode: Approve, verdict: String, scope: Bool) -> Bool {
+fn mode_answers(mode: Approve, verdict: Ruling, scope: Bool) -> Bool {
     if scope {
         return false;
     }
-    return mode == Approve::All || (mode == Approve::Auto && verdict != "ask");
+    return mode == Approve::All || (mode == Approve::Auto && verdict != Ruling::Ask);
 }
 
 /// The approve mode after this one, as a key cycles them: ask, auto, all.

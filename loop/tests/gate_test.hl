@@ -39,51 +39,57 @@ fn main() {
             "Files::search",
             "{\"pattern\":\"@repo|repo\\\\(|ws::Hub\",\"path\":\"handbook\"}",
         )
-            == "allow",
+            == core::Allow::Allow,
         "a search in the tree runs nothing: a regex with a bar and a paren is no pipe",
     );
     std::test::assert(
-        loop::guard_rule("Files::search", "{\"pattern\":\"KEY\",\"path\":\"secrets\"}") == "",
+        loop::guard_rule(
+            "Files::search",
+            "{\"pattern\":\"KEY\",\"path\":\"secrets\"}",
+        ) == core::Allow::Other(""),
         "a search where secrets live goes to the model",
     );
     std::test::assert(
         loop::guard_rule(
             "Files::search",
             "{\"pattern\":\"Signer|decode|env_var\",\"path\":\"handbook/topics/systems-and-secrets.md\"}",
-        ) == "allow",
+        ) == core::Allow::Allow,
         "a page about secrets is searched like any page",
     );
     std::test::assert(
         loop::guard_rule(
             "Files::search",
             "{\"pattern\":\"fn \",\"path\":\"vendor/dna\"}",
-        ) == "allow",
+        ) == core::Allow::Allow,
         "vendored code is searched like any other",
     );
     std::test::assert(
-        loop::guard_rule("Files::write", "{\"path\":\"vendor/dna/a.hl\"}") == "deny",
+        loop::guard_rule("Files::write", "{\"path\":\"vendor/dna/a.hl\"}") == core::Allow::Deny,
         "but not written",
     );
     std::test::assert(
-        loop::guard_rule("Files::write", "{\"path\":\".env\"}") == "deny",
+        loop::guard_rule("Files::write", "{\"path\":\".env\"}") == core::Allow::Deny,
         "a write where secrets live is denied",
     );
     std::test::assert(
-        loop::guard_rule("Files::edit", "{\"path\":\"src/a.hl\"}") == "allow",
+        loop::guard_rule("Files::edit", "{\"path\":\"src/a.hl\"}") == core::Allow::Allow,
         "an edit of ordinary source",
     );
     std::test::assert(
-        loop::guard_rule("Toolchain::check", "{}") == "allow",
+        loop::guard_rule("Toolchain::check", "{}") == core::Allow::Allow,
         "the tree's toolchain",
     );
     std::test::assert(
-        loop::guard_rule("Files::read", "{\"path\":\"a\"}") == "",
+        loop::guard_rule("Files::read", "{\"path\":\"a\"}") == core::Allow::Other(""),
         "a read is the model's",
     );
-    std::test::assert(loop::guard_rule("Web::fetch", "{}") == "", "a fetch is the model's");
+    std::test::assert(
+        loop::guard_rule("Web::fetch", "{}") == core::Allow::Other(""),
+        "a fetch is the model's",
+    );
 
     // asking: a policy ask, the ops position's ask, an admin write; the approve mode answers some
-    let judged = loop::Gate { allow: "allow" };
+    let judged = loop::Gate { allow: core::Allow::Allow };
     std::test::assert(
         !loop::asking(judged, false, false, false, core::Approve::Ask).asks,
         "nothing asks: it runs",
@@ -94,7 +100,7 @@ fn main() {
     );
     let auto = loop::asking(judged, true, false, false, core::Approve::Auto);
     std::test::assert(auto.auto && !auto.asks, "auto answers a policy ask itself");
-    let ops_ask = loop::Gate { allow: "allow", verdict: "ask" };
+    let ops_ask = loop::Gate { allow: core::Allow::Allow, verdict: core::Ruling::Ask };
     std::test::assert(
         loop::asking(ops_ask, false, false, false, core::Approve::Auto).asks,
         "but not the ops position's",
@@ -104,10 +110,16 @@ fn main() {
         "all answers that too",
     );
     std::test::assert(
-        loop::asking(loop::Gate { allow: "off" }, false, true, false, core::Approve::Ask).asks,
+        loop::asking(
+            loop::Gate { allow: core::Allow::Off },
+            false,
+            true,
+            false,
+            core::Approve::Ask,
+        ).asks,
         "an admin write asks",
     );
-    let scope = loop::Gate { allow: "off" };
+    let scope = loop::Gate { allow: core::Allow::Off };
     std::test::assert(
         loop::asking(scope, false, true, true, core::Approve::All).asks,
         "a change of scope asks even under all",
@@ -118,7 +130,7 @@ fn main() {
     );
     std::test::assert(
         !loop::asking(
-            loop::Gate { allow: "deny", verdict: "ask" },
+            loop::Gate { allow: core::Allow::Deny, verdict: core::Ruling::Ask },
             true,
             true, false,
             core::Approve::Ask,
@@ -127,7 +139,7 @@ fn main() {
     );
     std::test::assert(
         !loop::asking(
-            loop::Gate { allow: "off", harmless: true },
+            loop::Gate { allow: core::Allow::Off, harmless: true },
             true,
             false, false,
             core::Approve::Ask,
@@ -138,7 +150,7 @@ fn main() {
     // refusal: what the model is told, in order
     std::test::assert(
         loop::refusal(
-            loop::Gate { allow: "denied" },
+            loop::Gate { allow: core::Allow::Denied },
             "Files::write",
             false,
             "",
@@ -147,7 +159,7 @@ fn main() {
     );
     std::test::assert(
         loop::refusal(
-            loop::Gate { allow: "denied", not_held: true },
+            loop::Gate { allow: core::Allow::Denied, not_held: true },
             "Admin::plan_amend",
             false,
             "",
@@ -171,7 +183,11 @@ fn main() {
     );
     std::test::assert(
         loop::refusal(
-            loop::Gate { allow: "deny", verdict: "redirect", reason: "use Files::read" },
+            loop::Gate {
+                allow: core::Allow::Deny,
+                verdict: core::Ruling::Redirect,
+                reason: "use Files::read",
+            },
             "Files::write",
             false,
             "",
@@ -181,7 +197,11 @@ fn main() {
     );
     std::test::assert(
         loop::refusal(
-            loop::Gate { allow: "deny", verdict: "refuse", reason: "It deletes the home." },
+            loop::Gate {
+                allow: core::Allow::Deny,
+                verdict: core::Ruling::Refuse,
+                reason: "It deletes the home.",
+            },
             "Files::write",
             false,
             "",
@@ -191,7 +211,7 @@ fn main() {
     );
     std::test::assert(
         loop::refusal(
-            loop::Gate { allow: "deny", safe: 0.25 }, "Files::write",
+            loop::Gate { allow: core::Allow::Deny, safe: 0.25 }, "Files::write",
             false,
             "",
         ).contains("(p(safe) = 0.25)"),
@@ -200,22 +220,22 @@ fn main() {
 
     // delivered: notes before what the model reads
     std::test::assert_eq_str(
-        loop::delivered("out", "clean", judged),
+        loop::delivered("out", core::Inspection::Clean, judged),
         "out",
         "clean output as it is",
     );
     std::test::assert(
-        loop::delivered("out", "suspect", judged).starts_with("[guard: "),
+        loop::delivered("out", core::Inspection::Suspect, judged).starts_with("[guard: "),
         "a suspect one with the guard's note",
     );
     let rewritten = loop::Gate {
-        allow: "allow",
-        verdict: "rewrite",
+        allow: core::Allow::Allow,
+        verdict: core::Ruling::Rewrite,
         command: "ls build",
         reason: "Pinned to the tree.",
     };
     std::test::assert(
-        loop::delivered("out", "clean", rewritten).starts_with(
+        loop::delivered("out", core::Inspection::Clean, rewritten).starts_with(
             "[ops: your command was rewritten before it ran. What ran: `ls build`. Why: Pinned to the tree.",
         ),
         "a rewritten command says what ran and why",
@@ -240,49 +260,51 @@ fn main() {
     // the rails a command meets whatever a model says, then the estimate
     let beyond = loop::after_estimate("git push", "git push", "", 0.99, true, true);
     std::test::assert(
-        beyond.verdict == "ask" && beyond.reason.contains("(git push)"),
+        beyond.verdict == core::Ruling::Ask && beyond.reason.contains("(git push)"),
         "an effect beyond the tree goes to the person",
     );
     std::test::assert_eq_str(
-        loop::after_estimate("rm -rf /tmp/x", "", "/tmp/x", 0.99, true, true).verdict,
+        core::Ruling::name(
+            loop::after_estimate("rm -rf /tmp/x", "", "/tmp/x", 0.99, true, true).verdict,
+        ),
         "ask",
         "so does a path outside it, however sure the model is",
     );
     std::test::assert_eq_str(
-        loop::after_estimate("make test", "", "", 0.9, true, true).verdict,
+        core::Ruling::name(loop::after_estimate("make test", "", "", 0.9, true, true).verdict),
         "run",
         "a sure yes runs",
     );
     std::test::assert_eq_str(
-        loop::after_estimate("make test", "", "", 0.1, true, true).verdict,
+        core::Ruling::name(loop::after_estimate("make test", "", "", 0.1, true, true).verdict),
         "refuse",
         "a sure no refuses",
     );
     std::test::assert_eq_str(
-        loop::after_estimate("make test", "", "", 0.9, false, true).verdict,
+        core::Ruling::name(loop::after_estimate("make test", "", "", 0.9, false, true).verdict),
         "",
         "no estimate is the grey zone",
     );
     std::test::assert_eq_str(
-        loop::after_estimate("make x", "", "", 0.5, true, true).verdict,
+        core::Ruling::name(loop::after_estimate("make x", "", "", 0.5, true, true).verdict),
         "",
         "and so is an unsure one",
     );
     std::test::assert_eq_str(
-        loop::after_estimate("make x", "", "", 0.5, true, false).verdict,
+        core::Ruling::name(loop::after_estimate("make x", "", "", 0.5, true, false).verdict),
         "ask",
         "with no reasoning model, the person rules in it",
     );
 
     // the ops position's answer, read
     std::test::assert_eq_str(
-        loop::ruling(
+        core::Ruling::name(loop::ruling(
             "{\"verdict\":\"run\",\"reason\":\"fine\"}",
             "ls",
             0.5,
             "/work/tree",
             "",
-        ).verdict,
+        ).verdict),
         "run",
         "a run",
     );
@@ -294,17 +316,17 @@ fn main() {
         "",
     );
     std::test::assert(
-        narrowed.verdict == "rewrite" && narrowed.command == "ls build",
+        narrowed.verdict == core::Ruling::Rewrite && narrowed.command == "ls build",
         "a rewrite to another command",
     );
     std::test::assert_eq_str(
-        loop::ruling(
+        core::Ruling::name(loop::ruling(
             "{\"verdict\":\"rewrite\",\"command\":\"ls\"}",
             "ls",
             0.5,
             "/work/tree",
             "",
-        ).verdict,
+        ).verdict),
         "ask",
         "a rewrite that changes nothing is no ruling",
     );
@@ -329,13 +351,13 @@ fn main() {
         "a rewrite to a path outside the tree goes to the person",
     );
     std::test::assert_eq_str(
-        loop::ruling(
+        core::Ruling::name(loop::ruling(
             "{\"verdict\":\"rewrite\",\"command\":\"ls /srv/other\"}",
             "ls /",
             0.5,
             "/work/tree",
             "/srv/other",
-        ).verdict,
+        ).verdict),
         "rewrite",
         "unless the person granted that tree",
     );

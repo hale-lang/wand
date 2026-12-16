@@ -307,7 +307,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/topics.hl",
       "title": "module core/topics.hl",
-      "text": "The vocabulary the loop and the screens share: what the streamer tells\nof tools, admin acts and model listings. What the loop says only to itself\nis declared in the loop.\n\nDeclares: ToolCalled, ToolHappened, asks_without, AdminAction, AdminActed, ModelsListing, ModelsListed, Offered, HandsOffered"
+      "text": "The vocabulary the loop and the screens share: what the streamer tells\nof tools, admin acts and model listings. What the loop says only to itself\nis declared in the loop.\n\nDeclares: Allow, Ruling, ruled, Inspection, ToolCalled, ToolHappened, asks_without, AdminAction, AdminActed, ModelsListing, ModelsListed, Offered, HandsOffered"
      },
      {
       "topic": "module/core/turns.hl",
