@@ -302,10 +302,9 @@ locus OrgBoard {
     }
 
     fn unthink(id: String) -> HeadSaid {
-        let a = self.attached;
-        return thought_said(
-            head_verb(a, "work\nthought-drop\n--id\n" + id + "\n--as\nposition:" + a.position),
-        );
+        // a drop is the caller's own, not a position's: the head admits it for
+        // any position the caller holds that wrote the thought or holds it
+        return thought_said(head_verb(self.attached, "work\nthought-drop\n--id\n" + id));
     }
 
     fn chart() -> HeadSaid {

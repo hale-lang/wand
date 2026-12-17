@@ -82,8 +82,9 @@ fn main() {
         "a concern",
     );
     std::test::assert(
-        argv.contains("dna work thought-drop --id t1 --as position:web"),
-        "a drop by id",
+        argv.contains("dna work thought-drop --id t1 --api")
+            && !argv.contains("thought-drop --id t1 --as"),
+        "a drop by id, as the caller and not a position",
     );
     std::test::assert(argv.contains("dna work thoughts --position position:web"), "the chart read");
     std::test::assert(!argv.contains("bearer") && !argv.contains("BEARER"), "and never a bearer");
