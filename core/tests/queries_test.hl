@@ -1,0 +1,86 @@
+// Queries: read from the settings as the person writes them (args a JSON
+// object, as it is), refused when they cannot run, found in a hat's text by
+// `{name}`, and run: a command's output for a prompt, a workspace query's
+// receipt, a query that runs too long.
+import ".." as core;
+
+fn main() {
+    let text = "{\"queries\": ["
+        + "{\"name\": \"alerts\", \"mcp\": \"merlin\", \"tool\": \"search\", \"args\": {\"query\": \"level:error\", \"window\": \"5m\"}, \"refresh\": \"every_turn\"},"
+        + "{\"name\": \"head\", \"cmd\": \"echo one; echo two\", \"into\": \"workspace\", \"timeout\": \"2m\"},"
+        + "{\"name\": \"hi\", \"cmd\": \"echo hello\"}"
+        + "]}";
+    let s = core::Settings::api_decode(text) or core::Settings { };
+    std::test::assert_eq_int(s.queries.count(), 3, "the settings read the queries");
+    let alerts = core::query_named(s, "alerts");
+    std::test::assert_eq_str(
+        alerts.args.text,
+        "{\"query\": \"level:error\", \"window\": \"5m\"}",
+        "args as written, no escaping",
+    );
+    std::test::assert(
+        alerts.refresh == core::Refresh::EveryTurn && alerts.into == core::Into::Prompt,
+        "every turn, into the prompt",
+    );
+    let head = core::query_named(s, "head");
+    std::test::assert(
+        head.into == core::Into::Workspace && head.refresh == core::Refresh::Once,
+        "a workspace query, once",
+    );
+    std::test::assert_eq_str(core::query_refusal(alerts), "", "a tool call runs");
+    std::test::assert_eq_str(core::query_refusal(head), "", "and a command");
+
+    // what does not run
+    let mut both = head;
+    both.mcp = "merlin";
+    std::test::assert(
+        core::query_refusal(both).contains("one of them"),
+        "an MCP call or a command, not both",
+    );
+    let mut slow = head;
+    slow.timeout = "2h";
+    std::test::assert(core::query_refusal(slow).contains("up to 30m"), "a timeout has a ceiling");
+    let mut bare = alerts;
+    bare.tool = "";
+    std::test::assert(
+        core::query_refusal(bare).contains("tool or reads a resource"),
+        "an MCP query calls or reads",
+    );
+
+    // named in a hat's text
+    let named = core::queries_named_in(
+        s,
+        "Alerts now:\n{alerts}\n\nMain is at {head}. {unknown} stays.",
+    );
+    std::test::assert(named.count() == 2, "the hat names two of them");
+
+    // run: a command's output for the prompt, a workspace query's receipt
+    let root = "/tmp";
+    let hi = core::run_query(core::query_named(s, "hi"), root);
+    std::test::assert(
+        hi.why == "" && hi.text == "hello",
+        "a command's output: " + hi.text + hi.why,
+    );
+    let ran = core::run_query(head, root);
+    std::test::assert_eq_str(ran.text, "ran: two", "a workspace query's receipt is its last line");
+    let mut long = core::query_named(s, "hi");
+    long.cmd = "sleep 3";
+    long.timeout = "1s";
+    std::test::assert(
+        core::run_query(long, root).why.contains("longer than 1s"),
+        "a query that runs too long",
+    );
+    std::test::assert(
+        core::query_cut(long_text(), 5).contains("cut at 100")
+            && core::query_cut("short", 5) == "short",
+        "a cut never goes under a hundred",
+    );
+}
+
+fn long_text() -> String {
+    let mut t = "";
+    for _ in 0..15 {
+        t = t + "0123456789";
+    }
+    return t;
+}

@@ -49,17 +49,17 @@ fn hat_words(session: Session, conv: String, wearer: String, names: String) -> S
         }
         let mut words = std::str::builder_new();
         for sec in core::parse_sections(h.text) {
-            let text = if len(sec.source) == 0 {
-                sec.body
+            let (text, fresh) = if len(sec.source) == 0 {
+                with_queries(session, conv, wearer, h.name, sec)
             } else {
-                section_words(session, conv, wearer, h.name, sec)
+                (section_words(session, conv, wearer, h.name, sec), false)
             };
             if len(text) == 0 {
                 continue;
             }
             let piece = (if len(sec.heading) > 0 { "# " + sec.heading + "\n" } else { "" })
                 + text;
-            if sec.every_turn && len(sec.source) > 0 {
+            if (sec.every_turn && len(sec.source) > 0) || fresh {
                 // what changes by the turn goes last, so what does not stays cached
                 live = std::str::builder_append(live, "\n\n" + piece);
             } else {
@@ -79,6 +79,36 @@ fn hat_words(session: Session, conv: String, wearer: String, names: String) -> S
     let now = std::str::builder_finish(live);
     return std::str::builder_finish(stable)
         + (if len(now) > 0 { "\n\nFrom your hat, as of this turn:" + now } else { "" });
+}
+
+/// A section's own words with each `{name}` of a query the settings keep
+/// filled in: its output, or its receipt for a workspace query, loaded as a
+/// source is (kept from the first turn, or again each turn). Whether one runs
+/// every turn, so the section goes with what changes by the turn.
+// @unbounded: a fill per query the section names, thirty-two at most
+@unbounded
+fn with_queries(
+    session: Session,
+    conv: String,
+    wearer: String,
+    hat: String,
+    sec: core::Section
+) -> (String, Bool) {
+    let mut text = sec.body;
+    let mut fresh = false;
+    for q in core::queries_named_in(session.settings, sec.body) {
+        let every = q.refresh == core::Refresh::EveryTurn;
+        let words = section_words(
+            session,
+            conv,
+            wearer,
+            hat,
+            core::Section { heading: sec.heading, source: "query:" + q.name, every_turn: every },
+        );
+        text = std::str::replace(text, "{" + q.name + "}", words);
+        fresh = fresh || every;
+    }
+    return (text, fresh);
 }
 
 /// A sourced section's words for one wearer: loaded at its first turn and

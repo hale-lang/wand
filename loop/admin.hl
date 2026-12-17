@@ -15,6 +15,8 @@ api Admin {
     rpc Admin::record;
     /// The streams the agent says on its hub: each one's subject, what it is for, its payload's type and an example payload with every field at its default; subscribe on the hub to follow one.
     rpc Admin::streams;
+    /// The timers of this tree: each session's clocks (who set it, its span, its check, its wake and busy policy, when it fires next, how often it fired and woke) and the watches kept fresh for panes; `/clock cancel` and `/watch drop` stop one.
+    rpc Admin::tasks;
     /// The settings file as it is.
     rpc Admin::settings_get;
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
@@ -148,6 +150,30 @@ locus Admin {
             end = if cut >= 0 { from + cut + 1 } else { from };
         }
         return core::RecordOut { rows: text[from..end], next: end, size: size };
+    }
+
+    // @unbounded: a line per clock and watch, sixteen and eight at most
+    @unbounded
+    fn tasks(req: core::TasksReq) -> core::TextOut fallible(hands::HandError) {
+        let now = core::clock();
+        let mut out = "";
+        for s in core::load_clocks(self.root).schedules {
+            out = out + (if len(out) > 0 { "\n" } else { "" }) + "clock " + s.conv + " "
+                + core::clock_line(s, now);
+        }
+        for w in hands::load_watches(self.root).watches {
+            out = out + (if len(out) > 0 { "\n" } else { "" }) + "watch " + w.name + " (" + w.by
+                + "): every "
+                + core::span_text(w.every_s)
+                + (
+                    if len(w.command) > 0 {
+                        ", runs `" + core::head_text(w.command, 60) + "`"
+                    } else {
+                        ""
+                    }
+                );
+        }
+        return core::TextOut { text: if len(out) > 0 { out } else { "no clocks or watches" } };
     }
 
     fn streams(req: core::StreamsReq) -> core::StreamsOut fallible(hands::HandError) {
@@ -1138,6 +1164,27 @@ locus Admin {
                 };
                 let out = self.sessions(req) or { return failed_admin(err, t0); };
                 core::SessionsOut::api_encode(out)
+            },
+            "Admin::record" -> {
+                let req = core::RecordReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.record(req) or { return failed_admin(err, t0); };
+                core::RecordOut::api_encode(out)
+            },
+            "Admin::streams" -> {
+                let req = core::StreamsReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.streams(req) or { return failed_admin(err, t0); };
+                core::StreamsOut::api_encode(out)
+            },
+            "Admin::tasks" -> {
+                let req = core::TasksReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.tasks(req) or { return failed_admin(err, t0); };
+                core::TextOut::api_encode(out)
             },
             "Admin::events" -> {
                 let req = core::EventsReq::api_decode(a) or {

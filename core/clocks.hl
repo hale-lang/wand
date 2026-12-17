@@ -71,6 +71,8 @@ type Schedule {
     run: String = "";
     tool: String = "";
     args: String = "";
+    /// Or a query of the person's settings, by name.
+    query: String = "";
     wake: WakeWhen = WakeWhen::Always;
     match_text: String = "";
     busy: Busy = Busy::Defer;
@@ -178,8 +180,10 @@ fn clock_refusal(s: Schedule) -> String {
     if span < CLOCK_MIN_S || span > CLOCK_MAX_S {
         return "a clock waits between " + span_text(CLOCK_MIN_S) + " and 7d";
     }
-    if len(s.run) > 0 && len(s.tool) > 0 {
-        return "a clock's check is a shell command (run) or an MCP tool (tool), not both";
+    let checks = (if len(s.run) > 0 { 1 } else { 0 }) + (if len(s.tool) > 0 { 1 } else { 0 })
+        + (if len(s.query) > 0 { 1 } else { 0 });
+    if checks > 1 {
+        return "a clock's check is one of: a shell command (run), an MCP tool (tool), a query (query)";
     }
     if len(s.tool) > 0 && !std::str::contains(s.tool, "__") {
         return "a tool is named `<server>__<tool>`, as the MCP tools are offered";
@@ -188,9 +192,9 @@ fn clock_refusal(s: Schedule) -> String {
         return "wake: match needs the text to look for (match)";
     }
     if (s.wake == WakeWhen::Changed || s.wake == WakeWhen::Error || s.wake == WakeWhen::Match)
-        && len(s.run) == 0 && len(s.tool) == 0
+        && len(s.run) == 0 && len(s.tool) == 0 && len(s.query) == 0
     {
-        return "wake: " + WakeWhen::name(s.wake) + " reads a check: give it run or tool";
+        return "wake: " + WakeWhen::name(s.wake) + " reads a check: give it run, tool or query";
     }
     let wake_ok = match s.wake {
         .Other(_) -> false,
@@ -248,8 +252,14 @@ fn clock_said(s: Schedule, out: String, ok: Bool) -> String {
     let mut said = "Your clock `" + s.name + "` woke you"
         + (if s.every_s > 0 { " (every " + span_text(s.every_s) + ")" } else { "" })
         + (if len(s.note) > 0 { ": " + s.note } else { "." });
-    if len(s.run) > 0 || len(s.tool) > 0 {
-        let what = if len(s.run) > 0 { "`" + s.run + "`" } else { s.tool };
+    if clock_checks(s) {
+        let what = if len(s.run) > 0 {
+            "`" + s.run + "`"
+        } else if len(s.tool) > 0 {
+            s.tool
+        } else {
+            "the query " + s.query
+        };
         said = said + "\n\nIts check " + what + (if ok { " gave:\n" } else { " failed:\n" })
             + head_text(out, CLOCK_OUT_MAX);
     }
@@ -276,6 +286,8 @@ fn clock_line(s: Schedule, now: Time) -> String {
         " runs `" + head_text(s.run, 60) + "`"
     } else if len(s.tool) > 0 {
         " calls " + s.tool
+    } else if len(s.query) > 0 {
+        " runs the query " + s.query
     } else {
         ""
     };
@@ -316,6 +328,7 @@ fn schedule_of(conv: String, thread: String, hand: String, args: String, now: Ti
         run: std::str::trim(std::json::find_string_field(args, "run")),
         tool: std::str::trim(std::json::find_string_field(args, "tool")),
         args: tool_args(args),
+        query: std::str::trim(std::json::find_string_field(args, "query")),
         wake: if len(wake_word) > 0 { WakeWhen::parse(wake_word) } else { WakeWhen::Always },
         match_text: std::json::find_string_field(args, "contains"),
         busy: if len(busy_word) > 0 { Busy::parse(busy_word) } else { Busy::Defer },
@@ -341,4 +354,9 @@ fn clock_clip(out: String) -> String {
         return hands::cut_utf8(out, CLOCK_OUT_MAX) + "\n…(cut)";
     }
     return out;
+}
+
+/// Whether a schedule runs a check before it wakes its thread.
+fn clock_checks(s: Schedule) -> Bool {
+    return len(s.run) > 0 || len(s.tool) > 0 || len(s.query) > 0;
 }

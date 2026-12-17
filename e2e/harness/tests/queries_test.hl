@@ -1,0 +1,95 @@
+// The person's queries: a hat names them as `{name}`, and each runs as the
+// hat is worn, into the prompt (again each turn when it says so) or into the
+// tree (only its receipt in the prompt); a clock runs one as its check; and
+// the timers are listed for a screen.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "queries" };
+    w.write("state.txt", "up\n");
+    let mut s = w.settings();
+    s.queries.push(
+        core::Query { name: "now", cmd: "cat state.txt", refresh: core::Refresh::EveryTurn },
+    ) or discard;
+    s.queries.push(core::Query {
+        name: "fetch",
+        cmd: "mkdir -p docs && echo v2 > docs/api.txt && echo synced v2",
+        into: core::Into::Workspace,
+        timeout: "30s",
+    }) or discard;
+    w.use_settings(s);
+    w.write_at(
+        w.root + "/config/wand/hats/mon.md",
+        "# The state\nThe state is {now}.\n\n# The docs\nDocs: {fetch}\n",
+    );
+    let _ = w.new_session();
+    w.command("hat mon");
+
+    // into the prompt, and again each turn; into the tree, its receipt only
+    w.script(e2e::say("", "Noted."));
+    let _ = w.prompt("what is the state");
+    let _ = w.settle();
+    let first = w.request_with("what is the state");
+    std::test::assert(
+        first.contains("The state is up."),
+        "the query's output is in the hat's words",
+    );
+    std::test::assert(
+        first.contains("Docs: ran: synced v2"),
+        "a workspace query is only its receipt",
+    );
+    std::test::assert(w.read("docs/api.txt").contains("v2"), "and what it fetched is in the tree");
+    w.write("state.txt", "down\n");
+    let _ = w.prompt("and now");
+    let _ = w.settle();
+    std::test::assert(
+        w.request_with("and now").contains("The state is down."),
+        "an every-turn query runs again",
+    );
+
+    // a clock whose check is a query of the person's
+    w.script(
+        e2e::say("clock `q` woke you", "Seen.")
+            + e2e::call(
+                "watch it by query",
+                1,
+                "Clock__every",
+                r#"{"name":"q","every":"5s","query":"now","wake":"changed","note":"the state"}"#,
+            )
+            + e2e::say("watch it by query", "Watching."),
+    );
+    let set = w.prompt("watch it by query");
+    std::test::assert(
+        w.calls(set).contains("Clock::every:ok"),
+        "a clock runs a query: " + w.calls(set),
+    );
+    let _ = w.settle();
+    let mut tries = 0;
+    while len(w.request_with("clock `q` woke you")) == 0 && tries < 100 {
+        std::time::sleep(200ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        w.request_with("clock `q` woke you").contains("the query now gave"),
+        "its check was the query",
+    );
+
+    // the timers, for a screen
+    let tasks = w.admin("tasks", "{}");
+    std::test::assert(
+        tasks.contains("q (main): every 5s runs the query now"),
+        "Admin::tasks lists the clock: " + tasks,
+    );
+
+    // a query that is not there is refused
+    w.script(
+        e2e::call("watch a ghost", 1, "Clock__wait", r#"{"name":"g","after":"5s","query":"ghost"}"#)
+            + e2e::say("watch a ghost", "No."),
+    );
+    let ghost = w.prompt("watch a ghost");
+    std::test::assert(
+        !w.calls(ghost).contains("Clock::wait:ok"),
+        "no query named ghost: " + w.calls(ghost),
+    );
+}

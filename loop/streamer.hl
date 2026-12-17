@@ -270,7 +270,12 @@ locus Shells {
     fn run_check(a: ShellAsk) {
         let mut ok = false;
         let mut out = "";
-        if len(a.tool) > 0 {
+        if len(a.query) > 0 {
+            let q = core::Query::api_decode(a.query) or core::Query { };
+            let got = core::run_query(q, a.root);
+            ok = len(got.why) == 0;
+            out = if ok { got.text } else { got.why };
+        } else if len(a.tool) > 0 {
             let server = core::McpServer::api_decode(a.server) or core::McpServer { };
             let r = mcp_call(server, a.tool, a.args);
             ok = r.ok;
@@ -1104,6 +1109,12 @@ locus Worker {
         if len(why) > 0 {
             return hands::Receipt { ok: false, content: "refused: " + why };
         }
+        if len(s.query) > 0 && len(core::query_named(core::load_settings(), s.query).name) == 0 {
+            return hands::Receipt {
+                ok: false,
+                content: "refused: no query named " + s.query + " in the settings",
+            };
+        }
         return hands::Receipt {
             ok: true,
             content: "set " + core::clock_line(s, core::clock())
@@ -1119,6 +1130,7 @@ locus Worker {
     fn clock_gate(m: model::Model, a: StreamAsk, name: String, args: String) -> Gate {
         let run = std::str::trim(std::json::find_string_field(args, "run"));
         let tool = std::str::trim(std::json::find_string_field(args, "tool"));
+        // a named query is the person's, written in their settings: nothing to rule on
         if (name != "Clock::wait" && name != "Clock::every") || (len(run) == 0 && len(tool) == 0) {
             return Gate { allow: core::Allow::Off, harmless: true, args: args };
         }

@@ -67,6 +67,9 @@ type Settings {
     /// The sources of hats' sections the person approved to run (`cmd:` and
     /// `url:`), one per line, exactly as the hat writes them.
     sources_ok: String = "";
+    /// Named queries: deterministic fetches a hat names as `{name}` and a
+    /// clock may run as its check (core/queries.hl).
+    queries: bounded[Query; 32];
     /// Source schemes beside the built-in kinds, by name: `dna` → a command.
     sources: bounded[SourceScheme; 8] indexed_by name;
     participants: bounded[SavedParticipant; 16] indexed_by name;
@@ -1246,6 +1249,20 @@ fn copy_settings(s: Settings) -> Settings {
     }
     for g in s.sources {
         out.sources.push(SourceScheme { name: g.name, command: g.command }) or discard;
+    }
+    for q in s.queries {
+        out.queries.push(Query {
+            name: q.name,
+            mcp: q.mcp,
+            tool: q.tool,
+            args: std::json::Value::parse(q.args.text) or std::json::Value::null(),
+            resource: q.resource,
+            cmd: q.cmd,
+            into: Into::parse(Into::name(q.into)),
+            refresh: Refresh::parse(Refresh::name(q.refresh)),
+            max_chars: q.max_chars,
+            timeout: q.timeout,
+        }) or discard;
     }
     for sp in s.participants {
         out.participants.push(participant_copy(sp)) or discard;
