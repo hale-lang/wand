@@ -3,12 +3,12 @@
 // may run one as its check. A query is the person's, written in their
 // settings, so it runs without asking.
 //
-//     "queries": [
-//       {"name": "alerts", "mcp": "merlin", "tool": "search",
-//        "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
-//       {"name": "fresh_main", "cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
-//        "into": "workspace", "timeout": "2m"}
-//     ]
+//     "queries": {
+//       "alerts": {"mcp": "merlin", "tool": "search",
+//                  "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
+//       "fresh_main": {"cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
+//                      "into": "workspace", "timeout": "2m"}
+//     }
 
 /// Where a query's output goes.
 @wire_case(snake)

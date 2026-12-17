@@ -12,8 +12,11 @@ type Settings {
     /// gateway's own words, kept for older readers and the flags, and a file
     /// holding only them is read as one gateway named after its backend.
     gateway: String = "";
+    /// The model backend when no gateway is named: voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp | none.
     backend: Backend = Backend::None;
+    /// That backend's address; "" is its own default.
     base: String = "";
+    /// The vault slot holding its key; "" sends none.
     key_slot: String = "";
     /// The model id the backend serves; "" takes the backend's default.
     model: String = "";
@@ -69,9 +72,10 @@ type Settings {
     sources_ok: String = "";
     /// Named queries: deterministic fetches a hat names as `{name}` and a
     /// clock may run as its check (core/queries.hl).
-    queries: bounded[Query; 32];
+    queries: bounded[Query; 32] indexed_by name;
     /// Source schemes beside the built-in kinds, by name: `dna` → a command.
     sources: bounded[SourceScheme; 8] indexed_by name;
+    /// Participants kept to add to any session (`/meta add <name>`), by name.
     participants: bounded[SavedParticipant; 16] indexed_by name;
     /// MCP servers whose tools the main thread is offered as hands, under the ask policy.
     mcp: bounded[McpServer; 8] indexed_by name;
@@ -958,18 +962,27 @@ type Flow {
 /// instructions, and, when set, the role it speaks in. The empty hat is
 /// the default, and adds nothing.
 type Hat {
+    /// What names it: `/hat <name>`, `hat:<name>` as a source.
     name: String = "";
+    /// Its words: sections under `# headings`, each its own words or a source; `{name}` fills in a query.
     text: String = "";
+    /// The role its wearer speaks in, `<mode>.<size>`; "" leaves the wearer's.
     role: String = "";
 }
 
 /// A participant kept to bring into any session by name (`/meta add <name>`).
 type SavedParticipant {
+    /// What names it: `@name` speaks to it, `/meta add <name>` adds it to a session.
     name: String = "";
+    /// The role it speaks in, `<mode>.<size>`.
     role: String = "think.deep";
+    /// What it is for, in its words: the start of its system prompt.
     brief: String = "";
+    /// It checks in after every so many turns of main; 0 never by turns.
     every_turns: Int = 4;
+    /// Or after so many minutes; 0 never by time.
     every_min: Int = 20;
+    /// The hat it wears; "" none.
     hat: String = "";
     /// The hands it may hold: "" is the session's own, `none` is no hands.
     tools: String = "";
@@ -1291,6 +1304,7 @@ fn copy_settings(s: Settings) -> Settings {
 /// An MCP server the main thread may call: its tools are offered as hands
 /// named `<name>__<tool>`, each under the ask policy unless set otherwise.
 type McpServer {
+    /// What names it: its tools are offered as `<name>__<tool>`, and a source or a query names it.
     name: String = "";
     /// The server's endpoint, `http://host:port/mcp`.
     url: String = "";
@@ -1325,10 +1339,13 @@ fn with_mcp(s: Settings, m: McpServer) -> Settings {
 /// `model@name` answers from it, so one person's spare capacity serves
 /// another's decision or reasoning roles while the main role stays home.
 type Endpoint {
+    /// What names it: a role's model is `<name>/<model>`.
     name: String = "";
     /// voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp
     backend: Backend = Backend::Voice;
+    /// Its address, `http://host:port`; "" is the backend's own default.
     base: String = "";
+    /// The vault slot holding its key (`~/.cache/hale/vault/<slot>`); "" sends none.
     key_slot: String = "";
 }
 

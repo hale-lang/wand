@@ -1,0 +1,32 @@
+// The MCP client reads a server's answer however it is sent: plain JSON, or
+// server-sent events with a notification ahead of the answer; and finds the
+// session a server keeps it in among the response's headers.
+import ".." as loop;
+
+fn main() {
+    let plain = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}";
+    std::test::assert_eq_str(loop::mcp_message(plain), plain, "a JSON answer is the answer");
+    let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n"
+        + "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[]}}\n\n";
+    std::test::assert(
+        loop::mcp_message(sse).contains("\"result\"")
+            && !loop::mcp_message(sse).contains("progress"),
+        "an event stream's answer is the message with the id, past a notification",
+    );
+    let headers = "Content-Type: text/event-stream\r\nMcp-Session-Id: 1868a90c-8\r\nCache-Control: no-cache";
+    std::test::assert_eq_str(
+        loop::packed_header(headers, "mcp-session-id"),
+        "1868a90c-8",
+        "the session, in any case",
+    );
+    std::test::assert_eq_str(
+        loop::packed_header(headers, "x-missing"),
+        "",
+        "and nothing when there is none",
+    );
+    std::test::assert_eq_str(
+        loop::packed_header("x-a: 1\nMCP-SESSION-ID:  s2 ", "mcp-session-id"),
+        "s2",
+        "trimmed, bare newlines too",
+    );
+}

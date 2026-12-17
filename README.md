@@ -654,7 +654,11 @@ hands named `<server>__<tool>`, listed in the toolset pane beside the
 harness's own, each under the ask policy unless you set it otherwise there,
 and a call is carried to the server and answered as a receipt the guard
 reads like any other. Another wand agent's admin server is one
-such server, so a session can read or steer another.
+such server, so a session can read or steer another. A server is reached
+over HTTP: one that answers plain JSON, or one on the Streamable HTTP
+transport, whose answers come as server-sent events and which may hold
+the client in a session (wand says hello first when it is refused
+without one). Servers that speak MCP over stdio are not reached.
 
 ## The hands
 
@@ -768,17 +772,18 @@ caller over MCP.
 
 ## Queries
 
-A query is a named, repeatable fetch you keep in the settings (`queries`).
+A query is a named, repeatable fetch you keep in the settings (`queries`,
+by name, as the MCP servers and hats are).
 It is either an MCP call (`mcp` names the server, then a `tool` with `args`
 as a plain JSON object, or a `resource`) or a shell command (`cmd`, run in
 the tree):
 
-    "queries": [
-      {"name": "alerts", "mcp": "merlin", "tool": "search",
-       "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
-      {"name": "fresh_main", "cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
-       "into": "workspace", "timeout": "2m"}
-    ]
+    "queries": {
+      "alerts": {"mcp": "merlin", "tool": "search",
+                 "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
+      "fresh_main": {"cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
+                     "into": "workspace", "timeout": "2m"}
+    }
 
 A hat names a query as `{name}` in its own words. The query runs as the hat
 is worn: once, at the thread's first turn (`refresh: once`, the default),

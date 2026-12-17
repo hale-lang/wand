@@ -588,9 +588,9 @@ fn main() {
         } else {
             ""
         },
-        mode: l.mode,
+        mode: core::Mode::name(l.mode),
         identity: l.identity,
-        backend: l.backend,
+        backend: core::LaunchBackend::name(l.backend),
         parent: if len(l.parent) > 0 { l.parent } else { "person" },
         started: now,
         changed: now,
@@ -613,7 +613,7 @@ fn main() {
         brief: l.brief,
         hat: l.hat,
         session_id: l.session,
-        mode: l.mode,
+        mode: core::Mode::name(l.mode),
         allowed: l.allowed,
         admin_allowed: l.admin,
         manage: l.manage,

@@ -659,7 +659,11 @@ const DESIGN: String = """
     harness's own, each under the ask policy unless you set it otherwise there,
     and a call is carried to the server and answered as a receipt the guard
     reads like any other. Another wand agent's admin server is one
-    such server, so a session can read or steer another.
+    such server, so a session can read or steer another. A server is reached
+    over HTTP: one that answers plain JSON, or one on the Streamable HTTP
+    transport, whose answers come as server-sent events and which may hold
+    the client in a session (wand says hello first when it is refused
+    without one). Servers that speak MCP over stdio are not reached.
 
     ## The hands
 
@@ -773,17 +777,18 @@ const DESIGN: String = """
 
     ## Queries
 
-    A query is a named, repeatable fetch you keep in the settings (`queries`).
+    A query is a named, repeatable fetch you keep in the settings (`queries`,
+    by name, as the MCP servers and hats are).
     It is either an MCP call (`mcp` names the server, then a `tool` with `args`
     as a plain JSON object, or a `resource`) or a shell command (`cmd`, run in
     the tree):
 
-        "queries": [
-          {"name": "alerts", "mcp": "merlin", "tool": "search",
-           "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
-          {"name": "fresh_main", "cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
-           "into": "workspace", "timeout": "2m"}
-        ]
+        "queries": {
+          "alerts": {"mcp": "merlin", "tool": "search",
+                     "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
+          "fresh_main": {"cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
+                         "into": "workspace", "timeout": "2m"}
+        }
 
     A hat names a query as `{name}` in its own words. The query runs as the hat
     is worn: once, at the thread's first turn (`refresh: once`, the default),
@@ -1142,9 +1147,9 @@ const DESIGN: String = """
     ## The settings, with their defaults
 
     - `gateway` (default ""): The gateway roles use when their row names none, by its name in `endpoints`; "" takes the first. The three fields below are that gateway's own words, kept for older readers and the flags, and a file holding only them is read as one gateway named after its backend.
-    - `backend` (default Backend::None)
-    - `base` (default "")
-    - `key_slot` (default "")
+    - `backend` (default Backend::None): The model backend when no gateway is named: voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp | none.
+    - `base` (default ""): That backend's address; "" is its own default.
+    - `key_slot` (default ""): The vault slot holding its key; "" sends none.
     - `model` (default ""): The model id the backend serves; "" takes the backend's default.
     - `default_workflow` (default "dynamic"): The workflow a new session is born with.
     - `max_tokens` (default 0): The output cap per call; 0 sends none and the model's own maximum applies. A thinking model needs thousands, or it answers nothing.
@@ -1167,7 +1172,7 @@ const DESIGN: String = """
     - `sources_ok` (default ""): The sources of hats' sections the person approved to run (`cmd:` and `url:`), one per line, exactly as the hat writes them.
     - `queries` (default (table)): Named queries: deterministic fetches a hat names as `{name}` and a clock may run as its check (core/queries.hl).
     - `sources` (default (table)): Source schemes beside the built-in kinds, by name: `dna` → a command.
-    - `participants` (default (table))
+    - `participants` (default (table)): Participants kept to add to any session (`/meta add <name>`), by name.
     - `mcp` (default (table)): MCP servers whose tools the main thread is offered as hands, under the ask policy.
     - `endpoints` (default (table)): The gateways, by name, as many as wanted (two voices, a voice and an OpenRouter, …): a role's row written `model@name` answers from that one, a bare `model` from the one `gateway` names.
     - `profiles` (default (table)): Saved screen profiles: a theme, a layout, a side and a column width under a name.

@@ -135,7 +135,7 @@ fn attach_command(session: Session, conv: String, rest: String) {
         return;
     }
     let mut l = core::load_layers().launch;
-    l.attach = "on";
+    l.attach = core::Attach::On;
     if verb == "as" {
         l.person = arg;
     } else if verb != "on" {

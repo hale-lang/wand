@@ -254,9 +254,9 @@ locus Legs {
             sp.launch.hat = DNA_HAT;
             sp.launch.brief = objective;
         }
-        sp.launch.mode = "goal";
+        sp.launch.mode = core::Mode::Goal;
         sp.launch.identity = c.position;
-        sp.launch.backend = "habitat";
+        sp.launch.backend = core::LaunchBackend::Habitat;
         sp.launch.agents_dir = self.agents_root;
         sp.settings.approve = core::Approve::All;
         let why = core::launch_agent(
