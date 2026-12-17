@@ -43,6 +43,11 @@ locus Session {
         known: bounded[ModelFact; 16];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
         queue: String = "";
+        /// The clocks the session's threads set; the beat runs them.
+        clocks: Clocks = Clocks { root: self.root };
+        /// A wake that starts its thread's history afresh: its session and turn.
+        fresh_conv: String = "";
+        fresh_n: Int = 0;
         started: Time = `1970-01-01T00:00:00Z`;
         /// This agent's id in the registry, and the agent that spawned it; "" is the person.
         agent: String = "";
@@ -285,6 +290,9 @@ locus Session {
             .Status -> {
                 status_command(self, conv, rest);
             },
+            .Clock -> {
+                self.clock_command(conv, rest);
+            },
             .Other(word) -> {
                 self.say("the session knows no command " + word);
             },
@@ -356,6 +364,12 @@ locus Session {
         }
         if t.name.starts_with("Status::") && t.status == "ok" {
             self.took_status(
+                if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },
+                t,
+            );
+        }
+        if t.name.starts_with("Clock::") && t.status == "ok" {
+            self.took_clock(
                 if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },
                 t,
             );
@@ -519,6 +533,10 @@ locus Session {
 
     /// A watch's run is over: the next may be asked for when it is due.
     fn on_shell_done(a: ShellAsk) {
+        if std::str::starts_with(a.name, "clock-") {
+            self.clock_checked(a);
+            return;
+        }
         self.watches.done(a.name);
     }
 
@@ -534,6 +552,7 @@ locus Session {
             self.ask_mcp();
         }
         self.refresh_watches();
+        self.clock_beat();
         // the delegated children are read from disk: every fifth beat is often enough
         if b.n % 5 != 0 {
             return;
@@ -1097,6 +1116,399 @@ locus Session {
                 true,
             ),
             f"{by} runs `{command}` every {every}s as watch[{name}]",
+        );
+    }
+
+    // ---- the clock -------------------------------------------------------------
+
+    /// A Clock hand's call, done: the clock it set armed (counting from the
+    /// end of the turn that set it), or the one it stopped let go.
+    fn took_clock(thread: String, t: core::ToolCalled) {
+        self.clocks.load();
+        if t.name == "Clock::list" {
+            return;
+        }
+        if t.name == "Clock::cancel" {
+            let name = std::str::trim(std::json::find_string_field(t.args, "name"));
+            if len(self.clocks.drop(t.conv, name)) == 0 {
+                self.plan_event(t.conv, "clock", thread + " stopped the clock " + name);
+                self.clock_status(t.conv);
+            }
+            return;
+        }
+        let s = core::schedule_of(t.conv, thread, t.name, t.args, core::clock());
+        if len(core::clock_refusal(s)) > 0 || s.busy == core::Busy::Interrupt {
+            return;
+        }
+        let why = self.clocks.keep(s);
+        self.plan_event(
+            t.conv,
+            "clock",
+            if len(why) > 0 { why } else { thread + " set " + core::clock_line(s, core::clock()) },
+        );
+        self.clock_status(t.conv);
+    }
+
+    /// The clock's beat: each schedule moved on as its state says. One set
+    /// mid-turn starts counting when its thread is free; a due one runs its
+    /// check, or fires; a held wake goes when its thread is free; a wake's
+    /// turn that is over arms the schedule again, or ends a one-shot.
+    // @unbounded: sixteen clocks at most, looked at each beat
+    @unbounded
+    fn clock_beat() {
+        self.clocks.load();
+        let now = core::clock();
+        let mut moved = false;
+        for i in 0..self.clocks.count() {
+            let mut s = self.clocks.at(i);
+            let running = self.running_turn(s.conv, s.thread);
+            let busy = running > 0;
+            if s.noted_turn > 0 && running != s.noted_turn {
+                // the turn a note went into is over: read, or left for a wake of its own
+                let path = note_file(self.root, s.conv, s.noted_turn);
+                let left = std::io::fs::read_file(path) or "";
+                std::io::fs::unlink(path) or discard;
+                s.noted_turn = 0;
+                moved = true;
+                if len(left) > 0 {
+                    self.plan_event(
+                        s.conv,
+                        "clock",
+                        s.name + ": the turn ended before it read the note; it goes as a wake",
+                    );
+                    s.held = left;
+                    s.state = core::ClockState::Waking;
+                }
+                self.clocks.put(i, s);
+                continue;
+            }
+            if s.state == core::ClockState::Armed {
+                if s.after_turn {
+                    if !busy {
+                        s.after_turn = false;
+                        s.next_at = now + s.after_s * 1s;
+                        self.clocks.put(i, s);
+                        moved = true;
+                    }
+                    continue;
+                }
+                if now < s.next_at {
+                    continue;
+                }
+                s.fires = s.fires + 1;
+                moved = true;
+                if len(s.run) > 0 || len(s.tool) > 0 {
+                    s.state = core::ClockState::Running;
+                    self.clocks.put(i, s);
+                    self.clock_check(s);
+                } else {
+                    self.clock_fire(i, s, "", true);
+                }
+                continue;
+            }
+            if s.state == core::ClockState::Waking {
+                if len(s.held) > 0 {
+                    if !busy && (s.thread != "main" || s.conv == self.current) {
+                        self.clock_deliver(i, s, s.held);
+                        moved = true;
+                    }
+                    continue;
+                }
+                if !busy {
+                    // the wake's turn is over
+                    s.woke_turn = 0;
+                    self.clock_rearm(i, s, now);
+                    moved = true;
+                }
+            }
+        }
+        if moved {
+            self.clock_saved(self.clocks.save());
+        }
+    }
+
+    /// The turn a thread is running in a session, 0 when none: main is busy
+    /// while any turn of the session runs, a participant while one of its own does.
+    fn running_turn(conv: String, thread: String) -> Int {
+        let mut k = self.record.turns.len();
+        while k > 0 {
+            k = k - 1;
+            let t = self.record.turns.get(k) or core::Turn { };
+            if t.conv == conv && t.state == core::TurnState::Running
+                && (thread == "main" || turn_thread(self, conv, t.n) == thread)
+            {
+                return t.n;
+            }
+        }
+        return 0;
+    }
+
+    /// A schedule's check asked for, off the loop: its shell command or MCP tool.
+    fn clock_check(s: core::Schedule) {
+        std::io::fs::mkdir(core::wand_dir() + "/clocks") or discard;
+        let server = if len(s.tool) > 0 {
+            mcp_server_of(servers_json(self.settings.mcp), s.tool)
+        } else {
+            core::McpServer { }
+        };
+        ShellAsked <- ShellAsk {
+            name: "clock-" + s.conv + "-" + s.name,
+            command: s.run,
+            tool: s.tool,
+            args: s.args,
+            server: if len(s.tool) > 0 { core::McpServer::api_encode(server) } else { "" },
+            root: self.root,
+            out: core::wand_dir() + "/clocks/" + s.conv + "-" + s.name + ".json",
+            limit_s: 60,
+        };
+    }
+
+    /// A schedule's check came back: the schedule fires on what it gave.
+    fn clock_checked(a: ShellAsk) {
+        self.clocks.load();
+        for i in 0..self.clocks.count() {
+            let s = self.clocks.at(i);
+            if "clock-" + s.conv + "-" + s.name == a.name && s.state == core::ClockState::Running {
+                let text = std::io::fs::read_file(a.out) or "";
+                let ok = std::json::find_field_raw(text, "ok").trim() == "true";
+                self.clock_fire(i, s, std::json::find_string_field(text, "out"), ok);
+                self.clock_saved(self.clocks.save());
+                return;
+            }
+        }
+    }
+
+    /// A schedule fires: its wake condition read; no wake arms it again; a
+    /// wake goes to its thread when it is free, else as the busy policy says
+    /// (defer holds it, folding later fires in; skip drops it; note says it
+    /// into the running turn; interrupt stops the turn and holds it).
+    fn clock_fire(i: Int, s0: core::Schedule, out: String, ok: Bool) {
+        let mut s = s0;
+        let wakes = core::clock_wakes(s, out, ok, s.fires <= 1);
+        s.failures = if ok { 0 } else { s.failures + 1 };
+        s.last = core::clock_clip(out);
+        s.last_ok = ok;
+        s.state = core::ClockState::Armed;
+        if !wakes {
+            self.plan_event(
+                s.conv,
+                "clock",
+                s.name + " fired, quiet (wakes " + core::WakeWhen::name(s.wake) + ")"
+                    + (if ok { "" } else { "; its check failed" }),
+            );
+            self.clock_rearm(i, s, core::clock());
+            return;
+        }
+        let running = self.running_turn(s.conv, s.thread);
+        if running == 0 && (s.thread != "main" || s.conv == self.current) {
+            self.clock_deliver(i, s, core::clock_said(s, out, ok));
+            return;
+        }
+        if running > 0 && s.busy == core::Busy::Skip {
+            self.plan_event(
+                s.conv,
+                "clock",
+                s.name + " fired while " + s.thread + " was busy: skipped",
+            );
+            self.clock_rearm(i, s, core::clock());
+            return;
+        }
+        if running > 0 && s.busy == core::Busy::Note {
+            std::io::fs::mkdir(self.root + "/.wand/notes") or discard;
+            let path = note_file(self.root, s.conv, running);
+            let before = std::io::fs::read_file(path) or "";
+            std::io::fs::write_file(
+                path,
+                (if len(before) > 0 { before + "\n\n" } else { "" }) + core::clock_said(s, out, ok),
+            ) or discard;
+            s.wakes = s.wakes + 1;
+            s.noted_turn = running;
+            self.plan_event(
+                s.conv,
+                "clock",
+                s.name + " fired while " + s.thread + " was busy: said into turn "
+                    + to_string(running),
+            );
+            if s.every_s > 0 {
+                self.clock_rearm(i, s, core::clock());
+            } else {
+                // a one-shot is done once its turn is over, the note read or given as a wake
+                s.state = core::ClockState::Waking;
+                s.woke_turn = running;
+                self.clocks.put(i, s);
+            }
+            return;
+        }
+        if running > 0 && s.busy == core::Busy::Interrupt {
+            cancel_turn(self, s.conv);
+            self.plan_event(
+                s.conv,
+                "clock",
+                s.name + " fired: interrupts turn " + to_string(running) + ", as the person set it",
+            );
+        }
+        // defer: held for when the thread is free, a later fire folded in
+        if len(s.held) > 0 {
+            s.folded = s.folded + 1;
+        }
+        s.held = core::clock_said(s, out, ok);
+        s.state = core::ClockState::Waking;
+        self.clocks.put(i, s);
+        if s.busy != core::Busy::Interrupt {
+            self.plan_event(
+                s.conv,
+                "clock",
+                s.name + " fired while " + s.thread + " was busy: held for when it is free"
+                    + (
+                        if s.folded > 0 {
+                            " (" + to_string(s.folded + 1) + " fires folded)"
+                        } else {
+                            ""
+                        }
+                    ),
+            );
+        }
+    }
+
+    /// A wake goes to its thread: main takes it as a turn (afresh, when the
+    /// schedule says so), a participant as a check-in.
+    fn clock_deliver(i: Int, s0: core::Schedule, said: String) {
+        let mut s = s0;
+        if s.thread == "main" {
+            if s.fresh {
+                self.fresh_conv = s.conv;
+                self.fresh_n = self.record.turn_count(s.conv) + 1;
+            }
+            make_turn(self, said);
+        } else {
+            let pi = self.record.participant_index(s.conv, s.thread);
+            if pi < 0 {
+                s.state = core::ClockState::Done;
+                self.clocks.put(i, s);
+                self.plan_event(
+                    s.conv,
+                    "clock",
+                    s.name + " ended: " + s.thread + " is no longer in the session",
+                );
+                return;
+            }
+            check_in(self, s.conv, self.record.participants.get(pi) or core::Participant { }, said);
+        }
+        s.wakes = s.wakes + 1;
+        s.held = "";
+        s.folded = 0;
+        s.state = core::ClockState::Waking;
+        s.woke_turn = self.running_turn(s.conv, s.thread);
+        self.clocks.put(i, s);
+        self.plan_event(s.conv, "clock", s.name + " woke " + s.thread);
+    }
+
+    /// After a fire: a standing schedule armed for its next, a one-shot done.
+    fn clock_rearm(i: Int, s0: core::Schedule, now: Time) {
+        let mut s = s0;
+        if s.every_s > 0 {
+            s.state = core::ClockState::Armed;
+            s.next_at = core::clock_next(s, s.next_at, now);
+        } else {
+            s.state = core::ClockState::Done;
+        }
+        self.clocks.put(i, s);
+        self.clock_status(s.conv);
+    }
+
+    /// `/clock`: the session's clocks; `/clock cancel <name>` stops one;
+    /// `/clock interrupt <name> on|off` lets one stop a running turn when it
+    /// wakes (the person's to say, never a thread's).
+    fn clock_command(conv: String, rest: String) {
+        self.clocks.load();
+        let words = std::str::trim(rest);
+        let (verb, more) = std::str::cut(words, " ") or { (words, "") };
+        if len(verb) == 0 {
+            let lines = self.clocks.lines(conv, core::clock());
+            self.say(
+                if len(lines) > 0 { "clocks:\n" + lines } else { "no clocks in this session" },
+            );
+            return;
+        }
+        let (name0, arg0) = std::str::cut(std::str::trim(more), " ") or {
+            (std::str::trim(more), "")
+        };
+        let name = std::str::trim(name0);
+        if verb == "cancel" {
+            let why = self.clocks.drop(conv, name);
+            if len(why) == 0 {
+                self.plan_event(conv, "clock", "you stopped the clock " + name);
+                self.clock_status(conv);
+            }
+            self.say(if len(why) > 0 { why } else { "stopped the clock " + name });
+            return;
+        }
+        if verb == "interrupt" {
+            let i = self.clocks.index_of(conv, name);
+            let on = std::str::trim(arg0);
+            if i < 0 || (on != "on" && on != "off") {
+                self.say(
+                    if i < 0 { "no clock named " + name } else { "clock interrupt <name> on|off" },
+                );
+                return;
+            }
+            let mut s = self.clocks.at(i);
+            s.busy = if on == "on" { core::Busy::Interrupt } else { core::Busy::Defer };
+            self.clocks.put(i, s);
+            self.clock_saved(self.clocks.save());
+            self.plan_event(
+                conv,
+                "clock",
+                "you set the clock " + name
+                    + (
+                        if on == "on" {
+                            " to interrupt a running turn"
+                        } else {
+                            " to wait for the turn"
+                        }
+                    ),
+            );
+            self.say("clock " + name + ": busy " + core::Busy::name(s.busy));
+            return;
+        }
+        self.say("clock, clock cancel <name>, clock interrupt <name> on|off");
+    }
+
+    /// A failure to keep the clocks, said once it happens.
+    fn clock_saved(why: String) {
+        if len(why) > 0 {
+            self.say(why);
+        }
+    }
+
+    /// The clocks in main's record, as the harness keeps them: how many, and the next.
+    fn clock_status(conv: String) {
+        let now = core::clock();
+        let mut n = 0;
+        let mut next = "";
+        let mut soonest = now + 3650 * 86400 * 1s;
+        for s in self.clocks.book.schedules {
+            if s.conv != conv || s.state == core::ClockState::Done {
+                continue;
+            }
+            n = n + 1;
+            if s.state == core::ClockState::Armed && !s.after_turn && s.next_at < soonest {
+                soonest = s.next_at;
+                next = s.name + " in "
+                    + core::span_text(if s.next_at > now { (s.next_at - now) / 1s } else { 0 });
+            }
+        }
+        self.status_harness(
+            "main",
+            core::Field {
+                key: "clocks",
+                text: if n == 0 {
+                    ""
+                } else {
+                    to_string(n) + (if n == 1 { " clock" } else { " clocks" })
+                        + (if len(next) > 0 { ", next " + next } else { "" })
+                },
+            },
         );
     }
 

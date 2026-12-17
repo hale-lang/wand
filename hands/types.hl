@@ -278,3 +278,49 @@ type WatchOut {
     timed_out: Bool = false;
     note: String = "";
 }
+
+/// A clock of your own: wake later, once (`Clock::wait`) or again and again
+/// (`Clock::every`), with an optional check run first so a quiet one costs nothing.
+type ClockSet {
+    /// One word that names it; the same name again replaces it.
+    name: String;
+    /// How long to wait (`Clock::wait`), or before the first fire (`Clock::every`): `90s`, `5m`, `2h`.
+    after: String = "";
+    /// How often it fires (`Clock::every`): `5m`, `1h`.
+    every: String = "";
+    /// What you are told when it wakes you: why you set it and what to do then.
+    note: String = "";
+    /// A check to run before waking you: a shell command in the tree (ruled on by the ops position
+    /// once, now), or leave it empty and use `tool`.
+    run: String = "";
+    /// Or an MCP tool to call as the check, `<server>__<tool>`, with `args` as a JSON object.
+    tool: String = "";
+    args: String = "";
+    /// When it wakes you: `always` (the default), `changed` (the check's output differs from the
+    /// last), `error` (the check failed), `match` (the output contains `contains`).
+    wake: String = "always";
+    contains: String = "";
+    /// If it should wake you while you are mid-turn: `defer` (the default: once, when the turn
+    /// ends), `skip` (drop this fire), `note` (said into your running turn).
+    busy: String = "defer";
+    /// Wake into a fresh history (the note and the check, not the conversation so far): for a
+    /// monitor that runs all day.
+    fresh: Bool = false;
+    /// Fire on the clock's grid (every span after the last due time) rather than a span after
+    /// the last wake's turn ended.
+    fixed: Bool = false;
+}
+
+type ClockCancel {
+    /// The clock's name.
+    name: String;
+}
+
+/// No question: your clocks.
+type ClockList {
+}
+
+type ClockOut {
+    /// What was set, stopped or listed, in lines.
+    text: String = "";
+}

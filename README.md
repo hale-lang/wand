@@ -724,6 +724,45 @@ compiler takes; the hat and the topics come from the Hale handbook, which
 was measured against a raw reference on the same task before it shipped.
 The setting `language_layer` is `auto` or `off`.
 
+## The clock
+
+A thread can set its own clocks, so a headless agent can watch something
+all day without a cron around it. `Clock::wait` wakes it once, after a span
+(`5m`). `Clock::every` wakes it again and again. Each clock has a name (the
+same name again replaces it) and a note the thread is told when it wakes.
+`Clock::cancel` stops one and `Clock::list` lists them.
+
+A clock may carry a check that runs before the thread is woken: a shell
+command (`run`, ruled on once by the ops position when the clock is set,
+and held only by a thread that holds `Ops::exec`) or an MCP tool (`tool`
+and `args`, a tool the thread is offered). `wake` decides whether what came
+back wakes the thread: `always`, `changed` (the output differs from the
+last), `error` (the check failed) or `match` (the output `contains` a
+text). A quiet check spends no tokens, and a failing one backs off.
+
+A clock counts from the end of the turn that set it, and a standing one
+from the end of each wake's turn, so fires never pile up (`fixed` keeps it
+on the wall clock's grid instead). With `fresh`, a wake starts the thread's
+history afresh, holding the note and the check rather than the
+conversation so far, so a monitor that runs all day stays small.
+
+When a clock comes due while its thread is mid-turn, its `busy` policy
+says what happens:
+
+- `defer` (the default): the wake is held and given once the turn ends.
+  Later fires fold into it, and the wake says how many.
+- `skip`: this fire is dropped, and the next one tries again.
+- `note`: what it would say goes into the running turn before its next
+  round. A turn that ends first gets it as a wake instead.
+- `interrupt`: the running turn is stopped and the wake goes at once.
+  Only the person can set this (`/clock interrupt <name> on`); a thread
+  asking for it is refused.
+
+Every fire is recorded with what it did, and main's record keeps a
+`clocks` field saying how many are set and which fires next. `/clock`
+lists them and `/clock cancel <name>` stops one. The clocks live in the
+tree (`.wand/clocks.json`), so a restarted agent picks them up.
+
 ## Status and the organization
 
 Every agent keeps a status record, and so does each participant of its

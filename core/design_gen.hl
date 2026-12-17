@@ -729,6 +729,45 @@ const DESIGN: String = """
     was measured against a raw reference on the same task before it shipped.
     The setting `language_layer` is `auto` or `off`.
 
+    ## The clock
+
+    A thread can set its own clocks, so a headless agent can watch something
+    all day without a cron around it. `Clock::wait` wakes it once, after a span
+    (`5m`). `Clock::every` wakes it again and again. Each clock has a name (the
+    same name again replaces it) and a note the thread is told when it wakes.
+    `Clock::cancel` stops one and `Clock::list` lists them.
+
+    A clock may carry a check that runs before the thread is woken: a shell
+    command (`run`, ruled on once by the ops position when the clock is set,
+    and held only by a thread that holds `Ops::exec`) or an MCP tool (`tool`
+    and `args`, a tool the thread is offered). `wake` decides whether what came
+    back wakes the thread: `always`, `changed` (the output differs from the
+    last), `error` (the check failed) or `match` (the output `contains` a
+    text). A quiet check spends no tokens, and a failing one backs off.
+
+    A clock counts from the end of the turn that set it, and a standing one
+    from the end of each wake's turn, so fires never pile up (`fixed` keeps it
+    on the wall clock's grid instead). With `fresh`, a wake starts the thread's
+    history afresh, holding the note and the check rather than the
+    conversation so far, so a monitor that runs all day stays small.
+
+    When a clock comes due while its thread is mid-turn, its `busy` policy
+    says what happens:
+
+    - `defer` (the default): the wake is held and given once the turn ends.
+      Later fires fold into it, and the wake says how many.
+    - `skip`: this fire is dropped, and the next one tries again.
+    - `note`: what it would say goes into the running turn before its next
+      round. A turn that ends first gets it as a wake instead.
+    - `interrupt`: the running turn is stopped and the wake goes at once.
+      Only the person can set this (`/clock interrupt <name> on`); a thread
+      asking for it is refused.
+
+    Every fire is recorded with what it did, and main's record keeps a
+    `clocks` field saying how many are set and which fires next. `/clock`
+    lists them and `/clock cancel <name>` stops one. The clocks live in the
+    tree (`.wand/clocks.json`), so a restarted agent picks them up.
+
     ## Status and the organization
 
     Every agent keeps a status record, and so does each participant of its
@@ -1003,6 +1042,23 @@ const DESIGN: String = """
 
     ## The hands the main thread is offered
 
+    - `Clock::cancel`(name: string (The clock's name.)): Stop a clock, by name.
+    - `Clock::every`(name: string (One word that names it; the same name again replaces it.), after?: string (How long to wait (`Clock::wait`), or before the first fire (`Clock::every`): `90s`, `5m`, `2h`.), every?: string (How often it fires (`Clock::every`): `5m`, `1h`.), note?: string (What you are told when it wakes you: why you set it and what to do then.), run?: string (A check to run before waking you: a shell command in the tree (ruled on by the ops position
+    once, now), or leave it empty and use `tool`.), tool?: string (Or an MCP tool to call as the check, `<server>__<tool>`, with `args` as a JSON object.), args?: string, wake?: string (When it wakes you: `always` (the default), `changed` (the check's output differs from the
+    last), `error` (the check failed), `match` (the output contains `contains`).), contains?: string, busy?: string (If it should wake you while you are mid-turn: `defer` (the default: once, when the turn
+    ends), `skip` (drop this fire), `note` (said into your running turn).), fresh?: boolean (Wake into a fresh history (the note and the check, not the conversation so far): for a
+    monitor that runs all day.), fixed?: boolean (Fire on the clock's grid (every span after the last due time) rather than a span after
+    the last wake's turn ended.)): Wake again and again, `every` span, the same way: a monitor that costs nothing while it
+    is quiet (`wake: changed` or `error` with a check). Same name again replaces it.
+    - `Clock::list`(): Your clocks: each one's span, check, wake, and when it fires next.
+    - `Clock::wait`(name: string (One word that names it; the same name again replaces it.), after?: string (How long to wait (`Clock::wait`), or before the first fire (`Clock::every`): `90s`, `5m`, `2h`.), every?: string (How often it fires (`Clock::every`): `5m`, `1h`.), note?: string (What you are told when it wakes you: why you set it and what to do then.), run?: string (A check to run before waking you: a shell command in the tree (ruled on by the ops position
+    once, now), or leave it empty and use `tool`.), tool?: string (Or an MCP tool to call as the check, `<server>__<tool>`, with `args` as a JSON object.), args?: string, wake?: string (When it wakes you: `always` (the default), `changed` (the check's output differs from the
+    last), `error` (the check failed), `match` (the output contains `contains`).), contains?: string, busy?: string (If it should wake you while you are mid-turn: `defer` (the default: once, when the turn
+    ends), `skip` (drop this fire), `note` (said into your running turn).), fresh?: boolean (Wake into a fresh history (the note and the check, not the conversation so far): for a
+    monitor that runs all day.), fixed?: boolean (Fire on the clock's grid (every span after the last due time) rather than a span after
+    the last wake's turn ended.)): Wake later, once: after `after` (`5m`), told `note`; optionally a check (`run`, or `tool`)
+    runs first and `wake` decides if what it gave wakes you. Ends nothing: your turn goes on,
+    and the wait starts when it ends.
     - `Files::edit`(path: string (A path relative to the working tree.), old: string (The exact text to replace; it must occur exactly once in the file.), new: string (What takes its place.)): Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.
     - `Files::list`(path?: string (A path relative to the working tree; "." for all of it.)): The files of the tree under a path, as git sees them.
     - `Files::read`(path: string (A path relative to the working tree.), offset?: integer (The first line to return, 1-based.), limit?: integer (How many lines at most.)): A window of a file by line: `path`, optional `offset` (1-based) and `limit`.

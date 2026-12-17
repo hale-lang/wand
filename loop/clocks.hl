@@ -1,0 +1,114 @@
+// The session's clocks: the schedules its threads set, kept in the tree
+// (`.wand/clocks.json`) so a restarted agent picks them up. The machine that
+// runs them is the session's beat (Session::clock_beat); this holds the book.
+
+import "../core" as core;
+
+locus Clocks {
+    params {
+        root: String = ".";
+        book: core::ClockBook = core::ClockBook { };
+        /// Whether the book was read from the tree yet.
+        loaded: Bool = false;
+    }
+
+    /// The book from the tree, once: a check running when the agent stopped
+    /// runs again, and a wake's turn that was running is over.
+    fn load() {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
+        let kept = core::load_clocks(self.root);
+        let mut next = core::ClockBook { };
+        for one in kept.schedules {
+            let mut s = one;
+            if s.state == core::ClockState::Running {
+                s.state = core::ClockState::Armed;
+            }
+            if s.state == core::ClockState::Waking && len(s.held) == 0 {
+                s.state = core::ClockState::Armed;
+                s.woke_turn = 0;
+            }
+            if s.state != core::ClockState::Done {
+                next.schedules.push(s) or discard;
+            }
+        }
+        self.book = next;
+    }
+
+    fn count() -> Int {
+        return self.book.schedules.count();
+    }
+
+    fn at(i: Int) -> core::Schedule {
+        return self.book.schedules.at(i) or core::Schedule { };
+    }
+
+    fn index_of(conv: String, name: String) -> Int {
+        for i in 0..self.book.schedules.count() {
+            let s = self.at(i);
+            if s.conv == conv && s.name == name {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /// A schedule set, or set again under its name: "" when kept, else why not.
+    fn keep(s: core::Schedule) -> String {
+        let i = self.index_of(s.conv, s.name);
+        if i >= 0 {
+            self.book.schedules.set(i, s) or { return "the clock could not be kept"; };
+            return self.save();
+        }
+        self.book.schedules.push(s) or {
+            return "a session keeps 16 clocks at most: cancel one first";
+        };
+        return self.save();
+    }
+
+    fn put(i: Int, s: core::Schedule) {
+        self.book.schedules.set(i, s) or discard;
+    }
+
+    /// A schedule taken away: "" when it was there.
+    fn drop(conv: String, name: String) -> String {
+        if self.index_of(conv, name) < 0 {
+            return "no clock named " + name;
+        }
+        let mut next = core::ClockBook { };
+        for s in self.book.schedules {
+            if !(s.conv == conv && s.name == name) {
+                next.schedules.push(s) or discard;
+            }
+        }
+        self.book = next;
+        return self.save();
+    }
+
+    /// The finished one-shots let go, and the book written.
+    fn save() -> String {
+        let mut next = core::ClockBook { };
+        for s in self.book.schedules {
+            if s.state != core::ClockState::Done {
+                next.schedules.push(s) or discard;
+            }
+        }
+        self.book = next;
+        return core::save_clocks(self.root, self.book);
+    }
+
+    /// A session's clocks, a line each.
+    // @unbounded: a line per clock, sixteen at most
+    @unbounded
+    fn lines(conv: String, now: Time) -> String {
+        let mut out = "";
+        for s in self.book.schedules {
+            if s.conv == conv {
+                out = out + (if len(out) > 0 { "\n" } else { "" }) + core::clock_line(s, now);
+            }
+        }
+        return out;
+    }
+}

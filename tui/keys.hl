@@ -306,6 +306,7 @@ fn command(wand: Wand, scope: String, text: String) -> Bool {
             | .Title
             | .Amend
             | .Status
+            | .Clock
             | .Step -> {
                 // the agent's own word for what to do in the session
                 wand.send(target_id(wand), core::Verb::name(cmd.verb) + " " + rest);

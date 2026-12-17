@@ -169,6 +169,11 @@ type Watch {
 type ShellAsk {
     name: String = "";
     command: String = "";
+    /// A clock's check that is an MCP tool instead: `server__tool`, its JSON
+    /// args, and the server (as McpServer JSON).
+    tool: String = "";
+    args: String = "";
+    server: String = "";
     /// The tree it runs in, and where its output is kept.
     root: String = "";
     out: String = "";

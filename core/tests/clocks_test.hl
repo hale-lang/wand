@@ -1,0 +1,122 @@
+// The clock's machine, its pure parts: spans read and said, what is refused,
+// when a check's outcome wakes its thread, when a schedule fires next, and
+// what a wake says.
+import ".." as core;
+
+fn main() {
+    // spans as a person or a model writes them
+    std::test::assert_eq_int(core::span_seconds("90"), 90, "bare seconds");
+    std::test::assert_eq_int(core::span_seconds("5m"), 300, "minutes");
+    std::test::assert_eq_int(core::span_seconds(" 2h "), 7200, "hours, trimmed");
+    std::test::assert_eq_int(core::span_seconds("1d"), 86400, "days");
+    std::test::assert_eq_int(core::span_seconds("soon"), -1, "words do not read");
+    std::test::assert_eq_str(core::span_text(300), "5m", "said back");
+
+    // a call read as the schedule it sets
+    let now = `2026-12-17T10:00:00Z`;
+    let every = core::schedule_of(
+        "c1",
+        "main",
+        "Clock::every",
+        "{\"name\":\"mon\",\"every\":\"5m\",\"run\":\"curl -s localhost/health\",\"wake\":\"changed\",\"busy\":\"skip\",\"fresh\":true}",
+        now,
+    );
+    std::test::assert(
+        every.every_s == 300 && every.after_s == 300 && every.wake == core::WakeWhen::Changed
+            && every.busy == core::Busy::Skip && every.fresh && every.after_turn,
+        "every 5m, first fire a span on, counting from the turn's end",
+    );
+    let once = core::schedule_of(
+        "c1",
+        "scout",
+        "Clock::wait",
+        "{\"name\":\"later\",\"after\":\"90s\",\"tool\":\"mon__alerts\",\"args\":{\"since\":\"1h\"}}",
+        now,
+    );
+    std::test::assert(
+        once.every_s == 0 && once.after_s == 90 && once.thread == "scout",
+        "a one-shot for its thread",
+    );
+    std::test::assert_eq_str(once.args, "{\"since\":\"1h\"}", "a tool's args given as an object");
+    std::test::assert(
+        once.wake == core::WakeWhen::Always && once.busy == core::Busy::Defer,
+        "the defaults: always, defer",
+    );
+
+    // what is refused
+    std::test::assert(core::clock_refusal(every) == "", "a good one is kept");
+    let mut s = every;
+    s.every_s = 2;
+    std::test::assert(core::clock_refusal(s).contains("between"), "too often");
+    s = every;
+    s.name = "two words";
+    std::test::assert(core::clock_refusal(s).contains("one word"), "a name is one word");
+    s = once;
+    s.tool = "nounderscores";
+    std::test::assert(core::clock_refusal(s).contains("server"), "a tool names its server");
+    s = once;
+    s.tool = "";
+    s.wake = core::WakeWhen::Changed;
+    std::test::assert(core::clock_refusal(s).contains("reads a check"), "changed needs a check");
+    s = every;
+    s.wake = core::WakeWhen::Match;
+    std::test::assert(core::clock_refusal(s).contains("match needs"), "match needs its text");
+
+    // when a check's outcome wakes the thread
+    let mut c = every;
+    std::test::assert(core::clock_wakes(c, "up", true, true), "changed wakes on the first check");
+    c.last = "up";
+    c.last_ok = true;
+    std::test::assert(!core::clock_wakes(c, "up", true, false), "and not on the same output");
+    std::test::assert(core::clock_wakes(c, "down", true, false), "but on a change");
+    std::test::assert(core::clock_wakes(c, "up", false, false), "or on a change of ok");
+    c.wake = core::WakeWhen::Error;
+    std::test::assert(
+        !core::clock_wakes(c, "x", true, false) && core::clock_wakes(c, "x", false, false),
+        "error wakes on a failure only",
+    );
+    c.wake = core::WakeWhen::Match;
+    c.match_text = "ALERT";
+    std::test::assert(
+        core::clock_wakes(c, "2 ALERT firing", true, false)
+            && !core::clock_wakes(c, "ok", true, false),
+        "match wakes on its text",
+    );
+
+    // when it fires next
+    let due = `2026-12-17T10:05:00Z`;
+    let ended = `2026-12-17T10:07:30Z`;
+    std::test::assert(
+        core::clock_next(every, due, ended) == ended + 300s,
+        "counted from the end of the wake's turn",
+    );
+    let mut grid = every;
+    grid.fixed = true;
+    std::test::assert(
+        core::clock_next(grid, due, ended) == `2026-12-17T10:10:00Z`,
+        "or on the grid, a missed point skipped",
+    );
+    let mut failing = every;
+    failing.failures = 2;
+    std::test::assert(
+        core::clock_next(failing, due, ended) == ended + 1200s,
+        "a failing check backs off, doubling",
+    );
+    failing.failures = 9;
+    std::test::assert(
+        core::clock_next(failing, due, ended) == ended + 2400s,
+        "up to eight times its span",
+    );
+
+    // what a wake says
+    let mut held = every;
+    held.note = "look at the health endpoint";
+    held.folded = 2;
+    let said = core::clock_said(held, "503", false);
+    std::test::assert(
+        said.contains("`mon` woke you (every 5m): look at the health endpoint")
+            && said.contains("failed:\n503")
+            && said.contains("2 more fires came while you were busy"),
+        "the note, the check, and what folded in: " + said,
+    );
+}

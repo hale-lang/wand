@@ -9,6 +9,162 @@ const TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Clock__cancel",
+          "description": "Stop a clock, by name.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The clock's name."
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Clock__every",
+          "description": "Wake again and again, `every` span, the same way: a monitor that costs nothing while it\nis quiet (`wake: changed` or `error` with a check). Same name again replaces it.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "One word that names it; the same name again replaces it."
+              },
+              "after": {
+                "type": "string",
+                "description": "How long to wait (`Clock::wait`), or before the first fire (`Clock::every`): `90s`, `5m`, `2h`."
+              },
+              "every": {
+                "type": "string",
+                "description": "How often it fires (`Clock::every`): `5m`, `1h`."
+              },
+              "note": {
+                "type": "string",
+                "description": "What you are told when it wakes you: why you set it and what to do then."
+              },
+              "run": {
+                "type": "string",
+                "description": "A check to run before waking you: a shell command in the tree (ruled on by the ops position\nonce, now), or leave it empty and use `tool`."
+              },
+              "tool": {
+                "type": "string",
+                "description": "Or an MCP tool to call as the check, `<server>__<tool>`, with `args` as a JSON object."
+              },
+              "args": {
+                "type": "string"
+              },
+              "wake": {
+                "type": "string",
+                "description": "When it wakes you: `always` (the default), `changed` (the check's output differs from the\nlast), `error` (the check failed), `match` (the output contains `contains`)."
+              },
+              "contains": {
+                "type": "string"
+              },
+              "busy": {
+                "type": "string",
+                "description": "If it should wake you while you are mid-turn: `defer` (the default: once, when the turn\nends), `skip` (drop this fire), `note` (said into your running turn)."
+              },
+              "fresh": {
+                "type": "boolean",
+                "description": "Wake into a fresh history (the note and the check, not the conversation so far): for a\nmonitor that runs all day."
+              },
+              "fixed": {
+                "type": "boolean",
+                "description": "Fire on the clock's grid (every span after the last due time) rather than a span after\nthe last wake's turn ended."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "A clock of your own: wake later, once (`Clock::wait`) or again and again\n(`Clock::every`), with an optional check run first so a quiet one costs nothing."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Clock__list",
+          "description": "Your clocks: each one's span, check, wake, and when it fires next.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "description": "No question: your clocks."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Clock__wait",
+          "description": "Wake later, once: after `after` (`5m`), told `note`; optionally a check (`run`, or `tool`)\nruns first and `wake` decides if what it gave wakes you. Ends nothing: your turn goes on,\nand the wait starts when it ends.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "One word that names it; the same name again replaces it."
+              },
+              "after": {
+                "type": "string",
+                "description": "How long to wait (`Clock::wait`), or before the first fire (`Clock::every`): `90s`, `5m`, `2h`."
+              },
+              "every": {
+                "type": "string",
+                "description": "How often it fires (`Clock::every`): `5m`, `1h`."
+              },
+              "note": {
+                "type": "string",
+                "description": "What you are told when it wakes you: why you set it and what to do then."
+              },
+              "run": {
+                "type": "string",
+                "description": "A check to run before waking you: a shell command in the tree (ruled on by the ops position\nonce, now), or leave it empty and use `tool`."
+              },
+              "tool": {
+                "type": "string",
+                "description": "Or an MCP tool to call as the check, `<server>__<tool>`, with `args` as a JSON object."
+              },
+              "args": {
+                "type": "string"
+              },
+              "wake": {
+                "type": "string",
+                "description": "When it wakes you: `always` (the default), `changed` (the check's output differs from the\nlast), `error` (the check failed), `match` (the output contains `contains`)."
+              },
+              "contains": {
+                "type": "string"
+              },
+              "busy": {
+                "type": "string",
+                "description": "If it should wake you while you are mid-turn: `defer` (the default: once, when the turn\nends), `skip` (drop this fire), `note` (said into your running turn)."
+              },
+              "fresh": {
+                "type": "boolean",
+                "description": "Wake into a fresh history (the note and the check, not the conversation so far): for a\nmonitor that runs all day."
+              },
+              "fixed": {
+                "type": "boolean",
+                "description": "Fire on the clock's grid (every span after the last due time) rather than a span after\nthe last wake's turn ended."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "A clock of your own: wake later, once (`Clock::wait`) or again and again\n(`Clock::every`), with an optional check run first so a quiet one costs nothing."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Files__edit",
           "description": "Replace one span of a file: `path`, `old` (must occur exactly once; read the file first and copy it exactly), `new`.",
           "parameters": {

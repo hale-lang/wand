@@ -1,0 +1,344 @@
+// The clock: a thread's own timers, each a small machine the session's beat
+// drives. A schedule is armed; when it is due its check runs, if it has one
+// (a shell command or an MCP tool, ruled on once when it was set); its wake
+// condition reads what came back; a wake goes to the thread, or, when the
+// thread is mid-turn, as its busy policy says; then a standing schedule is
+// armed again and a one-shot is done.
+//
+//     armed ──due──▶ running ──▶ wake? ──no──▶ armed (again)
+//                                  │yes
+//                      idle ◀──────┴──────▶ busy: defer | skip | note | interrupt
+//                        ▼
+//                     waking ──▶ the turn ──▶ armed (every) | done (once)
+//
+// When things happen is the agent's to say, not the harness's: a thread sets
+// its schedules with the Clock hands, and the person may stop any of them.
+
+/// When a schedule's wake meets its thread mid-turn.
+@wire_case(snake)
+type Busy = enum {
+    /// Held, and delivered once when the turn ends; later fires fold into it.
+    Defer,
+    /// Dropped: the next fire tries again.
+    Skip,
+    /// Said into the running turn, before its next round.
+    Note,
+    /// The running turn is stopped and the wake goes at once. The person's to set.
+    Interrupt,
+    Other(String) `json:",other"`,
+};
+
+/// What wakes the thread when a schedule fires.
+@wire_case(snake)
+type WakeWhen = enum {
+    Always,
+    /// The check's output differs from the last.
+    Changed,
+    /// The check failed, or timed out.
+    Error,
+    /// The check's output contains the schedule's `match` text.
+    Match,
+    Other(String) `json:",other"`,
+};
+
+@wire_case(snake)
+type ClockState = enum {
+    Armed,
+    /// Its check is running.
+    Running,
+    /// A wake is held for its thread (busy, deferred), or its turn is running.
+    Waking,
+    Done,
+    Other(String) `json:",other"`,
+};
+
+/// One schedule, as the session keeps it (`.wand/clocks.json`).
+type Schedule {
+    name: String = "";
+    conv: String = "";
+    /// The thread it wakes: main, or a participant's name.
+    thread: String = "main";
+    /// Seconds between fires; 0 is a one-shot.
+    every_s: Int = 0;
+    /// Seconds from arming to the first fire.
+    after_s: Int = 0;
+    /// Fires on the wall clock's grid (every_s after the last due time), not
+    /// counted from the end of the last wake's turn.
+    fixed: Bool = false;
+    /// What the thread is told when it wakes.
+    note: String = "";
+    /// The check: a shell command, or an MCP tool (`server__tool`) and its JSON args.
+    run: String = "";
+    tool: String = "";
+    args: String = "";
+    wake: WakeWhen = WakeWhen::Always;
+    match_text: String = "";
+    busy: Busy = Busy::Defer;
+    /// A wake starts the thread's history afresh: the note and the check, not
+    /// the conversation so far.
+    fresh: Bool = false;
+    state: ClockState = ClockState::Armed;
+    /// Set mid-turn: it starts counting when that turn ends.
+    after_turn: Bool = false;
+    next_at: Time = `1970-01-01T00:00:00Z`;
+    /// The last check's output, and whether it ran clean.
+    last: String = "";
+    last_ok: Bool = true;
+    /// A wake held for the thread, and how many fires folded into it.
+    held: String = "";
+    folded: Int = 0;
+    /// The turn a wake of this schedule started, 0 when none runs.
+    woke_turn: Int = 0;
+    /// The running turn a note of this schedule was said into, 0 when none: a
+    /// turn that ends before its next round never read it, and it goes as a wake.
+    noted_turn: Int = 0;
+    fires: Int = 0;
+    wakes: Int = 0;
+    failures: Int = 0;
+    /// Who set it: the thread that called Clock, or `you`.
+    by: String = "";
+    made: Time = `1970-01-01T00:00:00Z`;
+}
+
+type ClockBook {
+    schedules: bounded[Schedule; 16];
+}
+
+/// The fewest seconds a schedule may wait, and the most.
+const CLOCK_MIN_S: Int = 5;
+const CLOCK_MAX_S: Int = 604800;
+/// The most a check's output is kept and shown.
+const CLOCK_OUT_MAX: Int = 4000;
+
+fn clocks_path(root: String) -> String {
+    return root + "/.wand/clocks.json";
+}
+
+fn load_clocks(root: String) -> ClockBook {
+    let text = std::io::fs::read_file(clocks_path(root)) or { return ClockBook { }; };
+    return ClockBook::api_decode(text) or ClockBook { };
+}
+
+/// Write the book; "" when written, else why not.
+fn save_clocks(root: String, book: ClockBook) -> String {
+    let path = clocks_path(root);
+    std::io::fs::write_file(path + ".new", ClockBook::api_encode(book)) or {
+        return "cannot write " + path + ": " + err.kind;
+    };
+    std::io::fs::rename(path + ".new", path) or {
+        return "cannot write " + path + ": " + err.kind;
+    };
+    return "";
+}
+
+/// A span as a person or a model writes it, `90`, `90s`, `5m`, `2h`, `1d`, in
+/// seconds; -1 when it does not read.
+fn span_seconds(text: String) -> Int {
+    let t = std::str::lower(std::str::trim(text));
+    if len(t) == 0 {
+        return -1;
+    }
+    let last = t[(len(t) - 1)..len(t)];
+    let unit = if last == "s" {
+        1
+    } else if last == "m" {
+        60
+    } else if last == "h" {
+        3600
+    } else if last == "d" {
+        86400
+    } else {
+        0
+    };
+    let digits = if unit > 0 { t[0..(len(t) - 1)] } else { t };
+    let n = std::str::parse_int(std::str::trim(digits)) or { return -1; };
+    return if n < 0 { -1 } else { n * (if unit > 0 { unit } else { 1 }) };
+}
+
+/// A span said back: `5m`, `90s`, `2h`.
+fn span_text(s: Int) -> String {
+    if s >= 3600 && s % 3600 == 0 {
+        return to_string(s / 3600) + "h";
+    }
+    if s >= 60 && s % 60 == 0 {
+        return to_string(s / 60) + "m";
+    }
+    return to_string(s) + "s";
+}
+
+/// Why a schedule cannot be kept as asked, or "".
+fn clock_refusal(s: Schedule) -> String {
+    if len(std::str::trim(s.name)) == 0
+        || std::str::contains(s.name, " ")
+        || std::str::contains(s.name, "/")
+    {
+        return "a clock has a name: one word, no spaces";
+    }
+    let span = if s.every_s > 0 { s.every_s } else { s.after_s };
+    if span < CLOCK_MIN_S || span > CLOCK_MAX_S {
+        return "a clock waits between " + span_text(CLOCK_MIN_S) + " and 7d";
+    }
+    if len(s.run) > 0 && len(s.tool) > 0 {
+        return "a clock's check is a shell command (run) or an MCP tool (tool), not both";
+    }
+    if len(s.tool) > 0 && !std::str::contains(s.tool, "__") {
+        return "a tool is named `<server>__<tool>`, as the MCP tools are offered";
+    }
+    if s.wake == WakeWhen::Match && len(s.match_text) == 0 {
+        return "wake: match needs the text to look for (match)";
+    }
+    if (s.wake == WakeWhen::Changed || s.wake == WakeWhen::Error || s.wake == WakeWhen::Match)
+        && len(s.run) == 0 && len(s.tool) == 0
+    {
+        return "wake: " + WakeWhen::name(s.wake) + " reads a check: give it run or tool";
+    }
+    let wake_ok = match s.wake {
+        .Other(_) -> false,
+        _ -> true,
+    };
+    if !wake_ok {
+        return "wake is one of: always, changed, error, match";
+    }
+    let busy_ok = match s.busy {
+        .Other(_) -> false,
+        _ -> true,
+    };
+    if !busy_ok {
+        return "busy is one of: defer, skip, note, interrupt";
+    }
+    return "";
+}
+
+/// Whether a check's outcome wakes the thread, by the schedule's condition.
+/// A schedule's first check has nothing to differ from: `changed` wakes on it.
+fn clock_wakes(s: Schedule, out: String, ok: Bool, first: Bool) -> Bool {
+    return match s.wake {
+        .Always -> true,
+        .Changed -> first || clock_clip(out) != s.last || ok != s.last_ok,
+        .Error -> !ok,
+        .Match -> std::str::contains(out, s.match_text),
+        .Other(_) -> false,
+    };
+}
+
+/// When a schedule fires next after a fire at `due` (the time it was due)
+/// that ended at `now`: on the grid when fixed, else counted from now; a
+/// failing check backs off, doubling up to eight times its span or an hour.
+fn clock_next(s: Schedule, due: Time, now: Time) -> Time {
+    let base = if s.every_s > 0 { s.every_s } else { s.after_s };
+    let mut span = base;
+    let mut k = 0;
+    while k < s.failures && k < 3 && span < 3600 {
+        span = span * 2;
+        k = k + 1;
+    }
+    if s.fixed && s.failures == 0 {
+        let mut next = due + base * 1s;
+        while next <= now {
+            next = next + base * 1s;
+        }
+        return next;
+    }
+    return now + span * 1s;
+}
+
+/// What a wake says to its thread: the note, what the check gave back, and
+/// how many fires folded into it while the thread was busy.
+fn clock_said(s: Schedule, out: String, ok: Bool) -> String {
+    let mut said = "Your clock `" + s.name + "` woke you"
+        + (if s.every_s > 0 { " (every " + span_text(s.every_s) + ")" } else { "" })
+        + (if len(s.note) > 0 { ": " + s.note } else { "." });
+    if len(s.run) > 0 || len(s.tool) > 0 {
+        let what = if len(s.run) > 0 { "`" + s.run + "`" } else { s.tool };
+        said = said + "\n\nIts check " + what + (if ok { " gave:\n" } else { " failed:\n" })
+            + head_text(out, CLOCK_OUT_MAX);
+    }
+    if s.folded > 0 {
+        said = said + "\n\n(" + to_string(s.folded) + " more fire"
+            + (if s.folded > 1 { "s" } else { "" })
+            + " came while you were busy; this is the latest.)";
+    }
+    return said + "\n\nClock::wait or Clock::every sets another, Clock::cancel stops this one.";
+}
+
+/// A schedule's line, as Clock::list and `/clock` show it.
+fn clock_line(s: Schedule, now: Time) -> String {
+    let when = if s.state == ClockState::Done {
+        "done"
+    } else if s.after_turn {
+        "starts when this turn ends"
+    } else if s.next_at > now {
+        "next in " + span_text(((s.next_at - now) / 1s))
+    } else {
+        ClockState::name(s.state)
+    };
+    let check = if len(s.run) > 0 {
+        " runs `" + head_text(s.run, 60) + "`"
+    } else if len(s.tool) > 0 {
+        " calls " + s.tool
+    } else {
+        ""
+    };
+    return s.name + " (" + s.thread + "): "
+        + (
+            if s.every_s > 0 {
+                "every " + span_text(s.every_s)
+            } else {
+                "once, after " + span_text(s.after_s)
+            }
+        )
+        + check + ", wakes " + WakeWhen::name(s.wake)
+        + (if s.wake == WakeWhen::Match { " `" + s.match_text + "`" } else { "" })
+        + ", busy " + Busy::name(s.busy) + (if s.fresh { ", fresh" } else { "" })
+        + "; " + when + "; " + to_string(s.fires) + " fires, " + to_string(s.wakes) + " wakes";
+}
+
+/// The schedule a Clock hand's call sets, as the turn checks it and the
+/// session arms it: both read the same call the same way.
+fn schedule_of(conv: String, thread: String, hand: String, args: String, now: Time) -> Schedule {
+    let every = if hand == "Clock::every" {
+        span_seconds(std::json::find_string_field(args, "every"))
+    } else {
+        0
+    };
+    let after_text = std::str::trim(std::json::find_string_field(args, "after"));
+    let after = if len(after_text) > 0 { span_seconds(after_text) } else { every };
+    let wake_word = std::str::lower(std::str::trim(std::json::find_string_field(args, "wake")));
+    let busy_word = std::str::lower(std::str::trim(std::json::find_string_field(args, "busy")));
+    return Schedule {
+        name: std::str::trim(std::json::find_string_field(args, "name")),
+        conv: conv,
+        thread: if len(thread) > 0 { thread } else { "main" },
+        every_s: if hand == "Clock::every" { every } else { 0 },
+        after_s: after,
+        fixed: std::json::find_field_raw(args, "fixed").trim() == "true",
+        note: std::str::trim(std::json::find_string_field(args, "note")),
+        run: std::str::trim(std::json::find_string_field(args, "run")),
+        tool: std::str::trim(std::json::find_string_field(args, "tool")),
+        args: tool_args(args),
+        wake: if len(wake_word) > 0 { WakeWhen::parse(wake_word) } else { WakeWhen::Always },
+        match_text: std::json::find_string_field(args, "contains"),
+        busy: if len(busy_word) > 0 { Busy::parse(busy_word) } else { Busy::Defer },
+        fresh: std::json::find_field_raw(args, "fresh").trim() == "true",
+        after_turn: true,
+        by: thread,
+        made: now,
+    };
+}
+
+/// A clock's tool arguments, given as a JSON object or as a string holding one.
+fn tool_args(args: String) -> String {
+    let raw = std::str::trim(std::json::find_field_raw(args, "args"));
+    if std::str::starts_with(raw, "{") {
+        return raw;
+    }
+    return std::str::trim(std::json::find_string_field(args, "args"));
+}
+
+/// A check's output as a clock keeps it: whole up to its limit, its lines kept.
+fn clock_clip(out: String) -> String {
+    if len(out) > CLOCK_OUT_MAX {
+        return hands::cut_utf8(out, CLOCK_OUT_MAX) + "\n…(cut)";
+    }
+    return out;
+}

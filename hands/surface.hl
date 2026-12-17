@@ -66,6 +66,17 @@ api Hands {
     /// Add, change or drop one entry of a list in your status record: a goal for a child, a
     /// concern for your parent, an initiative of your own.
     rpc Status::entry;
+    /// Wake later, once: after `after` (`5m`), told `note`; optionally a check (`run`, or `tool`)
+    /// runs first and `wake` decides if what it gave wakes you. Ends nothing: your turn goes on,
+    /// and the wait starts when it ends.
+    rpc Clock::wait;
+    /// Wake again and again, `every` span, the same way: a monitor that costs nothing while it
+    /// is quiet (`wake: changed` or `error` with a check). Same name again replaces it.
+    rpc Clock::every;
+    /// Stop a clock, by name.
+    rpc Clock::cancel;
+    /// Your clocks: each one's span, check, wake, and when it fires next.
+    rpc Clock::list;
 }
 
 /// Every hand, with its receivers for one working tree.
@@ -87,6 +98,7 @@ locus Hands {
         git: Git = Git { root: self.root, cancels: self.cancels };
         work: Work = Work { };
         status: Status = Status { };
+        clock: Clock = Clock { };
     }
 
     /// One call by name with its JSON arguments, as the model made it. A
@@ -251,6 +263,34 @@ locus Hands {
                 let out = self.status.entry(req) or { return failed(err, t0); };
                 StatusOut::api_encode(out)
             },
+            "Clock::wait" -> {
+                let req = ClockSet::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.clock.wait(req) or { return failed(err, t0); };
+                ClockOut::api_encode(out)
+            },
+            "Clock::every" -> {
+                let req = ClockSet::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.clock.every(req) or { return failed(err, t0); };
+                ClockOut::api_encode(out)
+            },
+            "Clock::cancel" -> {
+                let req = ClockCancel::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.clock.cancel(req) or { return failed(err, t0); };
+                ClockOut::api_encode(out)
+            },
+            "Clock::list" -> {
+                let req = ClockList::api_decode(a) or {
+                    return malformed(name, err.kind, err.field, t0);
+                };
+                let out = self.clock.list(req) or { return failed(err, t0); };
+                ClockOut::api_encode(out)
+            },
             "Toolchain::fmt" -> {
                 let req = ToolchainReq::api_decode(a) or {
                     return malformed(name, err.kind, err.field, t0);
@@ -270,7 +310,7 @@ locus Hands {
     }
 }
 
-const HAND_NAMES: String = "Files::read Files::search Files::list Files::edit Files::write Toolchain::check Toolchain::test Toolchain::build Toolchain::fmt Toolchain::verify Toolchain::doc Web::fetch Sources::search Ops::exec Ops::watch Git::status Git::diff Git::commit Work::done Work::fail Status::set Status::clear Status::entry";
+const HAND_NAMES: String = "Files::read Files::search Files::list Files::edit Files::write Toolchain::check Toolchain::test Toolchain::build Toolchain::fmt Toolchain::verify Toolchain::doc Web::fetch Sources::search Ops::exec Ops::watch Git::status Git::diff Git::commit Work::done Work::fail Status::set Status::clear Status::entry Clock::wait Clock::every Clock::cancel Clock::list";
 
 /// The hands that change the tree or its history, or run arbitrary code.
 const WRITING_HANDS: String = "Files::edit Files::write Ops::exec Ops::watch Git::commit Toolchain::fmt";

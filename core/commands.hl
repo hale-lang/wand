@@ -67,6 +67,8 @@ type Verb = enum {
     Config,
     /// The agent's status records: list them, answer a question, bind a goal.
     Status,
+    /// The session's clocks: list them, stop one, let one interrupt a turn.
+    Clock,
     Other(String) `json:",other"`,
 };
 
@@ -151,6 +153,7 @@ const SESSION_COMMANDS: String = """
     cancel	stops the commands running in this session, with everything they started; the turn goes on, told each was cancelled. With no command running it cancels the turn; `cancel turn` ends the turn whatever runs (also esc). `watch drop <name>` ends a watch
     attach	where this session stands with the organization its tree is grafted into: alone it says; `attach on`, `attach off`, `attach as person:<name>`
     status	the status records this agent keeps, one per thread, each with what it is doing and what it needs: `status answer <record> <words>` answers a record's question (its `needs`), `status goal <words>` binds a goal of yours to this agent, `status goal drop G-1`; alone it lists them
+    clock	the clocks this session's threads set (Clock::wait, Clock::every): `clock cancel <name>` stops one, `clock interrupt <name> on|off` lets one stop a running turn when it comes due; alone it lists them
     help	keys and commands
     """;
 
@@ -251,6 +254,7 @@ type DeskVerb = enum {
     Step,
     Decide,
     Status,
+    Clock,
     Other(String) `json:",other"`,
 };
 
