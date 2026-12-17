@@ -5,11 +5,11 @@
 import ".." as core;
 
 fn main() {
-    let text = "{\"queries\": ["
-        + "{\"name\": \"alerts\", \"mcp\": \"merlin\", \"tool\": \"search\", \"args\": {\"query\": \"level:error\", \"window\": \"5m\"}, \"refresh\": \"every_turn\"},"
-        + "{\"name\": \"head\", \"cmd\": \"echo one; echo two\", \"into\": \"workspace\", \"timeout\": \"2m\"},"
-        + "{\"name\": \"hi\", \"cmd\": \"echo hello\"}"
-        + "]}";
+    let text = "{\"queries\": {"
+        + "\"alerts\": {\"mcp\": \"merlin\", \"tool\": \"search\", \"args\": {\"query\": \"level:error\", \"window\": \"5m\"}, \"refresh\": \"every_turn\"},"
+        + "\"head\": {\"cmd\": \"echo one; echo two\", \"into\": \"workspace\", \"timeout\": \"2m\"},"
+        + "\"hi\": {\"cmd\": \"echo hello\"}"
+        + "}}";
     let s = core::Settings::api_decode(text) or core::Settings { };
     std::test::assert_eq_int(s.queries.count(), 3, "the settings read the queries");
     let alerts = core::query_named(s, "alerts");

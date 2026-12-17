@@ -7,34 +7,125 @@ import "../core" as core;
 import "../hands" as hands;
 
 /// One JSON-RPC call to a server: the result object as JSON, or "" with the
-/// reason in the second value.
+/// reason in the second value. A server that keeps sessions (the
+/// Streamable HTTP transport) refuses a call outside one with 400: then the
+/// client says hello (`initialize`), and asks again in the session it gives.
 fn mcp_post(m: core::McpServer, method: String, params: String) -> (String, String) {
+    let first = mcp_send(m, method, params, "", "");
+    if first.status != 400 {
+        return (first.result, first.why);
+    }
+    let hello = mcp_send(
+        m,
+        "initialize",
+        "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"wand\",\"version\":\"1\"}}",
+        "",
+        "",
+    );
+    if len(hello.why) > 0 {
+        return ("", hello.why);
+    }
+    let version = std::json::find_string_field(hello.result, "protocolVersion");
+    let _ = mcp_send(m, "notifications/initialized", "", hello.session, version);
+    let again = mcp_send(m, method, params, hello.session, version);
+    return (again.result, again.why);
+}
+
+/// What one request to a server came to.
+type McpReply {
+    status: Int = 0;
+    result: String = "";
+    why: String = "";
+    /// The session the server holds the client in (`Mcp-Session-Id`), when it keeps one.
+    session: String = "";
+}
+
+/// One request: a call (with an id) or, with no params, a notification. It
+/// accepts a plain JSON answer or one sent as server-sent events.
+fn mcp_send(
+    m: core::McpServer,
+    method: String,
+    params: String,
+    session: String,
+    version: String
+) -> McpReply {
     let url = std::http::parse_url(m.url) or {
-        return ("", "bad url " + m.url + ": " + err.detail);
+        return McpReply { why: "bad url " + m.url + ": " + err.detail };
     };
     let token = if len(m.token_file) > 0 {
         std::str::trim(std::io::fs::read_file(m.token_file) or "")
     } else {
         ""
     };
-    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params
-        + "}";
+    let note = len(params) == 0;
+    let body = "{\"jsonrpc\":\"2.0\"" + (if note { "" } else { ",\"id\":1" }) + ",\"method\":\""
+        + method + "\""
+        + (if note { "" } else { ",\"params\":" + params }) + "}";
     let rsp = std::http::request(std::http::ClientRequest {
         method: "POST",
         url: url,
-        headers: "Content-Type: application/json"
-            + (if len(token) > 0 { "\r\nAuthorization: Bearer " + token } else { "" }),
+        headers: "Content-Type: application/json\r\nAccept: application/json, text/event-stream"
+            + (if len(token) > 0 { "\r\nAuthorization: Bearer " + token } else { "" })
+            + (if len(session) > 0 { "\r\nMcp-Session-Id: " + session } else { "" })
+            + (if len(version) > 0 { "\r\nMCP-Protocol-Version: " + version } else { "" }),
         body: std::bytes::from_string(body),
-    }) or { return ("", m.name + ": " + err.kind + " " + err.detail); };
-    let text = std::str::from_bytes(rsp.body);
-    if rsp.status != 200 {
-        return ("", m.name + " answered " + to_string(rsp.status));
+    }) or { return McpReply { why: m.name + ": " + err.kind + " " + err.detail }; };
+    let held = packed_header(rsp.headers, "mcp-session-id");
+    if note {
+        return McpReply { status: rsp.status, session: held };
     }
+    if rsp.status != 200 {
+        return McpReply { status: rsp.status, why: m.name + " answered " + to_string(rsp.status) };
+    }
+    let text = mcp_message(std::str::from_bytes(rsp.body));
     let failure = std::json::find_field_raw(text, "error");
     if len(std::str::trim(failure)) > 0 && std::str::trim(failure) != "null" {
-        return ("", m.name + ": " + std::json::find_string_field(failure, "message"));
+        return McpReply {
+            status: rsp.status,
+            why: m.name + ": " + std::json::find_string_field(failure, "message"),
+            session: held,
+        };
     }
-    return (std::json::find_field_raw(text, "result"), "");
+    return McpReply {
+        status: rsp.status,
+        result: std::json::find_field_raw(text, "result"),
+        session: held,
+    };
+}
+
+/// A server's answer to a call: the body itself when it is JSON; sent as
+/// server-sent events, the `data:` message that answers it (the one with an
+/// id), past any notification sent before it.
+fn mcp_message(body: String) -> String {
+    let t = std::str::trim(body);
+    if std::str::starts_with(t, "{") {
+        return t;
+    }
+    let mut last = "";
+    for line in std::str::lines(t) {
+        let l = std::str::trim(line);
+        if !std::str::starts_with(l, "data:") {
+            continue;
+        }
+        let msg = std::str::trim(l[5..len(l)]);
+        if len(std::str::trim(std::json::find_field_raw(msg, "id"))) > 0 {
+            return msg;
+        }
+        last = msg;
+    }
+    return last;
+}
+
+/// A header's value from a response's packed, CRLF-joined headers, by its
+/// name in any case; "" when it is not there.
+fn packed_header(headers: String, name: String) -> String {
+    for line in std::str::lines(std::str::replace(headers, "\r", "")) {
+        let (key, value) = std::str::cut(line, ":") or { continue; };
+        if std::str::lower(std::str::trim(key)) == name {
+            return std::str::trim(value);
+        }
+    }
+    return "";
 }
 
 /// Every server's tools as the chat-completions wire wants them, one array.

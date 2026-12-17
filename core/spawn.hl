@@ -8,6 +8,26 @@
 
 /// What a spawn says beyond the settings: where to work, as whom, on what,
 /// and the hands the agent may hold at all.
+/// Where a launched agent's work and settlement come from.
+@wire_case(snake)
+type LaunchBackend = enum {
+    /// The person's tree and its own record.
+    Local,
+    /// An organization's habitat: claimed from the board, settled there.
+    Habitat,
+    Other(String) `json:",other"`,
+};
+
+/// Whether a session attaches to the organization its tree is grafted into.
+@wire_case(snake)
+type Attach = enum {
+    /// When the tree is grafted and the head answers.
+    Auto,
+    On,
+    Off,
+    Other(String) `json:",other"`,
+};
+
 type Launch {
     /// The agent's id in the registry; "" lets the agent make one.
     id: String = "";
@@ -17,14 +37,15 @@ type Launch {
     brief: String = "";
     /// The hat the main thread wears from its first turn; "" is none.
     hat: String = "";
-    /// chat | goal
-    mode: String = "chat";
+    /// `chat`: the brief is a prompt; `goal`: the planner holds a plan for it.
+    mode: Mode = Mode::Chat;
     /// Who the agent works as, for the record and the backend.
     identity: String = "";
-    /// local, or habitat: where the agent's work and settlement come from.
-    backend: String = "local";
+    /// Where the agent's work and settlement come from: `local` or `habitat`.
+    backend: LaunchBackend = LaunchBackend::Local;
     /// The nerves URL and the vault slot of its credential, under habitat.
     nerves: String = "";
+    /// The vault slot of the nerves credential.
     nerves_slot: String = "";
     /// The root of wand's subjects on the nerves: `<root>.<host>.<agent>.<subject>`.
     /// `wand` on nerves of wand's own; under a heart's broker grant, its confined
@@ -42,9 +63,12 @@ type Launch {
     /// organization's board (`auto` when the tree is grafted and a person is
     /// known, `on`, `off`), the person it acts as (`person:<name>`), the
     /// head's address and the toolchain's `hale` to reach it with.
-    attach: String = "auto";
+    attach: Attach = Attach::Auto;
+    /// The person it acts as, `person:<name>`; "" the one the tree's login names.
     person: String = "";
+    /// The head's API address; "" the one the environment names (HALE_DNA_API).
     api: String = "";
+    /// The toolchain's `hale` that reaches the head.
     hale: String = "hale";
     /// Where agents register (`WAND_AGENTS_DIR`); "" is the default below.
     agents_dir: String = "";
@@ -92,8 +116,11 @@ type LegsConfig {
 /// The spawn record `--config` names: settings and launch together, and for
 /// the legs their own section.
 type Spawn {
+    /// The settings it runs by, over the person's own (the settings file's keys).
     settings: Settings = Settings { };
+    /// How it starts: its workspace, brief, mode, hat, rings and attachment.
     launch: Launch = Launch { };
+    /// What a host's legs need beyond a launch, for `wand-legs`.
     legs: LegsConfig = LegsConfig { };
     /// Whether the record carried a settings object at all.
     has_settings: Bool = false;
@@ -245,7 +272,7 @@ fn apply_flags(sp: Spawn) -> Spawn {
     }
     let v_mode = flag_value("--mode");
     if len(v_mode) > 0 {
-        l.mode = v_mode;
+        l.mode = if v_mode == "goal" { Mode::Goal } else { Mode::Chat };
     }
     let v_who = flag_value("--identity");
     if len(v_who) > 0 {
@@ -253,7 +280,7 @@ fn apply_flags(sp: Spawn) -> Spawn {
     }
     let v_lb = flag_value("--launch-backend");
     if len(v_lb) > 0 {
-        l.backend = v_lb;
+        l.backend = LaunchBackend::parse(v_lb);
     }
     let v_nerves = flag_value("--nerves");
     if len(v_nerves) > 0 {
@@ -269,7 +296,7 @@ fn apply_flags(sp: Spawn) -> Spawn {
     }
     let v_attach = flag_value("--attach");
     if len(v_attach) > 0 {
-        l.attach = v_attach;
+        l.attach = Attach::parse(v_attach);
     }
     let v_as = flag_value("--as");
     if len(v_as) > 0 {
@@ -489,7 +516,7 @@ fn member_launch(
     let mut l = base;
     l.id = host + "-" + me + "-" + conv + "-s" + to_string(k + 1);
     l.session = conv + ".s" + to_string(k + 1) + "." + me;
-    l.mode = "goal";
+    l.mode = Mode::Goal;
     l.identity = st.name; // the step it performs is the position it works
     l.admin = false;
     l.brief = member_brief(goal, st);

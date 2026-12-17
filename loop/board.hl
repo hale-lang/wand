@@ -118,7 +118,7 @@ fn probe_attach(tree: String, l: core::Launch) -> Attached {
         },
         person: person_named(l),
     };
-    if l.attach == "off" {
+    if l.attach == core::Attach::Off {
         a.why = "attach is off";
         return a;
     }
