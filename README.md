@@ -734,8 +734,9 @@ same name again replaces it) and a note the thread is told when it wakes.
 
 A clock may carry a check that runs before the thread is woken: a shell
 command (`run`, ruled on once by the ops position when the clock is set,
-and held only by a thread that holds `Ops::exec`) or an MCP tool (`tool`
-and `args`, a tool the thread is offered). `wake` decides whether what came
+and held only by a thread that holds `Ops::exec`), an MCP tool (`tool`
+and `args`, a tool the thread is offered), or one of your queries by name
+(`query`, below). `wake` decides whether what came
 back wakes the thread: `always`, `changed` (the output differs from the
 last), `error` (the check failed) or `match` (the output `contains` a
 text). A quiet check spends no tokens, and a failing one backs off.
@@ -762,6 +763,38 @@ Every fire is recorded with what it did, and main's record keeps a
 `clocks` field saying how many are set and which fires next. `/clock`
 lists them and `/clock cancel <name>` stops one. The clocks live in the
 tree (`.wand/clocks.json`), so a restarted agent picks them up.
+`Admin::tasks` lists every clock and watch of the tree, for a screen or a
+caller over MCP.
+
+## Queries
+
+A query is a named, repeatable fetch you keep in the settings (`queries`).
+It is either an MCP call (`mcp` names the server, then a `tool` with `args`
+as a plain JSON object, or a `resource`) or a shell command (`cmd`, run in
+the tree):
+
+    "queries": [
+      {"name": "alerts", "mcp": "merlin", "tool": "search",
+       "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
+      {"name": "fresh_main", "cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
+       "into": "workspace", "timeout": "2m"}
+    ]
+
+A hat names a query as `{name}` in its own words. The query runs as the hat
+is worn: once, at the thread's first turn (`refresh: once`, the default),
+or at every turn (`every_turn`).
+
+- With `into: prompt` (the default), `{name}` becomes the output, cut at
+  `max_chars`.
+- With `into: workspace`, the query runs for what it leaves in the tree,
+  for example fresh `main` in `repos/` before an alert is looked at, and
+  `{name}` becomes only a receipt, the last line it printed.
+
+`timeout` is how long a query may run (`10s` by default, up to `30m`).
+A query is yours, written in your settings, so it runs without asking. A
+query in a hat fetches whenever the thread wakes; to decide *whether* to
+wake, a clock names a query as its check. `hale doc ./core` describes
+`Query` and its fields.
 
 ## Status and the organization
 

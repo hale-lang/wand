@@ -174,6 +174,8 @@ type ShellAsk {
     tool: String = "";
     args: String = "";
     server: String = "";
+    /// Or one of the person's queries, as core::Query JSON.
+    query: String = "";
     /// The tree it runs in, and where its output is kept.
     root: String = "";
     out: String = "";

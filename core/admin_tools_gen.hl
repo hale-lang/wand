@@ -650,6 +650,19 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__tasks",
+          "description": "The timers of this tree: each session's clocks (who set it, its span, its check, its wake and busy policy, when it fires next, how often it fired and woke) and the watches kept fresh for panes; `/clock cancel` and `/watch drop` stop one.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "description": "No question: every timer of this tree."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__team_show",
           "description": "A session's team: its participants with their roles, hats, toolsets and cadence, then the hats and the flows kept.",
           "parameters": {

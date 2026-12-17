@@ -1,0 +1,187 @@
+// Queries: named, deterministic fetches the settings keep (`queries`). A hat
+// names one as `{name}` in its text, and it runs as the hat is worn; a clock
+// may run one as its check. A query is the person's, written in their
+// settings, so it runs without asking.
+//
+//     "queries": [
+//       {"name": "alerts", "mcp": "merlin", "tool": "search",
+//        "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
+//       {"name": "fresh_main", "cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
+//        "into": "workspace", "timeout": "2m"}
+//     ]
+
+/// Where a query's output goes.
+@wire_case(snake)
+type Into = enum {
+    /// Into the prompt: `{name}` is the output, cut at `max_chars`.
+    Prompt,
+    /// Into the tree: it runs before the turn for what it leaves there, and
+    /// `{name}` is only its receipt, the exit and a line of what it printed.
+    Workspace,
+    Other(String) `json:",other"`,
+};
+
+/// When a query runs again for a thread that names it.
+@wire_case(snake)
+type Refresh = enum {
+    /// At the thread's first turn, kept until `/hat refresh`.
+    Once,
+    /// At each turn of the thread.
+    EveryTurn,
+    Other(String) `json:",other"`,
+};
+
+/// A named query: an MCP call or a shell command.
+type Query {
+    /// What names it: `{name}` in a hat's text, `query` in a clock. One word.
+    name: String = "";
+    /// An MCP call: a server the settings hold (`mcp`), and the `tool` it calls with
+    /// `args`, a JSON object written as it is, or a `resource` it reads.
+    mcp: String = "";
+    tool: String = "";
+    args: std::json::Value = std::json::Value::null();
+    resource: String = "";
+    /// Or a shell command, run in the tree.
+    cmd: String = "";
+    /// `prompt` (the default) or `workspace`.
+    into: Into = Into::Prompt;
+    /// `once` (the default) or `every_turn`.
+    refresh: Refresh = Refresh::Once;
+    /// The most of its output a prompt takes.
+    max_chars: Int = 4000;
+    /// How long it may run: `10s` (the default); `2m` for a clone or a large fetch.
+    timeout: String = "10s";
+}
+
+/// The longest a query may run.
+const QUERY_MAX_S: Int = 1800;
+
+fn query_named(s: Settings, name: String) -> Query {
+    for q in s.queries {
+        if q.name == name {
+            return q;
+        }
+    }
+    return Query { };
+}
+
+/// Why a query cannot run as written, or "".
+fn query_refusal(q: Query) -> String {
+    if len(q.name) == 0
+        || std::str::contains(q.name, " ")
+        || std::str::contains(q.name, "{")
+        || std::str::contains(q.name, "}")
+    {
+        return "a query has a name: one word";
+    }
+    let is_mcp = len(q.mcp) > 0;
+    if is_mcp == (len(q.cmd) > 0) {
+        return "query " + q.name + " is an MCP call (mcp) or a command (cmd), one of them";
+    }
+    if is_mcp && (len(q.tool) > 0) == (len(q.resource) > 0) {
+        return "query " + q.name + " calls a tool or reads a resource, one of them";
+    }
+    let t = span_seconds(q.timeout);
+    if t < 1 || t > QUERY_MAX_S {
+        return "query " + q.name + "'s timeout is a span up to 30m: `10s`, `2m`";
+    }
+    let into_ok = match q.into {
+        .Other(_) -> false,
+        _ -> true,
+    };
+    let refresh_ok = match q.refresh {
+        .Other(_) -> false,
+        _ -> true,
+    };
+    if !into_ok || !refresh_ok {
+        return "query " + q.name + ": into is prompt or workspace, refresh once or every_turn";
+    }
+    return "";
+}
+
+/// A query run now in the tree: its words as a prompt takes them (the
+/// output, cut at max_chars; a workspace query's receipt), or why it failed.
+fn run_query(q: Query, root: String) -> Loaded {
+    let why = query_refusal(q);
+    if len(why) > 0 {
+        return Loaded { why: why };
+    }
+    let limit = span_seconds(q.timeout);
+    let got = if len(q.cmd) > 0 {
+        ran_within("sh\n-c\n" + q.cmd, root, limit)
+    } else {
+        let args = std::str::trim(q.args.text);
+        let arg = q.mcp + "/" + (if len(q.tool) > 0 {
+            q.tool + " " + (if len(args) > 0 && args != "null" { args } else { "{}" })
+        } else {
+            q.resource
+        });
+        let config = flag_value("--config");
+        ran_within(
+            std::env::arg(0) + "\nmcp-source\n" + arg
+                + (if len(config) > 0 { "\n--config\n" + config } else { "" }),
+            root,
+            limit,
+        )
+    };
+    if len(got.why) > 0 || q.into == Into::Prompt {
+        return if len(got.why) > 0 {
+            got
+        } else {
+            Loaded { text: query_cut(got.text, q.max_chars) }
+        };
+    }
+    // a workspace query's words are its receipt: what it printed last, in a line
+    let lines = std::str::trim(got.text);
+    let last = std::str::last_index_of(lines, "\n");
+    return Loaded {
+        text: "ran: "
+            + head_text(if last >= 0 { lines[(last + 1)..len(lines)] } else { lines }, 200),
+    };
+}
+
+/// A query's output cut for a prompt, lines kept.
+fn query_cut(text: String, max: Int) -> String {
+    let n = if max < 100 { 100 } else { max };
+    if len(text) > n {
+        return hands::cut_utf8(text, n) + "\n…(cut at " + to_string(n) + " characters)";
+    }
+    return text;
+}
+
+/// The queries a text names as `{name}`, in the settings' order.
+fn queries_named_in(s: Settings, text: String) -> bounded[Query; 32] {
+    let mut out: bounded[Query; 32] = [];
+    if !std::str::contains(text, "{") {
+        return out;
+    }
+    for q in s.queries {
+        if len(q.name) > 0 && std::str::contains(text, "{" + q.name + "}") {
+            out.push(q) or discard;
+        }
+    }
+    return out;
+}
+
+/// The person's queries: runs what a query says, without asking.
+locus QuerySource {
+    params {
+        settings: Settings = Settings { };
+    }
+
+    fn answers(kind: String) -> Bool {
+        return kind == "query";
+    }
+
+    fn load(kind: String, arg: String, root: String) -> Loaded {
+        let q = query_named(self.settings, std::str::trim(arg));
+        if len(q.name) == 0 {
+            return Loaded { why: "no query named " + arg };
+        }
+        return run_query(q, root);
+    }
+
+    fn runs(kind: String, arg: String) -> Bool {
+        return false;
+    }
+}

@@ -60,6 +60,10 @@ const TOOLS_JSON: String = """
               "args": {
                 "type": "string"
               },
+              "query": {
+                "type": "string",
+                "description": "Or one of the person's queries (the settings' `queries`), by name, as the check."
+              },
               "wake": {
                 "type": "string",
                 "description": "When it wakes you: `always` (the default), `changed` (the check's output differs from the\nlast), `error` (the check failed), `match` (the output contains `contains`)."
@@ -134,6 +138,10 @@ const TOOLS_JSON: String = """
               },
               "args": {
                 "type": "string"
+              },
+              "query": {
+                "type": "string",
+                "description": "Or one of the person's queries (the settings' `queries`), by name, as the check."
               },
               "wake": {
                 "type": "string",

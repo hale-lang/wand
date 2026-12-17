@@ -54,6 +54,10 @@ type SettingsDoc {
     settings: String = "";
 }
 
+/// No question: every timer of this tree.
+type TasksReq {
+}
+
 /// No question: every stream there is.
 type StreamsReq {
 }

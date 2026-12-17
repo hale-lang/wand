@@ -1197,7 +1197,7 @@ locus Session {
                 }
                 s.fires = s.fires + 1;
                 moved = true;
-                if len(s.run) > 0 || len(s.tool) > 0 {
+                if core::clock_checks(s) {
                     s.state = core::ClockState::Running;
                     self.clocks.put(i, s);
                     self.clock_check(s);
@@ -1257,6 +1257,11 @@ locus Session {
             tool: s.tool,
             args: s.args,
             server: if len(s.tool) > 0 { core::McpServer::api_encode(server) } else { "" },
+            query: if len(s.query) > 0 {
+                core::Query::api_encode(core::query_named(self.settings, s.query))
+            } else {
+                ""
+            },
             root: self.root,
             out: core::wand_dir() + "/clocks/" + s.conv + "-" + s.name + ".json",
             limit_s: 60,

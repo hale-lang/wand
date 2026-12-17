@@ -91,7 +91,6 @@ type SourceScheme {
 
 /// At most this much of one source reaches a prompt.
 const SOURCE_MAX: Int = 65536;
-const SOURCE_TIMEOUT: Duration = 10s;
 
 fn hats_dir() -> String {
     return settings_dir() + "/hats";
@@ -377,11 +376,16 @@ fn scheme_named(s: Settings, name: String) -> SourceScheme {
 
 /// What ran, as a source's words: its output, or why there is none.
 fn ran(argv: String, root: String) -> Loaded {
-    let out = hands::run_cmd(argv, root, SOURCE_TIMEOUT) or {
+    return ran_within(argv, root, 10);
+}
+
+/// What ran, allowed `limit_s` seconds.
+fn ran_within(argv: String, root: String, limit_s: Int) -> Loaded {
+    let out = hands::run_cmd(argv, root, limit_s * 1s) or {
         return Loaded { why: err.reason };
     };
     if out.timed_out {
-        return Loaded { why: "took longer than ten seconds" };
+        return Loaded { why: "took longer than " + span_text(limit_s) };
     }
     if out.code != 0 {
         return Loaded {
