@@ -257,8 +257,42 @@ locus Shells {
     }
 
     fn on_shell(a: ShellAsk) {
-        self.run_watch(a);
+        if std::str::starts_with(a.name, "clock-") {
+            self.run_check(a);
+        } else {
+            self.run_watch(a);
+        }
         ShellDone <- a;
+    }
+
+    /// A clock's check: a shell command in the tree, or an MCP tool. What it
+    /// gave back is written whole, `{ok, out}`, where the session reads it.
+    fn run_check(a: ShellAsk) {
+        let mut ok = false;
+        let mut out = "";
+        if len(a.tool) > 0 {
+            let server = core::McpServer::api_decode(a.server) or core::McpServer { };
+            let r = mcp_call(server, a.tool, a.args);
+            ok = r.ok;
+            out = r.content;
+        } else {
+            let stop = hands::stop_file(a.root, a.name);
+            let ran = hands::run_command(a.command, a.root, a.limit_s * 1s, stop) or {
+                std::io::fs::unlink(stop) or discard;
+                write_check(a.out, false, "(" + err.reason + ")");
+                return;
+            };
+            ok = ran.code == 0 && !ran.timed_out;
+            out = hands::clipped(ran.stdout + ran.stderr)
+                + (
+                    if ran.timed_out {
+                        "\n(timed out after " + to_string(a.limit_s) + "s)"
+                    } else {
+                        ""
+                    }
+                );
+        }
+        write_check(a.out, ok, out);
     }
 
     fn run_watch(a: ShellAsk) {
@@ -370,6 +404,9 @@ locus Worker {
                 purpose: model::Purpose::Round,
                 round: round + 1,
             };
+            if round > 0 {
+                self.take_note();
+            }
             let end = self.ask_round(m, round + 1);
             if end.transient {
                 // the gateway dropped the call (a bounce, a cut body): ask the same round
@@ -803,6 +840,9 @@ locus Worker {
                 judge_cost: v.cost_micros,
             };
         }
+        if name.starts_with("Clock::") {
+            return self.clock_gate(m, a, name, args);
+        }
         if name.starts_with("Work::") || name.starts_with("Status::") {
             // a verdict, or a thread's word about itself, runs nothing: there is nothing to judge
             return Gate { allow: core::Allow::Off, args: args };
@@ -864,6 +904,9 @@ locus Worker {
         }
         if name.starts_with("Status::") && len(a.status.id) > 0 {
             return Performed { r: self.declared(name, args) };
+        }
+        if name.starts_with("Clock::") {
+            return Performed { r: self.clocked(name, args) };
         }
         let server = mcp_server_of(a.mcp, wire);
         let tool = std::str::trim_prefix(wire, server.name + "__");
@@ -1019,6 +1062,130 @@ locus Worker {
         }
         self.a.status = e.status;
         return hands::Receipt { ok: true, content: core::declared_json(d, e) };
+    }
+
+    /// A clock's call, answered here as the session will keep it: a clock set
+    /// (it starts counting when this turn ends), stopped, or listed. The
+    /// session arms what this says was set.
+    fn clocked(name: String, args: String) -> hands::Receipt {
+        let a = self.a;
+        let book = core::load_clocks(a.root);
+        if name == "Clock::list" {
+            let mut lines = "";
+            for s in book.schedules {
+                if s.conv == a.conv {
+                    lines = lines + (if len(lines) > 0 { "\n" } else { "" })
+                        + core::clock_line(s, core::clock());
+                }
+            }
+            return hands::Receipt {
+                ok: true,
+                content: if len(lines) > 0 { lines } else { "no clocks" },
+            };
+        }
+        if name == "Clock::cancel" {
+            let wanted = std::str::trim(std::json::find_string_field(args, "name"));
+            for s in book.schedules {
+                if s.conv == a.conv && s.name == wanted {
+                    return hands::Receipt { ok: true, content: "stopped the clock " + wanted };
+                }
+            }
+            return hands::Receipt { ok: false, content: "refused: no clock named " + wanted };
+        }
+        let s = core::schedule_of(a.conv, a.thread, name, args, core::clock());
+        if s.busy == core::Busy::Interrupt {
+            return hands::Receipt {
+                ok: false,
+                content: "refused: busy interrupt is the person's to set (/clock interrupt "
+                    + s.name + " on); use defer, skip or note",
+            };
+        }
+        let why = core::clock_refusal(s);
+        if len(why) > 0 {
+            return hands::Receipt { ok: false, content: "refused: " + why };
+        }
+        return hands::Receipt {
+            ok: true,
+            content: "set " + core::clock_line(s, core::clock())
+                + ". It starts counting when this turn ends; you need not wait for it.",
+        };
+    }
+
+    /// Whether a clock's call may be made, and its check ruled on: a shell
+    /// command by the ops position, once, now, for every run after (it is
+    /// held only by a thread that holds Ops::exec); an MCP tool as a tool of
+    /// its server, offered or not. Setting one with no check, stopping one,
+    /// and listing run nothing.
+    fn clock_gate(m: model::Model, a: StreamAsk, name: String, args: String) -> Gate {
+        let run = std::str::trim(std::json::find_string_field(args, "run"));
+        let tool = std::str::trim(std::json::find_string_field(args, "tool"));
+        if (name != "Clock::wait" && name != "Clock::every") || (len(run) == 0 && len(tool) == 0) {
+            return Gate { allow: core::Allow::Off, harmless: true, args: args };
+        }
+        if len(run) > 0 {
+            if hands::name_in(a.unheld, "Ops::exec") || hands::name_in(a.denied, "Ops::exec") {
+                return Gate { allow: core::Allow::Denied, not_held: true, args: args };
+            }
+            let b = std::json::Builder { };
+            b.begin_object();
+            b.string_field(
+                "intent",
+                "a clock's check, run every so often: "
+                    + std::json::find_string_field(args, "note"),
+            );
+            b.string_field("command", run);
+            b.end_object();
+            let v = self.ops_judge(m, a, b.result(), true);
+            return Gate {
+                allow: if v.verdict == core::Ruling::Refuse || v.verdict == core::Ruling::Redirect {
+                    core::Allow::Deny
+                } else {
+                    core::Allow::Allow
+                },
+                safe: v.safe,
+                verdict: v.verdict,
+                reason: v.reason,
+                command: v.command,
+                args: if v.verdict == core::Ruling::Rewrite {
+                    clock_run_args(args, v.command)
+                } else {
+                    args
+                },
+            };
+        }
+        let server = mcp_server_of(a.mcp, tool).name;
+        if len(server) == 0 || !a.tools.contains("\"" + tool + "\"") {
+            return Gate { allow: core::Allow::Denied, not_held: true, args: args };
+        }
+        let asked = hands::name_in(a.asked, tool);
+        return Gate {
+            allow: core::Allow::Allow,
+            verdict: if asked { core::Ruling::Ask } else { core::Ruling::Other("") },
+            reason: if asked { "a clock's check calls the MCP server " + server } else { "" },
+            args: args,
+        };
+    }
+
+    /// A note said into this turn from outside it (a clock that fires while
+    /// the thread works), taken before the next round, as the person's words.
+    // @unbounded: the turn's conversation grows a message a note, bounded by its rounds as run_calls' is
+    @unbounded
+    fn take_note() {
+        let path = note_file(self.a.root, self.a.conv, self.a.turn);
+        if !std::io::fs::file_exists(path) {
+            return;
+        }
+        let text = std::io::fs::read_file(path) or "";
+        std::io::fs::unlink(path) or discard;
+        if len(std::str::trim(text)) == 0 {
+            return;
+        }
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("role", "user");
+        b.string_field("content", text);
+        b.end_object();
+        self.open = self.open + ", " + b.result();
     }
 
     /// An admin hand: decoded and run by the Admin locus, except the gateway
@@ -1445,4 +1612,41 @@ type CallsOut {
     text: String = "";
     /// A proposal was filed in this round.
     proposed: Bool = false;
+}
+
+/// A clock check's outcome, written beside and moved over.
+fn write_check(path: String, ok: Bool, out: String) {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.bool_field("ok", ok);
+    b.string_field("out", out);
+    b.end_object();
+    std::io::fs::write_file(path + ".new", b.result()) or { return; };
+    std::io::fs::rename(path + ".new", path) or discard;
+}
+
+/// A clock's args with its check's command replaced (the ops position rewrote it).
+fn clock_run_args(args: String, command: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    for key in ["name", "after", "every", "note", "tool", "wake", "contains", "busy"] {
+        let v = std::json::find_string_field(args, key);
+        if len(v) > 0 {
+            b.string_field(key, v);
+        }
+    }
+    b.string_field("run", command);
+    for key in ["fresh", "fixed"] {
+        let v = std::str::trim(std::json::find_field_raw(args, key));
+        if v == "true" {
+            b.raw_field(key, "true");
+        }
+    }
+    b.end_object();
+    return b.result();
+}
+
+/// The file a note for a running turn is left in, under `.wand/notes/`.
+fn note_file(root: String, conv: String, turn: Int) -> String {
+    return root + "/.wand/notes/" + conv + "-t" + to_string(turn) + ".txt";
 }

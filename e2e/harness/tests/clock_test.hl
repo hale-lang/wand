@@ -1,0 +1,251 @@
+// A thread's own clock: a one-shot that wakes it into a fresh history, a
+// standing one whose check stays quiet until what it reads changes, a fire
+// that meets a busy thread and is held for when it is free, and the person
+// stopping one.
+import ".." as e2e;
+
+/// A rule whose answer takes `ms` to come.
+fn slow(when: String, ms: Int, text: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("when", when);
+    b.int_field("times", -1); // every request that says it, a side request's too
+    b.string_field("say", text);
+    b.int_field("delay_ms", ms);
+    b.end_object();
+    return b.result() + "\n";
+}
+
+/// A rule whose tool call takes `ms` to come.
+fn slow_call(when: String, ms: Int, name: String, args: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("when", when);
+    b.int_field("times", 1);
+    b.raw_field("calls", "[{\"name\":\"" + name + "\",\"arguments\":\"" + args + "\"}]");
+    b.int_field("delay_ms", ms);
+    b.end_object();
+    return b.result() + "\n";
+}
+
+/// Waits up to `s` seconds for the record's clock notes to say `text`.
+fn noted(w: e2e::World, text: String, s: Int) -> Bool {
+    let mut tries = 0;
+    while tries < s * 5 {
+        let _ = w.load();
+        if w.notes("clock").contains(text) {
+            return true;
+        }
+        std::time::sleep(200ms);
+        tries = tries + 1;
+    }
+    return false;
+}
+
+fn main() {
+    let w = e2e::World { name: "clock" };
+    let _ = w.new_session();
+
+    // a one-shot, woken afresh: the note, not the conversation before it
+    w.script(
+        e2e::call(
+            "set a nudge",
+            1,
+            "Clock__wait",
+            r#"{"name":"nudge","after":"5s","note":"look again","fresh":true}"#,
+        )
+            + e2e::say("set a nudge", "Set.")
+            + e2e::say("clock `nudge` woke you", "Looked again."),
+    );
+    let set = w.prompt("set a nudge");
+    std::test::assert(w.calls(set).contains("Clock::wait:ok"), "the clock is set: " + w.calls(set));
+    let _ = w.settle();
+    std::test::assert(
+        noted(w, "nudge woke main", 25),
+        "it wakes main when it is due: " + w.notes("clock"),
+    );
+    let woke = w.request_with("clock `nudge` woke you");
+    std::test::assert(woke.contains("look again"), "with its note");
+    std::test::assert(
+        !woke.contains("set a nudge"),
+        "and a fresh history, without the turn before",
+    );
+    let _ = w.settle();
+
+    // a standing one with a check: quiet while what it reads stays, a wake when it changes
+    w.write("state.txt", "up\n");
+    w.script(
+        e2e::call(
+            "watch the state",
+            1,
+            "Clock__every",
+            r#"{"name":"mon","every":"5s","run":"cat state.txt","wake":"changed","note":"the state moved"}"#,
+        )
+            + e2e::say("watch the state", "Watching.")
+            + e2e::say("clock `mon` woke you", "Noted the state."),
+    );
+    let _ = w.prompt("watch the state");
+    let _ = w.settle();
+    std::test::assert(
+        noted(w, "mon woke main", 25),
+        "its first check wakes it: " + w.notes("clock"),
+    );
+    std::test::assert(
+        w.request_with("clock `mon` woke you").contains("gave:\\nup"),
+        "with what the check gave",
+    );
+    let _ = w.settle();
+    std::test::assert(
+        noted(w, "mon fired, quiet", 20),
+        "the same output again is quiet: " + w.notes("clock"),
+    );
+    w.write("state.txt", "down\n");
+    let mut tries = 0;
+    while !w.request_with("clock `mon` woke you").contains("gave:\\ndown") && tries < 100 {
+        std::time::sleep(200ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        w.request_with("clock `mon` woke you").contains("gave:\\ndown"),
+        "a change wakes it",
+    );
+    let _ = w.settle();
+
+    // the person stops it
+    w.command("clock cancel mon");
+    tries = 0;
+    while w.read(".wand/clocks.json").contains("\"mon\"") && tries < 50 {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(!w.read(".wand/clocks.json").contains("\"mon\""), "the person stops a clock");
+
+    // a fire that meets a busy thread waits for it, then wakes it once
+    // a rule matches a request's whole body, history too: the most particular first
+    w.script(
+        e2e::say("clock `tap` woke you", "Tapped.")
+            + slow("a long job", 9000, "Done with the long job.")
+            + e2e::call(
+                "set a tap",
+                1,
+                "Clock__wait",
+                r#"{"name":"tap","after":"5s","note":"tap"}"#,
+            )
+            + e2e::say("set a tap", "Set."),
+    );
+    let _ = w.prompt("set a tap");
+    let _ = w.settle();
+    // set mid-turn, it starts counting at the first beat that finds main free
+    std::time::sleep(2s);
+    let _ = w.prompt("a long job");
+    std::test::assert(
+        noted(w, "tap fired while main was busy: held", 20),
+        "held while main works: " + w.notes("clock"),
+    );
+    std::test::assert(noted(w, "tap woke main", 20), "and given when it is free");
+
+    let _ = w.settle();
+
+    // busy note: said into the running turn, read before its next round
+    w.script(
+        e2e::say("clock `peek` woke you", "Seen mid-turn.")
+            + slow_call("a slow look", 9000, "Clock__list", "{}")
+            + e2e::call(
+                "set a peek",
+                1,
+                "Clock__wait",
+                r#"{"name":"peek","after":"5s","note":"peek","busy":"note"}"#,
+            )
+            + e2e::say("set a peek", "Set."),
+    );
+    let _ = w.prompt("set a peek");
+    let _ = w.settle();
+    std::time::sleep(2s);
+    let _ = w.prompt("a slow look");
+    std::test::assert(
+        noted(w, "peek fired while main was busy: said into turn", 20),
+        "said into the turn: " + w.notes("clock"),
+    );
+    let _ = w.settle();
+    std::test::assert(
+        len(w.request_having("clock `peek` woke you", "a slow look")) > 0,
+        "and read in the same turn, before its next round",
+    );
+    std::test::assert(
+        !w.notes("clock").contains("peek: the turn ended before it read the note"),
+        "with nothing left over",
+    );
+
+    // a turn that ends before another round never reads it: it goes as a wake
+    w.script(
+        e2e::say("clock `late` woke you", "Late, but seen.")
+            + slow("a quick answer", 9000, "Answered.")
+            + e2e::call(
+                "set a late",
+                1,
+                "Clock__wait",
+                r#"{"name":"late","after":"5s","note":"late","busy":"note"}"#,
+            )
+            + e2e::say("set a late", "Set."),
+    );
+    let _ = w.prompt("set a late");
+    let _ = w.settle();
+    std::time::sleep(2s);
+    let _ = w.prompt("a quick answer");
+    std::test::assert(
+        noted(w, "late: the turn ended before it read the note", 25),
+        "left over: " + w.notes("clock"),
+    );
+    std::test::assert(noted(w, "late woke main", 15), "and given as a wake");
+
+    let _ = w.settle();
+
+    // interrupt is the person's to set: a thread asking for it is refused
+    w.script(
+        e2e::call(
+            "ring loudly",
+            1,
+            "Clock__wait",
+            r#"{"name":"loud","after":"5s","busy":"interrupt"}"#,
+        )
+            + e2e::say("ring loudly", "Refused, then."),
+    );
+    let refused = w.prompt("ring loudly");
+    std::test::assert(
+        w.calls(refused).contains("Clock::wait:failed")
+            || w.calls(refused).contains("Clock::wait:refused"),
+        "a thread may not interrupt: " + w.calls(refused),
+    );
+    let _ = w.settle();
+
+    // set by the person, it stops the running turn and wakes at once
+    w.script(
+        e2e::say("clock `ring` woke you", "Rang.")
+            + slow("a long chore", 15000, "Done with the chore.")
+            + e2e::call(
+                "set a ring",
+                1,
+                "Clock__wait",
+                r#"{"name":"ring","after":"5s","note":"ring"}"#,
+            )
+            + e2e::say("set a ring", "Set."),
+    );
+    let _ = w.prompt("set a ring");
+    let _ = w.settle();
+    w.command("clock interrupt ring on");
+    std::test::assert(
+        noted(w, "you set the clock ring to interrupt", 10),
+        "the person lets it interrupt",
+    );
+    std::time::sleep(1s);
+    let chore = w.prompt("a long chore");
+    std::test::assert(
+        noted(w, "ring fired: interrupts turn", 20),
+        "it stops the running turn: " + w.notes("clock"),
+    );
+    std::test::assert(noted(w, "ring woke main", 20), "and wakes main once it has stopped");
+    std::test::assert(
+        w.turn_state(chore) != "done",
+        "the chore did not run to its end: " + w.turn_state(chore),
+    );
+}

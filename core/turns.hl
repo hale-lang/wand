@@ -232,6 +232,10 @@ fn default_tools(tools: Tools) {
     tools.push(
         Tool { name: "Status::entry", family: "status", about: "a goal, concern or initiative" },
     );
+    tools.push(Tool { name: "Clock::wait", family: "clock", about: "wake later, once" });
+    tools.push(Tool { name: "Clock::every", family: "clock", about: "wake again and again" });
+    tools.push(Tool { name: "Clock::cancel", family: "clock", about: "" });
+    tools.push(Tool { name: "Clock::list", family: "clock", about: "" });
 }
 
 /// Unset: a `Time` field that nothing has stamped yet.

@@ -181,7 +181,9 @@ fn history_main(session: Session, id: String, upto: Int) -> bounded[model::Turn;
     let mut out: bounded[model::Turn; 256] = [];
     let total = session.record.events.len();
     let c = session.record.conversations.get(session.record.index_of(id)) or core::Conversation { };
-    if c.compacted > 0 {
+    // a clock's wake that starts afresh holds its own turn and nothing before it
+    let fresh = session.fresh_conv == id && session.fresh_n == upto;
+    if c.compacted > 0 && !fresh {
         let summary = compact_summary(session, id, c.compacted);
         if len(summary) > 0 {
             out.push(model::Turn {
@@ -190,8 +192,8 @@ fn history_main(session: Session, id: String, upto: Int) -> bounded[model::Turn;
             }) or discard;
         }
     }
-    let from = earliest_kept(session, id, upto, c.compacted, true);
-    if from > 0 {
+    let from = if fresh { upto } else { earliest_kept(session, id, upto, c.compacted, true) };
+    if from > 0 && !fresh {
         out.push(model::Turn { role: "system", content: core::left_out(from) }) or discard;
     }
     let mut k = 0;

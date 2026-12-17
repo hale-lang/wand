@@ -1,0 +1,23 @@
+// The clock's hands. A thread's clocks are the session's to keep, so the
+// turn answers them itself (as it does the status hands) and the session
+// arms what they set; these receivers only declare the rows.
+
+locus Clock {
+    fn wait(req: ClockSet) -> ClockOut fallible(HandError) {
+        fail HandError { kind: "refused", reason: "the session keeps the clock" };
+    }
+
+    fn every(req: ClockSet) -> ClockOut fallible(HandError) {
+        fail HandError { kind: "refused", reason: "the session keeps the clock" };
+    }
+
+    fn cancel(req: ClockCancel) -> ClockOut fallible(HandError) {
+        fail HandError { kind: "refused", reason: "the session keeps the clock" };
+    }
+
+    fn list(req: ClockList) -> ClockOut fallible(HandError) {
+        fail HandError { kind: "refused", reason: "the session keeps the clock" };
+    }
+}
+
+const CLOCK_HANDS: String = "Clock::wait,Clock::every,Clock::cancel,Clock::list";
