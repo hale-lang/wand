@@ -826,7 +826,7 @@ alone; `Admin` and `Org` are each served over MCP on a port of their own
 Attached to an organization, the agent writes main's own concerns and
 initiatives on the chart too, as the position it acts as, through the
 toolchain's own verbs (`hale dna work concern`, `initiative`,
-`thought-drop`, `thoughts`, in toolchains after 0.46.0), which hold the
+`thought-drop`, `thoughts`, from toolchain v0.47.0), which hold the
 head, the login and the retries when the record moves; wand holds none of
 them. It reads the position's thoughts every half minute into a `chart`
 record: `org:chart` reads it in a hat and `chart/goals` wakes on it. The

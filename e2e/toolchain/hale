@@ -9,9 +9,10 @@ printf '%s\n' "$*" >> "$D/argv.log"
 [ "$1" = dna ] && [ "$2" = work ] || { echo "the stand-in knows only dna work" >&2; exit 5; }
 verb=$3
 shift 3
-text=""; id=""; rank=1
+text=""; id=""; rank=1; as_given=""
 while [ $# -gt 0 ]; do
   case $1 in
+    --as) as_given=$2; shift 2 ;;
     --text) text=$2; shift 2 ;;
     --id) id=$2; shift 2 ;;
     --rank) rank=$2; shift 2 ;;
@@ -32,6 +33,10 @@ case $verb in
     printf '{"verb": "%s", "request_id": "r%s", "state": "saved", "reason": "", "id": "t%s", "record_head": "h%s"}\n' "$verb" "$n" "$n" "$n"
     ;;
   thought-drop)
+    if [ -n "$as_given" ]; then
+      echo "hale dna work: \`thought-drop\` is yours, not a position's: it takes no --as" >&2
+      exit 5
+    fi
     if ! grep -q "^$id	" "$D/initiatives"; then
       printf '{"verb": "thought-drop", "request_id": "", "state": "refused", "reason": "no thought %s", "id": "", "record_head": "h0"}\n' "$id"
       exit 1
