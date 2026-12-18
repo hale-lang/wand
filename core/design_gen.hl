@@ -132,6 +132,11 @@ const DESIGN: String = """
     ./tui/tui                                          # a screen, and the agent it starts
     ```
 
+    Each program answers `--help` with how it is started and `--version` with
+    which build it is. The releases and nightlies say their tag and commit; a
+    build from source says `dev` unless `sh version.sh` stamped the checkout
+    first (`sh version.sh dev` puts the source back).
+
     `sh toolchain.sh --install` installs the pinned hale itself when
     `~/.hale/bin` (`$HALE_INSTALL/bin`) holds another, and changes nothing
     else. Any patches in `vendor-patches/` go over the fetched deps, as
@@ -1018,6 +1023,7 @@ const DESIGN: String = """
     .github/      the install action, ci, build-binaries, release and nightly
     install.sh    the binary installer (no toolchain needed)
     toolchain.sh  checks what building from source needs; --install takes the pinned hale
+    version.sh    stamps which build this is, for `--version`
     FRICTION.md   what the language or toolchain made awkward, and the shape
                   that worked; read before the next task
     ```

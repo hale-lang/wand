@@ -772,6 +772,7 @@ main locus Host {
 }
 
 fn main() {
+    core::answer_stock("wand-legs", core::legs_usage());
     let sp = core::load_layers();
     if std::env::arg(1) == "section" {
         std::process::exit(print_section(sp, std::env::arg(2)));

@@ -1,0 +1,47 @@
+// The stock answers: `--version` and `--help` say their piece and end. An
+// agent asked either registers nothing and reads no settings.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn asked(agent: String, root: String, args: String) -> core::Loaded {
+    return core::ran_within(
+        "sh\n-c\nXDG_CONFIG_HOME=\"$1/config\" WAND_AGENTS_DIR=\"$1/agents\" exec \"$0\" " + args
+            + "\n" + agent + "\n" + root,
+        root,
+        10,
+    );
+}
+
+fn main() {
+    let agent = e2e::binary("WAND_AGENT", "agent/agent");
+    let root = "/tmp/wand-e2e-cli-" + to_string(std::process::pid());
+    std::io::fs::mkdir(root) or discard;
+
+    let v = asked(agent, root, "--version");
+    std::test::assert(
+        len(v.why) == 0 && std::str::starts_with(v.text, "wand-agent ")
+            && !std::str::contains(v.text, "\n"),
+        "--version is one line naming the program and its build: " + v.text + v.why,
+    );
+    let short = asked(agent, root, "-V");
+    std::test::assert(short.text == v.text, "-V says the same: " + short.text + short.why);
+    let word = asked(agent, root, "version");
+    std::test::assert(word.text == v.text, "and so does the bare word: " + word.text + word.why);
+
+    let h = asked(agent, root, "--help");
+    std::test::assert(
+        len(h.why) == 0 && std::str::contains(h.text, "usage:")
+            && std::str::contains(h.text, "--workspace") && std::str::contains(h.text, "--version"),
+        "--help says how it is started: " + h.text + h.why,
+    );
+    let late = asked(agent, root, "--model some -h");
+    std::test::assert(
+        std::str::contains(late.text, "usage:"),
+        "-h after other flags is still a question, not a start: " + late.text + late.why,
+    );
+
+    std::test::assert(
+        !std::io::fs::file_exists(root + "/agents"),
+        "none of them registered an agent",
+    );
+}

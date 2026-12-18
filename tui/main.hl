@@ -1262,6 +1262,7 @@ fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
 }
 
 fn main() {
+    core::answer_stock("wand", core::screen_usage());
     let sp = core::load_layers();
     let root = core::agents_dir(sp.launch.agents_dir);
     let named = core::free_arg();

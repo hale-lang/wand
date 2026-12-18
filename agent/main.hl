@@ -513,6 +513,7 @@ main locus Agent {
 }
 
 fn main() {
+    core::answer_stock("wand-agent", core::agent_usage());
     let sp = core::load_layers();
     if std::env::arg(1) == "mcp-source" {
         // one read from a server the settings name, for a hat's `mcp:` source: the
