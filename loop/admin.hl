@@ -576,8 +576,9 @@ locus Admin {
     }
 
     fn models(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
-        // the roles' gateway, asked directly: id, contract and context per model
-        let ep = core::default_endpoint(core::load_settings());
+        // the roles' gateway, asked directly: id, contract and context per model. The
+        // agent's own settings, a `--config` record's among them, not the file's alone
+        let ep = core::default_endpoint(core::load_layers().settings);
         let m = model::Model {
             base: ep.base,
             key_slot: ep.key_slot,
