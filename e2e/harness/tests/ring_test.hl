@@ -1,0 +1,49 @@
+// The manage ring: a session started without it may not drive a wand agent
+// through that agent's MCP servers, whichever row it reaches for and
+// whatever its approve mode. Here the agent's own Control server stands in
+// for another wand's, named in its settings as any MCP server is.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "ring", manage: false };
+    let _ = w.new_session();
+    let mut s = w.settings();
+    s.approve = core::Approve::All; // everything short of a refusal runs
+    s.mcp.push(
+        core::McpServer { name: "other", url: w.control_url, token_file: w.token_file },
+    ) or discard;
+    w.use_settings(s);
+    std::time::sleep(2s); // the servers' tools are listed again
+
+    w.script(
+        e2e::call(
+            "steer it",
+            1,
+            "other__Desk__prompt",
+            r#"{"text":"a prompt from a session with no ring"}"#,
+        )
+            + e2e::call("steer it", 1, "other__Desk__settings_put", r#"{"settings":"{}"}"#)
+            + e2e::say("steer it", "It was refused."),
+    );
+    let before = w.conversation().turns;
+    let turn = w.prompt("steer it");
+    let _ = w.settle();
+    std::test::assert(
+        len(w.request_with("refused: Desk__prompt steers another wand agent")) > 0,
+        "a typed verb of another wand's Control is the manage ring's: " + w.calls(turn),
+    );
+    std::test::assert(
+        len(w.request_with("refused: Desk__settings_put steers another wand agent")) > 0,
+        "and so are its settings, written whole: " + w.calls(turn),
+    );
+    let _ = w.load();
+    std::test::assert(
+        w.conversation().turns == before + 1,
+        "the refused prompt started no turn of its own",
+    );
+    std::test::assert(
+        len(w.request_with("a prompt from a session with no ring")) > 0,
+        "it was asked, in the call",
+    );
+}

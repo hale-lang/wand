@@ -686,7 +686,7 @@ fn steps_from_json(array: String) -> String {
 // @unbounded: one Tool per admin row plus three, built once at startup
 @unbounded
 fn admin_tool_list(out: Tools, hands_list: Tools) {
-    let mut it = std::json::array_first(ADMIN_TOOLS_JSON);
+    let mut it = std::json::array_first(admin_thread_tools());
     while !it.done {
         let f = std::json::find_field_raw(it.element, "function");
         let name = hands::row_name(std::json::find_string_field(f, "name"));

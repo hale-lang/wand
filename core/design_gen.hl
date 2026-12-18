@@ -637,16 +637,22 @@ const DESIGN: String = """
     record; a person's screen has it, children and legs' agents are started
     without it (`--no-admin`). **Manage** is steering sessions other than your
     own and agents other than this one: `Admin::goal` and `Admin::plan_amend`
-    on another session, and the hands of another wand agent's admin or control
-    server reached over MCP. An agent has it only when started with
-    `--manage`; the agent a person's screen starts has it, since the person is
-    driving, and children never do. A call outside the ring comes back as a
-    refusal receipt and goes in the ledger like any other.
+    on another session, and another wand agent's MCP servers: every row of its
+    Admin and its Control (`Desk`) surface, and the writes of its Org surface
+    (a goal from above, an answer to its need). Reading who another agent is
+    (`Org::identity`, `Org::status`) steers nothing and needs no ring. An agent
+    has the ring only when started with `--manage`; the agent a person's
+    screen starts has it, since the person is driving, and children never do.
+    A call outside the ring comes back as a refusal receipt and goes in the
+    ledger like any other. A change of scope stays yours inside the ring too:
+    changing a scope setting, loosening a hand, or writing the settings whole,
+    on this agent or on another it steers, asks you whatever the approve mode.
 
-    **The same rows over MCP.** `wand-agent` also serves its two surfaces as
-    MCP servers on loopback, Admin at the `mcp` URL in its registry record and
-    Control (the Desk's command, the door every screen uses) at `mcp_control`,
-    under the same bearer as its hub: the token file beside the record. `tools/list`
+    **The same rows over MCP.** `wand-agent` also serves its surfaces as
+    MCP servers on loopback, Admin at the `mcp` URL in its registry record,
+    Control (the Desk's rows, the door every screen uses) at `mcp_control` and
+    Org at `mcp_org`, under the same bearer as its hub: the token file beside
+    the record. `tools/list`
     names a tool per row (`Desk__command`, `Admin__sessions`, `Admin__plan_amend`,
     …) with the row's schema, and `tools/call` goes through the same admission
     as the hub. An outside agent that speaks MCP can read a session's record,

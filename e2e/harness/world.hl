@@ -50,6 +50,10 @@ locus World {
         /// The hub a screen attaches to, `ws://127.0.0.1:<port>`.
         hub_url: String = "";
         token: String = "";
+        /// The file holding that bearer, as another wand's settings would name it.
+        token_file: String = "";
+        /// Whether the agent holds the manage ring (`--manage`), as a person's screen starts it.
+        manage: Bool = true;
         gateway: std::process::Child = std::process::Child { };
         agent: std::process::Child = std::process::Child { };
         record: core::Record = core::Record { };
@@ -107,7 +111,9 @@ locus World {
     /// The agent, started in the tree with every path it knows pointed into this world.
     fn start_agent() {
         let agent = std::process::spawn_with(
-            "sh\n-c\nexec \"$0\" --manage >/dev/null 2>&1\n" + binary("WAND_AGENT", "agent/agent"),
+            "sh\n-c\nexec \"$0\"" + (if self.manage { " --manage" } else { "" })
+                + " >/dev/null 2>&1\n"
+                + binary("WAND_AGENT", "agent/agent"),
             std::process::SpawnOptions {
                 cwd: self.tree,
                 env: f"XDG_CONFIG_HOME={self.root}/config\nXDG_DATA_HOME={self.root}/data\nWAND_USAGE_DIR={self.root}/usage\nWAND_AGENTS_DIR={self.root}/agents\nHALE_VAULT_DIR={self.root}/vault",
@@ -131,6 +137,7 @@ locus World {
                     self.control_url = r.mcp_control;
                     self.hub_url = r.hub;
                     self.token = (std::io::fs::read_file(r.token_file) or "").trim();
+                    self.token_file = r.token_file;
                 }
             }
         }

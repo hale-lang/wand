@@ -3,9 +3,10 @@
 // it knows nothing about. One contract at every edge. Upward, the agent says
 // who it is and what it holds, and takes goals and answers; downward, its
 // participants and the agents it started are its members, each with a
-// position and a record. Served over MCP and the hub, described like every
-// other surface, so anything that speaks MCP can treat a wand agent as a
-// member of its organization.
+// position and a record. Served over MCP on a port of its own (`mcp_org` in
+// the agent's record), described like every other surface, so anything that
+// speaks MCP can treat a wand agent as a member of its organization. A wand
+// session reaching another wand's Org needs the manage ring to write there.
 
 api Org {
     /// Who this agent is: its id, host, tree and parent, the position it works and its charter, and its members (the participants of its session and the agents it started), each with its position, how alive it is, and its record's bar.
