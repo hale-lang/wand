@@ -1,0 +1,41 @@
+// A headless agent started from one file: a spawn record (`--config`) that
+// carries its settings. The record's queries are the agent's own, though the
+// settings file holds none, so a clock may name one as its check; and its
+// first prompt, sent with no session opened, opens one under the launch's hat.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "config" };
+    w.write("state.txt", "up\n");
+    w.write_at(w.root + "/config/wand/hats/mon.md", "# The watch\nYou watch the metric.\n");
+    let mut s = w.settings(); // the file's, which holds no query
+    s.queries.push(core::Query { name: "metric", cmd: "cat state.txt" }) or discard;
+    w.restart_with(
+        core::Spawn { settings: s, has_settings: true, launch: core::Launch { hat: "mon" } },
+    );
+
+    w.script(
+        e2e::call(
+            "watch it",
+            1,
+            "Clock__every",
+            r#"{"name":"m","every":"5s","query":"metric","wake":"changed","note":"the metric"}"#,
+        )
+            + e2e::say("watch it", "Watching."),
+    );
+    let turn = w.first_prompt("watch it");
+    std::test::assert(w.conv == "c1", "the first prompt opened the first session: " + w.conv);
+    std::test::assert(
+        !std::io::fs::file_exists(w.tree + "/.wand/conversations/.jsonl"),
+        "and nothing was written to a record with no name",
+    );
+    std::test::assert(
+        w.request_with("watch it").contains("You watch the metric."),
+        "the session it opened wears the launch's hat",
+    );
+    std::test::assert(
+        w.calls(turn).contains("Clock::every:ok"),
+        "a clock names a query of the record's: " + w.calls(turn),
+    );
+}
