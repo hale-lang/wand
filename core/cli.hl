@@ -1,0 +1,115 @@
+// What every program of wand answers before it does anything else: which
+// build it is (`--version`) and how it is started (`--help`). Neither reads
+// the settings, registers an agent or opens a port.
+
+/// Which build this is. A build from the source says `dev`; `version.sh`
+/// stamps the releases, the nightlies and an install from a checkout with
+/// their tag and commit.
+const VERSION: String = "dev";
+
+/// Whether the arguments ask for `flag` (or its one-letter `short`) anywhere,
+/// or for the bare `word` first.
+fn stock_asked(flag: String, short: String, word: String) -> Bool {
+    if std::env::arg(1) == word {
+        return true;
+    }
+    let n = std::env::args_count();
+    let mut i = 1;
+    while i < n {
+        let a = std::env::arg(i);
+        if a == flag || a == short {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+/// Answer `--version` or `--help` and end; return when neither was asked.
+fn answer_stock(program: String, usage: String) {
+    if stock_asked("--version", "-V", "version") {
+        println(program + " " + VERSION);
+        std::process::exit(0);
+    }
+    if stock_asked("--help", "-h", "help") {
+        println(usage);
+        std::process::exit(0);
+    }
+}
+
+/// The flags an agent starts by, whichever program starts it. Each is the
+/// last word over the settings file and a `--config` record.
+fn agent_flags() -> String {
+    return "the model:\n"
+        + "  --backend <kind>         voice | openrouter | openai | ollama | lmstudio | vllm | llamacpp\n"
+        + "  --base <url>             the backend's address\n"
+        + "  --key-slot <slot>        the vault slot holding its key\n"
+        + "  --model <id>             the model the backend serves\n"
+        + "  --role <role>=<model>    one role's model, repeatable (do.standard=coder)\n"
+        + "the turn:\n"
+        + "  --approve ask|auto|all   which asks come to the person\n"
+        + "  --roots <dirs>           other trees the file hands may read, absolute, `;`-separated\n"
+        + "  --max-rounds <n>         rounds of tool calls one turn may run\n"
+        + "  --compact-at <percent>   summarize the history past this much of the window; 0 never\n"
+        + "  --parallel <n>           members of a stage that run at once under a goal\n"
+        + "the agent:\n"
+        + "  --config <file>          a spawn record: settings and launch together\n"
+        + "  --id <id>                its id in the registry\n"
+        + "  --workspace <dir>        the tree the hands act on; here when not given\n"
+        + "  --brief <text>           what to start on\n"
+        + "  --mode chat|goal         the brief is a prompt, or an objective a planner plans\n"
+        + "  --identity <who>         who it works as\n"
+        + "  --parent <id>            the agent that spawned it\n"
+        + "  --allow <hands>          the hands it may hold, comma-separated\n"
+        + "  --no-admin               hold no admin rows\n"
+        + "  --manage                 may steer other sessions and agents\n"
+        + "  --port <n>               the hub's port on loopback\n"
+        + "  --agents-dir <dir>       where agents register (WAND_AGENTS_DIR)\n"
+        + "the organization:\n"
+        + "  --launch-backend <b>     local | habitat: where its work comes from\n"
+        + "  --attach auto|on|off     whether a session shows on the organization's board\n"
+        + "  --as person:<name>       the person it acts as\n"
+        + "  --api <url>              the head's address (HALE_DNA_API)\n"
+        + "  --hale <path>            the toolchain's hale\n"
+        + "  --org <org>              the org, under habitat\n"
+        + "  --nerves <url>           the nerves to join\n"
+        + "  --nerves-slot <slot>     the vault slot of the nerves credential\n"
+        + "  --nerves-root <root>     the root of wand's subjects on the nerves\n";
+}
+
+/// The last lines of every help.
+fn stock_flags() -> String {
+    return "  -h, --help               this\n" + "  -V, --version            which build this is";
+}
+
+/// `wand --help`.
+fn screen_usage() -> String {
+    return "wand: the screen of a coding harness. It starts an agent of its own, or joins one.\n\n"
+        + "usage:\n"
+        + "  wand                     a new session in this tree\n"
+        + "  wand <session>           open that session\n"
+        + "  wand <agent>             join a registered agent; `:agents` on the screen lists them\n"
+        + "  wand --nerves <url> [<host>/<agent>]\n"
+        + "                           follow the agents of every host on an organism's nerves\n\n"
+        + agent_flags() + "\n" + stock_flags();
+}
+
+/// `wand-agent --help`.
+fn agent_usage() -> String {
+    return "wand-agent: the harness, headless. It registers, serves its hub and MCP servers on\n"
+        + "loopback, and works on a brief or waits for a screen.\n\n" + "usage:\n"
+        + "  wand-agent [flags]\n\n" + agent_flags() + "\n" + stock_flags();
+}
+
+/// `wand-legs --help`.
+fn legs_usage() -> String {
+    return "wand-legs: a host's legs. It claims an organization's work and starts an agent on each claim.\n\n"
+        + "usage:\n" + "  wand-legs [flags]\n\n" + "the legs:\n"
+        + "  --positions <list>       the positions it claims for, comma-separated (position:<name>)\n"
+        + "  --operator person:<name> who it acts for: every position in their subtree of the chart\n"
+        + "  --subtree <positions>    the subtree's roots; every position the operator holds when not given\n"
+        + "  --delegate-slot <slot>   the vault slot of the person's delegate key\n"
+        + "  --tree <dir>             the organism's tree on this host\n"
+        + "  --poll <seconds>         between asks for work\n"
+        + "  --ttl <seconds>          a claim's lease\n" + agent_flags() + "\n" + stock_flags();
+}

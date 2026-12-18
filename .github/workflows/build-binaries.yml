@@ -50,6 +50,7 @@ jobs:
         # SIGILL on one without it. portable is x86-64-v3 (AVX2) on x86_64,
         # generic on arm64
         run: |
+          sh version.sh "${{ inputs.version }}"
           hale build --target-cpu portable ./agent
           hale build --target-cpu portable ./tui
           hale build --target-cpu portable ./legs
