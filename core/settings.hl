@@ -1271,6 +1271,7 @@ fn copy_settings(s: Settings) -> Settings {
             args: std::json::Value::parse(q.args.text) or std::json::Value::null(),
             resource: q.resource,
             cmd: q.cmd,
+            key: q.key,
             into: Into::parse(Into::name(q.into)),
             refresh: Refresh::parse(Refresh::name(q.refresh)),
             max_chars: q.max_chars,

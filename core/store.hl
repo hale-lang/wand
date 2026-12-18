@@ -53,6 +53,19 @@ locus FileStore {
         return self.base + "/" + key;
     }
 
+    /// The directory a key is in, made when it is not there: `keys/` the
+    /// first time a key is written.
+    fn make_room(key: String) {
+        let cut = std::str::last_index_of(key, "/");
+        if cut <= 0 {
+            return;
+        }
+        let dir = self.base + "/" + key[0..cut];
+        if !std::io::fs::file_exists(dir) {
+            std::io::fs::mkdir(dir) or discard;
+        }
+    }
+
     fn has(key: String) -> Bool {
         return std::io::fs::file_exists(self.path(key));
     }
@@ -63,6 +76,7 @@ locus FileStore {
 
     fn write(key: String, text: String) -> String {
         // whole or not at all: a reader never sees half a value
+        self.make_room(key);
         let path = self.path(key);
         std::io::fs::write_file(path + ".new", text) or {
             return "cannot write " + path + ": " + err.kind;
@@ -74,6 +88,7 @@ locus FileStore {
     }
 
     fn append(key: String, line: String) -> String {
+        self.make_room(key);
         let path = self.path(key);
         std::io::fs::write_file_append(path, line + "\n") or {
             return "cannot write " + path + ": " + err.kind;

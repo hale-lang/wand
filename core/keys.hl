@@ -1,0 +1,76 @@
+// Keys: words a thread keeps past its turn. A key is one named text the
+// tree's store holds (`keys/<name>`), written by `Keys::set` and read back
+// into a prompt by a query of the person's that names it (`"key": "<name>"`),
+// a hat's `{query}`. So a thread changes what it is told next turn by
+// writing the key its hat reads: its mind, kept outside the thread, past
+// compaction, a fresh wake and a move to another machine.
+//
+// The person owns where a key is read: a query is theirs, in their
+// settings. A thread changes a key's words and never where they land, and
+// words grant nothing: the hands and the scope stay the settings'.
+
+/// The most a key holds, in characters.
+const KEY_MAX: Int = 4000;
+
+/// Where the store keeps a key.
+fn key_place(name: String) -> String {
+    return "keys/" + name;
+}
+
+/// Why a name is not a key's, or "": one word of letters, digits, `-` and `_`.
+fn key_name_refusal(name: String) -> String {
+    if len(name) == 0 || len(name) > 64 {
+        return "a key has a name: one word, at most 64 characters";
+    }
+    let mut i = 0;
+    while i < len(name) {
+        let c = name[i..(i + 1)];
+        let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")
+            || c == "-" || c == "_";
+        if !ok {
+            return "a key's name is letters, digits, `-` and `_`: `" + name + "` is not";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+/// Why a key cannot be written as asked, or "".
+fn key_refusal(name: String, text: String) -> String {
+    let why = key_name_refusal(name);
+    if len(why) > 0 {
+        return why;
+    }
+    if len(text) > KEY_MAX {
+        return "a key holds at most " + to_string(KEY_MAX) + " characters; this is "
+            + to_string(len(text)) + ": keep what matters";
+    }
+    return "";
+}
+
+/// What a tree's key holds; "" for nothing.
+fn key_text(root: String, name: String) -> String {
+    if len(key_name_refusal(name)) > 0 {
+        return "";
+    }
+    return kept(root + "/.wand", key_place(name));
+}
+
+/// Write a tree's key, "" clearing it. What it held before, or why it was not written.
+fn key_write(root: String, name: String, text: String) -> Loaded {
+    let why = key_refusal(name, text);
+    if len(why) > 0 {
+        return Loaded { why: why };
+    }
+    let base = root + "/.wand";
+    let was = kept(base, key_place(name));
+    let failed = if len(text) == 0 {
+        unkeep(base, key_place(name))
+    } else {
+        keep(base, key_place(name), text)
+    };
+    if len(failed) > 0 {
+        return Loaded { why: failed };
+    }
+    return Loaded { text: was };
+}

@@ -366,6 +366,30 @@ const TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Keys__set",
+          "description": "Keep words past this turn under a key, replacing what it held: where your prompt reads\nthat key, this is what you are told from your next turn on. Notes to your later self,\na standing decision, what you learned; not a log.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The key's name: one word of letters, digits, `-` and `_`."
+              },
+              "text": {
+                "type": "string",
+                "description": "What it holds from now on, whole, at most 4000 characters; \"\" clears it."
+              }
+            },
+            "required": [
+              "key"
+            ],
+            "description": "A key: words of yours kept past this turn. Where the person's settings read a key into\nyour prompt, what you write here is what you are told from your next turn on."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Ops__exec",
           "description": "A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the\nrepo). Not for reading, listing or searching files, git status or diff, or the toolchain: those calls are\nrefused and redirected to the typed hand. `intent` (one sentence, why), `command` (as `sh -c` runs it),\noptional `timeout` seconds. The ops position may run it, rewrite it, ask the person, or refuse.",
           "parameters": {

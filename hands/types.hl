@@ -326,3 +326,17 @@ type ClockOut {
     /// What was set, stopped or listed, in lines.
     text: String = "";
 }
+
+/// A key: words of yours kept past this turn. Where the person's settings read a key into
+/// your prompt, what you write here is what you are told from your next turn on.
+type KeySet {
+    /// The key's name: one word of letters, digits, `-` and `_`.
+    key: String;
+    /// What it holds from now on, whole, at most 4000 characters; "" clears it.
+    text: String = "";
+}
+
+type KeyOut {
+    /// What was kept, and what the key held before.
+    text: String = "";
+}

@@ -848,7 +848,10 @@ locus Worker {
         if name.starts_with("Clock::") {
             return self.clock_gate(m, a, name, args);
         }
-        if name.starts_with("Work::") || name.starts_with("Status::") {
+        if name.starts_with("Work::")
+            || name.starts_with("Status::")
+            || name.starts_with("Keys::")
+        {
             // a verdict, or a thread's word about itself, runs nothing: there is nothing to judge
             return Gate { allow: core::Allow::Off, args: args };
         }
@@ -912,6 +915,9 @@ locus Worker {
         }
         if name.starts_with("Clock::") {
             return Performed { r: self.clocked(name, args) };
+        }
+        if name.starts_with("Keys::") {
+            return Performed { r: self.keyed(args) };
         }
         let server = mcp_server_of(a.mcp, wire);
         let tool = std::str::trim_prefix(wire, server.name + "__");
@@ -1066,6 +1072,36 @@ locus Worker {
         }
         self.a.status = e.status;
         return hands::Receipt { ok: true, content: core::declared_json(d, e) };
+    }
+
+    /// The key's hand, answered here: the tree's store keeps what it wrote,
+    /// and the receipt says what the key held before, so nothing is
+    /// overwritten unseen.
+    fn keyed(args: String) -> hands::Receipt {
+        let req = hands::KeySet::api_decode(args) or {
+            return hands::Receipt {
+                ok: false,
+                content: "malformed: Keys::set takes `key` and `text`: " + err.kind,
+            };
+        };
+        let name = std::str::trim(req.key);
+        let got = core::key_write(self.a.root, name, req.text);
+        if len(got.why) > 0 {
+            return hands::Receipt { ok: false, content: "refused: " + got.why };
+        }
+        let was = if len(got.text) > 0 {
+            "; it held: " + core::head_text(got.text, 400)
+        } else {
+            "; it held nothing"
+        };
+        return hands::Receipt {
+            ok: true,
+            content: if len(req.text) == 0 {
+                "cleared the key " + name + was
+            } else {
+                "kept " + to_string(len(req.text)) + " characters under the key " + name + was
+            },
+        };
     }
 
     /// A clock's call, answered here as the session will keep it: a clock set
