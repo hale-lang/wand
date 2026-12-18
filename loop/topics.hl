@@ -60,6 +60,9 @@ type StreamAsk {
     max_rounds: Int = 40;
     /// The MCP servers whose tools the thread may call, as JSON (servers_json).
     mcp: String = "";
+    /// The queries the session's settings hold, by name, space-joined: what a
+    /// clock may name as its check.
+    queries: String = "";
     /// The gateway's `prompt_cache_key` for this thread of the conversation.
     cache_key: String = "";
     /// Which thread asks: main | planner | guard

@@ -1108,7 +1108,8 @@ locus Worker {
         if len(why) > 0 {
             return hands::Receipt { ok: false, content: "refused: " + why };
         }
-        if len(s.query) > 0 && len(core::query_named(core::load_settings(), s.query).name) == 0 {
+        // the session's own settings, a `--config` record's among them, not the file's alone
+        if len(s.query) > 0 && !core::hands_name_in(a.queries, s.query) {
             return hands::Receipt {
                 ok: false,
                 content: "refused: no query named " + s.query + " in the settings",

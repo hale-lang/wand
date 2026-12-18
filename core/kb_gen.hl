@@ -292,7 +292,7 @@ const KB_JSON: String = """
      {
       "topic": "module/core/queries.hl",
       "title": "module core/queries.hl",
-      "text": "Queries: named, deterministic fetches the settings keep (`queries`). A hat\nnames one as `{name}` in its text, and it runs as the hat is worn; a clock\nmay run one as its check. A query is the person's, written in their\nsettings, so it runs without asking.\n\n\"queries\": {\n\"alerts\": {\"mcp\": \"merlin\", \"tool\": \"search\",\n\"args\": {\"query\": \"level:error\", \"window\": \"5m\"}, \"refresh\": \"every_turn\"},\n\"fresh_main\": {\"cmd\": \"git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD\",\n\"into\": \"workspace\", \"timeout\": \"2m\"}\n}\n\nDeclares: Into, Refresh, Query, QUERY_MAX_S, query_named, query_refusal, run_query, query_cut, queries_named_in, QuerySource"
+      "text": "Queries: named, deterministic fetches the settings keep (`queries`). A hat\nnames one as `{name}` in its text, and it runs as the hat is worn; a clock\nmay run one as its check. A query is the person's, written in their\nsettings, so it runs without asking.\n\n\"queries\": {\n\"alerts\": {\"mcp\": \"merlin\", \"tool\": \"search\",\n\"args\": {\"query\": \"level:error\", \"window\": \"5m\"}, \"refresh\": \"every_turn\"},\n\"fresh_main\": {\"cmd\": \"git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD\",\n\"into\": \"workspace\", \"timeout\": \"2m\"}\n}\n\nDeclares: Into, Refresh, Query, QUERY_MAX_S, query_named, query_names, query_refusal, run_query, query_cut, queries_named_in, QuerySource"
      },
      {
       "topic": "module/core/record.hl",

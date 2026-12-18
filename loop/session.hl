@@ -129,11 +129,21 @@ locus Session {
         let (verb, rest) = std::str::cut(std::str::trim(a.text), " ") or {
             (std::str::trim(a.text), "")
         };
-        let conv = self.current;
         let asked = core::desk_verb(verb);
-        if (asked == core::DeskVerb::Prompt || asked == core::DeskVerb::Goal)
-            && len(std::str::trim(rest)) > 0
-        {
+        let works = (asked == core::DeskVerb::Prompt || asked == core::DeskVerb::Goal)
+            && len(std::str::trim(rest)) > 0;
+        if works && len(self.current) == 0 {
+            // an agent started with no brief, and its first word comes with no
+            // session open: it opens one as a brief would, under the launch's
+            // name and hat, so the turn has a record to be written in
+            let l = core::load_layers().launch;
+            self.new_conversation("", std::str::trim(l.session));
+            if len(std::str::trim(l.hat)) > 0 {
+                hat_command(self, self.current, std::str::trim(l.hat));
+            }
+        }
+        let conv = self.current;
+        if works {
             // a shared host caps the turns running at once across its agents
             let h = core::load_host();
             if h.max_turns > 0 {

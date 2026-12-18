@@ -339,6 +339,7 @@ fn ask_thread(session: Session,
         max_tokens: session.settings.max_tokens,
         max_rounds: session.settings.max_rounds,
         mcp: servers_json(session.settings.mcp),
+        queries: core::query_names(session.settings),
         tools: offered_tools(
             purpose,
             role,

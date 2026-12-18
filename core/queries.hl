@@ -65,6 +65,17 @@ fn query_named(s: Settings, name: String) -> Query {
     return Query { };
 }
 
+/// The names of the queries the settings hold, space-joined (a name is one word).
+fn query_names(s: Settings) -> String {
+    let mut out = "";
+    for q in s.queries {
+        if len(q.name) > 0 {
+            out = out + (if len(out) > 0 { " " } else { "" }) + q.name;
+        }
+    }
+    return out;
+}
+
 /// Why a query cannot run as written, or "".
 fn query_refusal(q: Query) -> String {
     if len(q.name) == 0

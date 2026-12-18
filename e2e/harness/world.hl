@@ -54,6 +54,8 @@ locus World {
         token_file: String = "";
         /// Whether the agent holds the manage ring (`--manage`), as a person's screen starts it.
         manage: Bool = true;
+        /// The spawn record the agent is started by (`--config`); "" starts it by the settings file alone.
+        config: String = "";
         gateway: std::process::Child = std::process::Child { };
         agent: std::process::Child = std::process::Child { };
         record: core::Record = core::Record { };
@@ -112,8 +114,10 @@ locus World {
     fn start_agent() {
         let agent = std::process::spawn_with(
             "sh\n-c\nexec \"$0\"" + (if self.manage { " --manage" } else { "" })
+                + (if len(self.config) > 0 { " --config \"$1\"" } else { "" })
                 + " >/dev/null 2>&1\n"
-                + binary("WAND_AGENT", "agent/agent"),
+                + binary("WAND_AGENT", "agent/agent")
+                + (if len(self.config) > 0 { "\n" + self.config } else { "" }),
             std::process::SpawnOptions {
                 cwd: self.tree,
                 env: f"XDG_CONFIG_HOME={self.root}/config\nXDG_DATA_HOME={self.root}/data\nWAND_USAGE_DIR={self.root}/usage\nWAND_AGENTS_DIR={self.root}/agents\nHALE_VAULT_DIR={self.root}/vault",
@@ -165,6 +169,15 @@ locus World {
     fn restart() {
         std::process::kill(self.agent) or discard;
         self.start_agent();
+    }
+
+    /// The same world, a new agent started by a spawn record (`--config`), as
+    /// a headless deployment starts one from a single file.
+    fn restart_with(record: core::Spawn) {
+        self.config = self.root + "/spawn.json";
+        self.write_at(self.config, core::Spawn::api_encode(record));
+        self.conv = "";
+        self.restart();
     }
 
     /// The agent's id in this world's registry.
@@ -403,6 +416,29 @@ locus World {
             self.record.turn_count(self.conv) > before,
             "no turn started for: " + text,
         );
+        return self.settle();
+    }
+
+    /// A prompt sent with no session opened, as a headless agent's first word:
+    /// the session it opens is the one in hand from here. The turn's number.
+    fn first_prompt(text: String) -> Int {
+        let before = self.load();
+        self.conv = "";
+        self.command("prompt " + text);
+        let mut tries = 0;
+        while tries < 200 && self.load() == before {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        std::test::assert(self.load() > before, "the first prompt opened no session");
+        self.conv = self.record.most_recent();
+        tries = 0;
+        while tries < 200 && self.record.turn_count(self.conv) == 0 {
+            std::time::sleep(50ms);
+            let _ = self.load();
+            tries = tries + 1;
+        }
+        std::test::assert(self.record.turn_count(self.conv) > 0, "no turn started for: " + text);
         return self.settle();
     }
 
