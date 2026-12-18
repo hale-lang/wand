@@ -41,8 +41,14 @@ fn conversations_dir() -> String {
     return wand_dir() + "/conversations";
 }
 
-fn conversation_path(id: String) -> String {
-    return conversations_dir() + "/" + id + ".jsonl";
+/// A session's record in the store: a key under the tree's `.wand`.
+fn conversation_key(id: String) -> String {
+    return "conversations/" + id + ".jsonl";
+}
+
+/// Whether a session of this tree has a record.
+fn conversation_kept(id: String) -> Bool {
+    return kept_has(wand_dir(), conversation_key(id));
 }
 
 /// Make `.wand/conversations/` and the `.gitignore` that hides `.wand/`.
@@ -83,25 +89,14 @@ fn ensure_wand_dir() -> String {
 
 /// Append one row to a conversation's file; "" when written, else why not.
 fn append_row(id: String, row: Row) -> String {
-    std::io::fs::write_file_append(conversation_path(id), Row::api_encode(row) + "\n") or {
-        return "cannot write " + conversation_path(id) + ": " + err.kind;
-    };
-    return "";
+    return keep_line(wand_dir(), conversation_key(id), Row::api_encode(row));
 }
 
 /// The ids with a file, from the directory's names.
 /// The ids of every session stored under a tree's `.wand`.
 fn stored_conversation_ids(base: String) -> bounded[String; 512] {
     let mut out: bounded[String; 512] = [];
-    let dir = base + "/conversations";
-    if !std::io::fs::file_exists(dir) {
-        return out;
-    }
-    let n = std::io::fs::list_dir_count(dir) or 0;
-    let mut i = 0;
-    while i < n {
-        let name = std::io::fs::list_dir_at(dir, i) or "";
-        i = i + 1;
+    for name in kept_names(base, "conversations").names {
         if !std::str::ends_with(name, ".jsonl") {
             continue;
         }
@@ -143,7 +138,7 @@ fn sorted_ids(ids: bounded[String; 512]) -> bounded[String; 512] {
 
 /// A conversation's file, whole; "" when there is none.
 fn read_conversation(base: String, id: String) -> String {
-    return std::io::fs::read_file(base + "/conversations/" + id + ".jsonl") or "";
+    return kept(base, conversation_key(id));
 }
 
 /// The number in an id like `c12`; 0 when it is not that shape.
@@ -153,10 +148,5 @@ fn id_number(id: String) -> Int {
 
 /// Remove a conversation's file; "" when gone, else why not.
 fn remove_conversation(id: String) -> String {
-    let path = conversation_path(id);
-    if !std::io::fs::file_exists(path) {
-        return "";
-    }
-    std::io::fs::unlink(path) or { return "cannot remove " + path + ": " + err.kind; };
-    return "";
+    return unkeep(wand_dir(), conversation_key(id));
 }

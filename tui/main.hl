@@ -479,7 +479,7 @@ locus Wand {
         self.host_convs.clear();
         self.host_order.clear();
         for tree in core::host_trees(self.agents_root, self.workspace) {
-            for id in core::stored_conversation_ids(tree + "/.self") {
+            for id in core::stored_conversation_ids(tree + "/.wand") {
                 let c = core::host_conv(tree, id);
                 if len(c.id) > 0 {
                     self.host_convs.push(c);

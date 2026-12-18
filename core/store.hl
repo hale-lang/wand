@@ -1,0 +1,225 @@
+// The store: where a tree's durable state is kept, behind one seam. What an
+// agent cannot make again goes through it: the sessions' records, a log of
+// rows each, and the clocks, one value written whole. What only this
+// process on this machine needs (the mailboxes under `.wand/`, a check's
+// output, the model client's dumps) stays plain files and never comes here.
+//
+// A key is a path under the tree's `.wand`: `conversations/c4.jsonl`,
+// `clocks.json`. Which store serves is one word, the place (`WAND_STORE`);
+// with none it is the files under `.wand`, as it has always been.
+
+/// A store of keyed text.
+interface Store {
+    /// Whether this store is the one a place names.
+    fn serves(place: String) -> Bool;
+    /// Whether a key holds anything.
+    fn has(key: String) -> Bool;
+    /// A value whole; "" when there is none.
+    fn read(key: String) -> String;
+    /// A value written whole, over what was there; "" when written, else why not.
+    fn write(key: String, text: String) -> String;
+    /// One line added to a log; "" when written, else why not.
+    fn append(key: String, line: String) -> String;
+    /// The last names of the keys under a directory, in no order.
+    fn names(dir: String) -> Names;
+    /// A value removed; "" when it is gone, else why not.
+    fn remove(key: String) -> String;
+}
+
+/// The names a store listed.
+type Names {
+    names: bounded[String; 512];
+}
+
+/// Where the tree's state is kept: `WAND_STORE`, "" for the files under `.wand`.
+fn store_place() -> String {
+    if std::env::var_exists("WAND_STORE") {
+        return std::str::trim(std::env::var("WAND_STORE"));
+    }
+    return "";
+}
+
+/// The files under a tree's `.wand`: a key is a path there.
+locus FileStore {
+    params {
+        base: String = ".wand";
+    }
+
+    fn serves(place: String) -> Bool {
+        return len(place) == 0 || place == "file";
+    }
+
+    fn path(key: String) -> String {
+        return self.base + "/" + key;
+    }
+
+    fn has(key: String) -> Bool {
+        return std::io::fs::file_exists(self.path(key));
+    }
+
+    fn read(key: String) -> String {
+        return std::io::fs::read_file(self.path(key)) or "";
+    }
+
+    fn write(key: String, text: String) -> String {
+        // whole or not at all: a reader never sees half a value
+        let path = self.path(key);
+        std::io::fs::write_file(path + ".new", text) or {
+            return "cannot write " + path + ": " + err.kind;
+        };
+        std::io::fs::rename(path + ".new", path) or {
+            return "cannot write " + path + ": " + err.kind;
+        };
+        return "";
+    }
+
+    fn append(key: String, line: String) -> String {
+        let path = self.path(key);
+        std::io::fs::write_file_append(path, line + "\n") or {
+            return "cannot write " + path + ": " + err.kind;
+        };
+        return "";
+    }
+
+    fn names(dir: String) -> Names {
+        let mut out = Names { };
+        let path = self.path(dir);
+        if !std::io::fs::file_exists(path) {
+            return out;
+        }
+        let n = std::io::fs::list_dir_count(path) or 0;
+        let mut i = 0;
+        while i < n {
+            let name = std::io::fs::list_dir_at(path, i) or "";
+            i = i + 1;
+            if len(name) > 0 {
+                out.names.push(name) or { break; };
+            }
+        }
+        return out;
+    }
+
+    fn remove(key: String) -> String {
+        let path = self.path(key);
+        if !std::io::fs::file_exists(path) {
+            return "";
+        }
+        std::io::fs::unlink(path) or { return "cannot remove " + path + ": " + err.kind; };
+        return "";
+    }
+}
+
+/// Every store this program knows, and the one the place names. `base` is
+/// the tree's `.wand`, which the files are under.
+locus Stores {
+    params {
+        base: String = ".wand";
+        place: String = store_place();
+        file: FileStore = FileStore { base: self.base };
+    }
+
+    /// Why nothing can be kept, when no store serves the place.
+    fn unserved() -> String {
+        return "no store serves `" + self.place
+            + "` (WAND_STORE): leave it unset for the files under .wand";
+    }
+
+    fn has(key: String) -> Bool {
+        let all: [Store; 1] = [self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.has(key);
+            }
+        }
+        return false;
+    }
+
+    fn read(key: String) -> String {
+        let all: [Store; 1] = [self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.read(key);
+            }
+        }
+        return "";
+    }
+
+    fn write(key: String, text: String) -> String {
+        let all: [Store; 1] = [self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.write(key, text);
+            }
+        }
+        return self.unserved();
+    }
+
+    fn append(key: String, line: String) -> String {
+        let all: [Store; 1] = [self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.append(key, line);
+            }
+        }
+        return self.unserved();
+    }
+
+    fn names(dir: String) -> Names {
+        let all: [Store; 1] = [self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.names(dir);
+            }
+        }
+        return Names { };
+    }
+
+    fn remove(key: String) -> String {
+        let all: [Store; 1] = [self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.remove(key);
+            }
+        }
+        return self.unserved();
+    }
+}
+
+// What the rest of the program calls: a tree's `.wand`, a key, and no word
+// of which store answers.
+
+/// Whether a tree keeps anything under a key.
+fn kept_has(base: String, key: String) -> Bool {
+    let stores = Stores { base: base };
+    return stores.has(key);
+}
+
+/// What a tree keeps under a key, whole; "" for nothing.
+fn kept(base: String, key: String) -> String {
+    let stores = Stores { base: base };
+    return stores.read(key);
+}
+
+/// Keep a value whole under a key; "" when kept, else why not.
+fn keep(base: String, key: String, text: String) -> String {
+    let stores = Stores { base: base };
+    return stores.write(key, text);
+}
+
+/// Add a line to the log under a key; "" when kept, else why not.
+fn keep_line(base: String, key: String, line: String) -> String {
+    let stores = Stores { base: base };
+    return stores.append(key, line);
+}
+
+/// The last names of the keys a tree keeps under a directory.
+fn kept_names(base: String, dir: String) -> Names {
+    let stores = Stores { base: base };
+    return stores.names(dir);
+}
+
+/// Let go of what is kept under a key; "" when gone, else why not.
+fn unkeep(base: String, key: String) -> String {
+    let stores = Stores { base: base };
+    return stores.remove(key);
+}

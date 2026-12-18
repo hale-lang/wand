@@ -92,6 +92,58 @@ fn ensure_agent_dir(root: String, id: String) -> String {
     return "";
 }
 
+/// Take an id on this host: one agent to an id at a time. "" when the id is
+/// this process's, else why it is not. The hold is a directory under the
+/// agent's own, made in one step, so of two that start at once one is
+/// refused; the pid kept in it says whether its holder is still there, and
+/// a hold whose holder is gone is taken over.
+fn take_id(root: String, id: String) -> String {
+    let held = agent_dir(root, id) + "/held";
+    let me = std::process::pid();
+    let mut tries = 0;
+    while tries < 2 {
+        tries = tries + 1;
+        let mut made = true;
+        std::io::fs::mkdir(held) or { made = false; };
+        if made {
+            std::io::fs::write_file(held + "/pid", to_string(me)) or {
+                return "cannot hold the id " + id + ": " + err.kind;
+            };
+            return "";
+        }
+        let mut pid = holder_pid(held);
+        if pid == 0 {
+            // a holder between making the hold and signing it: give it a moment
+            std::time::sleep(300ms);
+            pid = holder_pid(held);
+        }
+        if pid == me {
+            return "";
+        }
+        if pid > 0 && alive(AgentRecord { pid: pid }) {
+            return "agent " + id + " is running here already (pid " + to_string(pid)
+                + "): one agent to an id; `wand " + id
+                + "` joins it, or start this one under another id";
+        }
+        // its holder is gone
+        std::process::run("rm\n-rf\n" + held) or discard;
+    }
+    return "the id " + id + " was taken by another agent starting at the same moment";
+}
+
+/// The pid a hold names; 0 when it names none yet.
+fn holder_pid(held: String) -> Int {
+    return std::str::parse_int(std::str::trim(std::io::fs::read_file(held + "/pid") or "")) or 0;
+}
+
+/// Let an id go as its agent ends, if this process holds it.
+fn release_id(root: String, id: String) {
+    let held = agent_dir(root, id) + "/held";
+    if holder_pid(held) == std::process::pid() {
+        std::process::run("rm\n-rf\n" + held) or discard;
+    }
+}
+
 /// Write the record whole; "" when written, else why not.
 fn write_record(root: String, r: AgentRecord) -> String {
     let path = record_path(root, r.id);

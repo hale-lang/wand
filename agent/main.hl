@@ -327,6 +327,7 @@ locus Registrar {
             ended.records.push(core::status_ended(st, core::clock())) or { break; };
         }
         let _ = core::write_status_book(self.root, self.record.id, ended);
+        core::release_id(self.root, self.record.id);
     }
 }
 
@@ -542,6 +543,12 @@ fn main() {
     if len(why) > 0 {
         println(why);
         std::process::exit(2);
+    }
+    // one agent to an id: a second start on a live id is refused, never a takeover
+    let held = core::take_id(root, id);
+    if len(held) > 0 {
+        println(held);
+        std::process::exit(3);
     }
     let workspace = core::real_cwd();
     let token = core::fresh_token();

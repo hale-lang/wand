@@ -1,0 +1,66 @@
+// The store's seam, as the files under a tree's `.wand` answer it: a value
+// kept whole, a log kept a line at a time, the names under a directory, and
+// a place no store serves refused rather than written somewhere else.
+import ".." as core;
+
+fn main() {
+    let base = "/tmp/wand-store-test-" + to_string(std::process::pid());
+    std::process::run("rm\n-rf\n" + base) or discard;
+    std::io::fs::mkdir(base) or discard;
+    std::io::fs::mkdir(base + "/conversations") or discard;
+
+    std::test::assert(!core::kept_has(base, "clocks.json"), "nothing is kept yet");
+    std::test::assert_eq_str(core::kept(base, "clocks.json"), "", "and nothing reads as empty");
+    std::test::assert_eq_str(core::keep(base, "clocks.json", "{\"a\":1}"), "", "a value is kept");
+    std::test::assert_eq_str(core::keep(base, "clocks.json", "{\"a\":2}"), "", "and kept again");
+    std::test::assert_eq_str(core::kept(base, "clocks.json"), "{\"a\":2}", "whole, the last one");
+    std::test::assert(
+        !std::io::fs::file_exists(base + "/clocks.json.new"),
+        "written in one step, nothing left beside it",
+    );
+
+    std::test::assert_eq_str(core::keep_line(base, "conversations/c1.jsonl", "one"), "", "a line");
+    std::test::assert_eq_str(core::keep_line(base, "conversations/c1.jsonl", "two"), "", "another");
+    std::test::assert_eq_str(
+        core::kept(base, "conversations/c1.jsonl"),
+        "one\ntwo\n",
+        "a log keeps its lines in order",
+    );
+    let _ = core::keep_line(base, "conversations/c2.jsonl", "x");
+    let _ = core::keep_line(base, "conversations/c10.jsonl", "x");
+    let ids = core::stored_conversation_ids(base);
+    std::test::assert(
+        ids.count() == 3 && (ids.at(0) or "") == "c1" && (ids.at(1) or "") == "c2"
+            && (ids.at(2) or "") == "c10",
+        "the sessions a tree keeps, in their order",
+    );
+    std::test::assert_eq_str(
+        core::read_conversation(base, "c1"),
+        "one\ntwo\n",
+        "a session's record",
+    );
+
+    std::test::assert_eq_str(core::unkeep(base, "conversations/c2.jsonl"), "", "one let go");
+    std::test::assert_eq_str(
+        core::unkeep(base, "conversations/c2.jsonl"),
+        "",
+        "and again, gone already",
+    );
+    std::test::assert(!core::kept_has(base, "conversations/c2.jsonl"), "it is gone");
+    std::test::assert_eq_int(core::stored_conversation_ids(base).count(), 2, "two are left");
+
+    // a place no store serves: refused, never the files by default
+    let elsewhere = core::Stores { base: base, place: "elsewhere://x" };
+    std::test::assert(
+        elsewhere.write("clocks.json", "{}").contains("no store serves")
+            && elsewhere.append("conversations/c1.jsonl", "three").contains("no store serves"),
+        "a place nobody serves keeps nothing",
+    );
+    std::test::assert_eq_str(
+        core::kept(base, "clocks.json"),
+        "{\"a\":2}",
+        "and the files are as they were",
+    );
+
+    std::process::run("rm\n-rf\n" + base) or discard;
+}
