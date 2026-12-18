@@ -61,7 +61,7 @@ fn offered_tools(
     if purpose == model::Purpose::Admin {
         if admin_allowed {
             return hands::tools_json_merge(
-                core::ADMIN_TOOLS_JSON,
+                core::admin_thread_tools(),
                 hands::tools_json_only(core::ADMIN_READS),
             );
         }

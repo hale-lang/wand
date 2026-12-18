@@ -119,4 +119,36 @@ fn main() {
         "a thinker answering holds no hands",
     );
     let _ = hands::wired("Files::read");
+
+    // a screen's row is never a thread's: the settings whole are not offered to the admin
+    let admin = loop::offered_tools(model::Purpose::Admin, "do.standard", "", "", true, "");
+    std::test::assert(
+        admin.contains("Admin__settings_set") && !admin.contains("Admin__settings_put"),
+        "the admin thread sets a setting, never the settings whole",
+    );
+
+    // every row a thread is offered can be called: the session's dispatch has an arm for it
+    let root = std::str::trim(
+        (std::process::run("git\nrev-parse\n--show-toplevel") or { return; }).stdout,
+    );
+    let source = std::io::fs::read_file(root + "/loop/admin.hl") or "";
+    std::test::assert(len(source) > 0, "the admin's source is read");
+    let mut it = std::json::array_first(core::admin_thread_tools());
+    let mut rows = 0;
+    while !it.done {
+        let name = hands::row_name(
+            std::json::find_string_field(std::json::find_field_raw(it.element, "function"), "name"),
+        );
+        it = std::json::array_next(it);
+        rows = rows + 1;
+        // the gateway's listing is the model client's to answer, not the dispatch's
+        if name == "Admin::models" {
+            continue;
+        }
+        std::test::assert(
+            source.contains("\"" + name + "\" -> {"),
+            name + " is offered to the admin thread, so the dispatch must carry it",
+        );
+    }
+    std::test::assert(rows > 20, "the rows were walked");
 }

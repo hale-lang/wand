@@ -296,16 +296,41 @@ fn admin_write(name: String) -> Bool {
     return hands::name_in(ADMIN_WRITES, name);
 }
 
+/// Rows of the Admin surface that are a screen's or a harness's, never a
+/// thread's: they take a whole document, where a thread has typed rows that
+/// are each checked and each asked. A thread is not offered them.
+const SCREEN_ROWS: String = "Admin::settings_put";
+
+/// The tools the admin thread is offered: every row of the Admin surface
+/// but a screen's own.
+fn admin_thread_tools() -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut it = std::json::array_first(ADMIN_TOOLS_JSON);
+    while !it.done {
+        let f = std::json::find_field_raw(it.element, "function");
+        let name = hands::row_name(std::json::find_string_field(f, "name"));
+        if !hands::name_in(SCREEN_ROWS, name) {
+            b.raw_value(it.element);
+        }
+        it = std::json::array_next(it);
+    }
+    b.end_array();
+    return b.result();
+}
+
 /// The settings that draw the scope the person accepted: what runs without
 /// them (approve, proposals, the hats the judges read), what the hands may
 /// reach (read_roots, mcp), and where the work is sent (the gateways).
 const SCOPE_FIELDS: String = "approve,proposals,hat,read_roots,mcp,endpoint,gateway,backend,base,key_slot";
 
 /// Whether an admin call changes the scope the person accepted: one of the
-/// settings above, or a hand's policy loosened (declared, or back to its
-/// default). The person rules on it whatever the approve mode.
+/// settings above, a hand's policy loosened (declared, or back to its
+/// default), or the settings written whole (which may change any of them).
+/// The person rules on it whatever the approve mode.
 fn changes_scope(name: String, args: String) -> Bool {
     return match name {
+        "Admin::settings_put" -> true,
         "Admin::settings_set" -> hands::name_in(
             SCOPE_FIELDS,
             std::str::trim(std::json::find_string_field(args, "field")),

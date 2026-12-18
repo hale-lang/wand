@@ -685,7 +685,7 @@ locus Worker {
                 std::json::find_string_field(it.element, "arguments"),
             );
             let args = g.args;
-            let scope = core::changes_scope(name, args);
+            let scope = scope_change(mcp_server_of(a.mcp, wire).name, name, wire, args);
             let ask = asking(
                 g,
                 hands::name_in(a.asked, name),
@@ -915,9 +915,8 @@ locus Worker {
         }
         let server = mcp_server_of(a.mcp, wire);
         let tool = std::str::trim_prefix(wire, server.name + "__");
-        let steers = tool.starts_with("Admin__") || tool == "Desk__command";
-        let r = if len(server.name) > 0 && steers && !a.manage {
-            // another wand's admin or control surface: the manage ring
+        let r = if len(server.name) > 0 && steers(tool) && !a.manage {
+            // another wand's admin, control or org surface: the manage ring
             hands::Receipt {
                 ok: false,
                 content: "refused: " + tool

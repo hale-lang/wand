@@ -375,7 +375,7 @@ main locus Agent {
     }
     params {
         addr: String = "127.0.0.1:0";
-        /// Where the MCP servers listen, Admin and Control; "" serves none.
+        /// Where the MCP servers listen (Admin, Control, Org); "" serves none.
         mcp_addr: String = "";
         mcp_control_addr: String = "";
         mcp_org_addr: String = "";
@@ -406,9 +406,9 @@ main locus Agent {
             bound: 64,
             on_full: refuse,
         );
-        // the same rows for an outside agent: Control and Admin as one MCP server on
-        // loopback, under the same bearer (M9); the Desk stays the one way into the loop
-        // one transport serves one surface: Admin on `mcp_addr`, Control on `mcp_control_addr`
+        // the same rows for an outside agent, as MCP servers on loopback under the same
+        // bearer; the Desk stays the one way into the loop. One transport serves one
+        // surface: Admin on `mcp_addr`, Control on `mcp_control_addr`, Org on `mcp_org_addr`
         mcp_admin_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
             bind: self.mcp_addr,
             principals: self.bearer,

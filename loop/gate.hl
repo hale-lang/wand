@@ -65,6 +65,28 @@ fn guard_rule(name: String, args: String) -> core::Allow {
     return core::Allow::Other("");
 }
 
+/// Whether a tool of an MCP server steers another wand agent: any row of its
+/// Admin or its Control surface, or a write on its Org surface (a goal from
+/// above, an answer to its need). Those are the manage ring's: a session
+/// without it is refused them, whatever its settings or its approve mode.
+/// Reading who another agent is (`Org__identity`, `Org__status`) steers nothing.
+fn steers(tool: String) -> Bool {
+    return std::str::starts_with(tool, "Admin__") || std::str::starts_with(tool, "Desk__")
+        || tool == "Org__goal" || tool == "Org__answer";
+}
+
+/// Whether a call changes the scope the person accepted: this agent's own (an
+/// admin row), or that of another wand it steers, where the same rows are
+/// reached as tools of an MCP server (`server` its name, "" for none). The
+/// person rules on either, whatever the approve mode.
+fn scope_change(server: String, name: String, wire: String, args: String) -> Bool {
+    if len(server) == 0 {
+        return core::changes_scope(name, args);
+    }
+    let tool = std::str::trim_prefix(wire, server + "__");
+    return tool == "Desk__settings_put" || core::changes_scope(hands::row_name(tool), args);
+}
+
 /// Whether a call waits for the person, or the approve mode answers for them.
 type Asking {
     asks: Bool = false;

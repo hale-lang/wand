@@ -391,4 +391,94 @@ fn main() {
         ).reason.contains("no clear ruling"),
         "words that are no ruling",
     );
+    // the manage ring: every row that steers another wand, whichever surface it is on
+    for tool in [
+        "Admin__sessions",
+        "Admin__settings_set",
+        "Desk__command",
+        "Desk__prompt",
+        "Desk__goal",
+        "Desk__settings_put",
+        "Desk__quit_agent",
+        "Org__goal",
+        "Org__answer"
+    ] {
+        std::test::assert(loop::steers(tool), tool + " steers another wand: the manage ring's");
+    }
+    for tool in ["Org__identity", "Org__status", "search", "Files__read", "Desktop__open"] {
+        std::test::assert(!loop::steers(tool), tool + " steers nothing");
+    }
+
+    // a change of scope is the person's, here or on a wand this one steers
+    std::test::assert(
+        loop::scope_change(
+            "",
+            "Admin::settings_set",
+            "Admin__settings_set",
+            "{\"field\":\"approve\",\"value\":\"all\"}",
+        ),
+        "this agent's approve mode",
+    );
+    std::test::assert(
+        !loop::scope_change(
+            "",
+            "Admin::settings_set",
+            "Admin__settings_set",
+            "{\"field\":\"max_rounds\",\"value\":\"9\"}",
+        ),
+        "a setting that draws no scope is not one",
+    );
+    std::test::assert(
+        loop::scope_change("", "Admin::settings_put", "Admin__settings_put", "{}"),
+        "the settings written whole may change any of it",
+    );
+    std::test::assert(
+        loop::scope_change(
+            "other",
+            "other::Admin::settings_set",
+            "other__Admin__settings_set",
+            "{\"field\":\"read_roots\",\"value\":\"/\"}",
+        ),
+        "another wand's reach, through its admin server",
+    );
+    std::test::assert(
+        loop::scope_change("other", "other::Desk::settings_put", "other__Desk__settings_put", "{}")
+            && loop::scope_change(
+                "other",
+                "other::Admin::settings_put",
+                "other__Admin__settings_put",
+                "{}",
+            ),
+        "another wand's settings written whole",
+    );
+    std::test::assert(
+        loop::scope_change(
+            "other",
+            "other::Admin::policy_set",
+            "other__Admin__policy_set",
+            "{\"tool\":\"Ops::exec\",\"policy\":\"declared\"}",
+        ),
+        "another wand's hand loosened",
+    );
+    std::test::assert(
+        !loop::scope_change(
+            "other",
+            "other::Desk::prompt",
+            "other__Desk__prompt",
+            "{\"text\":\"hi\"}",
+        )
+            && !loop::scope_change(
+                "merlin",
+                "merlin::search",
+                "merlin__search",
+                "{\"field\":\"approve\"}",
+            ),
+        "a prompt to another wand, or any other server's tool, is no change of scope",
+    );
+    // and no approve mode answers it
+    let scoped = loop::asking(judged, false, false, true, core::Approve::All);
+    std::test::assert(
+        scoped.asks && !scoped.auto,
+        "a change of scope asks the person under approve: all",
+    );
 }
