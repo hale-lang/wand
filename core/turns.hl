@@ -236,6 +236,7 @@ fn default_tools(tools: Tools) {
     tools.push(Tool { name: "Clock::every", family: "clock", about: "wake again and again" });
     tools.push(Tool { name: "Clock::cancel", family: "clock", about: "" });
     tools.push(Tool { name: "Clock::list", family: "clock", about: "" });
+    tools.push(Tool { name: "Keys::set", family: "keys", about: "words kept past the turn" });
 }
 
 /// Unset: a `Time` field that nothing has stamped yet.

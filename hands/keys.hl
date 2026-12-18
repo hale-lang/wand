@@ -1,0 +1,11 @@
+// The key's hand. A key is the tree's to keep, through the store, so the
+// turn answers this itself (as it does the clock's hands); the receiver
+// only declares the row.
+
+locus Keys {
+    fn set(req: KeySet) -> KeyOut fallible(HandError) {
+        fail HandError { kind: "refused", reason: "the turn keeps the keys" };
+    }
+}
+
+const KEY_HANDS: String = "Keys::set";

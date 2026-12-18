@@ -7,7 +7,8 @@
 //       "alerts": {"mcp": "merlin", "tool": "search",
 //                  "args": {"query": "level:error", "window": "5m"}, "refresh": "every_turn"},
 //       "fresh_main": {"cmd": "git -C repos/svc fetch -q && git -C repos/svc reset -q --hard origin/main && git -C repos/svc rev-parse --short HEAD",
-//                      "into": "workspace", "timeout": "2m"}
+//                      "into": "workspace", "timeout": "2m"},
+//       "mind": {"key": "mind", "refresh": "every_turn"}
 //     }
 
 /// Where a query's output goes.
@@ -31,7 +32,7 @@ type Refresh = enum {
     Other(String) `json:",other"`,
 };
 
-/// A named query: an MCP call or a shell command.
+/// A named query: an MCP call, a shell command, or a key of the tree's.
 type Query {
     /// What names it: `{name}` in a hat's text, `query` in a clock. One word.
     name: String = "";
@@ -43,6 +44,8 @@ type Query {
     resource: String = "";
     /// Or a shell command, run in the tree.
     cmd: String = "";
+    /// Or a key the tree keeps (`Keys::set` writes it): `{name}` is what it holds now.
+    key: String = "";
     /// `prompt` (the default) or `workspace`.
     into: Into = Into::Prompt;
     /// `once` (the default) or `every_turn`.
@@ -86,8 +89,20 @@ fn query_refusal(q: Query) -> String {
         return "a query has a name: one word";
     }
     let is_mcp = len(q.mcp) > 0;
-    if is_mcp == (len(q.cmd) > 0) {
-        return "query " + q.name + " is an MCP call (mcp) or a command (cmd), one of them";
+    let kinds = (if is_mcp { 1 } else { 0 }) + (if len(q.cmd) > 0 { 1 } else { 0 })
+        + (if len(q.key) > 0 { 1 } else { 0 });
+    if kinds != 1 {
+        return "query " + q.name
+            + " is an MCP call (mcp), a command (cmd) or a key (key), one of them";
+    }
+    if len(q.key) > 0 {
+        let named = key_name_refusal(q.key);
+        if len(named) > 0 {
+            return "query " + q.name + ": " + named;
+        }
+        if q.into != Into::Prompt {
+            return "query " + q.name + " reads a key, which goes into the prompt";
+        }
     }
     if is_mcp && (len(q.tool) > 0) == (len(q.resource) > 0) {
         return "query " + q.name + " calls a tool or reads a resource, one of them";
@@ -132,6 +147,10 @@ fn run_query(q: Query, root: String) -> Loaded {
     let why = query_refusal(q);
     if len(why) > 0 {
         return Loaded { why: why };
+    }
+    if len(q.key) > 0 {
+        // a key nobody wrote yet holds nothing, which is no failure
+        return Loaded { text: query_cut(key_text(root, q.key), q.max_chars) };
     }
     let limit = span_seconds(q.timeout);
     let got = if len(q.cmd) > 0 {

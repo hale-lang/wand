@@ -1,0 +1,69 @@
+// A thread changes its mind: it writes a key, and the query of the person's
+// that reads that key into its hat says the new words from the next turn
+// on, through a restart of the agent. A key's name is one plain word.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "keys" };
+    let mut s = w.settings();
+    s.queries.push(
+        core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
+    ) or discard;
+    w.use_settings(s);
+    w.write_at(w.root + "/config/wand/hats/keeper.md", "# What you hold\nYou hold: [{mind}]\n");
+    let _ = w.new_session();
+    w.command("hat keeper");
+
+    w.script(
+        e2e::call(
+            "remember the freeze",
+            1,
+            "Keys__set",
+            r#"{"key":"mind","text":"the deploy is frozen until Friday"}"#,
+        )
+            + e2e::say("remember the freeze", "Kept.")
+            + e2e::say("", "Noted."),
+    );
+    let set = w.prompt("remember the freeze");
+    std::test::assert(w.calls(set).contains("Keys::set:ok"), "the key is written: " + w.calls(set));
+    std::test::assert(
+        w.request_with("remember the freeze").contains("You hold: []"),
+        "before it was written the hat read nothing",
+    );
+    std::test::assert(
+        w.read(".wand/keys/mind") == "the deploy is frozen until Friday",
+        "the tree keeps it",
+    );
+
+    let _ = w.prompt("what do you hold");
+    std::test::assert(
+        w.request_with("what do you hold").contains(
+            "You hold: [the deploy is frozen until Friday]",
+        ),
+        "the next turn's prompt says what was written",
+    );
+
+    // another agent in the same tree, later: the key is the tree's, not the process's
+    w.restart();
+    w.command("open " + w.conv);
+    let _ = w.prompt("and after a restart");
+    std::test::assert(
+        w.request_with("and after a restart")
+            .contains("You hold: [the deploy is frozen until Friday]"),
+        "and so does a turn after the agent started again",
+    );
+
+    // a name that would leave the keys' place is refused, and nothing is written
+    w.script(
+        e2e::call("reach out", 1, "Keys__set", r#"{"key":"../clocks.json","text":"{}"}"#)
+            + e2e::say("reach out", "No.")
+            + e2e::say("", "Noted."),
+    );
+    let out = w.prompt("reach out");
+    std::test::assert(!w.calls(out).contains("Keys::set:ok"), "not a key's name: " + w.calls(out));
+    std::test::assert(
+        len(w.request_with("a key's name is letters")) > 0,
+        "and the thread is told why",
+    );
+}

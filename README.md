@@ -814,6 +814,29 @@ query in a hat fetches whenever the thread wakes; to decide *whether* to
 wake, a clock names a query as its check. `hale doc ./core` describes
 `Query` and its fields.
 
+### Keys: a thread's own words, read back
+
+A third kind of query reads a key: a named text the tree keeps, which a
+thread writes with `Keys::set`.
+
+    "queries": {"mind": {"key": "mind", "refresh": "every_turn"}}
+
+With `{mind}` in its hat, a thread is told at each turn what the key holds,
+and changes what it is told next turn by writing the key: notes to its
+later self, a standing decision, what it learned. The words live outside
+the thread, so they outlast a compaction, a clock's fresh wake and a
+restart of the agent.
+
+- You decide where a key is read: the query and the hat are yours. A thread
+  changes a key's words, never where they land.
+- Words grant nothing: the hands and the scope stay the settings'.
+- A key holds at most 4000 characters, written whole; writing nothing
+  clears it. The receipt says what it held before, and the write is in the
+  turn's record like any call.
+- Keys are the tree's, under `.wand/keys/`: every thread in the tree that
+  holds `Keys::set` writes the same ones.
+- A clock whose check is a key query wakes when the key changes.
+
 ## Status and the organization
 
 Every agent keeps a status record, and so does each participant of its

@@ -1,0 +1,75 @@
+// Keys: a named text the tree's store holds, written whole, cleared by
+// writing nothing, bounded; and a query that reads one into a prompt.
+import ".." as core;
+
+fn main() {
+    let root = "/tmp/wand-keys-test-" + to_string(std::process::pid());
+    std::process::run("rm\n-rf\n" + root) or discard;
+    std::io::fs::mkdir(root) or discard;
+    std::io::fs::mkdir(root + "/.wand") or discard;
+
+    std::test::assert_eq_str(core::key_text(root, "mind"), "", "a key nobody wrote holds nothing");
+    let first = core::key_write(root, "mind", "the deploy is frozen");
+    std::test::assert(first.why == "" && first.text == "", "written, over nothing: " + first.why);
+    std::test::assert(
+        std::io::fs::file_exists(root + "/.wand/keys/mind"),
+        "the files keep it under keys/",
+    );
+    let second = core::key_write(root, "mind", "the freeze is lifted");
+    std::test::assert_eq_str(second.text, "the deploy is frozen", "a write says what was there");
+    std::test::assert_eq_str(
+        core::key_text(root, "mind"),
+        "the freeze is lifted",
+        "whole, the last",
+    );
+    let cleared = core::key_write(root, "mind", "");
+    std::test::assert(
+        cleared.why == "" && core::key_text(root, "mind") == "",
+        "writing nothing clears it",
+    );
+
+    // a name is one plain word, so a key never reaches outside its place
+    for bad in "../settings a/b two\twords".split(" ") {
+        std::test::assert(
+            len(core::key_write(root, bad, "x").why) > 0,
+            "not a key's name: " + bad,
+        );
+    }
+    std::test::assert(len(core::key_write(root, "", "x").why) > 0, "nor is no name");
+    let mut long = "";
+    for _ in 0..401 {
+        long = long + "0123456789";
+    }
+    std::test::assert(
+        core::key_write(root, "mind", long).why.contains("at most 4000"),
+        "a key is bounded",
+    );
+
+    // a query of the person's reads a key into a prompt
+    let s = core::Settings::api_decode(
+        "{\"queries\": {\"mind\": {\"key\": \"mind\", \"refresh\": \"every_turn\"},"
+            + "\"both\": {\"key\": \"mind\", \"cmd\": \"echo x\"},"
+            + "\"tree\": {\"key\": \"mind\", \"into\": \"workspace\"},"
+            + "\"out\": {\"key\": \"../x\"}}}",
+    ) or core::Settings { };
+    let q = core::query_named(s, "mind");
+    std::test::assert_eq_str(core::query_refusal(q), "", "a key query runs");
+    std::test::assert(
+        core::query_refusal(core::query_named(s, "both")).contains("one of them"),
+        "a query is one kind",
+    );
+    std::test::assert(
+        core::query_refusal(core::query_named(s, "tree")).contains("into the prompt"),
+        "a key goes into the prompt",
+    );
+    std::test::assert(
+        len(core::query_refusal(core::query_named(s, "out"))) > 0,
+        "a key query names a key",
+    );
+    let empty = core::run_query(q, root);
+    std::test::assert(empty.why == "" && empty.text == "", "an unwritten key reads as nothing");
+    let _ = core::key_write(root, "mind", "ship on Friday");
+    std::test::assert_eq_str(core::run_query(q, root).text, "ship on Friday", "the key's words");
+
+    std::process::run("rm\n-rf\n" + root) or discard;
+}
