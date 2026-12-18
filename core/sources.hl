@@ -148,7 +148,7 @@ locus CmdSource {
     }
 
     fn load(kind: String, arg: String, root: String) -> Loaded {
-        return ran("sh\n-c\n" + arg, root);
+        return ran_shell(arg, root, 10);
     }
 
     fn runs(kind: String, arg: String) -> Bool {

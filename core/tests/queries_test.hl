@@ -63,6 +63,23 @@ fn main() {
     );
     let ran = core::run_query(head, root);
     std::test::assert_eq_str(ran.text, "ran: two", "a workspace query's receipt is its last line");
+    // a file written for people spreads a command and its args over lines
+    let mut lines = core::query_named(s, "hi");
+    lines.cmd = "if true; then\n  echo first\nfi\necho second";
+    let both = core::run_query(lines, root);
+    std::test::assert(
+        both.why == "" && both.text == "first\nsecond",
+        "a command of several lines runs whole: " + both.text + both.why,
+    );
+    let spread = core::Settings::api_decode(
+        "{\"queries\": {\"m\": {\"mcp\": \"mock\", \"tool\": \"check\", \"args\": {\n    \"service\": \"depot\",\n    \"window\": \"5m\"\n  }}}}",
+    ) or core::Settings { };
+    let arg = core::mcp_source_arg(core::query_named(spread, "m"));
+    std::test::assert(
+        !arg.contains("\n") && arg.starts_with("mock/check {") && arg.ends_with("}")
+            && arg.contains("\"service\": \"depot\"") && arg.contains("\"window\": \"5m\""),
+        "args written over several lines go to the server as one: " + arg,
+    );
     let mut long = core::query_named(s, "hi");
     long.cmd = "sleep 3";
     long.timeout = "1s";

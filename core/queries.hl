@@ -110,6 +110,22 @@ fn query_refusal(q: Query) -> String {
     return "";
 }
 
+/// An MCP query as `mcp-source` takes it, one argument: `server/tool {args}`
+/// or `server/resource`. The args go on one line. A settings file written
+/// for people spreads them over several, and an argument ends at a line's
+/// end; between JSON's tokens a line end is only space (inside a string it
+/// is written `\n`), so each becomes one.
+fn mcp_source_arg(q: Query) -> String {
+    let args = std::str::trim(
+        std::str::replace(std::str::replace(q.args.text, "\r", " "), "\n", " "),
+    );
+    return q.mcp + "/" + (if len(q.tool) > 0 {
+        q.tool + " " + (if len(args) > 0 && args != "null" { args } else { "{}" })
+    } else {
+        q.resource
+    });
+}
+
 /// A query run now in the tree: its words as a prompt takes them (the
 /// output, cut at max_chars; a workspace query's receipt), or why it failed.
 fn run_query(q: Query, root: String) -> Loaded {
@@ -119,17 +135,11 @@ fn run_query(q: Query, root: String) -> Loaded {
     }
     let limit = span_seconds(q.timeout);
     let got = if len(q.cmd) > 0 {
-        ran_within("sh\n-c\n" + q.cmd, root, limit)
+        ran_shell(q.cmd, root, limit)
     } else {
-        let args = std::str::trim(q.args.text);
-        let arg = q.mcp + "/" + (if len(q.tool) > 0 {
-            q.tool + " " + (if len(args) > 0 && args != "null" { args } else { "{}" })
-        } else {
-            q.resource
-        });
         let config = flag_value("--config");
         ran_within(
-            std::env::arg(0) + "\nmcp-source\n" + arg
+            std::env::arg(0) + "\nmcp-source\n" + mcp_source_arg(q)
                 + (if len(config) > 0 { "\n--config\n" + config } else { "" }),
             root,
             limit,

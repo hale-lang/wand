@@ -379,11 +379,29 @@ fn ran(argv: String, root: String) -> Loaded {
     return ran_within(argv, root, 10);
 }
 
+/// What a shell command printed, however many lines the command has. A
+/// process's argv is one argument a line, so `sh -c` would be given only a
+/// command's first line: one of several lines runs as a script.
+fn ran_shell(command: String, root: String, limit_s: Int) -> Loaded {
+    if !std::str::contains(command, "\n") {
+        return ran_within("sh\n-c\n" + command, root, limit_s);
+    }
+    let out = hands::run_command(command, root, limit_s * 1s, "") or {
+        return Loaded { why: err.reason };
+    };
+    return loaded_from(out, limit_s);
+}
+
 /// What ran, allowed `limit_s` seconds.
 fn ran_within(argv: String, root: String, limit_s: Int) -> Loaded {
     let out = hands::run_cmd(argv, root, limit_s * 1s) or {
         return Loaded { why: err.reason };
     };
+    return loaded_from(out, limit_s);
+}
+
+/// A finished run as a source's words: what it printed, or why there is none.
+fn loaded_from(out: std::process::ProcessOutput, limit_s: Int) -> Loaded {
     if out.timed_out {
         return Loaded { why: "took longer than " + span_text(limit_s) };
     }
