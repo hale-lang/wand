@@ -778,7 +778,7 @@ locus Session {
     fn new_conversation(title: String, named: String) {
         // a named session (a child's, named by its parent) takes that id; else the next `c<n>`
         let fresh = len(named) > 0 && self.record.index_of(named) < 0
-            && !std::io::fs::file_exists(core::conversation_path(named));
+            && !core::conversation_kept(named);
         let id = if fresh { named } else { core::next_id(self.record.made) };
         if !fresh {
             self.record.made = self.record.made + 1;

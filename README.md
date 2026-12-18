@@ -165,7 +165,9 @@ or one started by hand, keeps running whatever the screen does.
 Agents register under `$WAND_AGENTS_DIR`, else `/opt/hale/agents` when it
 exists, else `~/.local/share/wand/agents`: one directory per agent with its
 record (`agent.json`: pid, hub address, session, title, state), the token a
-screen presents, and the agent's log. An agent run by hand takes the same
+screen presents, and the agent's log. An id is one agent's at a time: a
+start under the id of an agent that is still running is refused, and the
+id of one that is gone is taken over. An agent run by hand takes the same
 settings as a screen plus a launch: `wand-agent --brief "…" --mode goal
 --allow Files::read,Files::list --approve all` starts on a brief with only
 those hands and settles on its own. Configuration is three layers, each
@@ -1000,7 +1002,8 @@ hands/        the hands: the api surface, its receivers, the generated tool
 core/         what the agent and the screen share: the record and its rows,
               the topics between the loop and a screen, settings and their
               layers, workflows, the setup walk, the admin surface's records,
-              the registry
+              the registry, and the store: the one seam a tree's durable state
+              (the sessions' records, the clocks) is kept through
 loop/         the loop: the session, the streamer and the sidecar, the admin
               position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration

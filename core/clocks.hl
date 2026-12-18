@@ -112,25 +112,13 @@ const CLOCK_MAX_S: Int = 604800;
 /// The most a check's output is kept and shown.
 const CLOCK_OUT_MAX: Int = 4000;
 
-fn clocks_path(root: String) -> String {
-    return root + "/.wand/clocks.json";
-}
-
 fn load_clocks(root: String) -> ClockBook {
-    let text = std::io::fs::read_file(clocks_path(root)) or { return ClockBook { }; };
-    return ClockBook::api_decode(text) or ClockBook { };
+    return ClockBook::api_decode(kept(root + "/.wand", "clocks.json")) or ClockBook { };
 }
 
 /// Write the book; "" when written, else why not.
 fn save_clocks(root: String, book: ClockBook) -> String {
-    let path = clocks_path(root);
-    std::io::fs::write_file(path + ".new", ClockBook::api_encode(book)) or {
-        return "cannot write " + path + ": " + err.kind;
-    };
-    std::io::fs::rename(path + ".new", path) or {
-        return "cannot write " + path + ": " + err.kind;
-    };
-    return "";
+    return keep(root + "/.wand", "clocks.json", ClockBook::api_encode(book));
 }
 
 /// A span as a person or a model writes it, `90`, `90s`, `5m`, `2h`, `1d`, in

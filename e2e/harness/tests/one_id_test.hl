@@ -1,0 +1,42 @@
+// One agent to an id: a second start on the id of a running agent is
+// refused, and the first keeps its place in the registry; the id of an
+// agent that is gone is taken over.
+import ".." as e2e;
+import "../../../core" as core;
+
+/// Another agent started in the world under `id`, allowed `limit_s` seconds.
+fn started(w: e2e::World, id: String, limit_s: Int) -> core::Loaded {
+    return core::ran_within(
+        "sh\n-c\nXDG_CONFIG_HOME=\"$1/config\" XDG_DATA_HOME=\"$1/data\" WAND_USAGE_DIR=\"$1/usage\" WAND_AGENTS_DIR=\"$1/agents\" HALE_VAULT_DIR=\"$1/vault\" exec \"$0\" --id \"$2\"\n"
+            + e2e::binary("WAND_AGENT", "agent/agent") + "\n" + w.root + "\n" + id,
+        w.tree,
+        limit_s,
+    );
+}
+
+fn main() {
+    let w = e2e::World { name: "one-id" };
+    let id = w.agent_id();
+    let first = core::read_record(w.root + "/agents", id).pid;
+    std::test::assert(len(id) > 0 && first > 0, "the world's agent is registered");
+
+    let second = started(w, id, 8);
+    std::test::assert(
+        second.why.contains("exit 3") && second.why.contains("is running here already"),
+        "a second start on a live id is refused: " + second.why + second.text,
+    );
+    std::test::assert(
+        core::read_record(w.root + "/agents", id).pid == first,
+        "and the first is still the one the registry names",
+    );
+
+    // the first gone, its id is free: the next start takes it and stays up
+    w.restart();
+    let third = started(w, id, 4);
+    std::test::assert(
+        third.why.contains("longer than"),
+        "an id whose agent is gone is taken over: " + third.why + third.text,
+    );
+    let now = core::read_record(w.root + "/agents", id).pid;
+    std::test::assert(now > 0 && now != first, "and the registry names the new one");
+}
