@@ -63,6 +63,8 @@ locus Session {
         on_chart: String = "";
         /// Whether a failure to reach the chart has been said; once until it answers.
         chart_said: Bool = false;
+        /// Why the last checkpoint of the tree failed, said once; "" while they succeed.
+        checkpoint_why: String = "";
         statuses: Statuses = Statuses {
             agent: self.agent,
             parent: self.parent_agent,
@@ -541,10 +543,62 @@ locus Session {
         fit_contexts(self);
     }
 
+    /// The tree checkpointed as a turn ends, off the loop: where the launcher
+    /// named a remote (`WAND_CHECKPOINT`), the tree as it stands goes under
+    /// this agent's ref there, so what is not committed yet is not only here.
+    fn checkpoint(conv: String, turn: Int) {
+        let remote = core::checkpoint_remote();
+        if len(remote) == 0 {
+            return;
+        }
+        if !core::checkpoint_id_ok(self.agent) {
+            self.checkpoint_said(
+                "no checkpoint: the agent's id `" + self.agent + "` cannot name a git ref",
+            );
+            return;
+        }
+        ShellAsked <- ShellAsk {
+            name: "checkpoint-" + conv,
+            command: core::checkpoint_script(
+                remote,
+                self.agent,
+                "wand checkpoint: " + self.agent + ", " + conv + " turn " + to_string(turn),
+            ),
+            root: self.root,
+            out: core::wand_dir() + "/checkpoint.out",
+            limit_s: 300,
+        };
+    }
+
+    /// A checkpoint is over: a failure is said, once until the reason changes.
+    fn checkpointed(a: ShellAsk) {
+        let text = std::io::fs::read_file(a.out) or "";
+        if std::json::find_field_raw(text, "ok").trim() == "true" {
+            self.checkpoint_why = "";
+            return;
+        }
+        self.checkpoint_said(
+            "the tree was not checkpointed: "
+                + core::head_text(std::str::trim(std::json::find_string_field(text, "out")), 300),
+        );
+    }
+
+    fn checkpoint_said(why: String) {
+        if why == self.checkpoint_why {
+            return;
+        }
+        self.checkpoint_why = why;
+        self.say(why);
+    }
+
     /// A watch's run is over: the next may be asked for when it is due.
     fn on_shell_done(a: ShellAsk) {
         if std::str::starts_with(a.name, "clock-") {
             self.clock_checked(a);
+            return;
+        }
+        if std::str::starts_with(a.name, "checkpoint-") {
+            self.checkpointed(a);
             return;
         }
         self.watches.done(a.name);

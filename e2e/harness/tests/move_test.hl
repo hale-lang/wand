@@ -4,6 +4,8 @@
 // agent works in a tree, its machine is lost at once, and an agent started
 // under the same id in another tree carries on with the session, the key
 // its hat reads and the clock it set. While it runs, the id is its alone.
+// With `WAND_CHECKPOINT=<a path for a bare repository>` as well, the work in
+// the tree that was never committed is in the second tree too.
 import ".." as e2e;
 import "../../../core" as core;
 import "vendor/pond/db" as db;
@@ -23,8 +25,16 @@ fn main() {
         let _ = st.ask("DELETE FROM " + table + " WHERE space = $1", mine, false);
     }
 
+    // where the tree is checkpointed, when the environment names a place: a bare repository
+    let remote = core::checkpoint_remote();
+    if len(remote) > 0 {
+        std::process::run("rm\n-rf\n" + remote) or discard;
+        std::process::run("git\ninit\n-q\n--bare\n" + remote) or discard;
+    }
+
     // the first machine
     let a = e2e::World { name: "box-a", id: "mover" };
+    a.write("notes/plan.txt", "tables first, then the indexes\n"); // work nobody committed
     let mut s = a.settings();
     s.queries.push(
         core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
@@ -61,6 +71,25 @@ fn main() {
         "and none of it is on its machine",
     );
 
+    if len(remote) > 0 {
+        // the turn's end checkpoints the tree, off the loop
+        let mut tries = 0;
+        let mut there = false;
+        while tries < 100 && !there {
+            let got = core::ran_within(
+                "git\n--git-dir=" + remote + "\nrev-parse\n-q\n--verify\nrefs/wand/mover",
+                a.tree,
+                10,
+            );
+            there = len(got.why) == 0 && len(got.text) > 0;
+            if !there {
+                std::time::sleep(100ms);
+            }
+            tries = tries + 1;
+        }
+        std::test::assert(there, "the tree was checkpointed under the agent's ref");
+    }
+
     // the machine is lost; its hold lapses, and no sooner
     a.lost();
     std::time::sleep(1s);
@@ -75,7 +104,14 @@ fn main() {
     }
 
     // another machine, another tree, the same id
-    let b = e2e::World { name: "box-b", id: "mover", lane: 1 };
+    let b = e2e::World { name: "box-b", id: "mover", lane: 1, empty: len(remote) > 0 };
+    if len(remote) > 0 {
+        std::test::assert(
+            b.read("notes/plan.txt") == "tables first, then the indexes\n"
+                && b.read("main.txt") == "one\ntwo\nthree\n",
+            "the work nobody committed is in the second tree as the first left it",
+        );
+    }
     let mut t = b.settings(); // its own settings, and its own gateway
     t.queries.push(
         core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },

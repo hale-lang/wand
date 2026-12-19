@@ -1,0 +1,98 @@
+// The checkpoint: the tree's work kept where another machine can get it.
+// The store holds what an agent knows; the tree holds what it made, and
+// what is not committed yet lives only on the machine. With
+// `WAND_CHECKPOINT=<git remote>` the tree as it stands is written, at each
+// turn's end, as a commit under the agent's own ref (`refs/wand/<id>`) and
+// pushed there. Nothing of the person's moves: no branch, not the index,
+// not HEAD. An agent started under its id in a clone on another machine
+// fetches that ref and puts the tree's files as they were.
+//
+// Where the work is sent is the launcher's word, in the environment, and
+// never an agent's to change.
+
+/// The remote the tree is checkpointed to: `WAND_CHECKPOINT`, "" for none.
+fn checkpoint_remote() -> String {
+    if std::env::var_exists("WAND_CHECKPOINT") {
+        return std::str::trim(std::env::var("WAND_CHECKPOINT"));
+    }
+    return "";
+}
+
+/// Whether an id can name a git ref: letters, digits, `-`, `_` and `.`,
+/// none of them leading or doubled dots.
+fn checkpoint_id_ok(id: String) -> Bool {
+    if len(id) == 0 || len(id) > 128 || std::str::starts_with(id, ".")
+        || std::str::ends_with(id, ".") || std::str::contains(id, "..")
+        || std::str::ends_with(id, ".lock")
+    {
+        return false;
+    }
+    let mut i = 0;
+    while i < len(id) {
+        let c = id[i..(i + 1)];
+        let ok = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")
+            || c == "-" || c == "_" || c == ".";
+        if !ok {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+/// The ref an agent's checkpoints are kept under.
+fn checkpoint_ref(id: String) -> String {
+    return "refs/wand/" + id;
+}
+
+/// The script that checkpoints the tree it runs in: the tree as it stands
+/// (what git would add, so nothing ignored) as a commit on the agent's ref,
+/// pushed. It says `unchanged` when the tree is as the last one pushed, and
+/// leaves a tree that is not git's alone.
+fn checkpoint_script(remote: String, id: String, label: String) -> String {
+    let ref = checkpoint_ref(id);
+    return "set -e\n"
+        + "git rev-parse --git-dir >/dev/null 2>&1 || { echo 'not a git tree'; exit 0; }\n"
+        + "dir=$(git rev-parse --git-dir)\n" + "ref=" + shell_quoted(ref) + "\n"
+        + "pushed=" + shell_quoted("refs/wand-pushed/" + id) + "\n"
+    // an index of its own, begun from the tree's so nothing is hashed twice
+        + "export GIT_INDEX_FILE=\"$dir/wand-checkpoint.index\"\n"
+        + "rm -f \"$GIT_INDEX_FILE\"\n"
+        + "if [ -f \"$dir/index\" ]; then cp \"$dir/index\" \"$GIT_INDEX_FILE\"; fi\n"
+        + "git add -A\n" + "tree=$(git write-tree)\n" + "rm -f \"$GIT_INDEX_FILE\"\n"
+        + "unset GIT_INDEX_FILE\n"
+        + "was=$(git rev-parse -q --verify \"$pushed^{tree}\" || true)\n"
+        + "if [ \"$tree\" = \"$was\" ]; then echo unchanged; exit 0; fi\n"
+        + "head=$(git rev-parse -q --verify HEAD || true)\n"
+        + "export GIT_AUTHOR_NAME=wand GIT_AUTHOR_EMAIL=wand@localhost GIT_COMMITTER_NAME=wand GIT_COMMITTER_EMAIL=wand@localhost\n"
+        + "commit=$(git commit-tree \"$tree\" ${head:+-p \"$head\"} -m " + shell_quoted(label)
+        + ")\n" + "git update-ref \"$ref\" \"$commit\"\n" + "git push -q -f "
+        + shell_quoted(remote) + " \"$ref:$ref\"\n" + "git update-ref \"$pushed\" \"$commit\"\n"
+        + "echo \"checkpoint $(git rev-parse --short \"$commit\")\"\n";
+}
+
+/// The script that puts an agent's last checkpoint back in the tree it runs
+/// in. It leaves a tree with changes of its own alone (exit 3), and says so.
+fn restore_script(remote: String, id: String) -> String {
+    let ref = checkpoint_ref(id);
+    return "set -e\n"
+        + "git rev-parse --git-dir >/dev/null 2>&1 || { echo 'not a git tree: nothing restored'; exit 0; }\n"
+        + "ref=" + shell_quoted(ref) + "\n" + "git fetch -q " + shell_quoted(remote)
+        + " \"+$ref:$ref\" 2>/dev/null || { echo 'no checkpoint yet'; exit 0; }\n"
+        + "if [ -n \"$(git status --porcelain)\" ]; then echo 'the tree has changes of its own: the checkpoint is not restored over them'; exit 3; fi\n"
+        + "git restore --source=\"$ref\" --worktree -- .\n"
+        + "made=$(git rev-parse -q --verify --short \"$ref^\" || echo nothing)\n"
+        + "here=$(git rev-parse -q --verify --short HEAD || echo nothing)\n"
+        + "if [ \"$made\" = \"$here\" ]; then echo \"restored the checkpoint $(git rev-parse --short \"$ref\")\"; else echo \"restored the checkpoint $(git rev-parse --short \"$ref\"), made on $made; this tree is at $here\"; fi\n";
+}
+
+/// Put an agent's checkpoint back in a tree, as it starts: what was done, in a line; "" when
+/// no checkpoint is kept or the id names none.
+fn restore_checkpoint(root: String, id: String) -> String {
+    let remote = checkpoint_remote();
+    if len(remote) == 0 || !checkpoint_id_ok(id) {
+        return "";
+    }
+    let got = ran_shell(restore_script(remote, id), root, 300);
+    return if len(got.why) > 0 { "checkpoint: " + got.why } else { "checkpoint: " + got.text };
+}

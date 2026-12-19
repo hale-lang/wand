@@ -60,6 +60,8 @@ locus World {
         id: String = "";
         /// A second world in one test takes another lane, so its gateway has a port of its own.
         lane: Int = 0;
+        /// A tree with nothing in it yet: a fresh clone's place, for a checkpoint to be put back in.
+        empty: Bool = false;
         gateway: std::process::Child = std::process::Child { };
         agent: std::process::Child = std::process::Child { };
         record: core::Record = core::Record { };
@@ -92,7 +94,9 @@ locus World {
         }
         self.write_at(self.root + "/vault/test-key", "not-a-real-key");
         std::process::run("chmod\n600\n" + self.root + "/vault/test-key") or discard;
-        self.write("main.txt", "one\ntwo\nthree\n");
+        if !self.empty {
+            self.write("main.txt", "one\ntwo\nthree\n");
+        }
         std::process::run_with(
             "git\ninit\n-q\n.",
             std::process::SpawnOptions { cwd: self.tree },

@@ -648,6 +648,7 @@ fn close_turn(session: Session, d: model::StreamDelta, outcome: core::Outcome) {
     session.record.conversations.set(i, c) or discard;
     session.save_conversation(c);
     note_context(session, d.tag, d.turn, d.input_tokens);
+    session.checkpoint(d.tag, d.turn);
 }
 
 /// What follows a turn: a goal's step settles, else the planner is asked
