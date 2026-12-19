@@ -1066,7 +1066,7 @@ locus Worker {
         if len(d.op) == 0 {
             return hands::Receipt { ok: false, content: "refused: " + name + " is no status hand" };
         }
-        let e = core::declare(self.a.status, d, core::clock());
+        let e = core::declare(self.a.status, d, core::clock(), self.a.caps);
         if len(e.why) > 0 {
             return hands::Receipt { ok: false, content: "refused: " + e.why };
         }

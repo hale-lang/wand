@@ -116,7 +116,7 @@ fn main() {
     let parent = core::declare(
         core::Status { id: "a", parent: "person" },
         core::Declare { op: "add", key: "goals", text: "keep it short", to: "a/ops" },
-        t,
+        t, core::Caps { },
     ).status;
     all.push(parent) or discard;
     let layer = core::org_text(me, all);

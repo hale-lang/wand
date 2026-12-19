@@ -68,19 +68,19 @@ fn main() {
     person = core::declare(
         person,
         core::Declare { op: "add", key: "goals", text: "ship it", to: "a1" },
-        t,
+        t, core::Caps { },
     ).status;
     person = core::declare(
         person,
         core::Declare { op: "add", key: "goals", text: "not mine", to: "a2" },
-        t,
+        t, core::Caps { },
     ).status;
     let me = core::Status { id: "a1", parent: "person" };
     let mut kid = core::Status { id: "a1/critic", parent: "a1" };
     kid = core::declare(
         kid,
         core::Declare { op: "add", key: "concerns", text: "the tests are thin" },
-        t,
+        t, core::Caps { },
     ).status;
     let mut seen = core::Visible { };
     seen.records.push(person) or discard;
