@@ -837,23 +837,45 @@ restart of the agent.
   holds `Keys::set` writes the same ones.
 - A clock whose check is a key query wakes when the key changes.
 
+## Operating modes
+
+wand runs in one of three modes, and says which wherever it shows: the
+first line of an agent's log, its registry record (`operating`,
+`upstream`), `Org::identity`, `/status`, the `:agents` table and the badge
+under the name at the top right of the screen. `wand mode` (and
+`wand-agent mode`, `wand-legs mode`) prints how a command would run and
+exits.
+
+| Mode | `--upstream` | What an agent knows is kept |
+|---|---|---|
+| **LOCAL** | left out, or `local` | in the files under its tree's `.wand/`: one machine is the whole story |
+| **REMOTE** | `postgres://…` | by an upstream the agent reaches itself: a database today |
+| **ORG** | `legs` | by this machine's `wand-legs`, the host's one bridge to an organization |
+
+One switch decides it: `--upstream <where>`, else `WAND_UPSTREAM` in the
+environment. It is the launcher's word: no setting names it and no agent
+changes it. Nothing is inferred, so with no word the mode is LOCAL, and an
+upstream that does not answer is a refusal to start, never another mode.
+An agent passes its upstream on to the agents it starts. ORG is refused
+for now ("no wand-legs on this machine serves agents an upstream"): the
+legs' side of it is not built yet.
+
 ## Where an agent's state is kept
 
 What an agent cannot make again goes through one seam, the store: the
-sessions' records, the clocks and the keys. With nothing said it is the
-files under the tree's `.wand/`, and one machine is the whole story.
+sessions' records, the clocks and the keys. In LOCAL mode it is the files
+under the tree's `.wand/`.
 
-Named a database, the store is Postgres, and the machine keeps nothing an
-agent needs: the same repository opened on any machine sees the same
-sessions, with their hats, keys and clocks, and a session begun on one is
-picked up on another.
+In REMOTE mode with a database the store is Postgres, and the machine keeps
+nothing an agent needs: the same repository opened on any machine sees the
+same sessions, with their hats, keys and clocks, and a session begun on one
+is picked up on another.
 
-**Under a habitat nothing is configured.** A heart whose genome declares a
-`database` is handed `HALE_DNA_DATABASE_DSN` by its habitat, and wand reads
-it. Anywhere else, name the same thing yourself, in the environment (an
-`.envrc` in the tree does):
+    wand --upstream 'postgres://<role>@<host>:5432/<database>?sslmode=verify-full&sslrootcert=<ca.pem>&vault=<slot>'
 
-    WAND_STORE='postgres://<role>@<host>:5432/<database>?sslmode=verify-full&sslrootcert=<ca.pem>&vault=<slot>'
+It is the shape of the DSN an organism's habitat hands a heart that declares
+a `database`; wand reads no such variable itself, since a mode is never
+inferred.
 
 - **The password is never in it.** `vault` names the vault slot that holds
   the role's password (`~/.cache/hale/vault/<slot>`, as a gateway's key);
@@ -892,8 +914,8 @@ changes of its own is left alone, and says so. Where the work is sent is
 the launcher's word, in the environment: no setting names it and no agent
 changes it.
 
-Together: with a store and a checkpoint named on both machines, leave a
-session on one, open it on the other (`wand`, then the session), and it
+Together: with the same upstream and checkpoint named on both machines,
+leave a session on one, open it on the other (`wand`, then the session), and it
 carries on: the record, the hat and what its keys hold, its clocks, the
 tree. A turn that was cut off runs again when the session is opened soon
 after (`resume_within`).

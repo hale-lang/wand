@@ -161,7 +161,16 @@ fn main() {
     );
     screen.resize(160, 3);
     screen.clear();
-    ui::draw_header(screen, 160, "/work/cards", settings, "  ·  as position:lead", false, pal);
+    ui::draw_header(
+        screen,
+        160,
+        "/work/cards",
+        settings,
+        "  ·  as position:lead",
+        false,
+        ui::mode_badge("org"),
+        pal,
+    );
     let wide = ui::screen_text(screen);
     std::test::assert(wide.contains("Context:") && wide.contains("/work/cards"), "the tree");
     std::test::assert(
@@ -172,16 +181,26 @@ fn main() {
         wide.contains("<?> help") && wide.contains("<ctrl-w> panes"),
         "the keys, where there is room",
     );
+    std::test::assert(
+        wide.contains(" ORG") && !wide.contains("LOCAL"),
+        "the mode, the billboard under the name",
+    );
+    std::test::assert(
+        ui::mode_badge("local") == "LOCAL" && ui::mode_badge("remote") == "REMOTE"
+            && ui::mode_badge("") == "",
+        "a mode's word in capitals, and none for a record that says none",
+    );
     screen.resize(70, 3);
     screen.clear();
-    ui::draw_header(screen, 70, "/work/cards", settings, "", false, pal);
+    ui::draw_header(screen, 70, "/work/cards", settings, "", false, "LOCAL", pal);
     std::test::assert(
-        !ui::screen_text(screen).contains("<?> help"),
-        "a narrow screen leaves the keys out",
+        !ui::screen_text(screen).contains("<?> help")
+            && ui::screen_text(screen).contains(" LOCAL"),
+        "a narrow screen leaves the keys out, and never the mode",
     );
     screen.resize(160, 3);
     screen.clear();
-    ui::draw_header(screen, 160, "/work/cards", settings, "", true, pal);
+    ui::draw_header(screen, 160, "/work/cards", settings, "", true, "REMOTE", pal);
     std::test::assert(
         ui::screen_text(screen).contains("AGENT GONE"),
         "an agent that is gone is said over the backend line",

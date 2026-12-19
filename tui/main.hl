@@ -178,6 +178,8 @@ locus Wand {
         /// The agent followed, by id, and whether this screen asked it to quit on its way out.
         agent_id: String = "";
         quit_sent: Bool = false;
+        /// How the agent followed runs, as its record says: `local`, `remote`, `org`.
+        operating: String = "";
         /// A `:stop <id>` on an agent not yet followed: sent once the link hears it.
         stop_when_attached: Bool = false;
         /// The agent's working tree: its record is read from there.
@@ -366,6 +368,7 @@ locus Wand {
         };
         self.wanted = r.session;
         self.workspace = r.workspace;
+        self.operating = r.operating;
         self.offline = false;
         self.owns_agent = false; // the agent this screen started keeps running; :agents lists it
         self.asks.clear();
@@ -373,7 +376,12 @@ locus Wand {
         if self.nerves {
             link::Retarget <- link::Target { nerves: true, host: r.host, agent: r.id };
         } else {
-            link::Retarget <- link::Target { url: r.hub, token: token, tree: r.workspace };
+            link::Retarget <- link::Target {
+                url: r.hub,
+                token: token,
+                tree: r.workspace,
+                upstream: r.upstream,
+            };
         }
         self.say_flash("attaching to " + r.id + "…");
     }
@@ -582,11 +590,16 @@ locus Wand {
     }
 
     fn on_removed(w: core::Where) {
-        if core::store_is_remote() && !self.nerves && len(self.agent_id) > 0 {
+        let r = core::read_record(self.agents_root, self.agent_id);
+        if len(r.upstream) > 0 && !self.nerves {
             // a store this screen does not read: its link says what is left, afresh
-            let r = core::read_record(self.agents_root, self.agent_id);
             let token = std::str::trim(std::io::fs::read_file(r.token_file) or "");
-            link::Retarget <- link::Target { url: r.hub, token: token, tree: r.workspace };
+            link::Retarget <- link::Target {
+                url: r.hub,
+                token: token,
+                tree: r.workspace,
+                upstream: r.upstream,
+            };
         } else {
             self.record.clear();
             self.record.load_disk_at(self.workspace + "/.wand", false);
@@ -1127,6 +1140,9 @@ main locus App {
         owns_agent: Bool = false;
         /// The agent this screen follows, by id: whose record says when it ended.
         agent_id: String = "";
+        /// How that agent runs, as its record says, and its upstream as it is shown.
+        operating: String = "";
+        upstream: String = "";
         workspace: String = ".";
         agents_root: String = "";
         offline: Bool = false;
@@ -1136,7 +1152,7 @@ main locus App {
         nerves_host: String = "";
         nerves_agent: String = "";
         link: link::Link = link::Link { url: self.hub_url, token: self.hub_token };
-        sayer: Sayer = Sayer { tree: self.workspace };
+        sayer: Sayer = Sayer { tree: self.workspace, upstream: self.upstream };
         ear: link::NervesEar = link::NervesEar {
             url: self.nerves_url,
             slot: self.nerves_slot,
@@ -1150,6 +1166,7 @@ main locus App {
                 wanted: self.wanted,
                 owns_agent: self.owns_agent,
                 agent_id: self.agent_id,
+                operating: self.operating,
                 workspace: self.workspace,
                 agents_root: self.agents_root,
                 offline: self.offline,
@@ -1242,6 +1259,7 @@ fn spawn_agent(sp: core::Spawn, root: String) -> core::AgentRecord {
         + core::shell_quoted(dir + "/spawn.json")
         + " --id " + core::shell_quoted(id) + " --agents-dir " + core::shell_quoted(root)
         + " --manage" // a person is driving: their agent may steer other sessions
+        + core::upstream_flag() // and it runs as this screen was told to
         + " </dev/null >"
         + core::shell_quoted(dir + "/agent.log") + " 2>&1 &";
     std::process::run("sh\n-c\n" + cmd) or {
@@ -1310,6 +1328,8 @@ fn main() {
         wanted: open,
         owns_agent: owns,
         agent_id: rec.id,
+        operating: rec.operating,
+        upstream: rec.upstream,
         workspace: rec.workspace,
         agents_root: root,
         offline: offline,

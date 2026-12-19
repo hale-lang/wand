@@ -61,6 +61,8 @@ type Target {
     /// The agent's working tree, for a screen on its machine: where its store is
     /// not the tree's files, the sayer says what the store keeps (tui/sayer.hl).
     tree: String = "";
+    /// That agent's upstream, as its record shows it; "" for a local one.
+    upstream: String = "";
     nerves: Bool = false;
     host: String = "";
     agent: String = "";

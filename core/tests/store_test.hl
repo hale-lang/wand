@@ -52,8 +52,8 @@ fn main() {
     // a place no store serves: refused, never the files by default
     let elsewhere = core::Stores { base: base, place: "elsewhere://x" };
     std::test::assert(
-        elsewhere.write("clocks.json", "{}").contains("no store serves")
-            && elsewhere.append("conversations/c1.jsonl", "three").contains("no store serves"),
+        elsewhere.write("clocks.json", "{}").contains("no adapter serves")
+            && elsewhere.append("conversations/c1.jsonl", "three").contains("no adapter serves"),
         "a place nobody serves keeps nothing",
     );
     std::test::assert_eq_str(

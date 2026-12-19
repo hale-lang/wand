@@ -125,11 +125,11 @@ const GONE_FG: Int = 8;
 fn agents_listing(root: String, total: Int, w: Int) -> Listing {
     let mut list = Listing {
         title: f"Agents({root})[{total}]",
-        header: "AGENT\tLIVE\tSESSION\tTITLE\tSTATE\tTREE\tAGE",
+        header: "AGENT\tLIVE\tMODE\tSESSION\tTITLE\tSTATE\tTREE\tAGE",
         empty: "no agents registered here",
         keys: "enter attaches to a live agent, or opens a gone one's record   r asks again   esc back",
     };
-    for width in [26, 6, 8, w - 26 - 6 - 8 - 10 - 30 - 8, 10, 30, 0] {
+    for width in [26, 6, 8, 8, w - 26 - 6 - 8 - 8 - 10 - 30 - 8, 10, 30, 0] {
         list.widths.push(width) or discard;
     }
     return list;
@@ -142,7 +142,8 @@ fn agent_cells(r: core::AgentRecord, now: Time) -> String {
     let state = if r.live { r.state } else if ended { "ended" } else { "lost" };
     let since = if !r.live && ended { r.ended } else { r.changed };
     let live = if r.live { "yes" } else { "gone" };
-    return f"{r.id}\t{live}\t{r.session}\t{r.title}\t{state}\t{r.workspace}\t"
+    let mode = mode_badge(r.operating);
+    return f"{r.id}\t{live}\t{mode}\t{r.session}\t{r.title}\t{state}\t{r.workspace}\t"
         + core::age_text(since, now);
 }
 

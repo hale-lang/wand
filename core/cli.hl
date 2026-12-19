@@ -35,6 +35,11 @@ fn answer_stock(program: String, usage: String) {
         println(usage);
         std::process::exit(0);
     }
+    if std::env::arg(1) == "mode" {
+        // how this command would run, as its flags and environment stand
+        println(program + " " + billboard(upstream()));
+        std::process::exit(0);
+    }
 }
 
 /// The flags an agent starts by, whichever program starts it. Each is the
@@ -52,6 +57,10 @@ fn agent_flags() -> String {
         + "  --max-rounds <n>         rounds of tool calls one turn may run\n"
         + "  --compact-at <percent>   summarize the history past this much of the window; 0 never\n"
         + "  --parallel <n>           members of a stage that run at once under a goal\n"
+        + "how it runs:\n"
+        + "  --upstream <where>       the operating mode, said nowhere else: left out, LOCAL (the tree's\n"
+        + "                           .wand); postgres://… or https://…, REMOTE; legs, ORG (this\n"
+        + "                           machine's wand-legs). WAND_UPSTREAM says the same\n"
         + "the agent:\n"
         + "  --config <file>          a spawn record: settings and launch together\n"
         + "  --id <id>                its id in the registry\n"
@@ -66,7 +75,6 @@ fn agent_flags() -> String {
         + "  --port <n>               the hub's port on loopback\n"
         + "  --agents-dir <dir>       where agents register (WAND_AGENTS_DIR)\n"
         + "the organization:\n"
-        + "  --launch-backend <b>     local | habitat: where its work comes from\n"
         + "  --attach auto|on|off     whether a session shows on the organization's board\n"
         + "  --as person:<name>       the person it acts as\n"
         + "  --api <url>              the head's address (HALE_DNA_API)\n"
@@ -82,9 +90,7 @@ fn stock_flags() -> String {
     return "  -h, --help               this\n"
         + "  -V, --version            which build this is\n\n"
         + "environment:\n"
-        + "  WAND_STORE               where sessions, clocks and keys are kept: unset, the files under\n"
-        + "                           .wand; a Postgres DSN, postgres://role@host/db?vault=<slot>…\n"
-        + "  HALE_DNA_DATABASE_DSN    the same, as a habitat hands it to a heart; read when WAND_STORE is unset\n"
+        + "  WAND_UPSTREAM            the operating mode, as --upstream says it\n"
         + "  WAND_CHECKPOINT          a git remote the tree is checkpointed to at each turn's end,\n"
         + "                           under refs/wand/<session>\n"
         + "  WAND_AGENTS_DIR          where agents register";

@@ -112,11 +112,11 @@ fn main() {
         changed: `2026-12-14T11:00:00Z`,
     };
     std::test::assert(
-        ui::agent_cells(live, now).starts_with("a1\tyes\tc1\tfix\tthinking\t/w\t"),
+        ui::agent_cells(live, now).starts_with("a1\tyes\tLOCAL\tc1\tfix\tthinking\t/w\t"),
         "a live agent says its state",
     );
     std::test::assert(
-        ui::agent_cells(lost, now).starts_with("a2\tgone\tc2\told\tlost\t"),
+        ui::agent_cells(lost, now).starts_with("a2\tgone\tLOCAL\tc2\told\tlost\t"),
         "one that went without ending was lost",
     );
     let conv = core::Conversation {

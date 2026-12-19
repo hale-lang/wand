@@ -8,16 +8,6 @@
 
 /// What a spawn says beyond the settings: where to work, as whom, on what,
 /// and the hands the agent may hold at all.
-/// Where a launched agent's work and settlement come from.
-@wire_case(snake)
-type LaunchBackend = enum {
-    /// The person's tree and its own record.
-    Local,
-    /// An organization's habitat: claimed from the board, settled there.
-    Habitat,
-    Other(String) `json:",other"`,
-};
-
 /// Whether a session attaches to the organization its tree is grafted into.
 @wire_case(snake)
 type Attach = enum {
@@ -41,8 +31,6 @@ type Launch {
     mode: Mode = Mode::Chat;
     /// Who the agent works as, for the record and the backend.
     identity: String = "";
-    /// Where the agent's work and settlement come from: `local` or `habitat`.
-    backend: LaunchBackend = LaunchBackend::Local;
     /// The nerves URL and the vault slot of its credential, under habitat.
     nerves: String = "";
     /// The vault slot of the nerves credential.
@@ -278,10 +266,6 @@ fn apply_flags(sp: Spawn) -> Spawn {
     if len(v_who) > 0 {
         l.identity = v_who;
     }
-    let v_lb = flag_value("--launch-backend");
-    if len(v_lb) > 0 {
-        l.backend = LaunchBackend::parse(v_lb);
-    }
     let v_nerves = flag_value("--nerves");
     if len(v_nerves) > 0 {
         l.nerves = v_nerves;
@@ -452,7 +436,7 @@ fn launch_agent(
     let cmd = "nohup " + shell_quoted(binary) + " --config " + shell_quoted(dir + "/spawn.json")
         + " --id " + shell_quoted(id) + " --agents-dir " + shell_quoted(agents_root)
         + " --allow " + shell_quoted(allowed)
-        + " --approve all --no-admin"
+        + " --approve all --no-admin" + upstream_flag()
         + " </dev/null >" + shell_quoted(dir + "/agent.log") + " 2>&1 &";
     std::io::fs::write_file(dir + "/spawn.sh", cmd + "\n") or discard;
     std::process::run_with("sh\n-c\n" + cmd, std::process::SpawnOptions { cwd: workdir }) or {

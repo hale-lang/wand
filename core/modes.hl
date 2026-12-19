@@ -1,0 +1,105 @@
+// The operating modes: how a wand runs, said in one word wherever it shows.
+//
+//   LOCAL   everything is on this machine: what an agent knows is the files
+//           under its tree's `.wand`.
+//   REMOTE  what an agent knows is kept by an upstream it reaches itself: a
+//           database (`postgres://…`), or anything that serves the upstream
+//           surface (`https://…`).
+//   ORG     the upstream is the `wand-legs` of this machine, the host's one
+//           bridge to an organization; the agent reaches nothing else.
+//
+// One switch decides it: `--upstream <where>`, else `WAND_UPSTREAM`. It is
+// the launcher's word, read as a process starts; no setting names it and no
+// agent changes it. Nothing is inferred: with no word, the mode is LOCAL.
+
+/// How a wand runs.
+@wire_case(snake)
+type Operating = enum {
+    /// Everything on this machine.
+    Local,
+    /// An upstream the agent reaches itself.
+    Remote,
+    /// The local legs, an organization's bridge on this host.
+    Org,
+    Other(String) `json:",other"`,
+};
+
+/// Where this process's upstream is, as it was launched: `--upstream`, else
+/// `WAND_UPSTREAM`. "" is local, and so is the word `local`.
+fn upstream() -> String {
+    let said = if flag_present("--upstream") {
+        flag_value("--upstream")
+    } else if std::env::var_exists("WAND_UPSTREAM") {
+        std::env::var("WAND_UPSTREAM")
+    } else {
+        ""
+    };
+    let place = std::str::trim(said);
+    return if place == "local" { "" } else { place };
+}
+
+/// The mode an upstream means. This is the one place it is decided.
+fn operating_of(place: String) -> Operating {
+    if len(place) == 0 {
+        return Operating::Local;
+    }
+    if place == "legs" || std::str::starts_with(place, "legs:") {
+        return Operating::Org;
+    }
+    return Operating::Remote;
+}
+
+/// An upstream as it is shown: where it is, without its options. A place
+/// never holds a credential (a password is a vault slot's), and this shows
+/// none in any case: what follows `?` is dropped, and so is anything
+/// written before an `@` beyond the name.
+fn upstream_shown(place: String) -> String {
+    let (front, _) = std::str::cut(place, "?") or { (place, "") };
+    let (scheme, rest) = std::str::cut(front, "://") or { ("", front) };
+    if len(scheme) == 0 {
+        return front;
+    }
+    let (who, host) = std::str::cut(rest, "@") or { ("", rest) };
+    let (name, _) = std::str::cut(who, ":") or { (who, "") };
+    return scheme + "://" + (if len(name) > 0 { name + "@" } else { "" }) + host;
+}
+
+/// The billboard: the mode in capitals, and where the upstream is. The same
+/// words in a log's first line, a refusal, a status and a screen.
+fn billboard(place: String) -> String {
+    return match operating_of(place) {
+        .Local -> "LOCAL",
+        .Org -> "ORG",
+        _ -> "REMOTE",
+    }
+        + (
+            match operating_of(place) {
+                .Local -> "",
+                .Org -> " · the legs on this host",
+                _ -> " · " + upstream_shown(place),
+            }
+        );
+}
+
+/// The mode's one word, as a record keeps it: `local`, `remote`, `org`.
+fn operating_word(place: String) -> String {
+    return Operating::name(operating_of(place));
+}
+
+/// A refusal to start, led by the mode it is refused in.
+fn refusal_said(why: String) -> String {
+    let mode = billboard(upstream());
+    let word = match operating_of(upstream()) {
+        .Local -> "LOCAL",
+        .Org -> "ORG",
+        _ -> "REMOTE",
+    };
+    return if std::str::starts_with(why, word) { why } else { mode + ": " + why };
+}
+
+/// The upstream as a flag for a process this one starts, "" when local: an
+/// agent passes its mode on to the agents it starts, in so many words.
+fn upstream_flag() -> String {
+    let place = upstream();
+    return if len(place) > 0 { " --upstream " + shell_quoted(place) } else { "" };
+}

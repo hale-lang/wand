@@ -1,5 +1,5 @@
-// An agent moved to another machine. With the store in Postgres
-// (`WAND_STORE=postgres://…?space=…&ttl=3` in this test's environment;
+// An agent moved to another machine. In REMOTE mode with a database
+// (`WAND_UPSTREAM=postgres://…?space=…&ttl=3` in this test's environment;
 // skipped without it) the machine keeps nothing the agent needs: one
 // agent works in a tree, its machine is lost at once, and an agent started
 // under the same id in another tree carries on with the session, the key
@@ -11,7 +11,7 @@ import "../../../core" as core;
 import "vendor/pond/db" as db;
 
 fn main() {
-    let place = core::store_place();
+    let place = core::upstream();
     if !core::pg_named(place) {
         return;
     }

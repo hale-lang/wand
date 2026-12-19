@@ -167,6 +167,7 @@ fn agents_key(wand: Wand, e: tui::Event) -> Bool {
         // a gone agent: its record as it was left, read-only, in this screen
         wand.offline = true;
         wand.workspace = r.workspace;
+        wand.operating = r.operating;
         wand.record.clear();
         wand.record.load_disk_at(r.workspace + "/.wand", true);
         wand.current = if len(r.session) > 0 { r.session } else { wand.record.most_recent() };

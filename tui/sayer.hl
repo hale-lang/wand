@@ -16,6 +16,8 @@ locus Sayer {
         gone_said: String = "";
         /// The followed agent's working tree, on this machine; "" over the nerves.
         tree: String = "";
+        /// That agent's upstream, as its record shows it; "" for a local one.
+        upstream: String = "";
     }
 
     bus {
@@ -37,6 +39,7 @@ locus Sayer {
 
     fn on_retarget(t: link::Target) {
         self.tree = if t.nerves { "" } else { t.tree };
+        self.upstream = t.upstream;
     }
 
     /// The link is on: the sessions as the store keeps them, said as rows
@@ -44,7 +47,15 @@ locus Sayer {
     /// never asks a database, so where the store is one, the sayer reads it
     /// and says what it holds.
     fn on_followed(a: link::Attached) {
-        if a.gone || len(self.tree) == 0 || !core::store_is_remote() {
+        if a.gone || len(self.tree) == 0 || len(self.upstream) == 0 {
+            return; // a local agent's record is the tree's files, which the screen reads itself
+        }
+        if self.upstream != core::upstream_shown(core::upstream()) {
+            // its history is kept where this screen was not told to look
+            core::Notice <- core::Said {
+                text: "this agent's sessions are kept at " + self.upstream
+                    + ": start the screen with the same --upstream to read what came before",
+            };
             return;
         }
         let base = self.tree + "/.wand";
