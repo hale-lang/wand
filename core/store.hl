@@ -6,7 +6,9 @@
 //
 // A key is a path under the tree's `.wand`: `conversations/c4.jsonl`,
 // `clocks.json`. Which store serves is one word, the place (`WAND_STORE`);
-// with none it is the files under `.wand`, as it has always been.
+// with none it is the files under `.wand`, as it has always been, and
+// `postgres://…` is a database (store_pg.hl), for an agent that may be
+// started again on another machine.
 
 /// A store of keyed text.
 interface Store {
@@ -24,6 +26,14 @@ interface Store {
     fn names(dir: String) -> Names;
     /// A value removed; "" when it is gone, else why not.
     fn remove(key: String) -> String;
+    /// Whatever the store needs before its first use, made; "" when ready, else why not.
+    fn ready() -> String;
+    /// An id taken for this process, one agent to an id; "" when held, else who holds it.
+    fn hold(id: String) -> String;
+    /// A hold kept alive; "" while it is this process's, else that it is lost.
+    fn renew(id: String) -> String;
+    /// A hold let go, if it is this process's.
+    fn let_go(id: String);
 }
 
 /// The names a store listed.
@@ -122,6 +132,23 @@ locus FileStore {
         std::io::fs::unlink(path) or { return "cannot remove " + path + ": " + err.kind; };
         return "";
     }
+
+    fn ready() -> String {
+        return "";
+    }
+
+    // the files are one machine's, and on one machine the registry holds an
+    // agent's id (take_id): there is nothing further to take
+    fn hold(id: String) -> String {
+        return "";
+    }
+
+    fn renew(id: String) -> String {
+        return "";
+    }
+
+    fn let_go(id: String) {
+    }
 }
 
 /// Every store this program knows, and the one the place names. `base` is
@@ -131,16 +158,17 @@ locus Stores {
         base: String = ".wand";
         place: String = store_place();
         file: FileStore = FileStore { base: self.base };
+        pg: PgStore = PgStore { place: self.place };
     }
 
     /// Why nothing can be kept, when no store serves the place.
     fn unserved() -> String {
         return "no store serves `" + self.place
-            + "` (WAND_STORE): leave it unset for the files under .wand";
+            + "` (WAND_STORE): postgres://…, or unset for the files under .wand";
     }
 
     fn has(key: String) -> Bool {
-        let all: [Store; 1] = [self.file];
+        let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.has(key);
@@ -150,7 +178,7 @@ locus Stores {
     }
 
     fn read(key: String) -> String {
-        let all: [Store; 1] = [self.file];
+        let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.read(key);
@@ -160,7 +188,7 @@ locus Stores {
     }
 
     fn write(key: String, text: String) -> String {
-        let all: [Store; 1] = [self.file];
+        let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.write(key, text);
@@ -170,7 +198,7 @@ locus Stores {
     }
 
     fn append(key: String, line: String) -> String {
-        let all: [Store; 1] = [self.file];
+        let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.append(key, line);
@@ -180,7 +208,7 @@ locus Stores {
     }
 
     fn names(dir: String) -> Names {
-        let all: [Store; 1] = [self.file];
+        let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.names(dir);
@@ -190,13 +218,53 @@ locus Stores {
     }
 
     fn remove(key: String) -> String {
-        let all: [Store; 1] = [self.file];
+        let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.remove(key);
             }
         }
         return self.unserved();
+    }
+
+    fn ready() -> String {
+        let all: [Store; 2] = [self.pg, self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.ready();
+            }
+        }
+        return self.unserved();
+    }
+
+    fn hold(id: String) -> String {
+        let all: [Store; 2] = [self.pg, self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.hold(id);
+            }
+        }
+        return self.unserved();
+    }
+
+    fn renew(id: String) -> String {
+        let all: [Store; 2] = [self.pg, self.file];
+        for s in all {
+            if s.serves(self.place) {
+                return s.renew(id);
+            }
+        }
+        return "";
+    }
+
+    fn let_go(id: String) {
+        let all: [Store; 2] = [self.pg, self.file];
+        for s in all {
+            if s.serves(self.place) {
+                s.let_go(id);
+                return;
+            }
+        }
     }
 }
 
@@ -237,4 +305,39 @@ fn kept_names(base: String, dir: String) -> Names {
 fn unkeep(base: String, key: String) -> String {
     let stores = Stores { base: base };
     return stores.remove(key);
+}
+
+/// Make the store ready for a tree; "" when it is, else why not.
+fn store_ready(base: String) -> String {
+    let stores = Stores { base: base };
+    return stores.ready();
+}
+
+/// Take an agent's id in the store; "" when held, else who holds it.
+fn store_hold(base: String, id: String) -> String {
+    let stores = Stores { base: base };
+    return stores.hold(id);
+}
+
+/// Keep an agent's hold alive; "" while it is this process's, else that it is lost.
+fn store_renew(base: String, id: String) -> String {
+    let stores = Stores { base: base };
+    return stores.renew(id);
+}
+
+/// Let an agent's hold go as it ends.
+fn store_let_go(base: String, id: String) {
+    let stores = Stores { base: base };
+    stores.let_go(id);
+}
+
+/// How often an agent renews its hold, in seconds: a third of how long the
+/// hold lasts, so two renewals may be missed. 0 where the store keeps no hold.
+fn store_renew_every() -> Int {
+    let place = store_place();
+    if !pg_named(place) {
+        return 0;
+    }
+    let every = pg_place(place).ttl_s / 3;
+    return if every < 1 { 1 } else { every };
 }

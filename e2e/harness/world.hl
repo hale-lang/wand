@@ -56,6 +56,10 @@ locus World {
         manage: Bool = true;
         /// The spawn record the agent is started by (`--config`); "" starts it by the settings file alone.
         config: String = "";
+        /// The id the agent is started under (`--id`); "" lets it make one.
+        id: String = "";
+        /// A second world in one test takes another lane, so its gateway has a port of its own.
+        lane: Int = 0;
         gateway: std::process::Child = std::process::Child { };
         agent: std::process::Child = std::process::Child { };
         record: core::Record = core::Record { };
@@ -81,7 +85,7 @@ locus World {
         self.root = f"/tmp/wand-e2e-{pid}-{self.name}";
         self.tree = self.root + "/tree";
         // the gateway's port, by pid, below the range the agents take theirs from
-        self.port = 10000 + pid - (pid / 15000) * 15000;
+        self.port = 10000 + pid - (pid / 15000) * 15000 + self.lane;
         std::process::run("rm\n-rf\n" + self.root) or discard;
         for dir in "/ /tree /config /config/wand /vault /agents /gateway".split(" ") {
             std::io::fs::mkdir(self.root + dir.trim_suffix("/")) or discard;
@@ -115,6 +119,7 @@ locus World {
         let agent = std::process::spawn_with(
             "sh\n-c\nexec \"$0\"" + (if self.manage { " --manage" } else { "" })
                 + (if len(self.config) > 0 { " --config \"$1\"" } else { "" })
+                + (if len(self.id) > 0 { " --id " + self.id } else { "" })
                 + " >/dev/null 2>&1\n"
                 + binary("WAND_AGENT", "agent/agent")
                 + (if len(self.config) > 0 { "\n" + self.config } else { "" }),
@@ -163,6 +168,20 @@ locus World {
             tries = tries + 1;
         }
         std::test::assert(answered, "the agent registered but its desk never answered");
+    }
+
+    /// The machine gone at once: the agent and the gateway killed where they
+    /// stand, nothing let go.
+    fn lost() {
+        std::process::run("kill\n-9\n" + to_string(self.agent.pid)) or discard;
+        std::process::kill(self.gateway) or discard;
+    }
+
+    /// A session the store already holds, taken in hand and opened.
+    fn take_up(conv: String) {
+        self.conv = conv;
+        self.wand("open " + conv);
+        let _ = self.load();
     }
 
     /// The same world, a new agent: what a session reopened later sees.
