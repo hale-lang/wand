@@ -60,7 +60,12 @@ fn main() {
     // another machine: a clone, and the checkpoint put back
     let _ = sh(git + "clone -q " + remote + " " + two, base);
     let back = sh(core::restore_script(remote, "mover"), two);
-    std::test::assert(back.starts_with("restored the checkpoint"), "it is restored: " + back);
+    std::test::assert(back.starts_with("restored the tree"), "it is restored: " + back);
+    std::test::assert_eq_str(
+        sh(core::restore_script(remote, "mover"), two),
+        "as it was",
+        "a tree already as the session left it is not touched again",
+    );
     std::test::assert(
         sh("cat kept.txt", two) == "one\nchanged" && sh("cat notes/plan.txt", two) == "a plan"
             && !std::io::fs::file_exists(two + "/gone.txt")

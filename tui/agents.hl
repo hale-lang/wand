@@ -61,7 +61,7 @@ fn everywhere_key(wand: Wand, e: tui::Event) -> Bool {
         wand.offline = true;
         wand.workspace = c.tree;
         wand.record.clear();
-        wand.record.load_at(c.tree + "/.wand", true);
+        wand.record.load_disk_at(c.tree + "/.wand", true);
         wand.current = c.id;
         wand.view = View::Conversation;
         wand.say_flash(
@@ -168,7 +168,7 @@ fn agents_key(wand: Wand, e: tui::Event) -> Bool {
         wand.offline = true;
         wand.workspace = r.workspace;
         wand.record.clear();
-        wand.record.load_at(r.workspace + "/.wand", true);
+        wand.record.load_disk_at(r.workspace + "/.wand", true);
         wand.current = if len(r.session) > 0 { r.session } else { wand.record.most_recent() };
         wand.view = if len(wand.current) > 0 {
             View::Conversation

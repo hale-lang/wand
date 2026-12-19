@@ -185,6 +185,31 @@ locus Record {
         self.cur_pos.clear();
     }
 
+    /// The same from the files of a `.wand` alone, whatever store is named: a
+    /// screen's own read of a tree on its machine. A screen never asks a
+    /// database; where the store is one, its link says the rows instead.
+    fn load_disk_at(base: String, settle: Bool) {
+        // the indexed path is for a fresh or cleared record; folding into one
+        // that already holds events goes the slow way, which is still right
+        self.loading = self.events.len() == 0;
+        self.seen.clear();
+        self.cur_turn = -1;
+        for id in conversation_ids_on_disk(base) {
+            let n = id_number(id);
+            if n > self.made {
+                self.made = n;
+            }
+            for line in std::str::lines(read_conversation_on_disk(base, id)) {
+                let r = Row::api_decode(line) or Row { };
+                self.apply(r, settle);
+            }
+        }
+        self.loading = false;
+        self.cur_turn = -1;
+        self.cur_seqs.clear();
+        self.cur_pos.clear();
+    }
+
     fn clear() {
         self.conversations.clear();
         self.turns.clear();

@@ -1,0 +1,121 @@
+// A person picks a session up on another machine. With the store in
+// Postgres (`WAND_STORE` or the habitat's `HALE_DNA_DATABASE_DSN` in this
+// test's environment; skipped without one) and nothing else said, a
+// session begun by one agent in one clone is there for another agent, with
+// another id, in another clone: at once, with no hold to wait out. The
+// space is the tree's own name, so nobody named it. With `WAND_CHECKPOINT`
+// as well, opening the session puts the uncommitted work back first.
+import ".." as e2e;
+import "../../../core" as core;
+import "vendor/pond/db" as db;
+
+fn main() {
+    let place = core::store_place();
+    if !core::pg_named(place) {
+        return;
+    }
+    e2e::lend_vault(
+        if std::env::var_exists("HALE_VAULT_DIR") { std::env::var("HALE_VAULT_DIR") } else { "" },
+    );
+    let p = core::pg_place(place);
+    std::test::assert_eq_str(p.why, "", "the place reads");
+    // every world's tree is a directory named `tree` with no origin: that is its space
+    let space = if len(p.space) > 0 { p.space } else { "tree" };
+    let st = core::PgStore {
+        place: place + (if place.contains("?") { "&" } else { "?" }) + "space=" + space,
+    };
+    std::test::assert_eq_str(st.ready(), "", "the store is ready");
+    for table in "wand_kept wand_lines wand_holds".split(" ") {
+        let mine = db::Args { };
+        mine.add(space);
+        let _ = st.ask("DELETE FROM " + table + " WHERE space = $1", mine, false);
+    }
+    let remote = core::checkpoint_remote();
+    if len(remote) > 0 {
+        std::process::run("rm\n-rf\n" + remote) or discard;
+        std::process::run("git\ninit\n-q\n--bare\n" + remote) or discard;
+    }
+
+    // one machine
+    let a = e2e::World { name: "desk-a" };
+    if len(p.space) == 0 {
+        std::test::assert_eq_str(
+            core::tree_space(a.tree + "/.wand"),
+            space,
+            "the tree names its space",
+        );
+    }
+    a.write("notes/plan.txt", "tables first, then the indexes\n");
+    let mut s = a.settings();
+    s.queries.push(
+        core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
+    ) or discard;
+    a.use_settings(s);
+    a.write_at(a.root + "/config/wand/hats/keeper.md", "# What you hold\nYou hold: [{mind}]\n");
+    let conv = a.new_session();
+    a.command("hat keeper");
+    a.script(
+        e2e::call("settle in", 1, "Keys__set", r#"{"key":"mind","text":"half done: tables first"}"#)
+            + e2e::say("settle in", "Settled.")
+            + e2e::say("", "Noted."),
+    );
+    let first = a.prompt("settle in");
+    std::test::assert(a.calls(first).contains("Keys::set:ok"), "a turn on the first machine");
+    let was = a.agent_id();
+    if len(remote) > 0 {
+        let mut tries = 0;
+        let mut there = false;
+        while tries < 100 && !there {
+            let got = core::ran_within(
+                "git\n--git-dir=" + remote + "\nrev-parse\n-q\n--verify\nrefs/wand/" + conv,
+                a.tree,
+                10,
+            );
+            there = len(got.why) == 0 && len(got.text) > 0;
+            if !there {
+                std::time::sleep(100ms);
+            }
+            tries = tries + 1;
+        }
+        std::test::assert(there, "the tree was checkpointed under the session's ref");
+    }
+    a.lost();
+
+    // another machine, at once: another clone, another agent
+    let b = e2e::World { name: "desk-b", lane: 1, empty: len(remote) > 0 };
+    std::test::assert(
+        len(b.agent_id()) > 0 && b.agent_id() != was,
+        "another agent, with an id of its own",
+    );
+    let mut t = b.settings();
+    t.queries.push(
+        core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
+    ) or discard;
+    b.use_settings(t);
+    b.write_at(b.root + "/config/wand/hats/keeper.md", "# What you hold\nYou hold: [{mind}]\n");
+    std::test::assert(b.load() == 1, "the session is there for it");
+    b.take_up(conv);
+    if len(remote) > 0 {
+        let mut tries = 0;
+        while tries < 100 && len(b.read("notes/plan.txt")) == 0 {
+            std::time::sleep(100ms);
+            tries = tries + 1;
+        }
+        std::test::assert(
+            b.read("notes/plan.txt") == "tables first, then the indexes\n",
+            "opening the session put the uncommitted work back",
+        );
+    }
+    b.script(e2e::say("", "Carrying on."));
+    let _ = b.prompt("where were we");
+    std::test::assert_eq_int(
+        b.record.turn_count(conv),
+        2,
+        "the session goes on from its first turn",
+    );
+    let asked = b.request_with("where were we");
+    std::test::assert(
+        asked.contains("You hold: [half done: tables first]") && asked.contains("Settled."),
+        "under its hat, with what the first agent kept and said",
+    );
+}

@@ -2,10 +2,10 @@
 // The store holds what an agent knows; the tree holds what it made, and
 // what is not committed yet lives only on the machine. With
 // `WAND_CHECKPOINT=<git remote>` the tree as it stands is written, at each
-// turn's end, as a commit under the agent's own ref (`refs/wand/<id>`) and
-// pushed there. Nothing of the person's moves: no branch, not the index,
-// not HEAD. An agent started under its id in a clone on another machine
-// fetches that ref and puts the tree's files as they were.
+// turn's end, as a commit under the session's own ref (`refs/wand/<session>`)
+// and pushed there. Nothing of the person's moves: no branch, not the
+// index, not HEAD. When the session is opened in a clone on another
+// machine, the ref is fetched and the tree's files put as they were.
 //
 // Where the work is sent is the launcher's word, in the environment, and
 // never an agent's to change.
@@ -40,13 +40,13 @@ fn checkpoint_id_ok(id: String) -> Bool {
     return true;
 }
 
-/// The ref an agent's checkpoints are kept under.
+/// The ref a session's checkpoints are kept under.
 fn checkpoint_ref(id: String) -> String {
     return "refs/wand/" + id;
 }
 
 /// The script that checkpoints the tree it runs in: the tree as it stands
-/// (what git would add, so nothing ignored) as a commit on the agent's ref,
+/// (what git would add, so nothing ignored) as a commit on the session's ref,
 /// pushed. It says `unchanged` when the tree is as the last one pushed, and
 /// leaves a tree that is not git's alone.
 fn checkpoint_script(remote: String, id: String, label: String) -> String {
@@ -71,28 +71,41 @@ fn checkpoint_script(remote: String, id: String, label: String) -> String {
         + "echo \"checkpoint $(git rev-parse --short \"$commit\")\"\n";
 }
 
-/// The script that puts an agent's last checkpoint back in the tree it runs
-/// in. It leaves a tree with changes of its own alone (exit 3), and says so.
+/// The script that puts a session's last checkpoint back in the tree it
+/// runs in. A tree already as the checkpoint has it is left (`as it was`);
+/// a tree that differs and has changes of its own is left too (exit 3),
+/// and says so.
 fn restore_script(remote: String, id: String) -> String {
     let ref = checkpoint_ref(id);
     return "set -e\n"
         + "git rev-parse --git-dir >/dev/null 2>&1 || { echo 'not a git tree: nothing restored'; exit 0; }\n"
         + "ref=" + shell_quoted(ref) + "\n" + "git fetch -q " + shell_quoted(remote)
         + " \"+$ref:$ref\" 2>/dev/null || { echo 'no checkpoint yet'; exit 0; }\n"
-        + "if [ -n \"$(git status --porcelain)\" ]; then echo 'the tree has changes of its own: the checkpoint is not restored over them'; exit 3; fi\n"
+    // the tree as it stands, as a checkpoint would write it
+        + "dir=$(git rev-parse --git-dir)\n"
+        + "export GIT_INDEX_FILE=\"$dir/wand-checkpoint.index\"\n"
+        + "rm -f \"$GIT_INDEX_FILE\"\n"
+        + "if [ -f \"$dir/index\" ]; then cp \"$dir/index\" \"$GIT_INDEX_FILE\"; fi\n"
+        + "git add -A\n" + "tree=$(git write-tree)\n" + "rm -f \"$GIT_INDEX_FILE\"\n"
+        + "unset GIT_INDEX_FILE\n"
+        + "if [ \"$tree\" = \"$(git rev-parse \"$ref^{tree}\")\" ]; then echo 'as it was'; exit 0; fi\n"
+        + "if [ -n \"$(git status --porcelain)\" ]; then echo 'the tree has changes of its own, and they are not the ones this session left: its checkpoint is not restored over them'; exit 3; fi\n"
         + "git restore --source=\"$ref\" --worktree -- .\n"
         + "made=$(git rev-parse -q --verify --short \"$ref^\" || echo nothing)\n"
         + "here=$(git rev-parse -q --verify --short HEAD || echo nothing)\n"
-        + "if [ \"$made\" = \"$here\" ]; then echo \"restored the checkpoint $(git rev-parse --short \"$ref\")\"; else echo \"restored the checkpoint $(git rev-parse --short \"$ref\"), made on $made; this tree is at $here\"; fi\n";
+        + "if [ \"$made\" = \"$here\" ]; then echo \"restored the tree as this session left it ($(git rev-parse --short \"$ref\"))\"; else echo \"restored the tree as this session left it ($(git rev-parse --short \"$ref\")), made on $made; this tree is at $here\"; fi\n";
 }
 
-/// Put an agent's checkpoint back in a tree, as it starts: what was done, in a line; "" when
-/// no checkpoint is kept or the id names none.
+/// Put a session's checkpoint back in a tree as the session is opened: what was done, in a
+/// line; "" when no checkpoint is kept, the name can be no ref, or the tree is as it was.
 fn restore_checkpoint(root: String, id: String) -> String {
     let remote = checkpoint_remote();
     if len(remote) == 0 || !checkpoint_id_ok(id) {
         return "";
     }
     let got = ran_shell(restore_script(remote, id), root, 300);
-    return if len(got.why) > 0 { "checkpoint: " + got.why } else { "checkpoint: " + got.text };
+    if len(got.why) > 0 {
+        return got.why;
+    }
+    return if got.text == "as it was" || got.text == "no checkpoint yet" { "" } else { got.text };
 }

@@ -14,10 +14,14 @@ locus Sayer {
     params {
         /// The agent already said to be gone, so it is said once.
         gone_said: String = "";
+        /// The followed agent's working tree, on this machine; "" over the nerves.
+        tree: String = "";
     }
 
     bus {
         subscribe link::Carried as on_frame;
+        subscribe link::Followed as on_followed;
+        subscribe link::Retarget as on_retarget;
         publish core::RowAppended;
         publish core::Notice;
         publish core::Opened;
@@ -29,6 +33,27 @@ locus Sayer {
         publish core::AdminActed;
         publish core::AgentsListed;
         publish core::StatusSaid;
+    }
+
+    fn on_retarget(t: link::Target) {
+        self.tree = if t.nerves { "" } else { t.tree };
+    }
+
+    /// The link is on: the sessions as the store keeps them, said as rows
+    /// ahead of the live ones. The screen reads a tree's files itself and
+    /// never asks a database, so where the store is one, the sayer reads it
+    /// and says what it holds.
+    fn on_followed(a: link::Attached) {
+        if a.gone || len(self.tree) == 0 || !core::store_is_remote() {
+            return;
+        }
+        let base = self.tree + "/.wand";
+        for id in core::stored_conversation_ids(base) {
+            for line in std::str::lines(core::read_conversation(base, id)) {
+                let v = core::Row::api_decode(line) or { continue; };
+                core::RowAppended <- v;
+            }
+        }
     }
 
     fn on_frame(f: link::Frame) {
