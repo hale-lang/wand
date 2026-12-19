@@ -77,6 +77,7 @@ jobs:
         run: hale test ./e2e/harness/tests/move_test.hl
         env:
           WAND_STORE: postgres://postgres@127.0.0.1:5432/postgres?space=e2e-move&ttl=3
+          WAND_CHECKPOINT: /tmp/wand-e2e-move-remote.git
           WAND_E2E_KEEP: "1"
       - name: Keep the worlds of a failed run
         if: failure()

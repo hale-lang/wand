@@ -257,7 +257,7 @@ locus Shells {
     }
 
     fn on_shell(a: ShellAsk) {
-        if std::str::starts_with(a.name, "clock-") {
+        if std::str::starts_with(a.name, "clock-") || std::str::starts_with(a.name, "checkpoint-") {
             self.run_check(a);
         } else {
             self.run_watch(a);

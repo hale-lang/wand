@@ -870,9 +870,23 @@ const DESIGN: String = """
     - **No password yet.** The server must trust the connection (a private
       network). `&sslmode=require` or `verify-full` encrypts it; the default is
       plain.
-    - **What stays on the machine:** the tree itself, which is git's to move;
-      the registry, the settings and the vault, which are a machine's own; and
-      `.wand/`'s scratch (a call's dump, the watches, a check's output).
+    - **What stays on the machine:** the registry, the settings and the vault,
+      which are a machine's own, and `.wand/`'s scratch (a call's dump, the
+      watches, a check's output).
+
+    The tree is git's to move, and what is not committed yet is only on the
+    machine. `WAND_CHECKPOINT=<git remote>` covers that: at each turn's end the
+    tree as it stands (what git would add, so nothing ignored) is written as a
+    commit under the agent's own ref, `refs/wand/<id>`, and pushed to that
+    remote. Nothing of yours moves: not a branch, not the index, not HEAD. An
+    agent started with `--id <id>` in a clone elsewhere fetches the ref and puts
+    the files back as they were; a tree with changes of its own is left alone,
+    and says so. Where the work is sent is the launcher's word, in the
+    environment: no setting names it and no agent changes it.
+
+    Together: stop an agent however hard, start `wand-agent --id <id>` in a
+    clone on another machine with the same `WAND_STORE` and `WAND_CHECKPOINT`,
+    and it carries on, the turn that was in flight the only thing lost.
 
     ## Status and the organization
 

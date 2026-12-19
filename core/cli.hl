@@ -79,7 +79,14 @@ fn agent_flags() -> String {
 
 /// The last lines of every help.
 fn stock_flags() -> String {
-    return "  -h, --help               this\n" + "  -V, --version            which build this is";
+    return "  -h, --help               this\n"
+        + "  -V, --version            which build this is\n\n"
+        + "environment:\n"
+        + "  WAND_STORE               where sessions, clocks and keys are kept: unset, the files under\n"
+        + "                           .wand; postgres://user@host:port/db?space=name, a database\n"
+        + "  WAND_CHECKPOINT          a git remote the tree is checkpointed to at each turn's end,\n"
+        + "                           under refs/wand/<id>\n"
+        + "  WAND_AGENTS_DIR          where agents register";
 }
 
 /// `wand --help`.

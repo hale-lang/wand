@@ -1,0 +1,95 @@
+// The checkpoint, against real git: the tree as it stands goes under the
+// agent's ref on a remote with nothing of the person's moved, and comes
+// back in a clone elsewhere as it was; a tree with changes of its own is
+// left alone.
+import ".." as core;
+
+fn sh(command: String, cwd: String) -> String {
+    let got = core::ran_shell(command, cwd, 60);
+    return if len(got.why) > 0 { "FAILED " + got.why } else { got.text };
+}
+
+fn main() {
+    std::test::assert(
+        core::checkpoint_id_ok("box-7_a.1") && !core::checkpoint_id_ok("a/b")
+            && !core::checkpoint_id_ok("../x") && !core::checkpoint_id_ok("a b")
+            && !core::checkpoint_id_ok("") && !core::checkpoint_id_ok("x.lock"),
+        "an id that can name a ref",
+    );
+
+    let base = "/tmp/wand-checkpoint-test-" + to_string(std::process::pid());
+    std::process::run("rm\n-rf\n" + base) or discard;
+    std::io::fs::mkdir(base) or discard;
+    let remote = base + "/remote.git";
+    let one = base + "/one";
+    let two = base + "/two";
+    let git = "git -c user.name=t -c user.email=t@localhost -c init.defaultBranch=main ";
+    let _ = sh(git + "init -q --bare " + remote, base);
+    let _ = sh(
+        git + "init -q " + one + " && cd " + one
+            + " && printf 'one\\n' > kept.txt && printf 'gone\\n' > gone.txt && printf 'scratch/\\n' > .gitignore && "
+            + git + "add -A && " + git + "commit -q -m first && " + git
+            + "remote add origin " + remote + " && " + git + "push -q origin main",
+        base,
+    );
+    // work not committed: a change, a new file, a file removed, and scratch git ignores
+    let _ = sh(
+        "printf 'one\\nchanged\\n' > kept.txt && mkdir -p notes scratch && printf 'a plan\\n' > notes/plan.txt && rm gone.txt && printf 'x\\n' > scratch/tmp",
+        one,
+    );
+    let head = sh("git rev-parse HEAD", one);
+    let status = sh("git status --porcelain", one);
+
+    let said = sh(core::checkpoint_script(remote, "mover", "wand checkpoint: mover"), one);
+    std::test::assert(said.starts_with("checkpoint "), "the tree is checkpointed: " + said);
+    std::test::assert(
+        sh("git rev-parse HEAD", one) == head && sh("git status --porcelain", one) == status
+            && sh("git branch --show-current", one) == "main",
+        "and nothing of the person's moved: HEAD, the index and the branch are as they were",
+    );
+    std::test::assert(
+        sh("git --git-dir=" + remote + " rev-parse refs/wand/mover^", base) == head,
+        "the remote holds it under the agent's ref, on the commit the tree was at",
+    );
+    std::test::assert_eq_str(
+        sh(core::checkpoint_script(remote, "mover", "again"), one),
+        "unchanged",
+        "a tree as the last one pushed is not pushed again",
+    );
+
+    // another machine: a clone, and the checkpoint put back
+    let _ = sh(git + "clone -q " + remote + " " + two, base);
+    let back = sh(core::restore_script(remote, "mover"), two);
+    std::test::assert(back.starts_with("restored the checkpoint"), "it is restored: " + back);
+    std::test::assert(
+        sh("cat kept.txt", two) == "one\nchanged" && sh("cat notes/plan.txt", two) == "a plan"
+            && !std::io::fs::file_exists(two + "/gone.txt")
+            && !std::io::fs::file_exists(two + "/scratch/tmp"),
+        "the tree is as the first machine left it: the change, the new file, the removal; no scratch",
+    );
+    std::test::assert(
+        sh("git rev-parse HEAD", two) == head && sh("git branch --show-current", two) == "main",
+        "on the branch the clone was on",
+    );
+
+    // a tree with work of its own is not written over
+    let _ = sh("printf 'mine\\n' > kept.txt", two);
+    let kept = core::ran_shell(core::restore_script(remote, "mover"), two, 60);
+    std::test::assert(
+        kept.why.contains("exit 3") && kept.why.contains("changes of its own")
+            && sh("cat kept.txt", two) == "mine",
+        "changes of its own stay: " + kept.why + kept.text,
+    );
+    // an agent with no checkpoint yet, and a tree that is not git's
+    std::test::assert_eq_str(
+        sh(core::restore_script(remote, "nobody"), one),
+        "no checkpoint yet",
+        "an id with no checkpoint restores nothing",
+    );
+    std::test::assert(
+        sh(core::checkpoint_script(remote, "mover", "x"), base).contains("not a git tree"),
+        "a tree that is not git's is left alone",
+    );
+
+    std::process::run("rm\n-rf\n" + base) or discard;
+}
