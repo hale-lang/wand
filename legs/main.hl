@@ -35,6 +35,9 @@ type Claim {
     working: Bool = false;
     /// Whether an ear and a caller of the legs' are on the agent's hub yet.
     linked: Bool = false;
+    /// Looks in a row that found the agent idle with its goal's outcome in its
+    /// record, never seen at work: two say it worked between looks.
+    idle: Int = 0;
 }
 
 @form(vec)
@@ -72,6 +75,8 @@ locus Legs {
         door: String = "legs";
         /// What the legs keep their agents' state in: "" for each tree's files, or a database's place.
         backing: String = "";
+        /// Whether a failure to keep the claims has been said; said once until one is kept.
+        warned_claims: Bool = false;
         /// The agents put on the nerves beyond the ones claimed for: every one on this
         /// host that runs in org mode.
         followed: bounded[String; 256];
@@ -241,6 +246,68 @@ locus Legs {
             return;
         }
         self.claims.push(c);
+        self.keep_claims();
+    }
+
+    /// Where the claims are kept between runs of the legs: beside their door,
+    /// for their owner alone, since each carries its lease's token.
+    fn claims_file() -> String {
+        return core::legs_dir(self.agents_root) + "/" + self.door + "/claims.jsonl";
+    }
+
+    /// The claims held, written whole, a line each: what legs started again
+    /// take up, so a claim's agent is never left with nobody to hand its work in.
+    // @unbounded: a line per claim held
+    @unbounded
+    fn keep_claims() {
+        let mut out = std::str::builder_new();
+        for i in 0..self.claims.len() {
+            let c = self.claims.get(i) or Claim { };
+            out = std::str::builder_append(out, Claim::api_encode(c) + "\n");
+        }
+        let file = self.claims_file();
+        let mut why = core::write_token(file + ".new", std::str::builder_finish(out));
+        if len(why) == 0 {
+            std::io::fs::rename(file + ".new", file) or {
+                why = "cannot write " + file + ": " + err.kind;
+            };
+        }
+        if len(why) > 0 && !self.warned_claims {
+            self.say("the claims are not kept, and legs started again would not know them: " + why);
+        }
+        self.warned_claims = len(why) > 0;
+    }
+
+    /// The claims the legs held when they last ran: held again, each with
+    /// the agent that was started on it. A lease that lapsed meanwhile is the
+    /// head's to say, at the next renewal or the hand-in.
+    // @unbounded: once, at start
+    @unbounded
+    fn take_up_claims() {
+        let text = std::io::fs::read_file(self.claims_file()) or "";
+        for line in std::str::lines(text) {
+            let mut c = Claim::api_decode(line) or { continue; };
+            if len(c.attempt) == 0 || len(c.agent) == 0 {
+                continue;
+            }
+            c.linked = false; // the ear and the caller on its hub were the last run's
+            c.idle = 0;
+            self.say(
+                c.position + " still holds " + c.attempt + " (agent " + c.agent
+                    + "), claimed before the legs were started again",
+            );
+            self.claims.push(c);
+        }
+    }
+
+    /// A claim's agent's record, read where the legs keep it, which the tree's files may not be.
+    fn record_of(c: Claim, session: String) -> String {
+        let base = c.workdir + "/.wand";
+        let kept = core::Stores {
+            base: base,
+            place: core::backing_place(self.backing, core::tree_space(base)),
+        };
+        return kept.read(core::conversation_key(session));
     }
 
     /// One wand-agent on the brief: the spawn record is this host's settings and
@@ -299,9 +366,11 @@ locus Legs {
         self.follow_org(here);
         core::AgentsListed <- here;
         let mut i = 0;
+        let mut changed = false;
         while i < self.claims.len() {
             let mut c = self.claims.get(i) or Claim { };
             if now - c.leased_at > self.spawn.legs.ttl_s / 2 {
+                changed = true;
                 c.renewals = c.renewals + 1;
                 let r = self.verb(
                     "renew\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
@@ -329,6 +398,7 @@ locus Legs {
                     "release\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
                         + c.token + "\n--why\nthe agent did not start",
                 );
+                changed = true;
                 let last = self.claims.pop() or Claim { };
                 if i < self.claims.len() {
                     self.claims.set(i, last) or discard;
@@ -343,11 +413,29 @@ locus Legs {
             }
             if rec.mode == "goal" && !c.working {
                 c.working = true;
+                changed = true;
+                self.claims.set(i, c) or discard;
+            }
+            if !c.working && rec.mode == "chat" && rec.state != "thinking" && len(rec.session) > 0 {
+                // never seen at work, and idle: an agent that began and finished between
+                // two looks (or while no legs ran) has its goal's outcome in its record.
+                // Two looks in a row, since a session taken up again holds the outcome
+                // of the agent before it until its brief is given
+                c.idle = if len(core::goal_outcome(self.record_of(c, rec.session))) > 0 {
+                    c.idle + 1
+                } else {
+                    0
+                };
+                if c.idle >= 2 {
+                    c.working = true;
+                    changed = true;
+                }
                 self.claims.set(i, c) or discard;
             }
             let gone = len(rec.id) > 0 && !core::alive(rec);
             let settled = c.working && rec.mode == "chat" && rec.state != "thinking";
             if gone || settled {
+                changed = true;
                 self.settle(c, rec, gone);
                 // the last claim takes this one's place; the list keeps no order
                 let last = self.claims.pop() or Claim { };
@@ -357,6 +445,9 @@ locus Legs {
                 continue;
             }
             i = i + 1;
+        }
+        if changed {
+            self.keep_claims();
         }
     }
 
@@ -395,12 +486,7 @@ locus Legs {
     /// calls the evidence; a failed step hands the lease back.
     fn settle(c: Claim, rec: core::AgentRecord, gone: Bool) {
         let base = c.workdir + "/.wand";
-        // the agent's record is where the legs keep it, which the tree's files may not be
-        let kept = core::Stores {
-            base: base,
-            place: core::backing_place(self.backing, core::tree_space(base)),
-        };
-        let record = kept.read(core::conversation_key(rec.session));
+        let record = self.record_of(c, rec.session);
         let outcome = core::goal_outcome(record);
         let result = core::last_reply(record);
         if gone && !std::str::starts_with(outcome, "done") {
@@ -491,6 +577,7 @@ locus Legs {
                     + g.tree + ", every " + to_string(g.poll_s) + "s",
             );
         }
+        self.take_up_claims();
         while !self.draining {
             if !bridge_only {
                 // the chart moves: every twentieth poll reads it again

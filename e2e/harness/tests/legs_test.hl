@@ -39,6 +39,8 @@ fn handed_in(w: e2e::World) -> Bool {
 fn main() {
     claimed_and_handed_in();
     claimed_again();
+    legs_started_again();
+    worked_with_no_legs();
     kept_in_a_database();
 }
 
@@ -191,6 +193,145 @@ fn claimed_again() {
     std::test::assert(
         head(w, "result-file.kept").contains("finished by the second agent"),
         "what was handed in is what the second agent said: " + head(w, "result-file.kept"),
+    );
+}
+
+/// The legs' log, once it says they hold the attempt from before; "" if it never does.
+fn held_again(w: e2e::World) -> String {
+    let mut tries = 0;
+    let mut log = "";
+    while tries < 100 && !log.contains("still holds attempt:a1") {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+        log = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    }
+    return if log.contains("still holds attempt:a1") { log } else { "" };
+}
+
+/// The legs are lost while a claim's agent works, and started again: they
+/// hold the claim as before, with the agent that is on it, and hand its
+/// work in. Nothing is claimed twice and no second agent is started.
+fn legs_started_again() {
+    let w = e2e::World { name: "legs-restart", lane: 3 };
+    let slow = std::json::Builder { };
+    slow.begin_object();
+    slow.string_field("when", STEP);
+    slow.int_field("times", 1);
+    slow.string_field("say", "I will write the notes next.");
+    slow.int_field("delay_ms", 6000);
+    slow.end_object();
+    w.script(
+        slow.result() + "\n"
+            + e2e::call(
+                STEP,
+                1,
+                "Work__done",
+                r#"{"summary":"handed in by the legs that came back"}"#,
+            )
+            + e2e::say("", "{}"),
+    );
+    let door = w.legs_up(claiming(), beside(w));
+    let mut tries = 0;
+    let mut at_work = core::read_record(w.root + "/agents", "leg-a1");
+    while tries < 300 && !(at_work.mode == "goal" && at_work.state == "thinking") {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+        at_work = core::read_record(w.root + "/agents", "leg-a1");
+    }
+    std::test::assert(at_work.state == "thinking", "the agent is at work");
+    std::process::run("kill\n-KILL\n" + to_string(door.pid)) or discard;
+    std::time::sleep(1500ms);
+    std::test::assert(core::alive(at_work), "the agent works on with no legs");
+
+    w.legs_up(claiming(), beside(w));
+    let log = held_again(w);
+    std::test::assert(len(log) > 0, "the legs started again hold the claim they held");
+    let done = handed_in(w);
+    let after = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    std::test::assert(done, "and hand its work in: " + after);
+    let verbs = head(w, "verbs.log");
+    std::test::assert(
+        !after.contains("claimed attempt:a1 (work") && !verbs.contains("\"release\""),
+        "nothing was claimed a second time or handed back: " + after,
+    );
+    std::test::assert_eq_int(
+        core::read_record(w.root + "/agents", "leg-a1").pid,
+        at_work.pid,
+        "the agent that was on the claim is the one that finished it",
+    );
+    std::test::assert(
+        head(w, "result-file.kept").contains("handed in by the legs that came back"),
+        "what it said is the result: " + head(w, "result-file.kept"),
+    );
+    // handed in, then settled with the head, then let go of
+    tries = 0;
+    while tries < 100 && len(std::str::trim(w.read("../agents/.legs/legs/claims.jsonl"))) > 0 {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert_eq_str(
+        std::str::trim(w.read("../agents/.legs/legs/claims.jsonl")),
+        "",
+        "and the claim, settled, is kept no longer",
+    );
+}
+
+/// The agent goes on while no legs run. Its model answers and it has rows
+/// to write with nobody to keep them: the writes wait. Started again, the
+/// legs take them, and what is handed in is whole.
+fn worked_with_no_legs() {
+    let w = e2e::World { name: "legs-away", lane: 4 };
+    // the answer that settles the work comes while the legs are away
+    let calls = std::json::Builder { };
+    calls.begin_array();
+    calls.begin_object();
+    calls.string_field("name", "Work__done");
+    calls.string_field("arguments", r#"{"summary":"finished while nobody kept the record"}"#);
+    calls.end_object();
+    calls.end_array();
+    let slow = std::json::Builder { };
+    slow.begin_object();
+    slow.string_field("when", STEP);
+    slow.int_field("times", 1);
+    slow.string_field("say", "");
+    slow.raw_field("calls", calls.result());
+    slow.int_field("delay_ms", 3000);
+    slow.end_object();
+    w.script(slow.result() + "\n" + e2e::say("", "{}"));
+    let door = w.legs_up(claiming(), beside(w));
+    let mut tries = 0;
+    let mut at_work = core::read_record(w.root + "/agents", "leg-a1");
+    while tries < 300 && !(at_work.mode == "goal" && at_work.state == "thinking") {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+        at_work = core::read_record(w.root + "/agents", "leg-a1");
+    }
+    std::test::assert(at_work.state == "thinking", "the agent is at work");
+    std::process::run("kill\n-KILL\n" + to_string(door.pid)) or discard;
+    let before = w.read(".wand/conversations/" + at_work.session + ".jsonl");
+    std::time::sleep(6s);
+    std::test::assert(core::alive(at_work), "the agent is still there, with no legs");
+    std::test::assert(
+        !w.read(".wand/conversations/" + at_work.session + ".jsonl").contains(
+            "finished while nobody kept the record",
+        ),
+        "what it has to write waits, with nobody to keep it",
+    );
+
+    w.legs_up(claiming(), beside(w));
+    std::test::assert(len(held_again(w)) > 0, "the legs started again hold the claim");
+    let done = handed_in(w);
+    let after = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    std::test::assert(done, "and hand in what was done without them: " + after);
+    std::test::assert(
+        head(w, "result-file.kept").contains("finished while nobody kept the record")
+            && !head(w, "verbs.log").contains("\"release\""),
+        "the agent's own answer, and nothing handed back: " + head(w, "result-file.kept"),
+    );
+    let record = w.read(".wand/conversations/" + at_work.session + ".jsonl");
+    std::test::assert(
+        record.starts_with(before) && core::goal_outcome(record) == "done",
+        "the record went on from where it was, to the goal done",
     );
 }
 
