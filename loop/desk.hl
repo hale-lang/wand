@@ -1,0 +1,194 @@
+// The desk: the one way into the loop. It takes what a screen or an outside
+// caller asks and hands it to the session as a command; `quit` it keeps for
+// itself. Its rows are served to a screen over the agent's hub (`Control`)
+// and, with the admin's and the organization's, over the agent's one MCP
+// door (`Door`, door.hl).
+
+import "../core" as core;
+import "../hands" as hands;
+
+role screen;
+
+/// A reply to a screen's command: taken.
+type Done {
+    ok: Bool = true;
+}
+
+/// What a screen may ask the agent over its hub.
+api Control {
+    rpc Desk::command requires: [screen];
+    rpc Desk::prompt requires: [screen];
+    rpc Desk::answer requires: [screen];
+    rpc Desk::cancel requires: [screen];
+    rpc Desk::new_session requires: [screen];
+    rpc Desk::open requires: [screen];
+    rpc Desk::goal requires: [screen];
+    rpc Desk::wear requires: [screen];
+    rpc Desk::quit_agent requires: [screen];
+    rpc Desk::settings_put requires: [screen];
+}
+
+/// A session a verb is for: `c4`, or "" for the one the agent has open.
+type SessionRef {
+    conv: String = "";
+}
+
+type SessionPrompt {
+    conv: String = "";
+    text: String = "";
+}
+
+type SessionAnswer {
+    conv: String = "";
+    /// yes or no.
+    word: String = "";
+    /// The waiting call's mailbox; "" is the one shown.
+    ask: String = "";
+}
+
+type SessionGoal {
+    conv: String = "";
+    objective: String = "";
+    stop: Bool = false;
+}
+
+type SessionHat {
+    conv: String = "";
+    name: String = "";
+}
+
+/// The desk takes what screens ask and hands it to the session as a
+/// command; `quit` it keeps for itself.
+locus Desk {
+    params {
+        quit: Bool = false;
+    }
+
+    bus {
+        publish core::Command;
+    }
+
+    /// A command for the session, as a screen sends it: `text` is a verb and its words (`prompt <text>`, `answer yes`, `cancel`, `new`, `open <id>`, `goal <objective>`, `flow use <name>`, `meta add <name>: <brief>`, `hat <name>`, `quit`; the `text` field lists them all). It lands in the session's queue under its policy; the outcome is in the session's events (the admin server's events row).
+    fn command(req: core::Ask) -> Done fallible(hands::HandError) {
+        if std::str::trim(req.text) == "quit" {
+            self.quit = true;
+            return Done { };
+        }
+        core::Command <- req;
+        return Done { };
+    }
+
+    // The typed verbs: each is checked, then said as the command it is, so a
+    // session hears one way in whoever calls.
+
+    /// A prompt to a session (`conv`, "" the open one): a turn now, or the next when one is running.
+    fn prompt(req: SessionPrompt) -> Done fallible(hands::HandError) {
+        if len(std::str::trim(req.text)) == 0 {
+            fail hands::HandError { kind: "refused", reason: "a prompt has words" };
+        }
+        core::Command <- core::Ask { conv: req.conv, text: "prompt " + std::str::trim(req.text) };
+        return Done { };
+    }
+
+    /// Your yes or no to a call waiting on you: `word` yes or no, `ask` the call's mailbox (as the tool event names it; "" the one shown).
+    fn answer(req: SessionAnswer) -> Done fallible(hands::HandError) {
+        let word = std::str::lower(std::str::trim(req.word));
+        if word != "yes" && word != "no" {
+            fail hands::HandError { kind: "refused", reason: "an answer is yes or no" };
+        }
+        let ask = std::str::trim(req.ask);
+        core::Command <- core::Ask {
+            conv: req.conv,
+            text: "answer " + word + (if len(ask) > 0 { " " + ask } else { "" }),
+        };
+        return Done { };
+    }
+
+    /// Stop what a session is doing: its running commands, else its turn.
+    fn cancel(req: SessionRef) -> Done fallible(hands::HandError) {
+        core::Command <- core::Ask { conv: req.conv, text: "cancel" };
+        return Done { };
+    }
+
+    /// A new session, opened.
+    fn new_session(req: SessionRef) -> Done fallible(hands::HandError) {
+        core::Command <- core::Ask { text: "new" };
+        return Done { };
+    }
+
+    /// Open a session by its id, `c4`.
+    fn open(req: SessionRef) -> Done fallible(hands::HandError) {
+        if len(std::str::trim(req.conv)) == 0 {
+            fail hands::HandError { kind: "refused", reason: "open names the session, `c4`" };
+        }
+        core::Command <- core::Ask { text: "open " + std::str::trim(req.conv) };
+        return Done { };
+    }
+
+    /// A goal for a session: `objective` to start one, `stop` to take it back.
+    fn goal(req: SessionGoal) -> Done fallible(hands::HandError) {
+        if !req.stop && len(std::str::trim(req.objective)) == 0 {
+            fail hands::HandError { kind: "refused", reason: "a goal is its objective, or stop" };
+        }
+        core::Command <- core::Ask {
+            conv: req.conv,
+            text: if req.stop { "goal stop" } else { "goal " + std::str::trim(req.objective) },
+        };
+        return Done { };
+    }
+
+    /// The hat main wears in a session: `name` (several stacked with `+`), "" for none.
+    fn wear(req: SessionHat) -> Done fallible(hands::HandError) {
+        let name = std::str::trim(req.name);
+        core::Command <- core::Ask {
+            conv: req.conv,
+            text: "hat " + (if len(name) > 0 { name } else { "off" }),
+        };
+        return Done { };
+    }
+
+    /// The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent and read again by its session: how a screen changes what the agent runs by, never writing the file under it.
+    fn settings_put(req: core::SettingsDoc) -> Done fallible(hands::HandError) {
+        if !std::str::starts_with(std::str::trim(req.settings), "{") {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "settings are the settings file's JSON, an object",
+            };
+        }
+        let s = core::Settings::api_decode(req.settings) or {
+            fail hands::HandError {
+                kind: "refused",
+                reason: "settings are the settings file's JSON: " + err.kind,
+            };
+        };
+        let why = core::save_settings(s);
+        if len(why) > 0 {
+            fail hands::HandError { kind: "failed", reason: why };
+        }
+        core::Command <- core::Ask { text: "settings" }; // the session reads them again
+        return Done { };
+    }
+
+    /// End the agent.
+    fn quit_agent(req: SessionRef) -> Done fallible(hands::HandError) {
+        self.quit = true;
+        return Done { };
+    }
+
+    /// The brief the spawn carried: a session, and the work in it. An agent
+    /// born without one opens nothing; the screen that attaches decides.
+    fn start(brief: String, mode: String, session: String, hat: String) {
+        if len(std::str::trim(brief)) == 0 {
+            return;
+        }
+        core::Command <- core::Ask {
+            text: if len(session) > 0 { "newas " + session } else { "new" },
+        };
+        if len(std::str::trim(hat)) > 0 {
+            core::Command <- core::Ask { text: "hat " + std::str::trim(hat) };
+        }
+        core::Command <- core::Ask {
+            text: (if mode == "goal" { "goal " } else { "prompt " }) + std::str::trim(brief),
+        };
+    }
+}

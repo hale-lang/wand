@@ -1,28 +1,48 @@
-// A door's gate: the one bearer a process admits at the surfaces it serves on
-// loopback, the token in a file only its owner reads. The agent's doors and
-// the legs' are gated the same way.
+// A door's gate: the bearers a process admits at the surfaces it serves on
+// loopback, each a token in a file only its owner reads, and the roles each
+// holds. The agent's doors and the legs' are gated the same way.
 
-/// The one bearer a process admits: the token in its directory.
+/// The bearers a process admits. Its own token is every role's; an `org`
+/// token is for whatever is above an agent (the organization's rows); an
+/// `observer` token only reads. A token left empty admits nobody.
 locus Bearer {
     params {
         token: String = "";
+        org_token: String = "";
+        observer_token: String = "";
     }
 
     fn principal(token: String) -> std::api::Principal {
-        if len(self.token) > 0 && token == self.token {
+        if len(token) == 0 {
+            return std::api::Principal { mode: "bearer", name: "" };
+        }
+        if token == self.token {
             return std::api::Principal { mode: "bearer", name: "screen" };
+        }
+        if token == self.org_token {
+            return std::api::Principal { mode: "bearer", name: "org" };
+        }
+        if token == self.observer_token {
+            return std::api::Principal { mode: "bearer", name: "observer" };
         }
         return std::api::Principal { mode: "bearer", name: "" };
     }
 
     fn refused() -> String {
-        return "the bearer is the token in the directory of whoever serves this";
+        return "the bearer is a token in the directory of whoever serves this";
     }
 }
 
+/// The roles a bearer holds, by the role's own name (`admin_reads`, however a seed spells its path).
 locus Grants {
     fn holds(p: std::api::Principal, r: String) -> Bool {
-        return r == "screen" && p.name == "screen";
+        let (_, last) = std::str::cut_last(r, "::") or { ("", r) };
+        return match p.name {
+            "screen" -> true,
+            "org" -> last == "org_rows" || last == "org_reads",
+            "observer" -> last == "admin_reads" || last == "org_reads",
+            _ -> false,
+        };
     }
 }
 
