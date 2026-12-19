@@ -84,6 +84,18 @@ type KeepAbout {
 /// The most of a value one answer carries; a longer one is read in parts.
 const KEEP_PART: Int = 262144;
 
+/// Where an upstream keeps a tree's things: its backing ("" for the tree's
+/// own files, or a database's place), with the tree's space where the backing
+/// names none.
+fn backing_place(backing: String, space: String) -> String {
+    if len(backing) == 0 || !pg_named(backing) || len(space) == 0
+        || len(pg_place(backing).space) > 0
+    {
+        return backing;
+    }
+    return backing + (if std::str::contains(backing, "?") { "&" } else { "?" }) + "space=" + space;
+}
+
 /// The surface's receiver: it answers from a store of its own, the files of
 /// the asker's tree or the database it was started with. The agents that ask
 /// never learn which.
@@ -95,15 +107,9 @@ locus Keep {
         host: String = "";
     }
 
-    /// The place a request's store is: the backing, with the asker's space where the backing names none.
+    /// The place a request's store is.
     fn place(space: String) -> String {
-        if len(self.backing) == 0 || !pg_named(self.backing) || len(space) == 0
-            || len(pg_place(self.backing).space) > 0
-        {
-            return self.backing;
-        }
-        return self.backing + (if std::str::contains(self.backing, "?") { "&" } else { "?" })
-            + "space=" + space;
+        return backing_place(self.backing, space);
     }
 
     fn describe(req: KeepRef) -> KeepAbout fallible(hands::HandError) {

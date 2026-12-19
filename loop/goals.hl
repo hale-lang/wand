@@ -302,7 +302,7 @@ fn took_replan(session: Session, d: model::StreamDelta, at: Int, said: core::Tur
         session.record.turn_index(d.tag, d.turn),
         d.turn,
         core::TurnState::Done,
-        if len(reply) > 0 { reply } else { "(the planner gave no reply)" },
+        if len(reply) > 0 { reply } else { core::NO_PLANNER_REPLY },
         0,
         0,
     );

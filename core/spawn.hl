@@ -47,6 +47,11 @@ type Launch {
     /// parent gives each child its own, so two children born at once in one
     /// tree never pick the same file.
     session: String = "";
+    /// Whether a session of that id, when one is kept already, is taken up
+    /// again as it was left, and the brief given to it: what the legs ask for
+    /// an attempt they claim a second time. Otherwise a kept id is left alone
+    /// and the next `c<n>` taken.
+    again: Bool = false;
     /// Attached mode: whether a session in a grafted tree shows on the
     /// organization's board (`auto` when the tree is grafted and a person is
     /// known, `on`, `off`), the person it acts as (`person:<name>`), the
@@ -469,7 +474,12 @@ fn goal_outcome(record: String) -> String {
     return out;
 }
 
-/// The last thing an agent's session said, from its rows.
+/// What a goal's last exit says when its planner closed it with no words.
+const NO_PLANNER_REPLY: String = "(the planner gave no reply)";
+
+/// The last thing an agent's session said, from its rows: what its work
+/// came to. A planner that closed a goal with no words of its own said
+/// nothing, so the work's last answer stands.
 fn last_reply(record: String) -> String {
     let mut out = "";
     for line in std::str::lines(record) {
@@ -478,6 +488,7 @@ fn last_reply(record: String) -> String {
             && r.has_event
             && r.event.kind == EventKind::Exit
             && len(std::str::trim(r.event.detail)) > 0
+            && r.event.detail != NO_PLANNER_REPLY
         {
             out = r.event.detail;
         }

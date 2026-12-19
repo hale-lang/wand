@@ -82,6 +82,14 @@ jobs:
         run: WAND_TEST_PG="$WAND_STORE_DSN" hale test ./e2e/harness/tests/org_test.hl
         env:
           WAND_E2E_KEEP: "1"
+      - name: The legs handing in what a database keeps
+        run: WAND_TEST_PG="$WAND_STORE_DSN" hale test ./e2e/harness/tests/legs_test.hl
+        env:
+          WAND_E2E_KEEP: "1"
+      - name: The legs as the host's nerves
+        run: WAND_TEST_NERVES="$(sh e2e/nerves/up.sh | tail -n 1)" hale test ./e2e/harness/tests/nerves_test.hl
+        env:
+          WAND_E2E_KEEP: "1"
       - name: Keep the worlds of a failed run
         if: failure()
         uses: actions/upload-artifact@v4

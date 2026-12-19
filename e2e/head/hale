@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# A stand-in for an organism's head, for the end-to-end tests of wand-legs: it
+# answers the toolchain's leg verbs (`hale dna work next|brief|allowance|renew|
+# submit|settle|release`) and `hale dna show org` in the shapes the toolchain prints
+# them. There is one piece of work, at one position. It keeps what happened in
+# $STAND_IN_DIR: `verbs.log`, a line of JSON per call (its argv), and `state`,
+# where the work stands: free, claimed, or settled.
+import json, os, sys
+
+D = os.environ.get("STAND_IN_DIR")
+if not D:
+    sys.exit("the stand-in keeps its state in STAND_IN_DIR")
+os.makedirs(D, exist_ok=True)
+args = sys.argv[1:]
+with open(os.path.join(D, "verbs.log"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+
+STATE = os.path.join(D, "state")
+
+
+def state():
+    return open(STATE).read().strip() if os.path.exists(STATE) else "free"
+
+
+def put(word):
+    with open(STATE, "w") as f:
+        f.write(word)
+
+
+def say(obj, code=0):
+    print(json.dumps(obj))
+    sys.exit(code)
+
+
+def flag(name):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else ""
+
+
+HAT = {
+    "work_id": "work:w1", "attempt_id": "attempt:a1", "task_id": "task:t1", "performer_kind": "agent",
+    "position": {"id": "position:docs", "charter": "Keep the handbook true to the code."},
+    "objective": "Write notes.txt containing the word note.", "target": "notes.txt", "requires": "",
+    "output_contract": "summary", "data_class": "internal", "tool_grant": "read edit",
+    "validators": "check", "knowledge_bindings": "handbook", "practices_status": "ratified",
+    "practices": [{"id": "practice:p1", "text": "Small changes, each checked."}],
+    "history": [{"kind": "claimed", "id": "attempt:a0"}],
+    "hands": [{"name": "edit", "description": "write a file in the worktree"},
+              {"name": "check", "description": "the repo's check"}],
+}
+
+if args[:3] == ["dna", "show", "org"]:
+    say({"graph": [{"id": "position/docs", "name": "docs", "under": "", "holders": ["person:ada"],
+                    "roles": [], "mandate": "ratified"}]})
+if args[:2] != ["dna", "work"] or len(args) < 3:
+    say({"state": "refused", "reason": "the stand-in knows dna work and dna show org"}, 2)
+
+verb = args[2]
+if verb == "next":
+    # the one piece of work is handed out while it is free; a lease that was
+    # released, or whose holder is gone, makes it free again, the same attempt
+    if state() != "free":
+        say({"verb": verb, "state": "refused", "reason": "no admitted attempt awaits"}, 1)
+    put("claimed")
+    say({"verb": verb, "state": "claimed", "attempt": "attempt:a1", "work": "work:w1",
+         "task": "task:t1", "token": "tok-1"})
+if verb == "brief":
+    if "--render" in args:
+        print("Write notes.txt containing the word note.")
+        sys.exit(0)
+    say({"verb": verb, "state": "ok", "work_id": "work:w1", "hat": HAT})
+if verb in ("allowance", "renew", "settle"):
+    say({"verb": verb, "state": "ok"})
+if verb == "release":
+    put("free")
+    say({"verb": verb, "state": "ok"})
+if verb == "submit":
+    # what was handed in is kept, so a test reads the result and the evidence
+    for name in ("--result-file", "--evidence-file"):
+        path = flag(name)
+        if path and os.path.exists(path):
+            with open(path) as src, open(os.path.join(D, name.strip("-") + ".kept"), "w") as dst:
+                dst.write(src.read())
+    put("settled")
+    say({"verb": verb, "state": "ok"})
+say({"verb": verb, "state": "refused", "reason": "the stand-in does not know " + verb}, 2)
