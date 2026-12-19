@@ -2,17 +2,15 @@
 
 Patches wand carries over its pinned dependencies until they land upstream.
 `hale fetch` clones each dependency into `vendor/<name>/` at the pinned
-revision; after it, apply every patch here:
+revision; after it, every `<dep>-<what>.patch` here is applied to
+`vendor/<dep>`:
 
 ```sh
-git -C vendor/pond apply ../../vendor-patches/pond-pq-vault.patch
+for p in vendor-patches/*.patch; do git -C "vendor/$(basename "$p" | cut -d- -f1)" apply "$PWD/$p"; done
 ```
 
 CI does the same. When a patch is merged upstream, bump the revision in
 `hale.toml` and delete the patch.
 
-- `pond-pq-vault.patch`: the Postgres connection takes `vault`, the name of
-  a `std::secret` vault entry holding the password, and reveals it into the
-  SCRAM exchange in the one statement that uses it, so a password is never
-  a value the program holds. The hale toolchain's own copy of the driver
-  has the same. Pull request to open against `hale-lang/pond`.
+None is carried now. The last, a vault slot for the Postgres driver's
+password, landed in pond as `546ea2c`.
