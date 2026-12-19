@@ -59,6 +59,9 @@ type Settings {
     /// A turn interrupted by a quit is resumed when the session is reopened
     /// within this many minutes; 0 never resumes by itself.
     resume_within: Int = 15;
+    /// How many entries the organization's lists hold: goals for each child,
+    /// concerns, initiatives. One more than the cap pushes the lowest out.
+    caps: Caps = Caps { };
     /// How the screen is laid out and colored.
     ui: UiSettings = UiSettings { };
     /// Themes defined on the fly, beside the shipped ones (dark, light, mono).
@@ -1237,6 +1240,11 @@ fn copy_settings(s: Settings) -> Settings {
         read_roots: s.read_roots,
         compact_at: s.compact_at,
         resume_within: s.resume_within,
+        caps: Caps {
+            goals: s.caps.goals,
+            concerns: s.caps.concerns,
+            initiatives: s.caps.initiatives,
+        },
         sources_ok: s.sources_ok,
         ui: UiSettings {
             layout: s.ui.layout,

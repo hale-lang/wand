@@ -63,6 +63,8 @@ type StreamAsk {
     /// The queries the session's settings hold, by name, space-joined: what a
     /// clock may name as its check.
     queries: String = "";
+    /// The caps the settings put on the organization's lists.
+    caps: core::Caps = core::Caps { };
     /// The gateway's `prompt_cache_key` for this thread of the conversation.
     cache_key: String = "";
     /// Which thread asks: main | planner | guard

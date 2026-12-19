@@ -2120,6 +2120,7 @@ locus Session {
     /// New settings take effect everywhere at once: the palette follows.
     fn adopt(s: core::Settings) {
         self.settings = s;
+        self.statuses.cap(s.caps);
         // the streamer may not be listening yet at birth: the clock's first beat asks again
         self.mcp_asked = false;
         self.ask_mcp();

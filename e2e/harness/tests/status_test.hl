@@ -103,7 +103,7 @@ fn main() {
     }
     std::test::assert_eq_int(
         core::field_of(after, "concerns").items.count(),
-        core::CONCERNS_CAP,
+        core::Caps { }.concerns,
         "concerns are capped",
     );
     let dropped = after.dropped.at(0) or core::Dropped { };

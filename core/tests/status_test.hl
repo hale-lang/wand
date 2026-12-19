@@ -8,7 +8,7 @@ fn at(sec: Int) -> Time {
 }
 
 fn set(s: core::Status, key: String, text: String) -> core::Status {
-    let e = core::declare(s, core::Declare { key: key, text: text }, at(1));
+    let e = core::declare(s, core::Declare { key: key, text: text }, at(1), core::Caps { });
     std::test::assert(len(e.why) == 0, "set " + key + ": " + e.why);
     return e.status;
 }
@@ -17,7 +17,7 @@ fn add(s: core::Status, key: String, text: String, pri: Int, to: String) -> core
     return core::declare(
         s,
         core::Declare { op: "add", key: key, text: text, pri: pri, to: to },
-        at(2),
+        at(2), core::Caps { },
     );
 }
 
@@ -56,12 +56,12 @@ fn main() {
                     text: "init " + to_string(k),
                     pri: k + 1,
                 },
-                t0,
+                t0, core::Caps { },
             );
             rec = e.status;
         }
         let d = core::Declare { op: "add", key: "initiatives", text: "init 5", pri: 6 };
-        let e = core::declare(rec, d, t0);
+        let e = core::declare(rec, d, t0, core::Caps { });
         std::test::assert(e.clamped && e.pri == 3, "a rank past 3 is brought to 3, and says so");
         std::test::assert(e.gone.count() == 1, "a sixth initiative pushes one out");
         let said = core::declared_json(d, e);
@@ -87,18 +87,18 @@ fn main() {
     let g = core::declare(
         s1,
         core::Declare { key: "load", n: 2, of: 3 },
-        at(1),
+        at(1), core::Caps { },
     );
     std::test::assert(
         core::field_phrase(core::field_of(g.status, "load")) == "load 2/3",
         "a gauge",
     );
-    let bad = core::declare(s1, core::Declare { key: "load", n: 2 }, at(1));
+    let bad = core::declare(s1, core::Declare { key: "load", n: 2 }, at(1), core::Caps { });
     std::test::assert(len(bad.why) > 0, "a gauge needs its whole");
     let n = core::declare(
         g.status,
         core::Declare { key: "needs", text: "widen the read roots?" },
-        at(1),
+        at(1), core::Caps { },
     );
     let need = core::field_of(n.status, "needs");
     std::test::assert(
@@ -112,21 +112,30 @@ fn main() {
     let mine = core::declare(
         n.status,
         core::Declare { key: "p95_ms", kind: "count", n: 140 },
-        at(1),
+        at(1), core::Caps { },
     );
     std::test::assert(
         core::field_of(mine.status, "p95_ms").kind == core::FieldKind::Count,
         "a free key takes the kind it names",
     );
     std::test::assert(
-        len(core::declare(s1, core::Declare { key: "turn", text: "9" }, at(1)).why) > 0,
+        len(
+            core::declare(s1, core::Declare { key: "turn", text: "9" }, at(1), core::Caps { }).why,
+        ) > 0,
         "the harness's keys are refused",
     );
     std::test::assert(
-        len(core::declare(s1, core::Declare { key: "Now!", text: "x" }, at(1)).why) > 0,
+        len(
+            core::declare(s1, core::Declare { key: "Now!", text: "x" }, at(1), core::Caps { }).why,
+        ) > 0,
         "a key is lowercase words",
     );
-    let cleared = core::declare(n.status, core::Declare { op: "clear", key: "needs" }, at(3));
+    let cleared = core::declare(
+        n.status,
+        core::Declare { op: "clear", key: "needs" },
+        at(3),
+        core::Caps { },
+    );
     std::test::assert(!core::has_field(cleared.status, "needs"), "clearing takes the field away");
 
     // the harness
@@ -181,13 +190,13 @@ fn main() {
         k = k + 1;
     }
     std::test::assert(
-        core::field_of(c, "concerns").items.count() == core::CONCERNS_CAP,
+        core::field_of(c, "concerns").items.count() == core::Caps { }.concerns,
         "concerns are capped",
     );
     let changed = core::declare(
         c,
         core::Declare { op: "add", key: "concerns", id: "C-4", state: "accepted", pri: 1 },
-        at(6),
+        at(6), core::Caps { },
     );
     std::test::assert(
         (
@@ -195,13 +204,25 @@ fn main() {
         ).state == "accepted",
         "an entry named by its id is changed in place",
     );
-    let dropped = core::declare(c, core::Declare { op: "drop", key: "concerns", id: "C-4" }, at(7));
+    let dropped = core::declare(
+        c,
+        core::Declare { op: "drop", key: "concerns", id: "C-4" },
+        at(7),
+        core::Caps { },
+    );
     std::test::assert(
         core::field_of(dropped.status, "concerns").items.count() == 2,
         "an entry dropped by its id",
     );
     std::test::assert(
-        len(core::declare(s1, core::Declare { op: "add", key: "now", text: "x" }, at(1)).why) > 0,
+        len(
+            core::declare(
+                s1,
+                core::Declare { op: "add", key: "now", text: "x" },
+                at(1),
+                core::Caps { },
+            ).why,
+        ) > 0,
         "now is not a list",
     );
 
@@ -240,7 +261,12 @@ fn main() {
     );
 
     // what waits on the person
-    let asking = core::declare(ops, core::Declare { key: "needs", text: "may I?" }, at(8)).status;
+    let asking = core::declare(
+        ops,
+        core::Declare { key: "needs", text: "may I?" },
+        at(8),
+        core::Caps { },
+    ).status;
     records = core::taken(records, asking);
     let needs = core::needs_of(records, "person");
     std::test::assert(
@@ -267,6 +293,7 @@ fn main() {
             && core::field_of(r, "concerns").items.count() == 1,
         "encoded and read back whole",
     );
+    caps();
     external();
     std::test::assert_eq_str(
         core::field_phrase(
@@ -282,6 +309,55 @@ fn main() {
         kept.ui.sync_dir,
         "/srv/sync",
         "the shared folder survives a copy of the settings",
+    );
+}
+
+/// The caps are settings: a list holds what its cap says, between one and
+/// what a list can hold, and the receipt names the cap that pushed one out.
+fn caps() {
+    let tight = core::Caps { concerns: 1, initiatives: 99, goals: 0 };
+    std::test::assert(
+        core::cap_of(tight, "concerns") == 1 && core::cap_of(tight, "initiatives") == 8
+            && core::cap_of(tight, "goals") == 1 && core::cap_of(tight, "notes") == 8,
+        "a cap is kept between one and eight; a list of a thread's own holds eight",
+    );
+    let empty = core::Status { id: "a" };
+    let one = core::declare(
+        empty,
+        core::Declare { op: "add", key: "concerns", text: "the first worry", pri: 1 },
+        at(1),
+        tight,
+    );
+    std::test::assert(len(one.why) == 0 && one.gone.count() == 0, "the first fits: " + one.why);
+    let two = core::declare(
+        one.status,
+        core::Declare { op: "add", key: "concerns", text: "a sharper worry", pri: 1 },
+        at(2),
+        tight,
+    );
+    std::test::assert(
+        two.gone.count() == 1 && two.cap == 1
+            && core::field_of(two.status, "concerns").items.count() == 1,
+        "a list capped at one holds one, and says what it pushed out",
+    );
+    std::test::assert(
+        core::declared_json(core::Declare { op: "add", key: "concerns" }, two)
+            .contains("over the cap of 1"),
+        "the receipt names the cap that was in force",
+    );
+    // with the caps as shipped, three concerns fit
+    let roomy = core::declare(
+        one.status,
+        core::Declare { op: "add", key: "concerns", text: "a second worry", pri: 2 },
+        at(2),
+        core::Caps { },
+    );
+    std::test::assert(roomy.gone.count() == 0 && roomy.cap == 3, "three by default");
+    // and they are read from the settings, whole or in part
+    let s = core::Settings::api_decode("{\"caps\": {\"initiatives\": 2}}") or core::Settings { };
+    std::test::assert(
+        s.caps.initiatives == 2 && s.caps.goals == 3 && s.caps.concerns == 3,
+        "the settings name the caps they change",
     );
 }
 

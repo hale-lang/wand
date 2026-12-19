@@ -109,10 +109,20 @@ topic StatusSaid {
     subject: "wand.status";
 }
 
-/// The caps on the organization's lists: goals for each child, concerns, initiatives.
-const GOALS_CAP: Int = 3;
-const CONCERNS_CAP: Int = 3;
-const INITIATIVES_CAP: Int = 5;
+/// The caps on the organization's lists: goals for each child, concerns,
+/// initiatives. A cap is what makes a list a ranking: one more than it
+/// holds pushes the lowest out, and says so. They are settings (`caps`), so
+/// a focused position may hold few and a triage position more; a list
+/// holds eight at most whatever is said.
+type Caps {
+    /// Goals for each child.
+    goals: Int = 3;
+    concerns: Int = 3;
+    initiatives: Int = 5;
+}
+
+/// The most any list holds: the lists' own bound.
+const LIST_MAX: Int = 8;
 
 /// The keys with a meaning of their own, and the kind each takes.
 fn reserved_kind(key: String) -> FieldKind {
@@ -290,6 +300,8 @@ type StatusEdit {
     pri: Int = 0;
     clamped: Bool = false;
     gone: bounded[Item; 2];
+    /// The cap the entry's list was held to.
+    cap: Int = 0;
 }
 
 /// The record with a field put in, over the one of its key if there is one.
@@ -368,7 +380,7 @@ type Declare {
 
 /// A writer's declaration applied to its record at `now`. The harness's keys
 /// are refused; a list entry past its cap displaces the least urgent.
-fn declare(s: Status, d: Declare, now: Time) -> StatusEdit {
+fn declare(s: Status, d: Declare, now: Time, caps: Caps) -> StatusEdit {
     let key = std::str::trim(d.key);
     let refused = hands::status_key_refusal(key);
     if len(refused) > 0 {
@@ -380,7 +392,7 @@ fn declare(s: Status, d: Declare, now: Time) -> StatusEdit {
         return StatusEdit { status: out };
     }
     if d.op == "add" || d.op == "drop" {
-        return entry(s, d, key, now);
+        return entry(s, d, key, now, caps);
     }
     if d.op != "set" {
         return StatusEdit { status: s, why: "op is set, clear, add or drop" };
@@ -438,18 +450,20 @@ fn stamped(s: Status, now: Time) -> Status {
     return out;
 }
 
-/// The cap on a list, and whether it is counted per child (goals) or whole.
-fn cap_of(key: String) -> Int {
-    return match key {
-        "goals" -> GOALS_CAP,
-        "concerns" -> CONCERNS_CAP,
-        "initiatives" -> INITIATIVES_CAP,
-        _ -> 8,
+/// The cap on a list as the settings have it, kept between one and what a
+/// list can hold; a list of a thread's own naming holds eight.
+fn cap_of(caps: Caps, key: String) -> Int {
+    let said = match key {
+        "goals" -> caps.goals,
+        "concerns" -> caps.concerns,
+        "initiatives" -> caps.initiatives,
+        _ -> LIST_MAX,
     };
+    return if said < 1 { 1 } else if said > LIST_MAX { LIST_MAX } else { said };
 }
 
 /// An entry added, changed or dropped.
-fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
+fn entry(s: Status, d: Declare, key: String, now: Time, caps: Caps) -> StatusEdit {
     let own = reserved_kind(key);
     let mut f = field_of(s, key);
     if has_field(s, key) && f.kind != FieldKind::Items {
@@ -526,7 +540,8 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
         to: to,
         at: now,
     };
-    let placed = capped(f.items, fresh, cap_of(key), key == "goals");
+    let cap = cap_of(caps, key);
+    let placed = capped(f.items, fresh, cap, key == "goals");
     f.items = placed.items;
     let e = with_field(out, f);
     if len(e.why) > 0 {
@@ -540,7 +555,7 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
         res = with_drop(res, Dropped {
             key: key,
             item: gone,
-            why: "over the cap of " + to_string(cap_of(key))
+            why: "over the cap of " + to_string(cap)
                 + (if key == "goals" { " for " + gone.to } else { "" }),
             at: now,
         });
@@ -553,6 +568,7 @@ fn entry(s: Status, d: Declare, key: String, now: Time) -> StatusEdit {
         pri: pri,
         clamped: clamped,
         gone: gone_items,
+        cap: cap,
     };
 }
 
@@ -578,7 +594,7 @@ fn declared_json(d: Declare, e: StatusEdit) -> String {
             b.string_field("id", g.id);
             b.int_field("pri", g.pri);
             b.string_field("text", g.text);
-            b.string_field("why", "over the cap of " + to_string(cap_of(std::str::trim(d.key))));
+            b.string_field("why", "over the cap of " + to_string(e.cap));
             b.end_object();
         }
         b.end_array();

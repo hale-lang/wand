@@ -953,7 +953,10 @@ record's parent is the agent that spawned it, or you; a participant's is
 its agent. A parent writes **goals** in its own record, each bound to one
 child; a child writes **concerns** in its own, raised to its parent; anyone
 writes **initiatives** about itself. Each list has a cap (3 goals for each
-child, 3 concerns, 5 initiatives); a new entry past it pushes out the least
+child, 3 concerns, 5 initiatives, or what the settings say: `"caps":
+{"goals": 2, "concerns": 3, "initiatives": 8}`, each between 1 and 8, so a
+focused position holds few and a triage one more, and an agent's children
+take its caps with its settings); a new entry past it pushes out the least
 urgent, the older of two as urgent, and the drop stays in the record where
 the parent and the child both see it. A thread sees one level each way: the
 goals bound to it and its parent's line, its own record, and each child's
