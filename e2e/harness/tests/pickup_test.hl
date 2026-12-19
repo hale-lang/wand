@@ -2,8 +2,10 @@
 // database (`WAND_UPSTREAM=postgres://…` in this test's environment;
 // skipped without one) and nothing else said, a
 // session begun by one agent in one clone is there for another agent, with
-// another id, in another clone: at once, with no hold to wait out. The
-// space is the tree's own name, so nobody named it. With `WAND_CHECKPOINT`
+// another id, in another clone. The space is the tree's own name, so nobody
+// named it. A session has one writer: the first machine was lost without
+// letting go, so the second reads the session at once and writes to it once
+// the first's hold has lapsed (`&ttl=`). With `WAND_CHECKPOINT`
 // as well, opening the session puts the uncommitted work back first.
 import ".." as e2e;
 import "../../../core" as core;
@@ -106,7 +108,19 @@ fn main() {
             "opening the session put the uncommitted work back",
         );
     }
+    // the first machine never let the session go: until its hold lapses, it is not this one's to write
     b.script(e2e::say("", "Carrying on."));
+    b.command("prompt too early");
+    std::time::sleep(1s);
+    std::test::assert(
+        b.load() == 1 && b.record.turn_count(conv) == 1,
+        "while the lost machine's hold lasts, no turn starts in its session",
+    );
+    let mut waited = 0;
+    while waited < p.ttl_s + 1 {
+        std::time::sleep(1s);
+        waited = waited + 1;
+    }
     let _ = b.prompt("where were we");
     std::test::assert_eq_int(
         b.record.turn_count(conv),

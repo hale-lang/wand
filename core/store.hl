@@ -10,7 +10,10 @@
 // always been; `postgres://…` is a database (store_pg.hl), for an agent
 // that may be started again on another machine.
 
-/// A store of keyed text.
+/// A store of keyed text. Every write names its writer (`by`, an agent as
+/// `writer` words it), and lands only when that writer holds what the key
+/// belongs to (`hold_for`): a session's record and schedules are its
+/// session's, anything else its agent's. So each thing kept has one writer.
 interface Store {
     /// Whether this store is the one a place names.
     fn serves(place: String) -> Bool;
@@ -19,21 +22,65 @@ interface Store {
     /// A value whole; "" when there is none.
     fn read(key: String) -> String;
     /// A value written whole, over what was there; "" when written, else why not.
-    fn write(key: String, text: String) -> String;
+    fn write(key: String, text: String, by: String) -> String;
     /// One line added to a log; "" when written, else why not.
-    fn append(key: String, line: String) -> String;
+    fn append(key: String, line: String, by: String) -> String;
     /// The last names of the keys under a directory, in no order.
     fn names(dir: String) -> Names;
     /// A value removed; "" when it is gone, else why not.
-    fn remove(key: String) -> String;
+    fn remove(key: String, by: String) -> String;
     /// Whatever the store needs before its first use, made; "" when ready, else why not.
     fn ready() -> String;
-    /// An id taken for this process, one agent to an id; "" when held, else who holds it.
-    fn hold(id: String) -> String;
-    /// A hold kept alive; "" while it is this process's, else that it is lost.
-    fn renew(id: String) -> String;
-    /// A hold let go, if it is this process's.
-    fn let_go(id: String);
+    /// A hold taken by name (`agent/<id>`, `session/<conv>`): one holder at a
+    /// time. "" when it is this writer's, else who holds it.
+    fn hold(name: String, by: String) -> String;
+    /// A hold kept alive; "" while it is this writer's, else that it is lost.
+    fn renew(name: String, by: String) -> String;
+    /// Everything a writer holds, let go as it ends.
+    fn let_go(by: String);
+}
+
+/// A writer as the store knows it: the agent, and the process it is on this
+/// machine. Made once, as an agent starts, and handed to whatever writes.
+fn writer(id: String) -> String {
+    return id + "@" + host_short() + ":" + to_string(std::process::pid());
+}
+
+/// The agent a writer is.
+fn writer_agent(by: String) -> String {
+    let (id, _) = std::str::cut(by, "@") or { (by, "") };
+    return id;
+}
+
+/// The pid a writer is, on its machine; 0 when it names none.
+fn writer_pid(by: String) -> Int {
+    let (_, pid) = std::str::cut_last(by, ":") or { ("", "") };
+    return std::str::parse_int(pid) or 0;
+}
+
+/// The hold a write to a key needs: a session's record (`conversations/<id>.jsonl`)
+/// and schedules (`schedules/<id>.json`) need the session's; anything else,
+/// the writer's own agent's.
+fn hold_for(key: String, by: String) -> String {
+    for dir in "conversations/ schedules/".split(" ") {
+        if std::str::starts_with(key, dir) {
+            let file = std::str::trim_prefix(key, dir);
+            let (conv, _) = std::str::cut_last(file, ".") or { (file, "") };
+            return "session/" + conv;
+        }
+    }
+    return "agent/" + writer_agent(by);
+}
+
+/// A hold another has, as the one refused is told.
+fn held_said(name: String, holder: String) -> String {
+    let (kind, what) = std::str::cut(name, "/") or { ("", name) };
+    return if kind == "session" {
+        "session " + what + " is open in another agent (" + holder
+            + "): one writer to a session, so nothing is written to it from here"
+    } else {
+        "agent " + what + " is held by " + holder + ": one agent to an id"
+    };
 }
 
 /// The names a store listed.
@@ -76,7 +123,11 @@ locus FileStore {
         return std::io::fs::read_file(self.path(key)) or "";
     }
 
-    fn write(key: String, text: String) -> String {
+    fn write(key: String, text: String, by: String) -> String {
+        let fenced = self.fence(key, by);
+        if len(fenced) > 0 {
+            return fenced;
+        }
         // whole or not at all: a reader never sees half a value
         self.make_room(key);
         let path = self.path(key);
@@ -89,7 +140,11 @@ locus FileStore {
         return "";
     }
 
-    fn append(key: String, line: String) -> String {
+    fn append(key: String, line: String, by: String) -> String {
+        let fenced = self.fence(key, by);
+        if len(fenced) > 0 {
+            return fenced;
+        }
         self.make_room(key);
         let path = self.path(key);
         std::io::fs::write_file_append(path, line + "\n") or {
@@ -116,7 +171,11 @@ locus FileStore {
         return out;
     }
 
-    fn remove(key: String) -> String {
+    fn remove(key: String, by: String) -> String {
+        let fenced = self.fence(key, by);
+        if len(fenced) > 0 {
+            return fenced;
+        }
         let path = self.path(key);
         if !std::io::fs::file_exists(path) {
             return "";
@@ -129,17 +188,82 @@ locus FileStore {
         return "";
     }
 
-    // the files are one machine's, and on one machine the registry holds an
-    // agent's id (take_id): there is nothing further to take
-    fn hold(id: String) -> String {
-        return "";
+    /// Where a hold is kept: a directory of its own under `holds/`, made in
+    /// one step so of two that reach for it one is refused, with its holder
+    /// written in it.
+    fn hold_dir(name: String) -> String {
+        return self.base + "/holds/" + std::str::replace(name, "/", "-");
     }
 
-    fn renew(id: String) -> String {
-        return "";
+    /// Who holds a name; "" for nobody.
+    fn holder(name: String) -> String {
+        return std::str::trim(std::io::fs::read_file(self.hold_dir(name) + "/by") or "");
     }
 
-    fn let_go(id: String) {
+    /// Why a writer may not write a key, or "": it holds what the key belongs to.
+    fn fence(key: String, by: String) -> String {
+        let need = hold_for(key, by);
+        let held = self.holder(need);
+        if held == by && len(by) > 0 {
+            return "";
+        }
+        return if len(held) > 0 {
+            held_said(need, held)
+        } else {
+            "nothing is written to `" + key + "` by a writer that does not hold " + need
+        };
+    }
+
+    // the files are one machine's, so a holder is there while its process is
+    fn hold(name: String, by: String) -> String {
+        if len(by) == 0 {
+            return "a hold is taken by a writer that names itself";
+        }
+        if !std::io::fs::file_exists(self.base + "/holds") {
+            std::io::fs::mkdir(self.base + "/holds") or discard;
+        }
+        let dir = self.hold_dir(name);
+        let mut tries = 0;
+        while tries < 2 {
+            tries = tries + 1;
+            let mut made = true;
+            std::io::fs::mkdir(dir) or { made = false; };
+            if made {
+                std::io::fs::write_file(dir + "/by", by) or {
+                    return "cannot hold " + name + ": " + err.kind;
+                };
+                return "";
+            }
+            let mut held = self.holder(name);
+            if len(held) == 0 {
+                // a holder between making the hold and signing it: give it a moment
+                std::time::sleep(300ms);
+                held = self.holder(name);
+            }
+            if held == by {
+                return "";
+            }
+            if len(held) > 0 && alive(AgentRecord { pid: writer_pid(held) }) {
+                return held_said(name, held);
+            }
+            // its holder is gone
+            std::process::run("rm\n-rf\n" + dir) or discard;
+        }
+        return name + " was taken by another agent at the same moment";
+    }
+
+    fn renew(name: String, by: String) -> String {
+        let held = self.holder(name);
+        return if held == by { "" } else { held_said(name, held) };
+    }
+
+    fn let_go(by: String) {
+        for entry in self.names("holds").names {
+            let dir = self.base + "/holds/" + entry;
+            if std::str::trim(std::io::fs::read_file(dir + "/by") or "") == by {
+                std::process::run("rm\n-rf\n" + dir) or discard;
+            }
+        }
     }
 }
 
@@ -183,21 +307,21 @@ locus Stores {
         return "";
     }
 
-    fn write(key: String, text: String) -> String {
+    fn write(key: String, text: String, by: String) -> String {
         let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
-                return s.write(key, text);
+                return s.write(key, text, by);
             }
         }
         return self.unserved();
     }
 
-    fn append(key: String, line: String) -> String {
+    fn append(key: String, line: String, by: String) -> String {
         let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
-                return s.append(key, line);
+                return s.append(key, line, by);
             }
         }
         return self.unserved();
@@ -213,11 +337,11 @@ locus Stores {
         return Names { };
     }
 
-    fn remove(key: String) -> String {
+    fn remove(key: String, by: String) -> String {
         let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
-                return s.remove(key);
+                return s.remove(key, by);
             }
         }
         return self.unserved();
@@ -233,31 +357,31 @@ locus Stores {
         return self.unserved();
     }
 
-    fn hold(id: String) -> String {
+    fn hold(name: String, by: String) -> String {
         let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
-                return s.hold(id);
+                return s.hold(name, by);
             }
         }
         return self.unserved();
     }
 
-    fn renew(id: String) -> String {
+    fn renew(name: String, by: String) -> String {
         let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
-                return s.renew(id);
+                return s.renew(name, by);
             }
         }
         return "";
     }
 
-    fn let_go(id: String) {
+    fn let_go(by: String) {
         let all: [Store; 2] = [self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
-                s.let_go(id);
+                s.let_go(by);
                 return;
             }
         }
@@ -279,16 +403,16 @@ fn kept(base: String, key: String) -> String {
     return stores.read(key);
 }
 
-/// Keep a value whole under a key; "" when kept, else why not.
-fn keep(base: String, key: String, text: String) -> String {
+/// Keep a value whole under a key, as its writer; "" when kept, else why not.
+fn keep(base: String, key: String, text: String, by: String) -> String {
     let stores = Stores { base: base };
-    return stores.write(key, text);
+    return stores.write(key, text, by);
 }
 
-/// Add a line to the log under a key; "" when kept, else why not.
-fn keep_line(base: String, key: String, line: String) -> String {
+/// Add a line to the log under a key, as its writer; "" when kept, else why not.
+fn keep_line(base: String, key: String, line: String, by: String) -> String {
     let stores = Stores { base: base };
-    return stores.append(key, line);
+    return stores.append(key, line, by);
 }
 
 /// The last names of the keys a tree keeps under a directory.
@@ -297,10 +421,10 @@ fn kept_names(base: String, dir: String) -> Names {
     return stores.names(dir);
 }
 
-/// Let go of what is kept under a key; "" when gone, else why not.
-fn unkeep(base: String, key: String) -> String {
+/// Let go of what is kept under a key, as its writer; "" when gone, else why not.
+fn unkeep(base: String, key: String, by: String) -> String {
     let stores = Stores { base: base };
-    return stores.remove(key);
+    return stores.remove(key, by);
 }
 
 /// Make the store ready for a tree; "" when it is, else why not.
@@ -309,22 +433,23 @@ fn store_ready(base: String) -> String {
     return stores.ready();
 }
 
-/// Take an agent's id in the store; "" when held, else who holds it.
-fn store_hold(base: String, id: String) -> String {
+/// Take a hold in the store (`agent/<id>`, `session/<conv>`); "" when it is
+/// this writer's, else who holds it.
+fn store_hold(base: String, name: String, by: String) -> String {
     let stores = Stores { base: base };
-    return stores.hold(id);
+    return stores.hold(name, by);
 }
 
-/// Keep an agent's hold alive; "" while it is this process's, else that it is lost.
-fn store_renew(base: String, id: String) -> String {
+/// Keep a hold alive; "" while it is this writer's, else that it is lost.
+fn store_renew(base: String, name: String, by: String) -> String {
     let stores = Stores { base: base };
-    return stores.renew(id);
+    return stores.renew(name, by);
 }
 
-/// Let an agent's hold go as it ends.
-fn store_let_go(base: String, id: String) {
+/// Let go of everything a writer holds, as it ends.
+fn store_let_go(base: String, by: String) {
     let stores = Stores { base: base };
-    stores.let_go(id);
+    stores.let_go(by);
 }
 
 /// How often an agent renews its hold, in seconds: a third of how long the

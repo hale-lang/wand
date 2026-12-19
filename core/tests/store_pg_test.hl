@@ -61,33 +61,38 @@ fn main() {
     std::test::assert_eq_str(st.ready(), "", "the tables are made");
     std::test::assert_eq_str(st.ready(), "", "and made again, the same");
 
-    // a writer that holds nothing is refused
+    // a writer names itself, and writes only what it holds
+    let me = core::writer("a1");
+    let other = "a2@elsewhere:7";
     std::test::assert(
-        st.write("clocks.json", "{}").contains("holds no id"),
-        "nothing is written by a process that holds no id",
+        st.write("clocks.json", "{}", me).contains("does not hold agent/a1"),
+        "nothing is written by a writer that holds nothing",
     );
     std::test::assert(!st.has("clocks.json"), "and nothing landed");
 
-    std::test::assert_eq_str(st.hold("a1"), "", "an id is taken");
-    std::test::assert_eq_str(st.hold("a1"), "", "and taken again by its holder");
-    std::test::assert_eq_str(st.renew("a1"), "", "and kept alive");
+    std::test::assert_eq_str(st.hold("agent/a1", me), "", "its id is taken");
+    std::test::assert_eq_str(st.hold("agent/a1", me), "", "and taken again by its holder");
+    std::test::assert_eq_str(st.renew("agent/a1", me), "", "and kept alive");
+    for conv in "c1 c2".split(" ") {
+        std::test::assert_eq_str(st.hold("session/" + conv, me), "", "a session is taken");
+    }
 
     // the same keyed text as the files
     std::test::assert_eq_str(st.read("clocks.json"), "", "nothing reads as empty");
-    std::test::assert_eq_str(st.write("clocks.json", "{\"a\":1}"), "", "a value");
-    std::test::assert_eq_str(st.write("clocks.json", "{\"a\":2}"), "", "written over");
+    std::test::assert_eq_str(st.write("clocks.json", "{\"a\":1}", me), "", "a value");
+    std::test::assert_eq_str(st.write("clocks.json", "{\"a\":2}", me), "", "written over");
     std::test::assert_eq_str(st.read("clocks.json"), "{\"a\":2}", "whole, the last one");
     let lines = "first line\n\tsecond, with a tab\n\nand a quote ' and a backslash \\ at the end";
-    std::test::assert_eq_str(st.write("keys/mind", lines), "", "a value of several lines");
+    std::test::assert_eq_str(st.write("keys/mind", lines, me), "", "a value of several lines");
     std::test::assert_eq_str(st.read("keys/mind"), lines, "comes back as it was written");
-    std::test::assert_eq_str(st.append("conversations/c1.jsonl", "{\"n\":1}"), "", "a line");
-    std::test::assert_eq_str(st.append("conversations/c1.jsonl", "{\"n\":2}"), "", "another");
+    std::test::assert_eq_str(st.append("conversations/c1.jsonl", "{\"n\":1}", me), "", "a line");
+    std::test::assert_eq_str(st.append("conversations/c1.jsonl", "{\"n\":2}", me), "", "another");
     std::test::assert_eq_str(
         st.read("conversations/c1.jsonl"),
         "{\"n\":1}\n{\"n\":2}\n",
         "a log reads as the file would",
     );
-    let _ = st.append("conversations/c2.jsonl", "{}");
+    let _ = st.append("conversations/c2.jsonl", "{}", me);
     let names = st.names("conversations");
     std::test::assert(
         names.names.count() == 2 && st.names("keys").names.count() == 1
@@ -95,48 +100,51 @@ fn main() {
         "the names under a directory",
     );
     std::test::assert(st.has("conversations/c2.jsonl"), "a log is there");
-    std::test::assert_eq_str(st.remove("conversations/c2.jsonl"), "", "and removed");
+    std::test::assert_eq_str(st.remove("conversations/c2.jsonl", me), "", "and removed");
     std::test::assert(!st.has("conversations/c2.jsonl"), "it is gone");
 
-    // one agent to an id: another's live hold is refused, a lapsed one is taken
-    let other = db::Args { };
-    other.add(space);
-    let _ = st.ask(
-        "INSERT INTO wand_holds (space, id, holder, gen, until) VALUES ($1, 'a2', 'elsewhere:7/10.0.0.9', 1, now() + interval '20 seconds')",
-        other,
-        false,
-    );
-    let refused = st.hold("a2");
+    // one writer to a session: another is refused while the hold lasts, and writes nothing
+    let refused = st.hold("session/c1", other);
     std::test::assert(
-        refused.contains("is held") && refused.contains("elsewhere:7/10.0.0.9"),
-        "an id another holds is refused, and it says who: " + refused,
+        refused.contains("session c1 is open in another agent") && refused.contains(me),
+        "a held session is refused, and it says who holds it: " + refused,
     );
+    std::test::assert(
+        st.append("conversations/c1.jsonl", "{\"n\":9}", other).contains("open in another agent"),
+        "the one refused writes nothing to it",
+    );
+    // a hold that lapsed is taken over; its old holder is told, and writes nothing more
     let lapse = db::Args { };
     lapse.add(space);
     let _ = st.ask(
-        "UPDATE wand_holds SET until = now() - interval '1 second' WHERE space = $1 AND id = 'a2'",
+        "UPDATE wand_holds SET until = now() - interval '1 second' WHERE space = $1 AND id = 'session/c1'",
         lapse,
         false,
     );
-    std::test::assert_eq_str(st.hold("a2"), "", "a hold that lapsed is taken over");
-
-    // replaced while it slept: its renewal says so, and its writes are refused
-    let taken = db::Args { };
-    taken.add(space);
-    let _ = st.ask(
-        "UPDATE wand_holds SET holder = 'elsewhere:7/10.0.0.9', gen = gen + 1 WHERE space = $1",
-        taken,
-        false,
-    );
-    std::test::assert(st.renew("a1").contains("was taken by another"), "a lost hold is said");
     std::test::assert(
-        st.append("conversations/c1.jsonl", "{\"n\":3}").contains("holds no id"),
-        "and the one who lost it writes nothing more",
+        st.append("conversations/c1.jsonl", "{\"n\":3}", me).contains("does not hold session/c1"),
+        "a writer whose hold lapsed writes nothing until it has it again",
+    );
+    std::test::assert_eq_str(st.hold("session/c1", other), "", "a hold that lapsed is taken over");
+    std::test::assert(
+        st.renew("session/c1", me).contains("open in another agent"),
+        "its old holder is told it lost the session",
+    );
+    std::test::assert(
+        st.append("conversations/c1.jsonl", "{\"n\":3}", me).contains("open in another agent"),
+        "and writes nothing over its successor",
     );
     std::test::assert_eq_str(
         st.read("conversations/c1.jsonl"),
         "{\"n\":1}\n{\"n\":2}\n",
         "the log is as its successor found it",
+    );
+    // everything a writer holds goes when it ends
+    st.let_go(other);
+    std::test::assert_eq_str(
+        st.hold("session/c1", me),
+        "",
+        "what an ended writer held is free at once",
     );
 
     // the seam's own words reach the same store

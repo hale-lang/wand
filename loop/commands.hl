@@ -635,7 +635,10 @@ fn prune_command(session: Session, all: Bool) {
         if !all && !core::untitled(c.title) && session.record.turn_count(c.id) > 0 {
             continue;
         }
-        let why = core::remove_conversation(c.id);
+        if !session.owns(c.id) {
+            continue; // another agent's to remove
+        }
+        let why = core::remove_conversation(c.id, session.who);
         if len(why) > 0 {
             session.say(why);
             continue;

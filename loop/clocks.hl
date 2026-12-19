@@ -1,28 +1,71 @@
-// The session's clocks: the schedules its threads set, kept in the tree
-// (`.wand/clocks.json`) so a restarted agent picks them up. The machine that
-// runs them is the session's beat (Session::clock_beat); this holds the book.
+// The session's clocks: the schedules its threads set, kept by session
+// (`schedules/<conv>.json`) so a restarted agent picks them up and no two
+// agents run the same one. The machine that runs them is the session's
+// beat (Session::clock_beat); this holds the book of the sessions this
+// agent holds, and is their schedules' one writer.
 
 import "../core" as core;
 
 locus Clocks {
     params {
         root: String = ".";
+        /// The agent that writes them, as the store knows it.
+        who: String = "";
         book: core::ClockBook = core::ClockBook { };
         /// Whether the book was read from the tree yet.
         loaded: Bool = false;
+        /// The sessions whose schedules were last written, so one emptied is let go.
+        saved: bounded[String; 64];
+        /// Whether the tree still has its one book of an earlier wand, and
+        /// whether every schedule in it is one of this agent's sessions'.
+        old_book: Bool = false;
+        old_all_mine: Bool = false;
     }
 
-    /// The book from the tree, once: a check running when the agent stopped
-    /// runs again, and a wake's turn that was running is over.
+    /// The book from the tree, once: the schedules of the sessions this agent
+    /// holds or can take (one that another agent holds is that agent's to
+    /// run). A check running when the agent stopped runs again, and a wake's
+    /// turn that was running is over.
     fn load() {
         if self.loaded {
             return;
         }
         self.loaded = true;
+        let base = self.root + "/.wand";
+        let old = core::tree_clocks(self.root);
+        self.old_book = old.schedules.count() > 0;
+        self.old_all_mine = true;
         let kept = core::load_clocks(self.root);
         let mut next = core::ClockBook { };
+        // the sessions taken, and those another agent holds
+        let mut mine: bounded[String; 64] = [];
+        let mut theirs: bounded[String; 64] = [];
         for one in kept.schedules {
             let mut s = one;
+            let mut known = false;
+            let mut other = false;
+            for c in mine {
+                if c == s.conv {
+                    known = true;
+                }
+            }
+            for c in theirs {
+                if c == s.conv {
+                    known = true;
+                    other = true;
+                }
+            }
+            if !known {
+                if len(core::store_hold(base, "session/" + s.conv, self.who)) == 0 {
+                    mine.push(s.conv) or discard;
+                } else {
+                    theirs.push(s.conv) or discard;
+                    other = true;
+                }
+            }
+            if other {
+                continue;
+            }
             if s.state == core::ClockState::Running {
                 s.state = core::ClockState::Armed;
             }
@@ -32,6 +75,13 @@ locus Clocks {
             }
             if s.state != core::ClockState::Done {
                 next.schedules.push(s) or discard;
+            }
+        }
+        for o in old.schedules {
+            for c in theirs {
+                if c == o.conv {
+                    self.old_all_mine = false;
+                }
             }
         }
         self.book = next;
@@ -87,7 +137,8 @@ locus Clocks {
         return self.save();
     }
 
-    /// The finished one-shots let go, and the book written.
+    /// The finished one-shots let go, and each session's schedules written
+    /// under its own key; a session left with none has its key let go.
     fn save() -> String {
         let mut next = core::ClockBook { };
         for s in self.book.schedules {
@@ -96,7 +147,47 @@ locus Clocks {
             }
         }
         self.book = next;
-        return core::save_clocks(self.root, self.book);
+        let mut why = "";
+        let mut now: bounded[String; 64] = [];
+        for s in self.book.schedules {
+            let mut seen = false;
+            for c in now {
+                if c == s.conv {
+                    seen = true;
+                }
+            }
+            if !seen {
+                now.push(s.conv) or discard;
+            }
+        }
+        for c in now {
+            let w = core::save_session_clocks(self.root, c, self.book, self.who);
+            if len(w) > 0 {
+                why = w;
+            }
+        }
+        for c in self.saved {
+            let mut still = false;
+            for n in now {
+                if n == c {
+                    still = true;
+                }
+            }
+            if !still {
+                let _ = core::save_session_clocks(self.root, c, self.book, self.who);
+            }
+        }
+        self.saved.clear();
+        for c in now {
+            self.saved.push(c) or discard;
+        }
+        if self.old_book && self.old_all_mine && len(why) == 0 {
+            // every schedule of the tree's old book is kept by its session now
+            if len(core::drop_tree_clocks(self.root, self.who)) == 0 {
+                self.old_book = false;
+            }
+        }
+        return why;
     }
 
     /// A session's clocks, a line each.

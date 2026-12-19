@@ -64,6 +64,8 @@ locus World {
         empty: Bool = false;
         gateway: std::process::Child = std::process::Child { };
         agent: std::process::Child = std::process::Child { };
+        /// A second agent in the same tree, when a test starts one (`second`).
+        other: std::process::Child = std::process::Child { };
         record: core::Record = core::Record { };
     }
 
@@ -73,6 +75,7 @@ locus World {
 
     dissolve() {
         std::process::kill(self.agent) or discard;
+        std::process::kill(self.other) or discard;
         std::process::kill(self.gateway) or discard;
         // WAND_E2E_KEEP=1 leaves the world behind, to look at what a failing test saw
         if !std::env::var_exists("WAND_E2E_KEEP") {
@@ -187,6 +190,58 @@ locus World {
         self.conv = conv;
         self.wand("open " + conv);
         let _ = self.load();
+    }
+
+    /// A second agent in the same tree and registry, under an id: another
+    /// writer beside the world's own. The world's commands go to it from here
+    /// (`follow` turns them back).
+    fn second(id: String) {
+        let agent = std::process::spawn_with(
+            "sh\n-c\nexec \"$0\" --manage --id " + id + " >/dev/null 2>&1\n"
+                + binary("WAND_AGENT", "agent/agent"),
+            std::process::SpawnOptions {
+                cwd: self.tree,
+                env: f"XDG_CONFIG_HOME={self.root}/config\nXDG_DATA_HOME={self.root}/data\nWAND_USAGE_DIR={self.root}/usage\nWAND_AGENTS_DIR={self.root}/agents\nHALE_VAULT_DIR={self.root}/vault",
+            },
+        ) or {
+            std::test::assert(false, "the second agent did not start: " + err.kind);
+            return;
+        };
+        std::process::adopt(self.other, agent);
+        let mut tries = 0;
+        while tries < 400 && len(core::read_record(self.root + "/agents", id).mcp_control) == 0 {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        self.follow(id);
+        let mut answered = false;
+        tries = 0;
+        while tries < 200 && !answered {
+            answered = len(
+                self.rpc(
+                    self.control_url,
+                    "Desk__command",
+                    r#"{"conv":"","scope":":","text":"nudge"}"#,
+                ),
+            ) > 0;
+            if !answered {
+                std::time::sleep(50ms);
+            }
+            tries = tries + 1;
+        }
+        std::test::assert(answered, "the second agent registered but its desk never answered");
+    }
+
+    /// The agent the world's commands go to: one in its registry, by id.
+    fn follow(id: String) {
+        let r = core::read_record(self.root + "/agents", id);
+        std::test::assert(len(r.mcp_control) > 0, "no agent " + id + " in this world's registry");
+        self.admin_url = r.mcp;
+        self.org_url = r.mcp_org;
+        self.control_url = r.mcp_control;
+        self.hub_url = r.hub;
+        self.token = (std::io::fs::read_file(r.token_file) or "").trim();
+        self.token_file = r.token_file;
     }
 
     /// The same world, a new agent: what a session reopened later sees.

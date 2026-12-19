@@ -8,21 +8,31 @@ fn main() {
     std::io::fs::mkdir(root) or discard;
     std::io::fs::mkdir(root + "/.wand") or discard;
 
+    let me = core::writer("k1");
+    std::test::assert(
+        core::key_write(root, "mind", "x", me).why.contains("does not hold agent/k1"),
+        "a key is written by an agent that holds its id",
+    );
+    std::test::assert_eq_str(
+        core::store_hold(root + "/.wand", "agent/k1", me),
+        "",
+        "which it takes as it starts",
+    );
     std::test::assert_eq_str(core::key_text(root, "mind"), "", "a key nobody wrote holds nothing");
-    let first = core::key_write(root, "mind", "the deploy is frozen");
+    let first = core::key_write(root, "mind", "the deploy is frozen", me);
     std::test::assert(first.why == "" && first.text == "", "written, over nothing: " + first.why);
     std::test::assert(
         std::io::fs::file_exists(root + "/.wand/keys/mind"),
         "the files keep it under keys/",
     );
-    let second = core::key_write(root, "mind", "the freeze is lifted");
+    let second = core::key_write(root, "mind", "the freeze is lifted", me);
     std::test::assert_eq_str(second.text, "the deploy is frozen", "a write says what was there");
     std::test::assert_eq_str(
         core::key_text(root, "mind"),
         "the freeze is lifted",
         "whole, the last",
     );
-    let cleared = core::key_write(root, "mind", "");
+    let cleared = core::key_write(root, "mind", "", me);
     std::test::assert(
         cleared.why == "" && core::key_text(root, "mind") == "",
         "writing nothing clears it",
@@ -31,17 +41,17 @@ fn main() {
     // a name is one plain word, so a key never reaches outside its place
     for bad in "../settings a/b two\twords".split(" ") {
         std::test::assert(
-            len(core::key_write(root, bad, "x").why) > 0,
+            len(core::key_write(root, bad, "x", me).why) > 0,
             "not a key's name: " + bad,
         );
     }
-    std::test::assert(len(core::key_write(root, "", "x").why) > 0, "nor is no name");
+    std::test::assert(len(core::key_write(root, "", "x", me).why) > 0, "nor is no name");
     let mut long = "";
     for _ in 0..401 {
         long = long + "0123456789";
     }
     std::test::assert(
-        core::key_write(root, "mind", long).why.contains("at most 4000"),
+        core::key_write(root, "mind", long, me).why.contains("at most 4000"),
         "a key is bounded",
     );
 
@@ -68,7 +78,7 @@ fn main() {
     );
     let empty = core::run_query(q, root);
     std::test::assert(empty.why == "" && empty.text == "", "an unwritten key reads as nothing");
-    let _ = core::key_write(root, "mind", "ship on Friday");
+    let _ = core::key_write(root, "mind", "ship on Friday", me);
     std::test::assert_eq_str(core::run_query(q, root).text, "ship on Friday", "the key's words");
 
     std::process::run("rm\n-rf\n" + root) or discard;

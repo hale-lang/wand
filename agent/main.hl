@@ -224,6 +224,8 @@ locus Desk {
 locus Registrar {
     params {
         root: String = "";
+        /// This agent as the store knows a writer: what it holds is let go as it ends.
+        who: String = "";
         record: core::AgentRecord = core::AgentRecord { };
         /// Every session's latest row, so an open names its title at once.
         known: core::Conversations = core::Conversations { };
@@ -328,7 +330,7 @@ locus Registrar {
         }
         let _ = core::write_status_book(self.root, self.record.id, ended);
         core::release_id(self.root, self.record.id);
-        core::store_let_go(core::wand_dir(), self.record.id);
+        core::store_let_go(core::wand_dir(), self.who);
     }
 }
 
@@ -391,6 +393,8 @@ main locus Agent {
         manage: Bool = false;
         agents_root: String = "";
         record: core::AgentRecord = core::AgentRecord { };
+        /// This agent as the store knows a writer (core::writer).
+        who: String = "";
         bearer: Bearer = Bearer { token: self.token };
         grants: Grants = Grants { };
         hub: ws::Hub = ws::Hub {
@@ -462,6 +466,7 @@ main locus Agent {
             manage: self.manage,
             agents_root: self.agents_root,
             agent: self.record.id,
+            who: self.who,
             parent_agent: self.record.parent,
             position: self.record.identity,
             charter: self.brief,
@@ -469,7 +474,11 @@ main locus Agent {
         streamer: loop::Streamer = loop::Streamer { };
         side: loop::Sidecar = loop::Sidecar { };
         shells: loop::Shells = loop::Shells { };
-        registrar: Registrar = Registrar { root: self.agents_root, record: self.record };
+        registrar: Registrar = Registrar {
+            root: self.agents_root,
+            record: self.record,
+            who: self.who,
+        };
     }
     bus {
         publish loop::Tick;
@@ -499,7 +508,7 @@ main locus Agent {
     /// now. It has the record then, and this one ends. A method of its own,
     /// so what a renewal allocates goes when it returns.
     fn hold_lost() -> Bool {
-        let lost = core::store_renew(core::wand_dir(), self.record.id);
+        let lost = core::store_renew(core::wand_dir(), "agent/" + self.record.id, self.who);
         if len(lost) == 0 {
             return false;
         }
@@ -569,16 +578,24 @@ fn main() {
         println(held);
         std::process::exit(3);
     }
-    // and in the store, where another machine's agent would find it held
-    // an upstream that does not answer is a refusal to start, in the mode's own
+    // and in the store, where another machine's agent would find it held: this
+    // agent as a writer, named on everything it writes from here on.
+    // An upstream that does not answer is a refusal to start, in the mode's own
     // word, never a fall back to another mode
+    let who = core::writer(id);
+    let made = core::ensure_wand_dir();
+    if len(made) > 0 {
+        println(made);
+        core::release_id(root, id);
+        std::process::exit(2);
+    }
     let ready = core::store_ready(core::wand_dir());
     if len(ready) > 0 {
         println(core::refusal_said(ready));
         core::release_id(root, id);
         std::process::exit(2);
     }
-    let far = core::store_hold(core::wand_dir(), id);
+    let far = core::store_hold(core::wand_dir(), "agent/" + id, who);
     if len(far) > 0 {
         println(core::refusal_said(far));
         core::release_id(root, id);
@@ -671,5 +688,6 @@ fn main() {
         manage: l.manage,
         agents_root: root,
         record: record,
+        who: who,
     };
 }

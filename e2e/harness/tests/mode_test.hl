@@ -35,7 +35,7 @@ fn main() {
         "an upstream nothing serves is a refusal to start: " + org.why + org.text,
     );
     std::test::assert(
-        !std::io::fs::file_exists(w.tree + "/.wand/holds")
+        !std::io::fs::file_exists(w.tree + "/.wand/holds/agent-wants-org")
             && len(core::read_record(w.root + "/agents", "wants-org").hub) == 0,
         "and nothing ran in another mode instead",
     );

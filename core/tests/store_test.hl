@@ -1,6 +1,7 @@
 // The store's seam, as the files under a tree's `.wand` answer it: a value
-// kept whole, a log kept a line at a time, the names under a directory, and
-// a place no store serves refused rather than written somewhere else.
+// kept whole, a log kept a line at a time, the names under a directory; a
+// writer that must hold what it writes, one holder at a time; and a place
+// no adapter serves refused rather than written somewhere else.
 import ".." as core;
 
 fn main() {
@@ -9,25 +10,85 @@ fn main() {
     std::io::fs::mkdir(base) or discard;
     std::io::fs::mkdir(base + "/conversations") or discard;
 
+    // a writer names itself, and writes only what it holds
+    let me = core::writer("a1");
+    std::test::assert(
+        core::writer_agent(me) == "a1" && core::writer_pid(me) == std::process::pid(),
+        "a writer is its agent and its process: " + me,
+    );
+    std::test::assert_eq_str(
+        core::hold_for("conversations/c4.jsonl", me),
+        "session/c4",
+        "a record is its session's",
+    );
+    std::test::assert_eq_str(
+        core::hold_for("schedules/c4.json", me),
+        "session/c4",
+        "and so are its schedules",
+    );
+    std::test::assert_eq_str(
+        core::hold_for("keys/mind", me),
+        "agent/a1",
+        "anything else is the agent's",
+    );
+    std::test::assert(
+        core::keep(base, "clocks.json", "{}", me).contains("does not hold agent/a1")
+            && core::keep_line(
+                base,
+                "conversations/c1.jsonl",
+                "x",
+                me,
+            ).contains("does not hold session/c1"),
+        "nothing is written by a writer that holds nothing",
+    );
+    std::test::assert_eq_str(core::store_hold(base, "agent/a1", me), "", "its id is taken");
+    std::test::assert_eq_str(
+        core::store_hold(base, "agent/a1", me),
+        "",
+        "and taken again by its holder",
+    );
+    for conv in "c1 c2 c10".split(" ") {
+        std::test::assert_eq_str(
+            core::store_hold(base, "session/" + conv, me),
+            "",
+            "a session is taken",
+        );
+    }
     std::test::assert(!core::kept_has(base, "clocks.json"), "nothing is kept yet");
     std::test::assert_eq_str(core::kept(base, "clocks.json"), "", "and nothing reads as empty");
-    std::test::assert_eq_str(core::keep(base, "clocks.json", "{\"a\":1}"), "", "a value is kept");
-    std::test::assert_eq_str(core::keep(base, "clocks.json", "{\"a\":2}"), "", "and kept again");
+    std::test::assert_eq_str(
+        core::keep(base, "clocks.json", "{\"a\":1}", me),
+        "",
+        "a value is kept",
+    );
+    std::test::assert_eq_str(
+        core::keep(base, "clocks.json", "{\"a\":2}", me),
+        "",
+        "and kept again",
+    );
     std::test::assert_eq_str(core::kept(base, "clocks.json"), "{\"a\":2}", "whole, the last one");
     std::test::assert(
         !std::io::fs::file_exists(base + "/clocks.json.new"),
         "written in one step, nothing left beside it",
     );
 
-    std::test::assert_eq_str(core::keep_line(base, "conversations/c1.jsonl", "one"), "", "a line");
-    std::test::assert_eq_str(core::keep_line(base, "conversations/c1.jsonl", "two"), "", "another");
+    std::test::assert_eq_str(
+        core::keep_line(base, "conversations/c1.jsonl", "one", me),
+        "",
+        "a line",
+    );
+    std::test::assert_eq_str(
+        core::keep_line(base, "conversations/c1.jsonl", "two", me),
+        "",
+        "another",
+    );
     std::test::assert_eq_str(
         core::kept(base, "conversations/c1.jsonl"),
         "one\ntwo\n",
         "a log keeps its lines in order",
     );
-    let _ = core::keep_line(base, "conversations/c2.jsonl", "x");
-    let _ = core::keep_line(base, "conversations/c10.jsonl", "x");
+    let _ = core::keep_line(base, "conversations/c2.jsonl", "x", me);
+    let _ = core::keep_line(base, "conversations/c10.jsonl", "x", me);
     let ids = core::stored_conversation_ids(base);
     std::test::assert(
         ids.count() == 3 && (ids.at(0) or "") == "c1" && (ids.at(1) or "") == "c2"
@@ -40,9 +101,9 @@ fn main() {
         "a session's record",
     );
 
-    std::test::assert_eq_str(core::unkeep(base, "conversations/c2.jsonl"), "", "one let go");
+    std::test::assert_eq_str(core::unkeep(base, "conversations/c2.jsonl", me), "", "one let go");
     std::test::assert_eq_str(
-        core::unkeep(base, "conversations/c2.jsonl"),
+        core::unkeep(base, "conversations/c2.jsonl", me),
         "",
         "and again, gone already",
     );
@@ -52,14 +113,58 @@ fn main() {
     // a place no store serves: refused, never the files by default
     let elsewhere = core::Stores { base: base, place: "elsewhere://x" };
     std::test::assert(
-        elsewhere.write("clocks.json", "{}").contains("no adapter serves")
-            && elsewhere.append("conversations/c1.jsonl", "three").contains("no adapter serves"),
+        elsewhere.write("clocks.json", "{}", me).contains("no adapter serves")
+            && elsewhere.append(
+                "conversations/c1.jsonl",
+                "three",
+                me,
+            ).contains("no adapter serves"),
         "a place nobody serves keeps nothing",
     );
     std::test::assert_eq_str(
         core::kept(base, "clocks.json"),
         "{\"a\":2}",
         "and the files are as they were",
+    );
+
+    // one holder at a time: another writer is refused while this process lives
+    let other = "a2@elsewhere:" + to_string(std::process::pid());
+    let refused = core::store_hold(base, "session/c1", other);
+    std::test::assert(
+        refused.contains("session c1 is open in another agent") && refused.contains(me),
+        "a held session is refused, and it says who holds it: " + refused,
+    );
+    std::test::assert(
+        core::keep_line(
+            base,
+            "conversations/c1.jsonl",
+            "three",
+            other,
+        ).contains("open in another agent"),
+        "and the one refused writes nothing to it",
+    );
+    std::test::assert_eq_str(
+        core::kept(base, "conversations/c1.jsonl"),
+        "one\ntwo\n",
+        "the log is its holder's",
+    );
+    // a holder whose process is gone holds nothing: the next writer takes it
+    std::io::fs::write_file(base + "/holds/session-c10/by", "a9@here:1999999999") or discard;
+    std::test::assert_eq_str(
+        core::store_hold(base, "session/c10", other),
+        "",
+        "a dead holder's session is taken over",
+    );
+    std::test::assert(
+        core::store_renew(base, "session/c10", me).contains("open in another agent"),
+        "and its old holder is told",
+    );
+    // everything a writer holds goes when it ends
+    core::store_let_go(base, me);
+    std::test::assert_eq_str(
+        core::store_hold(base, "session/c1", other),
+        "",
+        "what an ended writer held is free",
     );
 
     std::process::run("rm\n-rf\n" + base) or discard;

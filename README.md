@@ -866,6 +866,23 @@ What an agent cannot make again goes through one seam, the store: the
 sessions' records, the clocks and the keys. In LOCAL mode it is the files
 under the tree's `.wand/`.
 
+**Everything kept has one writer**, in every mode. A write names its
+writer and lands only while that writer holds what the key belongs to:
+
+- A session's record and its clocks (`schedules/<session>.json`) are the
+  session's. An agent takes a session the first time it has something to
+  write to it, and is its one writer until it ends or opens no more of it.
+  A second agent reads the session, starts no turn in it, and is told who
+  holds it. An agent that ends lets its sessions go at once; one that is
+  lost holds them until its process is gone (LOCAL) or its hold lapses
+  (REMOTE).
+- A key is written by the session that hears the `Keys::set`, under its
+  agent's id. Keys stay the tree's, shared as the tree's files are.
+- At start an agent takes the sessions with armed clocks that nobody holds,
+  so clocks resume after a restart and never fire from two agents.
+
+In LOCAL mode the holds are under `.wand/holds/`.
+
 In REMOTE mode with a database the store is Postgres, and the machine keeps
 nothing an agent needs: the same repository opened on any machine sees the
 same sessions, with their hats, keys and clocks, and a session begun on one
@@ -889,12 +906,9 @@ inferred.
 - **One agent to an id, across machines.** An agent takes its id in the
   store when it starts and renews it while it runs. A start under an id
   another holds is refused until that hold lapses (`&ttl=<seconds>`, 30 by
-  default); an agent that ends lets its id go at once. A person's screen
-  starts an agent with an id of its own each time, so picking a session up
-  elsewhere waits for nothing.
-- **A replaced agent writes nothing.** Every write names its writer, and a
-  writer that holds no id in the space is refused. An agent that finds its
-  id taken stops.
+  default); an agent that ends lets its id go at once.
+- **A replaced agent writes nothing.** A writer whose hold lapsed and was
+  taken is refused, and an agent that finds its id taken stops.
 - **What stays on the machine:** the registry, the settings and the vault,
   which are a machine's own, and `.wand/`'s scratch (a call's dump, the
   watches, a check's output).

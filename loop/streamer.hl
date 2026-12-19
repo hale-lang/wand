@@ -1074,9 +1074,9 @@ locus Worker {
         return hands::Receipt { ok: true, content: core::declared_json(d, e) };
     }
 
-    /// The key's hand, answered here: the tree's store keeps what it wrote,
-    /// and the receipt says what the key held before, so nothing is
-    /// overwritten unseen.
+    /// The key's hand, answered here: checked, and told what the key holds
+    /// now, so nothing is overwritten unseen. The session writes it when it
+    /// hears the call (Session::took_key): a key has one writer in an agent.
     fn keyed(args: String) -> hands::Receipt {
         let req = hands::KeySet::api_decode(args) or {
             return hands::Receipt {
@@ -1085,12 +1085,13 @@ locus Worker {
             };
         };
         let name = std::str::trim(req.key);
-        let got = core::key_write(self.a.root, name, req.text);
-        if len(got.why) > 0 {
-            return hands::Receipt { ok: false, content: "refused: " + got.why };
+        let why = core::key_refusal(name, req.text);
+        if len(why) > 0 {
+            return hands::Receipt { ok: false, content: "refused: " + why };
         }
-        let was = if len(got.text) > 0 {
-            "; it held: " + core::head_text(got.text, 400)
+        let held = core::key_text(self.a.root, name);
+        let was = if len(held) > 0 {
+            "; it held: " + core::head_text(held, 400)
         } else {
             "; it held nothing"
         };

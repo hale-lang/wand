@@ -43,14 +43,20 @@ locus Session {
         known: bounded[ModelFact; 16];
         /// Prompts sent while a turn was running, newline-separated, oldest first.
         queue: String = "";
+        /// This agent as the store knows a writer (core::writer): every write names it.
+        who: String = "";
         /// The clocks the session's threads set; the beat runs them.
-        clocks: Clocks = Clocks { root: self.root };
+        clocks: Clocks = Clocks { root: self.root, who: self.who };
         /// A wake that starts its thread's history afresh: its session and turn.
         fresh_conv: String = "";
         fresh_n: Int = 0;
         started: Time = `1970-01-01T00:00:00Z`;
         /// This agent's id in the registry, and the agent that spawned it; "" is the person.
         agent: String = "";
+        /// The sessions this agent holds: it is their one writer while it does.
+        held: bounded[String; 64];
+        /// The last refusal of a session another agent holds, said once.
+        refused: String = "";
         /// The position this agent was started to work, and what for (its brief).
         position: String = "";
         charter: String = "";
@@ -147,6 +153,9 @@ locus Session {
             }
         }
         let conv = self.current;
+        if works && !self.owns(conv) {
+            return; // another agent is this session's writer: said once, and no turn starts here
+        }
         if works {
             // a shared host caps the turns running at once across its agents
             let h = core::load_host();
@@ -382,6 +391,9 @@ locus Session {
                 t,
             );
         }
+        if t.name == "Keys::set" && t.status == "ok" {
+            self.took_key(t);
+        }
         if t.name.starts_with("Clock::") && t.status == "ok" {
             self.took_clock(
                 if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },
@@ -610,6 +622,10 @@ locus Session {
     /// and settled from the child's record once the child has.
     fn on_tick(b: Beat) {
         self.status_beat(b.n);
+        let every = core::store_renew_every();
+        if every > 0 && b.n % every == 0 {
+            self.renew_holds();
+        }
         if !self.probed {
             self.probed = true;
             self.attach(probe_attach(self.root, core::load_layers().launch));
@@ -677,6 +693,69 @@ locus Session {
         }
     }
 
+    // ---- one writer to a session ----------------------------------------------
+
+    /// Whether this agent is a session's one writer: it holds the session,
+    /// taking the hold the first time it has something to write. A session
+    /// another agent holds is said once, and nothing is written to it.
+    fn owns(conv: String) -> Bool {
+        if len(conv) == 0 {
+            return false;
+        }
+        for h in self.held {
+            if h == conv {
+                return true;
+            }
+        }
+        let why = core::store_hold(core::wand_dir(), "session/" + conv, self.who);
+        if len(why) > 0 {
+            if why != self.refused {
+                self.refused = why;
+                self.say(why);
+            }
+            return false;
+        }
+        self.held.push(conv) or discard;
+        return true;
+    }
+
+    /// The holds kept alive, where the store lets one lapse: a session
+    /// another agent took meanwhile is no longer this one's to write.
+    fn renew_holds() {
+        let mut lost = "";
+        for h in self.held {
+            let why = core::store_renew(core::wand_dir(), "session/" + h, self.who);
+            if len(why) > 0 {
+                lost = h;
+                self.say(why);
+            }
+        }
+        if len(lost) > 0 {
+            let mut next: bounded[String; 64] = [];
+            for h in self.held {
+                if h != lost {
+                    next.push(h) or discard;
+                }
+            }
+            self.held.clear();
+            for h in next {
+                self.held.push(h) or discard;
+            }
+        }
+    }
+
+    /// A key a thread set: this session writes it, as the keys' one writer
+    /// in this agent. The turn answered the call; what it said was kept is
+    /// kept here.
+    fn took_key(t: core::ToolCalled) {
+        let req = hands::KeySet::api_decode(t.args) or { return; };
+        let name = std::str::trim(req.key);
+        let got = core::key_write(self.root, name, req.text, self.who);
+        if len(got.why) > 0 {
+            self.say("the key " + name + " was not kept: " + got.why);
+        }
+    }
+
     // ---- the record, written and told ---------------------------------------
 
     fn save_participant(p: core::Participant) {
@@ -718,7 +797,10 @@ locus Session {
             at: core::clock(),
             conversation: c,
         };
-        let why = core::append_row(c.id, row);
+        if !self.owns(c.id) {
+            return;
+        }
+        let why = core::append_row(c.id, row, self.who);
         if len(why) > 0 {
             self.say(why);
         }
@@ -727,7 +809,10 @@ locus Session {
 
     fn save_turn(t: core::Turn) {
         let row = core::Row { kind: core::RowKind::Turn, at: core::clock(), turn: t };
-        let why = core::append_row(t.conv, row);
+        if !self.owns(t.conv) {
+            return;
+        }
+        let why = core::append_row(t.conv, row, self.who);
         if len(why) > 0 {
             self.say(why);
         }
@@ -744,7 +829,10 @@ locus Session {
 
     fn save_event(e: core::TurnEvent) {
         let row = core::Row { kind: core::RowKind::Event, at: core::clock(), event: e };
-        let why = core::append_row(e.conv, row);
+        if !self.owns(e.conv) {
+            return;
+        }
+        let why = core::append_row(e.conv, row, self.who);
         if len(why) > 0 {
             self.say(why);
         }
@@ -763,10 +851,10 @@ locus Session {
         } else {
             row.amendment.conv
         };
-        if len(conv) == 0 {
-            return; // a row with no session has no file to go to
+        if len(conv) == 0 || !self.owns(conv) {
+            return; // a row with no session has no file to go to, and a session has one writer
         }
-        let why = core::append_row(conv, row);
+        let why = core::append_row(conv, row, self.who);
         if len(why) > 0 {
             self.say(why);
         }
@@ -816,7 +904,10 @@ locus Session {
     }
 
     fn delete_conversation(id: String) {
-        let why = core::remove_conversation(id);
+        if !self.owns(id) {
+            return;
+        }
+        let why = core::remove_conversation(id, self.who);
         if len(why) > 0 {
             self.say(why);
             return;
