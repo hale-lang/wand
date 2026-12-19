@@ -5,7 +5,7 @@ import "../../core" as core;
 
 fn rec(id: String, parent: String, now: String, at: Time) -> core::Status {
     let s = core::Status { id: id, parent: parent, at: at, bar: "now,needs" };
-    return core::declare(s, core::Declare { key: "now", text: now }, at).status;
+    return core::declare(s, core::Declare { key: "now", text: now }, at, core::Caps { }).status;
 }
 
 fn main() {
@@ -15,7 +15,7 @@ fn main() {
     let asking = core::declare(
         rec("a1", "person", "fixing the bug", t),
         core::Declare { key: "needs", text: "widen the roots?" },
-        t,
+        t, core::Caps { },
     ).status;
     records.push(asking) or discard;
     records.push(rec("hale", "person", "releasing", t - 2h)) or discard;
