@@ -275,20 +275,17 @@ locus Stores {
         place: String = upstream();
         file: FileStore = FileStore { base: self.base };
         pg: PgStore = PgStore { place: self.place, base: self.base };
+        up: SurfaceStore = SurfaceStore { place: self.place, base: self.base };
     }
 
     /// Why nothing can be kept, when no adapter serves the upstream named.
     fn unserved() -> String {
-        if operating_of(self.place) == Operating::Org {
-            return "ORG: no wand-legs on this machine serves agents an upstream (`--upstream "
-                + self.place + "`): start wand-legs here, or leave `--upstream` out to run local";
-        }
         return "no adapter serves the upstream `" + upstream_shown(self.place)
-            + "`: it is `legs`, postgres://…, or left out for local";
+            + "`: it is `legs`, postgres://…, https://… or left out for local";
     }
 
     fn has(key: String) -> Bool {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.has(key);
@@ -298,7 +295,7 @@ locus Stores {
     }
 
     fn read(key: String) -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.read(key);
@@ -308,7 +305,7 @@ locus Stores {
     }
 
     fn write(key: String, text: String, by: String) -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.write(key, text, by);
@@ -318,7 +315,7 @@ locus Stores {
     }
 
     fn append(key: String, line: String, by: String) -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.append(key, line, by);
@@ -328,7 +325,7 @@ locus Stores {
     }
 
     fn names(dir: String) -> Names {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.names(dir);
@@ -338,7 +335,7 @@ locus Stores {
     }
 
     fn remove(key: String, by: String) -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.remove(key, by);
@@ -348,7 +345,7 @@ locus Stores {
     }
 
     fn ready() -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.ready();
@@ -358,7 +355,7 @@ locus Stores {
     }
 
     fn hold(name: String, by: String) -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.hold(name, by);
@@ -368,7 +365,7 @@ locus Stores {
     }
 
     fn renew(name: String, by: String) -> String {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 return s.renew(name, by);
@@ -378,7 +375,7 @@ locus Stores {
     }
 
     fn let_go(by: String) {
-        let all: [Store; 2] = [self.pg, self.file];
+        let all: [Store; 3] = [self.up, self.pg, self.file];
         for s in all {
             if s.serves(self.place) {
                 s.let_go(by);
@@ -456,11 +453,12 @@ fn store_let_go(base: String, by: String) {
 /// hold lasts, so two renewals may be missed. 0 where the store keeps no hold.
 fn store_renew_every() -> Int {
     let place = upstream();
-    if !pg_named(place) {
-        return 0;
+    if pg_named(place) {
+        let every = pg_place(place).ttl_s / 3;
+        return if every < 1 { 1 } else { every };
     }
-    let every = pg_place(place).ttl_s / 3;
-    return if every < 1 { 1 } else { every };
+    // an upstream that is asked keeps the holds, and may let them lapse: asked often
+    return if operating_of(place) == Operating::Local { 0 } else { 10 };
 }
 
 /// Whether the store is somewhere other than the files of the tree: any mode but local.

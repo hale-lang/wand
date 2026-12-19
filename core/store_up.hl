@@ -1,0 +1,207 @@
+// The store over the upstream surface (keep.hl): the adapter of an agent in
+// ORG mode, whose upstream is this machine's `wand-legs`, and of one in
+// REMOTE mode given an address that serves the surface
+// (`--upstream https://…/mcp`, with `?token_file=<path>` for its bearer).
+// The agent asks; whoever answers owns where the state is.
+
+/// Whether a place is an address that serves the upstream surface.
+fn surface_named(place: String) -> Bool {
+    return std::str::starts_with(place, "http://") || std::str::starts_with(place, "https://");
+}
+
+/// The tree's `.wand` as another process on this machine finds it: absolute.
+fn base_abs(base: String) -> String {
+    if std::str::starts_with(base, "/") {
+        return base;
+    }
+    let here = if std::env::var_exists("PWD") { std::env::var("PWD") } else { "." };
+    return here + "/" + std::str::trim_prefix(base, "./");
+}
+
+/// The first line of what an upstream said, at a length a line holds, cut at
+/// a space so no character is cut in two. (Plain text work: the registrar
+/// comes this way as an agent ends, and it never calls the hands.)
+fn said_short(text: String) -> String {
+    let (line, _) = std::str::cut(std::str::trim(text), "\n") or { (std::str::trim(text), "") };
+    if len(line) <= 300 {
+        return line;
+    }
+    let at = std::str::last_index_of(line[0..300], " ");
+    return (if at > 0 { line[0..at] } else { "" }) + " …";
+}
+
+locus SurfaceStore {
+    params {
+        place: String = "";
+        base: String = ".wand";
+    }
+
+    fn serves(place: String) -> Bool {
+        return operating_of(place) == Operating::Org || surface_named(place);
+    }
+
+    /// The server this place names: the local legs' door, or the address given.
+    fn door() -> McpServer {
+        if operating_of(self.place) == Operating::Org {
+            let d = legs_door(self.place);
+            return McpServer { name: "legs", url: d.url, token_file: d.token_file };
+        }
+        let (url, query) = std::str::cut(self.place, "?") or { (self.place, "") };
+        let mut token = "";
+        for pair in std::str::split(query, "&") {
+            let (k, v) = std::str::cut(pair, "=") or { (pair, "") };
+            if k == "token_file" {
+                token = std::url::decode(v);
+            }
+        }
+        return McpServer { name: "upstream", url: url, token_file: token };
+    }
+
+    /// Why this place has nobody to ask, or "".
+    fn absent() -> String {
+        if operating_of(self.place) == Operating::Org && len(legs_door(self.place).url) == 0 {
+            return "ORG: no wand-legs on this machine serves agents an upstream (`--upstream "
+                + self.place + "`): start wand-legs here, or leave `--upstream` out to run local";
+        }
+        return "";
+    }
+
+    /// One row asked of the upstream: its answer as the row's record, in JSON, or why not.
+    fn ask(row: String, args: String) -> Loaded {
+        let gone = self.absent();
+        if len(gone) > 0 {
+            return Loaded { why: gone };
+        }
+        let m = self.door();
+        let r = mcp_call(m, m.name + "__Keep__" + row, args);
+        if !r.ok {
+            return Loaded {
+                why: billboard(self.place) + ": the upstream did not answer `Keep::" + row + "`: "
+                    + said_short(r.content),
+            };
+        }
+        return Loaded { text: r.content };
+    }
+
+    fn ref(key: String, from: Int, limit: Int) -> String {
+        return KeepRef::api_encode(KeepRef {
+            base: base_abs(self.base),
+            space: tree_space(self.base),
+            key: key,
+            from: from,
+            limit: limit,
+        });
+    }
+
+    fn put(key: String, text: String, by: String) -> String {
+        return KeepPut::api_encode(KeepPut {
+            base: base_abs(self.base),
+            space: tree_space(self.base),
+            key: key,
+            text: text,
+            by: by,
+        });
+    }
+
+    fn held(name: String, by: String) -> String {
+        return KeepHold::api_encode(KeepHold {
+            base: base_abs(self.base),
+            space: tree_space(self.base),
+            name: name,
+            by: by,
+        });
+    }
+
+    /// A write's or a hold's word: "" when done, else why not.
+    fn done(got: Loaded) -> String {
+        if len(got.why) > 0 {
+            return got.why;
+        }
+        let d = KeepDone::api_decode(got.text) or {
+            return "the upstream's answer does not read: " + said_short(got.text);
+        };
+        return d.why;
+    }
+
+    fn has(key: String) -> Bool {
+        let got = self.ask("has", self.ref(key, 0, 0));
+        let t = KeepText::api_decode(got.text) or KeepText { };
+        return t.yes;
+    }
+
+    fn read(key: String) -> String {
+        // in parts: a long record never rides one answer
+        let mut out = std::str::builder_new();
+        let mut from = 0;
+        let mut parts = 0;
+        while parts < 4096 {
+            parts = parts + 1;
+            let got = self.ask("read", self.ref(key, from, KEEP_PART));
+            if len(got.why) > 0 {
+                return "";
+            }
+            let t = KeepText::api_decode(got.text) or KeepText { };
+            out = std::str::builder_append(out, t.text);
+            if t.next <= from {
+                break;
+            }
+            from = t.next;
+        }
+        return std::str::builder_finish(out);
+    }
+
+    fn write(key: String, text: String, by: String) -> String {
+        return self.done(self.ask("write", self.put(key, text, by)));
+    }
+
+    fn append(key: String, line: String, by: String) -> String {
+        return self.done(self.ask("append", self.put(key, line, by)));
+    }
+
+    fn names(dir: String) -> Names {
+        let mut out = Names { };
+        let got = self.ask("names", self.ref(dir, 0, 0));
+        let t = KeepText::api_decode(got.text) or KeepText { };
+        for name in std::str::lines(t.text) {
+            if len(name) > 0 {
+                out.names.push(name) or { break; };
+            }
+        }
+        return out;
+    }
+
+    fn remove(key: String, by: String) -> String {
+        return self.done(self.ask("remove", self.put(key, "", by)));
+    }
+
+    fn ready() -> String {
+        let got = self.ask("describe", self.ref("", 0, 0));
+        return got.why;
+    }
+
+    fn hold(name: String, by: String) -> String {
+        return self.done(self.ask("hold", self.held(name, by)));
+    }
+
+    fn renew(name: String, by: String) -> String {
+        let got = self.ask("renew", self.held(name, by));
+        if len(got.why) > 0 {
+            return ""; // the upstream did not answer: the hold stands
+        }
+        return self.done(got);
+    }
+
+    fn let_go(by: String) {
+        let _ = self.ask("let_go", self.held("", by));
+    }
+}
+
+/// What an upstream says it is, for a line about it; an empty one when it does not answer.
+fn upstream_about(place: String) -> KeepAbout {
+    let st = SurfaceStore { place: place };
+    if !st.serves(place) {
+        return KeepAbout { };
+    }
+    let got = st.ask("describe", st.ref("", 0, 0));
+    return KeepAbout::api_decode(got.text) or KeepAbout { };
+}

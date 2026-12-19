@@ -420,7 +420,8 @@ fn launch_agent(
     id: String,
     sp: Spawn,
     allowed: String,
-    workdir: String
+    workdir: String,
+    upstream: String
 ) -> String {
     let dir = agent_dir(agents_root, id);
     let why = ensure_agent_dir(agents_root, id);
@@ -436,7 +437,8 @@ fn launch_agent(
     let cmd = "nohup " + shell_quoted(binary) + " --config " + shell_quoted(dir + "/spawn.json")
         + " --id " + shell_quoted(id) + " --agents-dir " + shell_quoted(agents_root)
         + " --allow " + shell_quoted(allowed)
-        + " --approve all --no-admin" + upstream_flag()
+        + " --approve all --no-admin"
+        + (if len(upstream) > 0 { " --upstream " + shell_quoted(upstream) } else { "" })
         + " </dev/null >" + shell_quoted(dir + "/agent.log") + " 2>&1 &";
     std::io::fs::write_file(dir + "/spawn.sh", cmd + "\n") or discard;
     std::process::run_with("sh\n-c\n" + cmd, std::process::SpawnOptions { cwd: workdir }) or {

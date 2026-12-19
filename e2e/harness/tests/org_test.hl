@@ -1,126 +1,154 @@
-// An agent as a member of an organization it knows nothing about: an
-// upstream asks who it is over MCP, gives it a goal it takes up at once,
-// reads its records, and answers what it needs.
+// ORG mode. This machine's `wand-legs` is the one bridge: an agent started
+// `--upstream legs` keeps what it knows by asking the legs, which alone
+// hold where that is. With nobody to claim for, the legs are a bridge only.
+// The agent's record and identity say `org`; its sessions, keys and holds
+// land where the legs keep them; and a long record is read in parts.
 import ".." as e2e;
 import "../../../core" as core;
+import "vendor/pond/db" as db;
 
 fn main() {
     let w = e2e::World { name: "org" };
-    let _ = w.new_session();
-    let me = w.agent_id();
-
-    // who it is
-    let who = w.org("identity", "{}");
-    std::test::assert_eq_str(
-        std::json::find_string_field(who, "id"),
-        me,
-        "the agent says who it is",
+    let door = w.legs_up("", "");
+    std::test::assert(
+        door.name == "legs" && door.backing == "files" && door.pid > 0,
+        "the legs register their door, and say what they keep things in: " + door.backing,
     );
-    std::test::assert_eq_str(
-        std::json::find_string_field(who, "parent"),
-        "person",
-        "and what is above it",
+
+    // an agent in org mode: its upstream is the legs
+    w.second_with("member", "--upstream legs");
+    let rec = core::read_record(w.root + "/agents", "member");
+    std::test::assert(
+        rec.operating == "org" && rec.upstream == "legs",
+        "its record says org: " + rec.operating + " " + rec.upstream,
     );
     std::test::assert(
-        len(std::json::find_string_field(who, "position")) > 0,
-        "and the position it works",
+        w.org("identity", "{}").contains("\"operating\":\"org\""),
+        "and so it tells what is above it",
     );
 
-    // a goal from above is taken up at once: a turn starts on it
+    // what it knows is kept by the legs: a session, a key, the holds that give them one writer
+    let conv = w.new_session();
     w.script(
-        e2e::call(
-            "Your organization changed (parent/goals)",
-            1,
-            "Status__set",
-            r#"{"key":"needs","kind":"gate","text":"which parser should I keep?"}"#,
-        )
-            + e2e::say(
-                "Your organization changed (parent/goals)",
-                "On it; I need to know which parser to keep.",
-            )
-            + e2e::say("The person answers your need", "Keeping the new one."),
+        e2e::call("remember", 1, "Keys__set", r#"{"key":"mind","text":"kept through the legs"}"#)
+            + e2e::say("remember", "Kept.")
+            + e2e::say("", "Noted."),
     );
-    let before = w.requests();
-    let taken = w.org("goal", r#"{"text":"ship the parser rewrite","pri":2}"#);
+    let turn = w.prompt("remember this");
     std::test::assert(
-        std::json::find_field_raw(taken, "taken").trim() == "true",
-        "the goal is taken: " + taken,
+        w.calls(turn).contains("Keys::set:ok"),
+        "a turn in org mode: " + w.calls(turn),
     );
+    std::test::assert_eq_str(
+        w.read(".wand/keys/mind"),
+        "kept through the legs",
+        "the legs kept the key",
+    );
+    std::test::assert(
+        w.read(".wand/holds/session-" + conv + "/by").starts_with("member@")
+            && w.read(".wand/holds/agent-member/by").starts_with("member@"),
+        "and the holds are the agent's, taken through the legs",
+    );
+
+    // a long record comes back whole, in parts
+    let mut long = std::str::builder_new();
+    for i in 0..4000 {
+        long = std::str::builder_append(
+            long,
+            "{\"kind\":\"later\",\"note\":\"line " + to_string(i)
+                + " of a long record, padded so that four thousand of them are several parts: 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789\"}\n",
+        );
+    }
+    let text = std::str::builder_finish(long)
+        + "{\"kind\":\"later\",\"note\":\"the very last line\"}\n";
+    std::test::assert(len(text) > 3 * core::KEEP_PART, "the record is several parts long");
+    w.write(".wand/conversations/long.jsonl", text);
+    // asked the way an agent in REMOTE mode would ask anything that serves the surface: by its address
+    let through = core::Stores {
+        base: w.tree + "/.wand",
+        place: door.url + "?token_file=" + door.token_file,
+    };
+    let back = through.read("conversations/long.jsonl");
+    std::test::assert(
+        len(back) == len(text) && back == text,
+        "read through the legs it is the same, to the byte: " + to_string(len(back)) + " of "
+            + to_string(len(text)),
+    );
+
+    // the legs gone, an agent in org mode writes nothing and says why
+    std::process::kill(w.legs) or discard;
+    std::time::sleep(500ms);
+    let lost = through.write("keys/other", "x", "member@here:1");
+    std::test::assert(
+        lost.contains("REMOTE") && lost.contains("did not answer"),
+        "with nobody to ask, nothing is kept and the mode is said: " + lost,
+    );
+    kept_in_a_database();
+}
+
+/// The same with the legs keeping things in a database
+/// (`WAND_TEST_PG=<a DSN>`, as `e2e/store/up.sh` prints one; skipped without
+/// it): the legs alone are handed its address and hold its vault slot, and
+/// the agent's machine keeps nothing the agent knows.
+fn kept_in_a_database() {
+    if !std::env::var_exists("WAND_TEST_PG") {
+        return;
+    }
+    e2e::lend_vault(
+        if std::env::var_exists("HALE_VAULT_DIR") { std::env::var("HALE_VAULT_DIR") } else { "" },
+    );
+    let given = std::env::var("WAND_TEST_PG");
+    let dsn = given + (if given.contains("?") { "&" } else { "?" }) + "space=e2e-org&ttl=5";
+    let st = core::PgStore { place: dsn };
+    std::test::assert_eq_str(st.ready(), "", "the database is ready");
+    for table in "wand_kept wand_lines wand_holds".split(" ") {
+        let mine = db::Args { };
+        mine.add("e2e-org");
+        let _ = st.ask("DELETE FROM " + table + " WHERE space = $1", mine, false);
+    }
+
+    let w = e2e::World { name: "org-db", lane: 1 };
+    let door = w.legs_up("--org db", "HALE_DNA_DATABASE_DSN=" + dsn);
+    std::test::assert(
+        door.name == "db"
+            && door.backing.starts_with("postgres://")
+            && !door.backing.contains("vault"),
+        "the legs say where they keep things, without its options: " + door.backing,
+    );
+    w.second_with("faraway", "--upstream legs:db");
+    std::test::assert_eq_str(
+        core::read_record(w.root + "/agents", "faraway").operating,
+        "org",
+        "the agent runs in org mode, knowing only the legs",
+    );
+    w.wand("new");
     let mut tries = 0;
-    while len(w.request_with("ship the parser rewrite")) == 0
-        && tries < 100
-    {
+    while tries < 100 && !st.has("conversations/c1.jsonl") {
         std::time::sleep(100ms);
         tries = tries + 1;
     }
-    std::test::assert(
-        w.requests() > before,
-        "the agent took the goal up without anyone prompting it",
-    );
-    let _ = w.settle();
-
-    // its records: the goal held in the record above it, and what it needs
-    let mut book = w.org("status", "{}");
+    std::test::assert(st.has("conversations/c1.jsonl"), "its session is in the database");
+    w.take_up("c1");
+    w.script(e2e::say("", "Stored far away."));
+    w.command("prompt keep this where the legs keep things");
     tries = 0;
-    while !book.contains("which parser should I keep?") && tries < 50 {
-        std::time::sleep(100ms);
-        book = w.org("status", "{}");
-        tries = tries + 1;
-    }
-    std::test::assert(
-        book.contains("ship the parser rewrite"),
-        "the goal is in the records it shows",
-    );
-    std::test::assert(book.contains("which parser should I keep?"), "and so is what it needs");
-
-    // an answer from above reaches the one who asked
-    let answered = w.org("answer", "{\"id\":\"" + me + "\",\"words\":\"keep the new one\"}");
-    std::test::assert(
-        std::json::find_field_raw(answered, "taken").trim() == "true",
-        "the answer is taken: " + answered,
-    );
-    tries = 0;
-    while len(
-        w.request_with(
-            "The person answers your need (which parser should I keep?): keep the new one",
-        ),
-    ) == 0
-        && tries < 100
-    {
+    while tries < 100 && !st.read("conversations/c1.jsonl").contains("Stored far away.") {
         std::time::sleep(100ms);
         tries = tries + 1;
     }
     std::test::assert(
-        len(
-            w.request_with(
-                "The person answers your need (which parser should I keep?): keep the new one",
-            ),
-        ) > 0,
-        "the agent hears the answer as a turn",
+        st.read("conversations/c1.jsonl").contains("Stored far away."),
+        "and so is the turn it ran",
     );
-
-    // a client knows a session from the API alone: its record, and the streams to follow
-    let first = w.admin("record", "{\"conv\":\"" + w.conv + "\",\"max\":2048}");
-    let next = std::str::parse_int(std::json::find_field_raw(first, "next").trim()) or 0;
-    let size = std::str::parse_int(std::json::find_field_raw(first, "size").trim()) or 0;
-    std::test::assert(next > 0 && next <= size, "the record is read from its start: " + first);
-    std::test::assert(std::json::find_string_field(first, "rows").contains("\"kind\""), "as rows");
-    let rest = w.admin("record", "{\"conv\":\"" + w.conv + "\",\"from\":" + to_string(next) + "}");
     std::test::assert(
-        (std::str::parse_int(std::json::find_field_raw(rest, "next").trim()) or 0) == size,
-        "and on from where it left off, to its end",
+        st.holder("session/c1").starts_with("faraway@")
+            && st.holder("agent/faraway").starts_with("faraway@"),
+        "the holds are the agent's, kept by the database",
     );
-    let streams = w.admin("streams", "{}");
     std::test::assert(
-        streams.contains("wand.row")
-            && streams.contains("wand.status")
-            && streams.contains("model::StreamDelta"),
-        "the streams are described by subject and type",
-    );
-
-    // what an upstream may not do is refused with why
-    std::test::assert(
-        w.org("goal", "{}").contains("refused"),
-        "a goal with nothing in it is refused",
+        !std::io::fs::file_exists(w.tree + "/.wand/conversations/c1.jsonl")
+            && !std::io::fs::file_exists(w.tree + "/.wand/holds/agent-faraway")
+            && !std::io::fs::file_exists(w.tree + "/.wand/holds/session-c1"),
+        "and the agent's machine keeps none of it",
     );
 }

@@ -1,0 +1,239 @@
+// The upstream surface: what keeps an agent's state when the agent does not.
+// An agent in ORG mode asks this machine's `wand-legs` over it, and an agent
+// in REMOTE mode asks anything that serves it (`--upstream https://…/mcp`).
+// It is the store's seam (store.hl) as rows: a value whole, a log a line at
+// a time, the names under a directory, and the holds that give everything
+// kept one writer. Whoever serves it owns where the state really is; the
+// agent that asks holds no database address, no credential for one, and no
+// broker.
+
+api Keep {
+    /// What this upstream is: its kind (`legs`), the organization and host it is for, and where it keeps what it is given.
+    rpc Keep::describe;
+    /// Whether a key holds anything.
+    rpc Keep::has;
+    /// A value, or a part of one: from byte `from`, at most `limit` bytes cut at a line's end (`limit` 0 is the whole). `next` is where the following part starts; 0 at the end.
+    rpc Keep::read;
+    /// A value written whole, over what was there, by `by`, who must hold what the key belongs to.
+    rpc Keep::write;
+    /// One line added to a log, by `by`, who must hold what the key belongs to.
+    rpc Keep::append;
+    /// The last names of the keys under a directory, a line each.
+    rpc Keep::names;
+    /// A value removed, by `by`, who must hold what the key belongs to.
+    rpc Keep::remove;
+    /// A hold taken by name (`agent/<id>`, `session/<conv>`): one holder at a time.
+    rpc Keep::hold;
+    /// A hold kept alive.
+    rpc Keep::renew;
+    /// Everything a writer holds, let go as it ends.
+    rpc Keep::let_go;
+}
+
+/// Whose state, and which part of it: the tree's `.wand` as the asker sees it
+/// (an absolute path; an upstream that keeps files keeps them there), the
+/// tree's own name (its space), and a key.
+type KeepRef {
+    base: String = "";
+    space: String = "";
+    key: String = "";
+    /// For a read: where to start, and how much at most; 0 and 0 is the whole.
+    from: Int = 0;
+    limit: Int = 0;
+}
+
+/// A write: the text (a value whole, or a log's next line), and its writer.
+type KeepPut {
+    base: String = "";
+    space: String = "";
+    key: String = "";
+    text: String = "";
+    by: String = "";
+}
+
+/// A hold, by name, and who takes, renews or lets go.
+type KeepHold {
+    base: String = "";
+    space: String = "";
+    name: String = "";
+    by: String = "";
+}
+
+/// What a read gave.
+type KeepText {
+    text: String = "";
+    next: Int = 0;
+    yes: Bool = false;
+}
+
+/// What a write or a hold came to: "" in `why` when it was done, else why not,
+/// in the store's own words.
+type KeepDone {
+    why: String = "";
+}
+
+/// What an upstream is.
+type KeepAbout {
+    kind: String = "";
+    org: String = "";
+    host: String = "";
+    /// Where it keeps what it is given, as it is shown: `files`, or a database without its options.
+    backing: String = "";
+}
+
+/// The most of a value one answer carries; a longer one is read in parts.
+const KEEP_PART: Int = 262144;
+
+/// The surface's receiver: it answers from a store of its own, the files of
+/// the asker's tree or the database it was started with. The agents that ask
+/// never learn which.
+locus Keep {
+    params {
+        /// Where this upstream keeps things: "" for the files of each tree, or a database's place.
+        backing: String = "";
+        org: String = "";
+        host: String = "";
+    }
+
+    /// The place a request's store is: the backing, with the asker's space where the backing names none.
+    fn place(space: String) -> String {
+        if len(self.backing) == 0 || !pg_named(self.backing) || len(space) == 0
+            || len(pg_place(self.backing).space) > 0
+        {
+            return self.backing;
+        }
+        return self.backing + (if std::str::contains(self.backing, "?") { "&" } else { "?" })
+            + "space=" + space;
+    }
+
+    fn describe(req: KeepRef) -> KeepAbout fallible(hands::HandError) {
+        return KeepAbout {
+            kind: "legs",
+            org: self.org,
+            host: self.host,
+            backing: if len(self.backing) == 0 { "files" } else { upstream_shown(self.backing) },
+        };
+    }
+
+    fn has(req: KeepRef) -> KeepText fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        return KeepText { yes: st.has(req.key) };
+    }
+
+    fn read(req: KeepRef) -> KeepText fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        let all = st.read(req.key);
+        let total = len(all);
+        if req.limit <= 0 || (req.from <= 0 && total <= req.limit) {
+            return KeepText { text: all };
+        }
+        if req.from >= total {
+            return KeepText { };
+        }
+        let mut end = req.from + req.limit;
+        if end >= total {
+            return KeepText { text: all[req.from..total] };
+        }
+        // a part ends at a line's end, so no line and no character is cut in two
+        let cut = std::str::last_index_of(all[req.from..end], "\n");
+        if cut >= 0 {
+            end = req.from + cut + 1;
+        } else {
+            let more = std::str::index_of(all[end..total], "\n");
+            end = if more >= 0 { end + more + 1 } else { total };
+        }
+        return KeepText { text: all[req.from..end], next: if end < total { end } else { 0 } };
+    }
+
+    fn write(req: KeepPut) -> KeepDone fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        return KeepDone { why: st.write(req.key, req.text, req.by) };
+    }
+
+    fn append(req: KeepPut) -> KeepDone fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        return KeepDone { why: st.append(req.key, req.text, req.by) };
+    }
+
+    fn names(req: KeepRef) -> KeepText fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        let mut out = std::str::builder_new();
+        for name in st.names(req.key).names {
+            out = std::str::builder_append(out, name + "\n");
+        }
+        return KeepText { text: std::str::builder_finish(out) };
+    }
+
+    fn remove(req: KeepPut) -> KeepDone fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        return KeepDone { why: st.remove(req.key, req.by) };
+    }
+
+    fn hold(req: KeepHold) -> KeepDone fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        let ready = st.ready();
+        if len(ready) > 0 {
+            return KeepDone { why: ready };
+        }
+        return KeepDone { why: st.hold(req.name, req.by) };
+    }
+
+    fn renew(req: KeepHold) -> KeepDone fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        return KeepDone { why: st.renew(req.name, req.by) };
+    }
+
+    fn let_go(req: KeepHold) -> KeepDone fallible(hands::HandError) {
+        let st = Stores { base: req.base, place: self.place(req.space) };
+        st.let_go(req.by);
+        return KeepDone { };
+    }
+}
+
+/// The door of a `wand-legs` on this machine, as it registers it: where the
+/// agents here reach their upstream.
+type LegsDoor {
+    name: String = "";
+    url: String = "";
+    token_file: String = "";
+    /// The organization it bridges to, its tree here, and the host.
+    org: String = "";
+    tree: String = "";
+    host: String = "";
+    pid: Int = 0;
+    backing: String = "";
+    started: Time = `1970-01-01T00:00:00Z`;
+}
+
+/// Where legs register their doors: beside the agents.
+fn legs_dir(agents_root: String) -> String {
+    return agents_root + "/.legs";
+}
+
+/// The door `--upstream legs` (or `legs:<name>`) names on this machine: the
+/// one of that name, else the one registered last. An empty one when no legs
+/// have registered here.
+fn legs_door(place: String) -> LegsDoor {
+    let wanted = std::str::trim_prefix(std::str::trim_prefix(place, "legs"), ":");
+    let dir = legs_dir(agents_dir(flag_value("--agents-dir")));
+    let mut best = LegsDoor { };
+    let n = std::io::fs::list_dir_count(dir) or 0;
+    let mut i = 0;
+    while i < n {
+        let file = std::io::fs::list_dir_at(dir, i) or "";
+        i = i + 1;
+        if !std::str::ends_with(file, ".json") {
+            continue;
+        }
+        let d = LegsDoor::api_decode(std::io::fs::read_file(dir + "/" + file) or "") or {
+            continue;
+        };
+        if len(wanted) > 0 && d.name != wanted {
+            continue;
+        }
+        if len(best.url) == 0 || d.started > best.started {
+            best = d;
+        }
+    }
+    return best;
+}

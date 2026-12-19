@@ -1,0 +1,42 @@
+// A door's gate: the one bearer a process admits at the surfaces it serves on
+// loopback, the token in a file only its owner reads. The agent's doors and
+// the legs' are gated the same way.
+
+/// The one bearer a process admits: the token in its directory.
+locus Bearer {
+    params {
+        token: String = "";
+    }
+
+    fn principal(token: String) -> std::api::Principal {
+        if len(self.token) > 0 && token == self.token {
+            return std::api::Principal { mode: "bearer", name: "screen" };
+        }
+        return std::api::Principal { mode: "bearer", name: "" };
+    }
+
+    fn refused() -> String {
+        return "the bearer is the token in the directory of whoever serves this";
+    }
+}
+
+locus Grants {
+    fn holds(p: std::api::Principal, r: String) -> Bool {
+        return r == "screen" && p.name == "screen";
+    }
+}
+
+/// A bearer written to a file only its owner reads: made empty and closed to
+/// others first, so the token is never readable by anyone else, even
+/// briefly. "" when written, else why not.
+fn write_token(path: String, token: String) -> String {
+    std::io::fs::write_file(path, "") or { return "cannot write " + path + ": " + err.kind; };
+    let closed = std::process::run("chmod\n600\n" + path) or {
+        return "cannot make " + path + " private: " + err.kind;
+    };
+    if closed.code != 0 {
+        return "cannot make " + path + " private: " + std::str::trim(closed.stderr);
+    }
+    std::io::fs::write_file(path, token) or { return "cannot write " + path + ": " + err.kind; };
+    return "";
+}

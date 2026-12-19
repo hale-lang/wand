@@ -65,6 +65,11 @@ locus Legs {
         /// an operator, else the ones named; read again now and then.
         positions: String = "";
         polls: Int = 0;
+        /// The legs' door, by name: the upstream of the agents they start (`legs:<name>`).
+        door: String = "legs";
+        /// The agents put on the nerves beyond the ones claimed for: every one on this
+        /// host that runs in org mode.
+        followed: bounded[String; 256];
     }
 
     bus {
@@ -265,6 +270,7 @@ locus Legs {
             sp,
             self.spawn.launch.allowed,
             c.workdir,
+            "legs:" + self.door, // the agent runs in org mode: its upstream is these legs
         );
         if len(why) > 0 {
             return why;
@@ -279,7 +285,9 @@ locus Legs {
     /// record read, and the claim settled when the agent has.
     fn tend() {
         let now = std::time::unix(core::clock());
-        core::AgentsListed <- core::listing(self.agents_root);
+        let here = core::listing(self.agents_root);
+        self.follow_org(here);
+        core::AgentsListed <- here;
         let mut i = 0;
         while i < self.claims.len() {
             let mut c = self.claims.get(i) or Claim { };
@@ -321,6 +329,37 @@ locus Legs {
                 continue;
             }
             i = i + 1;
+        }
+    }
+
+    /// Every agent on this host that runs in org mode is the legs' to bridge,
+    /// whoever started it: put on the nerves once, as a claim's agent is.
+    fn follow_org(here: core::AgentsListing) {
+        if len(self.spawn.launch.nerves) == 0 {
+            return;
+        }
+        for r in here.records {
+            if !r.live || r.operating != "org" || len(r.hub) == 0 {
+                continue;
+            }
+            let mut seen = false;
+            for f in self.followed {
+                if f == r.id {
+                    seen = true;
+                }
+            }
+            for i in 0..self.claims.len() {
+                if (self.claims.get(i) or Claim { }).agent == r.id {
+                    seen = true; // a claim's agent is linked as its claim is tended
+                }
+            }
+            if seen {
+                continue;
+            }
+            let token = std::str::trim(std::io::fs::read_file(r.token_file) or "");
+            Linked <- Hub { agent: r.id, url: r.hub, token: token };
+            self.followed.push(r.id) or discard;
+            self.say("bridging " + r.id + " (started here in org mode)");
         }
     }
 
@@ -398,28 +437,33 @@ locus Legs {
 
     run() {
         let g = self.spawn.legs;
-        if len(g.positions) == 0 && len(std::str::trim(g.operator)) == 0 {
-            println(
-                "legs: nobody to claim for (--operator person:<name>, or --positions position:<name>,…)",
+        // with nobody to claim for the legs are a bridge only: the agents of this
+        // host still have their upstream here, and are still put on the nerves
+        let bridge_only = len(g.positions) == 0 && len(std::str::trim(g.operator)) == 0;
+        if bridge_only {
+            self.say(
+                "legs up as a bridge only: nobody to claim for (--operator person:<name>, or --positions position:<name>,…)",
             );
-            std::process::exit(2);
+        } else {
+            self.resolve_positions();
+            self.say(
+                "legs up"
+                    + (if len(g.operator) > 0 { " as " + g.operator } else { "" }) + ": "
+                    + (if len(self.positions) > 0 { self.positions } else { "no position yet" })
+                    + " in "
+                    + g.tree + ", every " + to_string(g.poll_s) + "s",
+            );
         }
-        self.resolve_positions();
-        self.say(
-            "legs up"
-                + (if len(g.operator) > 0 { " as " + g.operator } else { "" }) + ": "
-                + (if len(self.positions) > 0 { self.positions } else { "no position yet" })
-                + " in "
-                + g.tree + ", every " + to_string(g.poll_s) + "s",
-        );
         while !self.draining {
-            // the chart moves: every twentieth poll reads it again
-            self.polls = self.polls + 1;
-            if self.polls >= 20 {
-                self.polls = 0;
-                self.resolve_positions();
+            if !bridge_only {
+                // the chart moves: every twentieth poll reads it again
+                self.polls = self.polls + 1;
+                if self.polls >= 20 {
+                    self.polls = 0;
+                    self.resolve_positions();
+                }
+                self.ask_for_work();
             }
-            self.ask_for_work();
             self.tend();
             let mut waited = 0;
             while waited < self.spawn.legs.poll_s && !self.draining {
@@ -753,6 +797,34 @@ main locus Host {
         };
         ears: Ears = Ears { };
         callers: Callers = Callers { };
+        // the agents' upstream (core::Keep), served on loopback under a bearer of
+        // the legs' own: an agent in org mode keeps what it knows by asking here,
+        // and the legs alone hold where that is
+        keep_addr: String = "";
+        keep_token: String = "";
+        keep_backing: String = "";
+        org: String = "";
+        door_file: String = "";
+        bearer: core::Bearer = core::Bearer { token: self.keep_token };
+        grants: core::Grants = core::Grants { };
+        keep: core::Keep = core::Keep {
+            backing: self.keep_backing,
+            org: self.org,
+            host: self.host,
+        };
+        keep_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
+            bind: self.keep_addr,
+            principals: self.bearer,
+            roles: self.grants,
+        };
+        keep_x: api::Exposure = api::serve(
+            core::Keep,
+            self.keep_t,
+            as: "mcp-keep",
+            receivers: { Keep: self.keep },
+            bound: 64,
+            on_full: refuse,
+        );
     }
     placement {
         legs: pinned; // its loop runs the leg verbs, which block
@@ -767,10 +839,17 @@ main locus Host {
         while !self.draining {
             std::time::sleep(1s);
         }
+        // the door closes with the legs: an agent that asks after finds none registered
+        std::io::fs::unlink(self.door_file) or discard;
     }
 }
 
 fn main() {
+    if std::env::arg(1) == "mode" {
+        // the legs are one mode's bridge, whatever else is said
+        println("wand-legs ORG · this machine's bridge between an organization and its agents");
+        std::process::exit(0);
+    }
     core::answer_stock("wand-legs", core::legs_usage());
     let sp = core::load_layers();
     if std::env::arg(1) == "section" {
@@ -783,11 +862,70 @@ fn main() {
         "wand-agent"
     };
     let host = core::host_short();
+    // the legs' door: where the agents of this host reach their upstream. What it
+    // keeps things in is the legs' to know: a database the habitat hands them
+    // (`--keep <place>`, else HALE_DNA_DATABASE_DSN), else each tree's own files
+    let name = if len(sp.launch.org) > 0 { sp.launch.org } else { "legs" };
+    let backing = if core::flag_present("--keep") {
+        core::flag_value("--keep")
+    } else if std::env::var_exists("HALE_DNA_DATABASE_DSN") {
+        std::str::trim(std::env::var("HALE_DNA_DATABASE_DSN"))
+    } else {
+        ""
+    };
+    let doors = core::legs_dir(root);
+    std::process::run("mkdir\n-p\n" + doors + "/" + name) or discard;
+    let token = core::fresh_token();
+    let token_file = doors + "/" + name + "/token";
+    let wrote = core::write_token(token_file, token);
+    if len(wrote) > 0 {
+        println(wrote);
+        std::process::exit(2);
+    }
+    let port = core::free_port();
+    let door_file = doors + "/" + name + ".json";
+    let door = core::LegsDoor {
+        name: name,
+        url: "http://127.0.0.1:" + to_string(port) + "/mcp",
+        token_file: token_file,
+        org: sp.launch.org,
+        tree: sp.legs.tree,
+        host: host,
+        pid: std::process::pid(),
+        backing: if len(backing) > 0 { core::upstream_shown(backing) } else { "files" },
+        started: core::clock(),
+    };
+    std::io::fs::write_file(door_file + ".new", core::LegsDoor::api_encode(door)) or {
+        println("cannot write " + door_file + ": " + err.kind);
+        std::process::exit(2);
+    };
+    std::io::fs::rename(door_file + ".new", door_file) or {
+        println("cannot write " + door_file + ": " + err.kind);
+        std::process::exit(2);
+    };
+    println(
+        std::time::iso8601(core::clock()),
+        "  wand-legs ",
+        core::VERSION,
+        " · ORG",
+        if len(sp.launch.org) > 0 { " " + sp.launch.org } else { "" },
+        " · the bridge on ",
+        host,
+        " · agents' upstream at ",
+        door.url,
+        " · kept in ",
+        door.backing,
+    );
     Host {
         nerves_url: sp.launch.nerves,
         nerves_slot: sp.launch.nerves_slot,
         nerves_root: sp.launch.nerves_root,
         host: host,
-        legs: Legs { spawn: sp, agents_root: root, agent_binary: agent, host: host },
+        legs: Legs { spawn: sp, agents_root: root, agent_binary: agent, host: host, door: name },
+        keep_addr: "127.0.0.1:" + to_string(port),
+        keep_token: token,
+        keep_backing: backing,
+        org: sp.launch.org,
+        door_file: door_file,
     };
 }

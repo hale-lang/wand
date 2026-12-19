@@ -75,7 +75,7 @@ fn billboard(place: String) -> String {
         + (
             match operating_of(place) {
                 .Local -> "",
-                .Org -> " · the legs on this host",
+                .Org -> org_shown(place),
                 _ -> " · " + upstream_shown(place),
             }
         );
@@ -102,4 +102,11 @@ fn refusal_said(why: String) -> String {
 fn upstream_flag() -> String {
     let place = upstream();
     return if len(place) > 0 { " --upstream " + shell_quoted(place) } else { "" };
+}
+
+/// The org mode's words after its name: the organization the legs here
+/// bridge to, when their door says one, and that it is this host's legs.
+fn org_shown(place: String) -> String {
+    let door = legs_door(place);
+    return (if len(door.org) > 0 { " · " + door.org } else { "" }) + " · the legs on this host";
 }

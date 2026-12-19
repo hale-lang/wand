@@ -66,6 +66,8 @@ locus World {
         agent: std::process::Child = std::process::Child { };
         /// A second agent in the same tree, when a test starts one (`second`).
         other: std::process::Child = std::process::Child { };
+        /// This machine's legs, when a test starts them (`legs_up`).
+        legs: std::process::Child = std::process::Child { };
         record: core::Record = core::Record { };
     }
 
@@ -76,6 +78,7 @@ locus World {
     dissolve() {
         std::process::kill(self.agent) or discard;
         std::process::kill(self.other) or discard;
+        std::process::kill(self.legs) or discard;
         std::process::kill(self.gateway) or discard;
         // WAND_E2E_KEEP=1 leaves the world behind, to look at what a failing test saw
         if !std::env::var_exists("WAND_E2E_KEEP") {
@@ -196,8 +199,13 @@ locus World {
     /// writer beside the world's own. The world's commands go to it from here
     /// (`follow` turns them back).
     fn second(id: String) {
+        self.second_with(id, "");
+    }
+
+    /// The same, started with flags of its own (`--upstream legs`).
+    fn second_with(id: String, flags: String) {
         let agent = std::process::spawn_with(
-            "sh\n-c\nexec \"$0\" --manage --id " + id + " >/dev/null 2>&1\n"
+            "sh\n-c\nexec \"$0\" --manage --id " + id + " " + flags + " >/dev/null 2>&1\n"
                 + binary("WAND_AGENT", "agent/agent"),
             std::process::SpawnOptions {
                 cwd: self.tree,
@@ -230,6 +238,50 @@ locus World {
             tries = tries + 1;
         }
         std::test::assert(answered, "the second agent registered but its desk never answered");
+    }
+
+    /// This machine's legs, as a bridge only (nobody to claim for), in the
+    /// world's registry and tree: the upstream of agents started `--upstream
+    /// legs`. `flags` and `env` (lines, `NAME=value`) are the legs' own; its
+    /// door is waited for and returned.
+    fn legs_up(flags: String, env: String) -> core::LegsDoor {
+        let name = if flags.contains("--org ") {
+            let (_, after) = flags.cut("--org ") or("", "");
+            let (org, _) = after.cut(" ") or(after, "");
+            org
+        } else {
+            "legs"
+        };
+        let legs = std::process::spawn_with(
+            "sh\n-c\nexec \"$0\" --agents-dir \"$1/agents\" --tree \"$2\" " + flags
+                + " >\"$1/legs-" + name + ".log\" 2>&1\n" + binary("WAND_LEGS", "legs/legs")
+                + "\n" + self.root + "\n" + self.tree,
+            std::process::SpawnOptions {
+                cwd: self.tree,
+                env: f"XDG_CONFIG_HOME={self.root}/config\nXDG_DATA_HOME={self.root}/data\nWAND_USAGE_DIR={self.root}/usage\nWAND_AGENTS_DIR={self.root}/agents\nHALE_VAULT_DIR={self.root}/vault"
+                    + (if len(env) > 0 { "\n" + env } else { "" }),
+            },
+        ) or {
+            std::test::assert(false, "the legs did not start: " + err.kind);
+            return core::LegsDoor { };
+        };
+        std::process::adopt(self.legs, legs);
+        let file = self.root + "/agents/.legs/" + name + ".json";
+        let mut tries = 0;
+        while tries < 200 && !std::io::fs::file_exists(file) {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        let door = core::LegsDoor::api_decode(
+            std::io::fs::read_file(file) or "",
+        ) or core::LegsDoor { };
+        std::test::assert(
+            len(door.url) > 0,
+            "the legs registered no door: "
+                + (std::io::fs::read_file(self.root + "/legs-" + name + ".log") or ""),
+        );
+        std::time::sleep(300ms); // registered is not yet listening
+        return door;
     }
 
     /// The agent the world's commands go to: one in its registry, by id.

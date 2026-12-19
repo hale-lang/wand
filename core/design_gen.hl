@@ -854,16 +854,34 @@ const DESIGN: String = """
     | Mode | `--upstream` | What an agent knows is kept |
     |---|---|---|
     | **LOCAL** | left out, or `local` | in the files under its tree's `.wand/`: one machine is the whole story |
-    | **REMOTE** | `postgres://…` | by an upstream the agent reaches itself: a database today |
-    | **ORG** | `legs` | by this machine's `wand-legs`, the host's one bridge to an organization |
+    | **REMOTE** | `postgres://…`, `https://…` | by an upstream the agent reaches itself: a database, or anything that serves the upstream surface |
+    | **ORG** | `legs`, `legs:<name>` | by this machine's `wand-legs`, the host's one bridge to an organization |
 
     One switch decides it: `--upstream <where>`, else `WAND_UPSTREAM` in the
     environment. It is the launcher's word: no setting names it and no agent
     changes it. Nothing is inferred, so with no word the mode is LOCAL, and an
     upstream that does not answer is a refusal to start, never another mode.
-    An agent passes its upstream on to the agents it starts. ORG is refused
-    for now ("no wand-legs on this machine serves agents an upstream"): the
-    legs' side of it is not built yet.
+    An agent passes its upstream on to the agents it starts.
+
+    **The upstream surface.** What keeps an agent's state when the agent does
+    not is one surface, `Keep` (`core/keep.hl`), described like every other:
+    `Keep::has | read | write | append | names | remove`, the holds
+    (`Keep::hold | renew | let_go`) and `Keep::describe`. A long value is read
+    in parts. Anything that serves it over MCP is an upstream:
+    `--upstream 'https://<host>/mcp?token_file=<path>'`.
+
+    **ORG: the legs are the bridge.** `wand-legs` serves that surface on
+    loopback and registers its door beside the agents (`<agents>/.legs/`), which
+    is what `--upstream legs` finds (`legs:<name>` when a machine runs more
+    than one). An agent in ORG mode holds no database address, no credential
+    for one and no broker: it asks the legs, and the legs alone know where the
+    state is: a database (`--keep <place>`, else the `HALE_DNA_DATABASE_DSN` a
+    habitat hands them), else each tree's own files. With no legs registered
+    the agent refuses to start ("no wand-legs on this machine serves agents an
+    upstream"). The agents the legs start for a claim run in ORG mode; so does
+    any agent you start `--upstream legs`, and the legs put every such agent on
+    the organization's nerves, whoever started it. With nobody to claim for,
+    the legs run as a bridge only.
 
     ## Where an agent's state is kept
 

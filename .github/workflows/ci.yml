@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
       - name: Build the agent and the scripted gateway
-        run: hale build ./agent && hale build ./e2e/gateway
+        run: hale build ./agent && hale build ./legs && hale build ./e2e/gateway
       - name: Drive the agent through its scenarios
         run: hale test ./e2e/harness
         env:
@@ -77,6 +77,10 @@ jobs:
         run: WAND_UPSTREAM="$WAND_STORE_DSN&ttl=3" hale test ./e2e/harness/tests/pickup_test.hl
         env:
           WAND_CHECKPOINT: /tmp/wand-e2e-pickup-remote.git
+          WAND_E2E_KEEP: "1"
+      - name: Org mode, the legs keeping an agent's state in the database
+        run: WAND_TEST_PG="$WAND_STORE_DSN" hale test ./e2e/harness/tests/org_test.hl
+        env:
           WAND_E2E_KEEP: "1"
       - name: Keep the worlds of a failed run
         if: failure()

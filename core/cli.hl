@@ -125,5 +125,8 @@ fn legs_usage() -> String {
         + "  --delegate-slot <slot>   the vault slot of the person's delegate key\n"
         + "  --tree <dir>             the organism's tree on this host\n"
         + "  --poll <seconds>         between asks for work\n"
-        + "  --ttl <seconds>          a claim's lease\n" + agent_flags() + "\n" + stock_flags();
+        + "  --ttl <seconds>          a claim's lease\n"
+        + "  --keep <place>           where the agents' state is kept: a database (postgres://…), else\n"
+        + "                           HALE_DNA_DATABASE_DSN, else each tree's own files\n"
+        + agent_flags() + "\n" + stock_flags();
 }
