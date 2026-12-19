@@ -4,6 +4,10 @@
 // (`--upstream https://…/mcp`, with `?token_file=<path>` for its bearer).
 // The agent asks; whoever answers owns where the state is.
 
+/// The longest a write waits on an upstream that is not there to answer, in
+/// milliseconds: the time legs take to be started again, with room.
+const UPSTREAM_WAIT_MS: Int = 10000;
+
 /// Whether a place is an address that serves the upstream surface.
 fn surface_named(place: String) -> Bool {
     return std::str::starts_with(place, "http://") || std::str::starts_with(place, "https://");
@@ -68,19 +72,50 @@ locus SurfaceStore {
 
     /// One row asked of the upstream: its answer as the row's record, in JSON, or why not.
     fn ask(row: String, args: String) -> Loaded {
+        let (got, _) = self.asked(row, args);
+        return got;
+    }
+
+    /// The same, with whether nobody was there to answer: no door, or none
+    /// that takes a connection. An upstream that answers with a refusal was there.
+    fn asked(row: String, args: String) -> (Loaded, Bool) {
         let gone = self.absent();
         if len(gone) > 0 {
-            return Loaded { why: gone };
+            return (Loaded { why: gone }, true);
         }
         let m = self.door();
         let r = mcp_call(m, m.name + "__Keep__" + row, args);
         if !r.ok {
-            return Loaded {
-                why: billboard(self.place) + ": the upstream did not answer `Keep::" + row + "`: "
-                    + said_short(r.content),
-            };
+            return (
+                Loaded {
+                    why: billboard(self.place) + ": the upstream did not answer `Keep::" + row
+                        + "`: "
+                        + said_short(r.content),
+                },
+                std::str::starts_with(r.content, "failed: "),
+            );
         }
-        return Loaded { text: r.content };
+        return (Loaded { text: r.content }, false);
+    }
+
+    /// A write asked of the upstream, with patience. An upstream that is not
+    /// there (the legs being started again) is asked again for a while, its
+    /// door read afresh each time, since a row dropped is a hole in the
+    /// record; a line written twice folds into one. An upstream that answers
+    /// is taken at its word, a refusal too.
+    fn ask_to_keep(row: String, args: String) -> Loaded {
+        let mut waited = 0;
+        let (first, nobody) = self.asked(row, args);
+        let mut got = first;
+        let mut away = nobody;
+        while away && waited < UPSTREAM_WAIT_MS {
+            std::time::sleep(250ms);
+            waited = waited + 250;
+            let (again, still) = self.asked(row, args);
+            got = again;
+            away = still;
+        }
+        return got;
     }
 
     fn ref(key: String, from: Int, limit: Int) -> String {
@@ -151,11 +186,11 @@ locus SurfaceStore {
     }
 
     fn write(key: String, text: String, by: String) -> String {
-        return self.done(self.ask("write", self.put(key, text, by)));
+        return self.done(self.ask_to_keep("write", self.put(key, text, by)));
     }
 
     fn append(key: String, line: String, by: String) -> String {
-        return self.done(self.ask("append", self.put(key, line, by)));
+        return self.done(self.ask_to_keep("append", self.put(key, line, by)));
     }
 
     fn names(dir: String) -> Names {
@@ -171,7 +206,7 @@ locus SurfaceStore {
     }
 
     fn remove(key: String, by: String) -> String {
-        return self.done(self.ask("remove", self.put(key, "", by)));
+        return self.done(self.ask_to_keep("remove", self.put(key, "", by)));
     }
 
     fn ready() -> String {
@@ -180,7 +215,7 @@ locus SurfaceStore {
     }
 
     fn hold(name: String, by: String) -> String {
-        return self.done(self.ask("hold", self.held(name, by)));
+        return self.done(self.ask_to_keep("hold", self.held(name, by)));
     }
 
     fn renew(name: String, by: String) -> String {

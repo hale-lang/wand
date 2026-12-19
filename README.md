@@ -1118,6 +1118,14 @@ in it before, and is given the brief again. What is handed in is read from
 where the legs keep their agents' state, a database as much as the tree's
 files.
 
+The legs keep the claims they hold in a file of their own beside their
+door (`<agents>/.legs/<name>/claims.jsonl`, for their owner alone: each
+line carries its lease's token), and legs started again take them up, each
+with the agent that is on it: nothing is claimed twice, and the work is
+handed in by the legs that came back. While no legs run, an agent's writes
+to its record wait for them, ten seconds at the longest, and its holds
+stand; an agent whose upstream stays away says so on each write it loses.
+
 **Attached.** A person's own session in a grafted tree shows on the
 organization's board. At start `wand-agent` looks for `vendor/dna`, the
 head (`--api`, else `HALE_DNA_API`) and the person it acts as (`--as
@@ -1227,8 +1235,8 @@ has to keep passing. A release's fixture is the story test
 `WAND_E2E_KEEP=1`, its world's `.wand/conversations` kept unedited. `WAND_E2E_KEEP=1` leaves a scenario's world under
 `/tmp` to look at. The legs are tested against a stand-in head
 (`e2e/head/hale`, which answers the leg verbs for one piece of work):
-claimed, run, the lease renewed, handed in, and claimed again after its
-agent is lost. With `WAND_TEST_PG=<a DSN>` (`e2e/store/up.sh` prints one)
+claimed, run, the lease renewed, handed in, claimed again after its
+agent is lost, and held on to by legs that were lost and started again. With `WAND_TEST_PG=<a DSN>` (`e2e/store/up.sh` prints one)
 the same is run with the legs keeping things in a database, and with
 `WAND_TEST_NERVES=<a NATS address>` (`e2e/nerves/up.sh`) the legs' bridge to
 the nerves is: an agent's presence and rows up, a command back down. A `v*` tag runs `release.yml`, which builds the three programs
