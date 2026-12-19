@@ -1,0 +1,104 @@
+// The agent's one MCP door. The desk's, the admin's and the organization's
+// rows are on one address, named as they always were, and a caller's bearer
+// says which it reaches: the agent's token every row, its `org` token the
+// organization's four, its `observer` token the rows that only read. A
+// caller is listed the rows it may call, and refused the rest.
+import ".." as e2e;
+import "../../../core" as core;
+
+/// One JSON-RPC call to the door under a bearer: the answer as it came.
+fn asked(url: String, token: String, method: String, params: String) -> String {
+    let target = std::http::parse_url(url) or { return ""; };
+    let rsp = std::http::request(std::http::ClientRequest {
+        method: "POST",
+        url: target,
+        headers: "Content-Type: application/json\r\nAccept: application/json, text/event-stream"
+            + (if len(token) > 0 { "\r\nAuthorization: Bearer " + token } else { "" }),
+        body: std::bytes::from_string(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params
+                + "}",
+        ),
+    }) or { return ""; };
+    return to_string(rsp.status) + " " + std::str::from_bytes(rsp.body);
+}
+
+fn call(url: String, token: String, tool: String) -> String {
+    return asked(url, token, "tools/call", "{\"name\":\"" + tool + "\",\"arguments\":{}}");
+}
+
+fn main() {
+    let w = e2e::World { name: "door" };
+    let rec = core::read_record(w.root + "/agents", w.agent_id());
+    std::test::assert(
+        len(rec.mcp) > 0 && rec.mcp_control == rec.mcp && rec.mcp_org == rec.mcp,
+        "one address, under the names each surface's door had",
+    );
+    let own = (std::io::fs::read_file(rec.token_file) or "").trim();
+    let org = (std::io::fs::read_file(rec.org_token_file) or "").trim();
+    let observer = (std::io::fs::read_file(rec.observer_token_file) or "").trim();
+    std::test::assert(
+        len(org) > 0 && len(observer) > 0 && org != own && observer != own && org != observer,
+        "three bearers, each its own",
+    );
+
+    // the agent's token: every row, under the names they always had
+    let every = asked(rec.mcp, own, "tools/list", "{}");
+    std::test::assert(
+        every.contains("\"Desk__prompt\"") && every.contains("\"Admin__sessions\"")
+            && every.contains("\"Admin__settings_set\"") && every.contains("\"Org__goal\""),
+        "the agent's own bearer is listed every row",
+    );
+    std::test::assert(
+        every.contains("A prompt to a session") && every.contains("Who this agent is"),
+        "each described by its handler",
+    );
+
+    // what is above the agent: the organization's four rows, and no more
+    let above = asked(rec.mcp, org, "tools/list", "{}");
+    std::test::assert(
+        above.contains("\"Org__identity\"") && above.contains("\"Org__status\"")
+            && above.contains("\"Org__goal\"") && above.contains("\"Org__answer\"")
+            && !above.contains("\"Admin__") && !above.contains("\"Desk__"),
+        "the org bearer is listed the organization's rows alone",
+    );
+    std::test::assert(
+        call(rec.mcp, org, "Org__identity").contains("\\\"operating\\\""),
+        "and may call them: " + call(rec.mcp, org, "Org__identity"),
+    );
+    let kept_out = call(rec.mcp, org, "Admin__sessions");
+    std::test::assert(
+        !kept_out.contains("\"result\"") || kept_out.contains("\"isError\":true"),
+        "and is refused the admin's: " + kept_out,
+    );
+
+    // an observer: the rows that only read
+    let seen = asked(rec.mcp, observer, "tools/list", "{}");
+    std::test::assert(
+        seen.contains("\"Admin__sessions\"") && seen.contains("\"Admin__record\"")
+            && seen.contains("\"Org__status\"") && !seen.contains("\"Org__goal\"")
+            && !seen.contains("\"Desk__") && !seen.contains("\"Admin__settings_set\"")
+            && !seen.contains("\"Admin__plan_amend\""),
+        "the observer bearer is listed the rows that read",
+    );
+    std::test::assert(
+        call(rec.mcp, observer, "Admin__sessions").contains("\"result\""),
+        "and may read",
+    );
+    for tool in "Desk__new_session Org__goal Admin__settings_set".split(" ") {
+        let no = call(rec.mcp, observer, tool);
+        std::test::assert(
+            !no.contains("\"result\"") || no.contains("\"isError\":true"),
+            "an observer changes nothing: " + tool + " " + no,
+        );
+    }
+
+    // nobody: no bearer, no door
+    std::test::assert(
+        asked(rec.mcp, "", "tools/list", "{}").starts_with("401"),
+        "with no bearer there is no door: " + asked(rec.mcp, "", "tools/list", "{}"),
+    );
+    std::test::assert(
+        asked(rec.mcp, "not-a-token", "tools/list", "{}").starts_with("401"),
+        "nor with one that is nobody's",
+    );
+}

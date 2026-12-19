@@ -16,11 +16,16 @@ type AgentRecord {
     /// The hub a screen attaches to, `ws://127.0.0.1:<port>`, and the file holding its bearer.
     hub: String = "";
     token_file: String = "";
-    /// The Admin and the Control surfaces as MCP servers, `http://127.0.0.1:<port>/mcp`, under the same bearer.
+    /// The agent's one MCP door, `http://127.0.0.1:<port>/mcp`: the desk's, the admin's and
+    /// the organization's rows, a caller's bearer saying which it reaches.
     mcp: String = "";
+    /// The same address, under the names it had when each surface had a door of its own.
     mcp_control: String = "";
-    /// The Org surface as an MCP server: what the agent is to whatever is above it.
     mcp_org: String = "";
+    /// The bearers beside the agent's own: one for what is above it (the organization's
+    /// rows), one that only reads.
+    org_token_file: String = "";
+    observer_token_file: String = "";
     /// The session the agent runs, and what the record says about it.
     session: String = "";
     title: String = "";

@@ -1,0 +1,67 @@
+// The agent's one door over MCP: every row an outside caller may reach, the
+// desk's, the admin's and the organization's, on one address under roles.
+// A caller's bearer says which rows it sees and may call:
+//
+//   the agent's token     every row
+//   its `org` token       the organization's four rows: what is above the agent
+//   its `observer` token  the rows that only read: sessions, records, status
+//
+// `tools/list` answers a caller the rows its roles reach, so a supervisor is
+// shown four tools and not forty-five. The rows are named as they always
+// were (`Desk__prompt`, `Admin__sessions`, `Org__goal`), and each is
+// described by its handler. A screen's rows stay on the hub (`Control`).
+
+// (The names avoid `admin` and `org` alone: the toolchain's law rows rewrite a
+// role's name where a claim's name holds it, `one_admin_voice` for one.)
+role admin_rows;
+role admin_reads;
+role org_rows;
+role org_reads;
+
+api Door {
+    rpc Desk::command requires: [screen];
+    rpc Desk::prompt requires: [screen];
+    rpc Desk::answer requires: [screen];
+    rpc Desk::cancel requires: [screen];
+    rpc Desk::new_session requires: [screen];
+    rpc Desk::open requires: [screen];
+    rpc Desk::goal requires: [screen];
+    rpc Desk::wear requires: [screen];
+    rpc Desk::quit_agent requires: [screen];
+    rpc Desk::settings_put requires: [screen];
+    rpc Admin::sessions requires: [admin_reads];
+    rpc Admin::events requires: [admin_reads];
+    rpc Admin::record requires: [admin_reads];
+    rpc Admin::streams requires: [admin_reads];
+    rpc Admin::tasks requires: [admin_reads];
+    rpc Admin::settings_get requires: [admin_reads];
+    rpc Admin::settings_set requires: [admin_rows];
+    rpc Admin::settings_put requires: [admin_rows];
+    rpc Admin::role_bind requires: [admin_rows];
+    rpc Admin::policy_set requires: [admin_rows];
+    rpc Admin::models requires: [admin_reads];
+    rpc Admin::ledger requires: [admin_reads];
+    rpc Admin::goal requires: [admin_rows];
+    rpc Admin::hat_refresh requires: [admin_rows];
+    rpc Admin::plan_show requires: [admin_reads];
+    rpc Admin::plan_amend requires: [admin_rows];
+    rpc Admin::team_show requires: [admin_reads];
+    rpc Admin::propose_plan requires: [admin_rows];
+    rpc Admin::propose_team requires: [admin_rows];
+    rpc Admin::propose_flow requires: [admin_rows];
+    rpc Admin::ui_get requires: [admin_reads];
+    rpc Admin::ui_set requires: [admin_rows];
+    rpc Admin::layout_set requires: [admin_rows];
+    rpc Admin::graph_set requires: [admin_rows];
+    rpc Admin::theme_define requires: [admin_rows];
+    rpc Admin::profile_save requires: [admin_rows];
+    rpc Admin::profile_load requires: [admin_rows];
+    rpc Admin::kb_topics requires: [admin_reads];
+    rpc Admin::kb requires: [admin_reads];
+    rpc Admin::kb_search requires: [admin_reads];
+    rpc Admin::vault_check requires: [admin_reads];
+    rpc Org::identity requires: [org_reads];
+    rpc Org::status requires: [org_reads];
+    rpc Org::goal requires: [org_rows];
+    rpc Org::answer requires: [org_rows];
+}

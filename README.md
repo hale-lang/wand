@@ -40,9 +40,10 @@ A coding harness in a terminal, written in [Hale](https://hale-lang.org).
 - **Attach from anywhere.** `:agents` lists the agents on a host; a screen
   follows a live one, or opens a gone one's record. With the legs (see Under an
   organization) the same works across hosts.
-- **MCP.** The agent serves its session commands and its admin surface as
-  MCP servers on loopback, so an outside agent can read, steer or
-  reconfigure a session under the same policy.
+- **MCP.** The agent serves its session commands, its admin surface and its
+  place in an organization as one MCP door on loopback, under roles, so an
+  outside agent can read, steer or reconfigure a session under the same
+  policy, and a supervisor or an observer sees only its own rows.
 - **Not placed yet is not an error.** A gateway's `503` with `Retry-After`
   is a wait shown on the turn, retried, not a failure.
 - **Laws the compiler checks.** The screen never dials or spawns, the hands
@@ -650,14 +651,22 @@ ledger like any other. A change of scope stays yours inside the ring too:
 changing a scope setting, loosening a hand, or writing the settings whole,
 on this agent or on another it steers, asks you whatever the approve mode.
 
-**The same rows over MCP.** `wand-agent` also serves its surfaces as
-MCP servers on loopback, Admin at the `mcp` URL in its registry record,
-Control (the Desk's rows, the door every screen uses) at `mcp_control` and
-Org at `mcp_org`, under the same bearer as its hub: the token file beside
-the record. `tools/list`
-names a tool per row (`Desk__command`, `Admin__sessions`, `Admin__plan_amend`,
-…) with the row's schema, and `tools/call` goes through the same admission
-as the hub. An outside agent that speaks MCP can read a session's record,
+**The same rows over MCP, at one door.** `wand-agent` also serves its
+rows as one MCP server on loopback, at the `mcp` URL in its registry
+record: the Desk's (the rows every screen uses), the Admin's and the Org's
+(`mcp_control` and `mcp_org` name the same address, as they did when each
+had a door of its own). A caller's bearer says which rows it reaches:
+
+| Bearer | File beside the record | Rows |
+|---|---|---|
+| the agent's own | `token` | every row |
+| what is above it | `token.org` | the organization's four: `Org::identity`, `Org::status`, `Org::goal`, `Org::answer` |
+| an observer | `token.observer` | the rows that only read: sessions, events, records, tasks, settings, the plan, `Org::identity` and `Org::status` |
+
+`tools/list` names a tool per row the caller may call (`Desk__command`,
+`Admin__sessions`, `Admin__plan_amend`, …) with the row's schema, so a
+supervisor is listed four tools and not forty-five, and `tools/call` goes
+through the same admission as the hub. An outside agent that speaks MCP can read a session's record,
 set a goal, amend its plan or change the settings; a command lands in the
 session's queue under its policy like one typed at the prompt.
 
@@ -1020,8 +1029,8 @@ pushed out.
 An agent is a member of whatever is above it, and an organization to what
 is under it: the person at a screen, the agent that started it, a DNA head,
 or an upstream that knows nothing about wand. Its `Org` surface is that one
-contract, served over MCP (its address is `mcp_org` in the agent's registry
-record, under the same bearer as the others):
+contract, served over MCP (at the agent's one door, `mcp` in its registry
+record, to its own bearer or the `org` one):
 
 | Row | What it does |
 |---|---|

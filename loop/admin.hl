@@ -7,71 +7,36 @@ import "../model" as model;
 
 /// What a session may do once it is switched to admin.
 api Admin {
-    /// Every session the harness knows in this tree: id, title, mode, state, turns, tokens, born.
     rpc Admin::sessions;
-    /// A session's latest events as the log shows them: `conv`, optional `last`, optional `kinds`.
     rpc Admin::events;
-    /// A session's record, its rows as it keeps them, from a place in it on (`from`, in bytes; 0 its start) and at most `max` bytes of whole rows, with where to read on (`next`) and how long it is: what a client reads to know a session without its files.
     rpc Admin::record;
-    /// The streams the agent says on its hub: each one's subject, what it is for, its payload's type and an example payload with every field at its default; subscribe on the hub to follow one.
     rpc Admin::streams;
-    /// The timers of this tree: each session's clocks (who set it, its span, its check, its wake and busy policy, when it fires next, how often it fired and woke) and the watches kept fresh for panes; `/clock cancel` and `/watch drop` stop one.
     rpc Admin::tasks;
-    /// The settings file as it is.
     rpc Admin::settings_get;
-    /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
-    /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.
     rpc Admin::settings_set;
-    /// The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent: how a screen changes what the agent runs by, never writing the file under it.
     rpc Admin::settings_put;
-    /// Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; "" unbinds it).
     rpc Admin::role_bind;
-    /// Set a hand's policy: `tool` (a row such as Files::write), `policy` (declared, ask, denied, or default to clear).
     rpc Admin::policy_set;
-    /// The gateway's models: id, contract and context length, one per line.
     rpc Admin::models;
-    /// The ledger of admin actions across every session, latest last; optional `last`.
     rpc Admin::ledger;
-    /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting. Another session's goal needs the manage ring (`--manage`).
     rpc Admin::goal;
-    /// Load a session's hats again: the sections a wearer loaded from their sources when it first turned are forgotten, and its next turn loads them fresh. `conv`, and `who` (main, or a participant) for one wearer; "" is every wearer.
     rpc Admin::hat_refresh;
-    /// A session's plan: its stages and steps, each one's state, and what each found.
     rpc Admin::plan_show;
-    /// Replace a session's plan (another session's needs the manage ring, `--manage`) with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
     rpc Admin::plan_amend;
-    /// A session's team: its participants with their roles, hats, toolsets and cadence, then the hats and the flows kept.
     rpc Admin::team_show;
-    /// Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     rpc Admin::propose_plan;
-    /// Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     rpc Admin::propose_team;
-    /// Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     rpc Admin::propose_flow;
-    /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     rpc Admin::ui_get;
-    /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
     rpc Admin::ui_set;
-    /// Lay the screen out your own way: `spec` is a tree of splits whose leaves are panes, with sizes and conditions (ui_get shows the grammar, the panes and the spec in force); "" or `default` restores the shipped layout. Applies at once on every screen.
     rpc Admin::layout_set;
-    /// Show the person a graph: `name` and `graph` (nodes in ranks, edges between them). A layout shows it as
-    /// `graph[name]`, beside the conversation, until it is set again; a graph with no nodes removes it.
-    /// For anything with stages and arrows: a plan of your own, a pipeline, a dependency chain.
     rpc Admin::graph_set;
-    /// Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,
-    /// quiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.
     rpc Admin::theme_define;
-    /// Save the screen as it is (theme, layout, orientation) as a profile: `name`.
     rpc Admin::profile_save;
-    /// Apply a saved profile: `name`. Applies at once.
     rpc Admin::profile_load;
-    /// The knowledge base about the harness: its topics, one per line as `topic: title`.
     rpc Admin::kb_topics;
-    /// One topic of the knowledge base, in full: `topic` as kb_topics lists it.
     rpc Admin::kb;
-    /// The topics whose text mentions `query` (case-insensitive), each with the line that matched.
     rpc Admin::kb_search;
-    /// Whether a vault slot has a file on this machine, and where it would be: `slot`. Never its contents.
     rpc Admin::vault_check;
 }
 
@@ -117,6 +82,7 @@ locus Admin {
         return core::ChangeOut { changed: changed };
     }
 
+    /// Every session the harness knows in this tree: id, title, mode, state, turns, tokens, born.
     fn sessions(req: core::SessionsReq) -> core::SessionsOut fallible(hands::HandError) {
         let mut out = std::str::builder_new();
         let mut n = 0;
@@ -135,6 +101,7 @@ locus Admin {
         return core::SessionsOut { sessions: std::str::builder_finish(out), count: n };
     }
 
+    /// A session's record, its rows as it keeps them, from a place in it on (`from`, in bytes; 0 its start) and at most `max` bytes of whole rows, with where to read on (`next`) and how long it is: what a client reads to know a session without its files.
     fn record(req: core::RecordReq) -> core::RecordOut fallible(hands::HandError) {
         let text = core::read_conversation(core::wand_dir(), std::str::trim(req.conv));
         if len(text) == 0 {
@@ -154,6 +121,7 @@ locus Admin {
 
     // @unbounded: a line per clock and watch, sixteen and eight at most
     @unbounded
+    /// The timers of this tree: each session's clocks (who set it, its span, its check, its wake and busy policy, when it fires next, how often it fired and woke) and the watches kept fresh for panes; `/clock cancel` and `/watch drop` stop one.
     fn tasks(req: core::TasksReq) -> core::TextOut fallible(hands::HandError) {
         let now = core::clock();
         let mut out = "";
@@ -176,6 +144,7 @@ locus Admin {
         return core::TextOut { text: if len(out) > 0 { out } else { "no clocks or watches" } };
     }
 
+    /// The streams the agent says on its hub: each one's subject, what it is for, its payload's type and an example payload with every field at its default; subscribe on the hub to follow one.
     fn streams(req: core::StreamsReq) -> core::StreamsOut fallible(hands::HandError) {
         let b = std::json::Builder { };
         b.begin_array();
@@ -271,6 +240,7 @@ locus Admin {
         return core::StreamsOut { streams: b.result() };
     }
 
+    /// A session's latest events as the log shows them: `conv`, optional `last`, optional `kinds`.
     fn events(req: core::EventsReq) -> core::EventsOut fallible(hands::HandError) {
         let text = core::read_conversation(core::wand_dir(), req.conv);
         if len(text) == 0 {
@@ -307,6 +277,7 @@ locus Admin {
         return core::EventsOut { lines: std::str::builder_finish(out), count: total - from };
     }
 
+    /// The settings file as it is.
     fn settings_get(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
         let path = core::settings_path();
         if !std::io::fs::file_exists(path) {
@@ -315,6 +286,8 @@ locus Admin {
         return core::TextOut { text: std::io::fs::read_file(path) or "" };
     }
 
+    /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
+    /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.
     fn settings_set(req: core::FieldReq) -> core::ChangeOut fallible(hands::HandError) {
         let mut s = core::load_settings();
         let v = std::str::trim(req.value);
@@ -488,6 +461,7 @@ locus Admin {
         return self.acted("Admin::settings_set", f + ": " + before + " → " + v, "", "", "");
     }
 
+    /// The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent: how a screen changes what the agent runs by, never writing the file under it.
     fn settings_put(req: core::SettingsDoc) -> core::ChangeOut fallible(hands::HandError) {
         if !std::str::starts_with(std::str::trim(req.settings), "{") {
             fail hands::HandError {
@@ -514,6 +488,7 @@ locus Admin {
         );
     }
 
+    /// Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; "" unbinds it).
     fn role_bind(req: core::RoleReq) -> core::ChangeOut fallible(hands::HandError) {
         let role = std::str::trim(req.role);
         let s = core::load_settings();
@@ -536,6 +511,7 @@ locus Admin {
         );
     }
 
+    /// Set a hand's policy: `tool` (a row such as Files::write), `policy` (declared, ask, denied, or default to clear).
     fn policy_set(req: core::PolicyReq) -> core::ChangeOut fallible(hands::HandError) {
         let tool = std::str::trim(req.tool);
         let word = std::str::trim(req.policy);
@@ -575,6 +551,7 @@ locus Admin {
         return self.acted("Admin::policy_set", tool + ": " + before + " → " + word, "", "", "");
     }
 
+    /// The gateway's models: id, contract and context length, one per line.
     fn models(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
         // the roles' gateway, asked directly: id, contract and context per model. The
         // agent's own settings, a `--config` record's among them, not the file's alone
@@ -598,6 +575,7 @@ locus Admin {
         return core::TextOut { text: out };
     }
 
+    /// The ledger of admin actions across every session, latest last; optional `last`.
     fn ledger(req: core::LedgerReq) -> core::TextOut fallible(hands::HandError) {
         let path = ledger_path();
         if !std::io::fs::file_exists(path) {
@@ -633,6 +611,7 @@ locus Admin {
         };
     }
 
+    /// A session's plan: its stages and steps, each one's state, and what each found.
     fn plan_show(req: core::PlanReq) -> core::TextOut fallible(hands::HandError) {
         let record = core::read_conversation(core::wand_dir(), req.conv);
         if len(record) == 0 {
@@ -679,6 +658,7 @@ locus Admin {
         return core::TextOut { text: std::str::builder_finish(out) };
     }
 
+    /// Replace a session's plan (another session's needs the manage ring, `--manage`) with new steps, in the grammar (`Name @who kind: brief; …`, `|` between a stage's members); a new revision runs from where the plan is.
     fn plan_amend(req: core::PlanAmendReq) -> core::ChangeOut fallible(hands::HandError) {
         self.manage_ring(req.conv) or raise;
         if len(core::read_conversation(core::wand_dir(), req.conv)) == 0 {
@@ -697,6 +677,7 @@ locus Admin {
         );
     }
 
+    /// A session's team: its participants with their roles, hats, toolsets and cadence, then the hats and the flows kept.
     fn team_show(req: core::PlanReq) -> core::TextOut fallible(hands::HandError) {
         let record = core::read_conversation(core::wand_dir(), req.conv);
         if len(record) == 0 {
@@ -709,6 +690,7 @@ locus Admin {
         };
     }
 
+    /// Propose a new plan for a session: `conv`, `summary` (why, one sentence), `steps` in the grammar. Nothing changes until the person approves it in their review. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     fn propose_plan(req: core::ProposePlanReq) -> core::ChangeOut fallible(hands::HandError) {
         self.proposable(req.conv) or raise;
         let parsed = core::parse_steps(req.steps);
@@ -724,6 +706,7 @@ locus Admin {
         );
     }
 
+    /// Propose changes to a session's team: `conv`, `summary`, `changes` (one participant verb a line: add, drop, role, hat, tools, brief, every, on, off). Nothing changes until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     fn propose_team(req: core::ProposeTeamReq) -> core::ChangeOut fallible(hands::HandError) {
         self.proposable(req.conv) or raise;
         let why = core::proposal_refusal(core::ProposalKind::Team, req.changes);
@@ -782,6 +765,7 @@ locus Admin {
         );
     }
 
+    /// Propose a flow to keep: `conv`, `summary`, `name`, `steps` in the grammar, `use_now` to start using it once kept. Nothing is kept until the person approves. Under the setting `proposals: apply` it takes effect a moment after this returns, not before: read the team or the plan again rather than assuming it.
     fn propose_flow(req: core::ProposeFlowReq) -> core::ChangeOut fallible(hands::HandError) {
         self.proposable(req.conv) or raise;
         let name = std::str::lower(std::str::trim(req.name));
@@ -811,6 +795,7 @@ locus Admin {
         return true;
     }
 
+    /// Load a session's hats again: the sections a wearer loaded from their sources when it first turned are forgotten, and its next turn loads them fresh. `conv`, and `who` (main, or a participant) for one wearer; "" is every wearer.
     fn hat_refresh(req: core::HatRefreshReq) -> core::ChangeOut fallible(hands::HandError) {
         self.manage_ring(req.conv) or raise;
         if len(core::read_conversation(core::wand_dir(), req.conv)) == 0 {
@@ -827,6 +812,7 @@ locus Admin {
         );
     }
 
+    /// Drive a session's goal: `conv`, `action` (start or stop), `objective` when starting. Another session's goal needs the manage ring (`--manage`).
     fn goal(req: core::GoalReq) -> core::ChangeOut fallible(hands::HandError) {
         self.manage_ring(req.conv) or raise;
         let action = std::str::trim(req.action);
@@ -846,6 +832,7 @@ locus Admin {
             req.objective);
     }
 
+    /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     fn ui_get(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
         let s = core::load_settings();
         let mut out = "layout: " + s.ui.layout + "\norientation: " + s.ui.orientation + "\ntheme: "
@@ -888,6 +875,9 @@ locus Admin {
         return core::TextOut { text: out };
     }
 
+    /// Show the person a graph: `name` and `graph` (nodes in ranks, edges between them). A layout shows it as
+    /// `graph[name]`, beside the conversation, until it is set again; a graph with no nodes removes it.
+    /// For anything with stages and arrows: a plan of your own, a pipeline, a dependency chain.
     fn graph_set(req: core::GraphSetReq) -> core::ChangeOut fallible(hands::HandError) {
         let name = req.name.trim();
         if !hands::watch_name_ok(name) {
@@ -922,6 +912,7 @@ locus Admin {
         );
     }
 
+    /// Lay the screen out your own way: `spec` is a tree of splits whose leaves are panes, with sizes and conditions (ui_get shows the grammar, the panes and the spec in force); "" or `default` restores the shipped layout. Applies at once on every screen.
     fn layout_set(req: core::LayoutReq) -> core::ChangeOut fallible(hands::HandError) {
         let s = core::load_settings();
         let text = std::str::trim(req.spec);
@@ -954,6 +945,7 @@ locus Admin {
         );
     }
 
+    /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
     fn ui_set(req: core::UiReq) -> core::ChangeOut fallible(hands::HandError) {
         let s = core::load_settings();
         let layout = std::str::trim(req.layout);
@@ -987,6 +979,8 @@ locus Admin {
                 + ", theme " + s.ui.theme + " → " + next.ui.theme, "", "", "");
     }
 
+    /// Define or replace a theme: `name`, `colors` as `key=value;…` with the keys prompt, model, planner, tool, ok, bad,
+    /// quiet, ops, fail, selected_bg, entry_bg, heat_hot, heat_warm; values are 256-color indexes, -1 for the default.
     fn theme_define(req: core::ThemeReq) -> core::ChangeOut fallible(hands::HandError) {
         let name = std::str::trim(req.name);
         if len(name) == 0 || std::str::contains(name, " ") {
@@ -1015,6 +1009,7 @@ locus Admin {
                 + name + " applies it)", "", "", "");
     }
 
+    /// Save the screen as it is (theme, layout, orientation) as a profile: `name`.
     fn profile_save(req: core::ProfileReq) -> core::ChangeOut fallible(hands::HandError) {
         let name = std::str::trim(req.name);
         if len(name) == 0 || std::str::contains(name, " ") {
@@ -1044,6 +1039,7 @@ locus Admin {
                 + ", orientation " + s.ui.orientation, name, "", "");
     }
 
+    /// Apply a saved profile: `name`. Applies at once.
     fn profile_load(req: core::ProfileReq) -> core::ChangeOut fallible(hands::HandError) {
         let s = core::load_settings();
         let pr = core::profile_named(s, std::str::trim(req.name));
@@ -1070,6 +1066,7 @@ locus Admin {
                 + ", orientation " + pr.orientation, pr.name, "", "");
     }
 
+    /// The knowledge base about the harness: its topics, one per line as `topic: title`.
     fn kb_topics(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
         let mut out = std::str::builder_new();
         let mut it = std::json::array_first(core::KB_JSON);
@@ -1084,6 +1081,7 @@ locus Admin {
         return core::TextOut { text: std::str::builder_finish(out) };
     }
 
+    /// One topic of the knowledge base, in full: `topic` as kb_topics lists it.
     fn kb(req: core::TopicReq) -> core::TextOut fallible(hands::HandError) {
         let want = std::str::trim(req.topic);
         let mut it = std::json::array_first(core::KB_JSON);
@@ -1102,6 +1100,7 @@ locus Admin {
         };
     }
 
+    /// The topics whose text mentions `query` (case-insensitive), each with the line that matched.
     fn kb_search(req: core::SearchReq) -> core::TextOut fallible(hands::HandError) {
         let q = std::str::lower(std::str::trim(req.query));
         if len(q) == 0 {
@@ -1138,6 +1137,7 @@ locus Admin {
         return core::TextOut { text: std::str::builder_finish(out) };
     }
 
+    /// Whether a vault slot has a file on this machine, and where it would be: `slot`. Never its contents.
     fn vault_check(req: core::SlotReq) -> core::TextOut fallible(hands::HandError) {
         let slot = std::str::trim(req.slot);
         if len(slot) == 0 {

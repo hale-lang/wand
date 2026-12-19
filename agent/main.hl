@@ -10,192 +10,6 @@ import "../loop" as loop;
 import "../model" as model;
 import "../hands" as hands;
 
-role screen;
-
-/// A reply to a screen's command: taken.
-type Done {
-    ok: Bool = true;
-}
-
-/// What a screen may ask the agent over its hub.
-api Control {
-    /// A command for the session, as a screen sends it: `text` is a verb and its words (`prompt <text>`, `answer yes`, `cancel`, `new`, `open <id>`, `goal <objective>`, `flow use <name>`, `meta add <name>: <brief>`, `hat <name>`, `quit`; the `text` field lists them all). It lands in the session's queue under its policy; the outcome is in the session's events (the admin server's events row).
-    rpc Desk::command requires: [screen];
-    /// A prompt to a session (`conv`, "" the open one): a turn now, or the next when one is running.
-    rpc Desk::prompt requires: [screen];
-    /// Your yes or no to a call waiting on you: `word` yes or no, `ask` the call's mailbox (as the tool event names it; "" the one shown).
-    rpc Desk::answer requires: [screen];
-    /// Stop what a session is doing: its running commands, else its turn.
-    rpc Desk::cancel requires: [screen];
-    /// A new session, opened.
-    rpc Desk::new_session requires: [screen];
-    /// Open a session by its id, `c4`.
-    rpc Desk::open requires: [screen];
-    /// A goal for a session: `objective` to start one, `stop` to take it back.
-    rpc Desk::goal requires: [screen];
-    /// The hat main wears in a session: `name` (several stacked with `+`), "" for none.
-    rpc Desk::wear requires: [screen];
-    /// End the agent.
-    rpc Desk::quit_agent requires: [screen];
-    /// The settings whole, as a screen edited them (`settings`: the JSON the settings file keeps), saved by the agent and read again by its session: how a screen changes what the agent runs by, never writing the file under it.
-    rpc Desk::settings_put requires: [screen];
-}
-
-/// A session a verb is for: `c4`, or "" for the one the agent has open.
-type SessionRef {
-    conv: String = "";
-}
-
-type SessionPrompt {
-    conv: String = "";
-    text: String = "";
-}
-
-type SessionAnswer {
-    conv: String = "";
-    /// yes or no.
-    word: String = "";
-    /// The waiting call's mailbox; "" is the one shown.
-    ask: String = "";
-}
-
-type SessionGoal {
-    conv: String = "";
-    objective: String = "";
-    stop: Bool = false;
-}
-
-type SessionHat {
-    conv: String = "";
-    name: String = "";
-}
-
-/// The desk takes what screens ask and hands it to the session as a
-/// command; `quit` it keeps for itself.
-locus Desk {
-    params {
-        quit: Bool = false;
-    }
-
-    bus {
-        publish core::Command;
-    }
-
-    fn command(req: core::Ask) -> Done fallible(hands::HandError) {
-        if std::str::trim(req.text) == "quit" {
-            self.quit = true;
-            return Done { };
-        }
-        core::Command <- req;
-        return Done { };
-    }
-
-    // The typed verbs: each is checked, then said as the command it is, so a
-    // session hears one way in whoever calls.
-
-    fn prompt(req: SessionPrompt) -> Done fallible(hands::HandError) {
-        if len(std::str::trim(req.text)) == 0 {
-            fail hands::HandError { kind: "refused", reason: "a prompt has words" };
-        }
-        core::Command <- core::Ask { conv: req.conv, text: "prompt " + std::str::trim(req.text) };
-        return Done { };
-    }
-
-    fn answer(req: SessionAnswer) -> Done fallible(hands::HandError) {
-        let word = std::str::lower(std::str::trim(req.word));
-        if word != "yes" && word != "no" {
-            fail hands::HandError { kind: "refused", reason: "an answer is yes or no" };
-        }
-        let ask = std::str::trim(req.ask);
-        core::Command <- core::Ask {
-            conv: req.conv,
-            text: "answer " + word + (if len(ask) > 0 { " " + ask } else { "" }),
-        };
-        return Done { };
-    }
-
-    fn cancel(req: SessionRef) -> Done fallible(hands::HandError) {
-        core::Command <- core::Ask { conv: req.conv, text: "cancel" };
-        return Done { };
-    }
-
-    fn new_session(req: SessionRef) -> Done fallible(hands::HandError) {
-        core::Command <- core::Ask { text: "new" };
-        return Done { };
-    }
-
-    fn open(req: SessionRef) -> Done fallible(hands::HandError) {
-        if len(std::str::trim(req.conv)) == 0 {
-            fail hands::HandError { kind: "refused", reason: "open names the session, `c4`" };
-        }
-        core::Command <- core::Ask { text: "open " + std::str::trim(req.conv) };
-        return Done { };
-    }
-
-    fn goal(req: SessionGoal) -> Done fallible(hands::HandError) {
-        if !req.stop && len(std::str::trim(req.objective)) == 0 {
-            fail hands::HandError { kind: "refused", reason: "a goal is its objective, or stop" };
-        }
-        core::Command <- core::Ask {
-            conv: req.conv,
-            text: if req.stop { "goal stop" } else { "goal " + std::str::trim(req.objective) },
-        };
-        return Done { };
-    }
-
-    fn wear(req: SessionHat) -> Done fallible(hands::HandError) {
-        let name = std::str::trim(req.name);
-        core::Command <- core::Ask {
-            conv: req.conv,
-            text: "hat " + (if len(name) > 0 { name } else { "off" }),
-        };
-        return Done { };
-    }
-
-    fn settings_put(req: core::SettingsDoc) -> Done fallible(hands::HandError) {
-        if !std::str::starts_with(std::str::trim(req.settings), "{") {
-            fail hands::HandError {
-                kind: "refused",
-                reason: "settings are the settings file's JSON, an object",
-            };
-        }
-        let s = core::Settings::api_decode(req.settings) or {
-            fail hands::HandError {
-                kind: "refused",
-                reason: "settings are the settings file's JSON: " + err.kind,
-            };
-        };
-        let why = core::save_settings(s);
-        if len(why) > 0 {
-            fail hands::HandError { kind: "failed", reason: why };
-        }
-        core::Command <- core::Ask { text: "settings" }; // the session reads them again
-        return Done { };
-    }
-
-    fn quit_agent(req: SessionRef) -> Done fallible(hands::HandError) {
-        self.quit = true;
-        return Done { };
-    }
-
-    /// The brief the spawn carried: a session, and the work in it. An agent
-    /// born without one opens nothing; the screen that attaches decides.
-    fn start(brief: String, mode: String, session: String, hat: String) {
-        if len(std::str::trim(brief)) == 0 {
-            return;
-        }
-        core::Command <- core::Ask {
-            text: if len(session) > 0 { "newas " + session } else { "new" },
-        };
-        if len(std::str::trim(hat)) > 0 {
-            core::Command <- core::Ask { text: "hat " + std::str::trim(hat) };
-        }
-        core::Command <- core::Ask {
-            text: (if mode == "goal" { "goal " } else { "prompt " }) + std::str::trim(brief),
-        };
-    }
-}
-
 /// The registry's record of this agent, rewritten when its session changes.
 locus Registrar {
     params {
@@ -311,7 +125,7 @@ locus Registrar {
 }
 
 group session_g = { loop::Session };
-group desk_g = { Desk, Registrar };
+group desk_g = { loop::Desk, Registrar };
 group streamer_g = { loop::Streamer, loop::Sidecar, loop::Shells };
 group admin_g = { loop::Admin };
 group hands_g = { hands::* };
@@ -355,11 +169,14 @@ main locus Agent {
     }
     params {
         addr: String = "127.0.0.1:0";
-        /// Where the MCP servers listen (Admin, Control, Org); "" serves none.
+        /// Where the one MCP door listens (the desk's, the admin's and the
+        /// organization's rows, under roles); "" serves none.
         mcp_addr: String = "";
-        mcp_control_addr: String = "";
-        mcp_org_addr: String = "";
+        /// The bearers: the agent's own (every row), one for what is above it (the
+        /// organization's rows), and one that only reads.
         token: String = "";
+        org_token: String = "";
+        observer_token: String = "";
         brief: String = "";
         hat: String = "";
         mode: String = "chat";
@@ -371,7 +188,11 @@ main locus Agent {
         record: core::AgentRecord = core::AgentRecord { };
         /// This agent as the store knows a writer (core::writer).
         who: String = "";
-        bearer: core::Bearer = core::Bearer { token: self.token };
+        bearer: core::Bearer = core::Bearer {
+            token: self.token,
+            org_token: self.org_token,
+            observer_token: self.observer_token,
+        };
         grants: core::Grants = core::Grants { };
         hub: ws::Hub = ws::Hub {
             bind: self.addr,
@@ -379,59 +200,31 @@ main locus Agent {
             roles: self.grants,
             as: "agent",
         };
-        desk: Desk = Desk { };
+        desk: loop::Desk = loop::Desk { };
         control: api::Exposure = api::serve(
-            Control,
+            loop::Control,
             self.hub,
             as: "control",
             receivers: { Desk: self.desk },
             bound: 64,
             on_full: refuse,
         );
-        // the same rows for an outside agent, as MCP servers on loopback under the same
-        // bearer; the Desk stays the one way into the loop. One transport serves one
-        // surface: Admin on `mcp_addr`, Control on `mcp_control_addr`, Org on `mcp_org_addr`
-        mcp_admin_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
+        // the same rows for an outside caller, with the admin's and the organization's,
+        // as one MCP door on loopback: one address, and the caller's bearer says which
+        // rows it reaches (loop/door.hl). The Desk stays the one way into the loop
+        mcp_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
             bind: self.mcp_addr,
             principals: self.bearer,
             roles: self.grants,
         };
-        mcp_control_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
-            bind: self.mcp_control_addr,
-            principals: self.bearer,
-            roles: self.grants,
-        };
-        mcp_org_t: std::api::mcp::Rpc = std::api::mcp::Rpc {
-            bind: self.mcp_org_addr,
-            principals: self.bearer,
-            roles: self.grants,
-        };
         admin: loop::Admin = loop::Admin { root: ".", manage: self.manage };
-        // what the agent is to whatever is above it, over MCP
+        // what the agent is to whatever is above it
         org: loop::Org = loop::Org { root: self.agents_root, agent: self.record.id };
-        mcp_org: api::Exposure = api::serve(
-            loop::Org,
-            self.mcp_org_t,
-            as: "mcp-org",
-            receivers: { Org: self.org },
-            bound: 64,
-            on_full: refuse,
-        );
-        // the hub carries Control alone: a second surface served on it takes
-        // the hub's calls from the first (Org and Admin are each on their own port)
-        mcp_control: api::Exposure = api::serve(
-            Control,
-            self.mcp_control_t,
-            as: "mcp-control",
-            receivers: { Desk: self.desk },
-            bound: 64,
-            on_full: refuse,
-        );
-        mcp_admin: api::Exposure = api::serve(
-            loop::Admin,
-            self.mcp_admin_t,
-            as: "mcp-admin",
-            receivers: { Admin: self.admin },
+        mcp: api::Exposure = api::serve(
+            loop::Door,
+            self.mcp_t,
+            as: "mcp",
+            receivers: { Desk: self.desk, Admin: self.admin, Org: self.org },
             bound: 64,
             on_full: refuse,
         );
@@ -461,17 +254,17 @@ main locus Agent {
     }
     bindings {
         // what a screen follows; a slow screen sheds the oldest, and rereads the record
-        core::RowAppended: self.hub requires: [screen], bound: 1024, on_full: drop_old;
-        core::Notice: self.hub requires: [screen], bound: 64, on_full: drop_old;
-        core::Opened: self.hub requires: [screen], bound: 16, on_full: drop_old;
-        core::Removed: self.hub requires: [screen], bound: 16, on_full: drop_old;
-        model::DeltaArrived: self.hub requires: [screen], bound: 4096, on_full: drop_old;
-        core::ToolHappened: self.hub requires: [screen], bound: 256, on_full: drop_old;
-        core::ModelsListed: self.hub requires: [screen], bound: 8, on_full: drop_old;
-        core::AdminActed: self.hub requires: [screen], bound: 64, on_full: drop_old;
-        core::AgentsListed: self.hub requires: [screen], bound: 4, on_full: drop_old;
-        core::HandsOffered: self.hub requires: [screen], bound: 8, on_full: drop_old;
-        core::StatusSaid: self.hub requires: [screen], bound: 64, on_full: drop_old;
+        core::RowAppended: self.hub requires: [loop::screen], bound: 1024, on_full: drop_old;
+        core::Notice: self.hub requires: [loop::screen], bound: 64, on_full: drop_old;
+        core::Opened: self.hub requires: [loop::screen], bound: 16, on_full: drop_old;
+        core::Removed: self.hub requires: [loop::screen], bound: 16, on_full: drop_old;
+        model::DeltaArrived: self.hub requires: [loop::screen], bound: 4096, on_full: drop_old;
+        core::ToolHappened: self.hub requires: [loop::screen], bound: 256, on_full: drop_old;
+        core::ModelsListed: self.hub requires: [loop::screen], bound: 8, on_full: drop_old;
+        core::AdminActed: self.hub requires: [loop::screen], bound: 64, on_full: drop_old;
+        core::AgentsListed: self.hub requires: [loop::screen], bound: 4, on_full: drop_old;
+        core::HandsOffered: self.hub requires: [loop::screen], bound: 8, on_full: drop_old;
+        core::StatusSaid: self.hub requires: [loop::screen], bound: 64, on_full: drop_old;
     }
     placement {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
@@ -578,32 +371,28 @@ fn main() {
         std::process::exit(3);
     }
     let workspace = core::real_cwd();
+    // the bearers, each in a file only its owner reads: the agent's own, one for
+    // what is above it, one that only reads
     let token = core::fresh_token();
+    let org_token = core::fresh_token();
+    let observer_token = core::fresh_token();
     let token_file = core::agent_dir(root, id) + "/token";
-    // the bearer goes into a file only its owner may read: made empty and closed
-    // to others first, so the token is never readable by anyone else, even briefly
-    std::io::fs::write_file(token_file, "") or {
-        println("cannot write " + token_file + ": " + err.kind);
-        std::process::exit(2);
-    };
-    let closed = std::process::run("chmod\n600\n" + token_file) or {
-        println("cannot make " + token_file + " private: " + err.kind);
-        std::process::exit(2);
-        return;
-    };
-    if closed.code != 0 {
-        println("cannot make " + token_file + " private: " + closed.stderr.trim());
-        std::process::exit(2);
+    for pair in [
+        (token_file, token),
+        (token_file + ".org", org_token),
+        (token_file + ".observer", observer_token)
+    ] {
+        let (path, secret) = pair;
+        let wrote = core::write_token(path, secret);
+        if len(wrote) > 0 {
+            println(wrote);
+            std::process::exit(2);
+        }
     }
-    std::io::fs::write_file(token_file, token) or {
-        println("cannot write " + token_file + ": " + err.kind);
-        std::process::exit(2);
-    };
     let port = if l.port > 0 { l.port } else { core::free_port() };
-    // the hub holds its port and the next; the MCP servers (Admin, Control, Org) take the three after those
+    // the hub holds its port and the next; the one MCP door takes the one after those
     let mcp_port = core::free_port_after(port + 1);
-    let mcp_control_port = core::free_port_after(mcp_port);
-    let mcp_org_port = core::free_port_after(mcp_control_port);
+    let door = if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" };
     let now = core::clock();
     let record = core::AgentRecord {
         id: id,
@@ -612,17 +401,12 @@ fn main() {
         workspace: workspace,
         hub: "ws://127.0.0.1:" + to_string(port),
         token_file: token_file,
-        mcp: if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" },
-        mcp_control: if mcp_control_port > 0 {
-            "http://127.0.0.1:" + to_string(mcp_control_port) + "/mcp"
-        } else {
-            ""
-        },
-        mcp_org: if mcp_org_port > 0 {
-            "http://127.0.0.1:" + to_string(mcp_org_port) + "/mcp"
-        } else {
-            ""
-        },
+        mcp: door,
+        // the same door, under the names it had when each surface had its own
+        mcp_control: door,
+        mcp_org: door,
+        org_token_file: token_file + ".org",
+        observer_token_file: token_file + ".observer",
         mode: core::Mode::name(l.mode),
         identity: l.identity,
         operating: core::operating_word(core::upstream()),
@@ -648,13 +432,9 @@ fn main() {
     Agent {
         addr: "127.0.0.1:" + to_string(port),
         mcp_addr: if mcp_port > 0 { "127.0.0.1:" + to_string(mcp_port) } else { "" },
-        mcp_control_addr: if mcp_control_port > 0 {
-            "127.0.0.1:" + to_string(mcp_control_port)
-        } else {
-            ""
-        },
-        mcp_org_addr: if mcp_org_port > 0 { "127.0.0.1:" + to_string(mcp_org_port) } else { "" },
         token: token,
+        org_token: org_token,
+        observer_token: observer_token,
         brief: l.brief,
         hat: l.hat,
         session_id: l.session,
