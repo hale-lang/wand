@@ -62,6 +62,7 @@ jobs:
       - name: A Postgres as a habitat hands one out
         # a role whose password is in a vault slot, a server verified by a CA
         run: |
+          mkdir -p /tmp/wand-store
           sh e2e/store/up.sh /tmp/wand-store | tail -n 1 > /tmp/wand-store/dsn
           echo "WAND_STORE_DSN=$(cat /tmp/wand-store/dsn)" >> "$GITHUB_ENV"
           echo "WAND_TEST_VAULT=/tmp/wand-store/vault" >> "$GITHUB_ENV"
