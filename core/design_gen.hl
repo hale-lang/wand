@@ -1115,6 +1115,14 @@ const DESIGN: String = """
     `:agents` lists them, a screen attaches to them, and their records stay
     after they end.
 
+    An attempt has one session, named for it. When the agent on a claim is
+    lost before it settles, or never starts within a lease's length, the legs
+    hand the lease back; when the head offers the attempt again, the agent the
+    legs start then takes that session up as it was left, with what was done
+    in it before, and is given the brief again. What is handed in is read from
+    where the legs keep their agents' state, a database as much as the tree's
+    files.
+
     **Attached.** A person's own session in a grafted tree shows on the
     organization's board. At start `wand-agent` looks for `vendor/dna`, the
     head (`--api`, else `HALE_DNA_API`) and the person it acts as (`--as
@@ -1172,8 +1180,11 @@ const DESIGN: String = """
     fleet/        the three programs named together, for `hale fleet check`
     e2e/          the end-to-end tests: a scripted model gateway (e2e/gateway), the
                   harness that gives an agent a world of its own and drives it
-                  over MCP (e2e/harness), its scenarios (e2e/harness/tests), and
-                  session records earlier releases wrote (e2e/fixtures)
+                  over MCP (e2e/harness), its scenarios (e2e/harness/tests),
+                  session records earlier releases wrote (e2e/fixtures), and
+                  what stands in for an organism: a head that answers the leg
+                  verbs (e2e/head), a Postgres as a habitat hands one out
+                  (e2e/store) and nerves (e2e/nerves)
     .github/      the install action, ci, build-binaries, release and nightly
     install.sh    the binary installer (no toolchain needed)
     toolchain.sh  checks what building from source needs; --install takes the pinned hale
@@ -1219,7 +1230,13 @@ const DESIGN: String = """
     has to keep passing. A release's fixture is the story test
     (`e2e/harness/tests/story_test.hl`) run against that release's agent with
     `WAND_E2E_KEEP=1`, its world's `.wand/conversations` kept unedited. `WAND_E2E_KEEP=1` leaves a scenario's world under
-    `/tmp` to look at. A `v*` tag runs `release.yml`, which builds the three programs
+    `/tmp` to look at. The legs are tested against a stand-in head
+    (`e2e/head/hale`, which answers the leg verbs for one piece of work):
+    claimed, run, the lease renewed, handed in, and claimed again after its
+    agent is lost. With `WAND_TEST_PG=<a DSN>` (`e2e/store/up.sh` prints one)
+    the same is run with the legs keeping things in a database, and with
+    `WAND_TEST_NERVES=<a NATS address>` (`e2e/nerves/up.sh`) the legs' bridge to
+    the nerves is: an agent's presence and rows up, a command back down. A `v*` tag runs `release.yml`, which builds the three programs
     for every target and attaches the tarballs to the release; a `v0.*` tag is a
     pre-release. `nightly.yml` publishes main's newest green commit daily as a
     `nightly-YYYY-MM-DD` pre-release, keeping fourteen, and once a day builds

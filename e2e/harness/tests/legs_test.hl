@@ -1,0 +1,240 @@
+// The legs against a head. `wand-legs` asks a stand-in head for work as the
+// position it holds, takes the one claim there is, starts an agent on it in
+// org mode, keeps the claim's lease alive while the agent works, and hands
+// in what the agent said with its model calls as evidence. The agent's state
+// goes through the legs, and it is ended once its work is settled.
+import ".." as e2e;
+import "../../../core" as core;
+import "vendor/pond/db" as db;
+
+const STEP: String = "performing one step of a plan";
+
+/// What the stand-in head keeps, by its file's name; "" when it has none.
+fn head(w: e2e::World, name: String) -> String {
+    return std::io::fs::read_file(w.root + "/head/" + name) or "";
+}
+
+/// The legs' flags for the one position the stand-in head has work for.
+fn claiming() -> String {
+    return "--positions position:docs --poll 1 --ttl 6 --hale " + e2e::repository()
+        + "/e2e/head/hale";
+}
+
+/// The legs' environment: where the stand-in keeps its state, and the agent to start.
+fn beside(w: e2e::World) -> String {
+    return "STAND_IN_DIR=" + w.root + "/head\nWAND_AGENT="
+        + e2e::binary("WAND_AGENT", "agent/agent");
+}
+
+/// Wait for the stand-in's work to be handed in; whether it was.
+fn handed_in(w: e2e::World) -> Bool {
+    let mut tries = 0;
+    while tries < 900 && head(w, "state") != "settled" {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    return head(w, "state") == "settled";
+}
+
+fn main() {
+    claimed_and_handed_in();
+    claimed_again();
+    kept_in_a_database();
+}
+
+fn claimed_and_handed_in() {
+    let w = e2e::World { name: "legs" };
+    // the agent's first answer is slow and settles nothing, so the lease is renewed
+    // while it works; asked once to settle, it does
+    let slow = std::json::Builder { };
+    slow.begin_object();
+    slow.string_field("when", STEP);
+    slow.int_field("times", 1);
+    slow.string_field("say", "I will write the notes next.");
+    slow.int_field("delay_ms", 4000);
+    slow.end_object();
+    w.script(
+        slow.result() + "\n"
+            + e2e::call(
+                STEP,
+                1,
+                "Work__done",
+                r#"{"summary":"notes.txt written, with the word note"}"#,
+            )
+            + e2e::say("", "{}"),
+    );
+    let door = w.legs_up(claiming(), beside(w));
+    std::test::assert(len(door.url) > 0, "the legs are up, with their door");
+    let done = handed_in(w);
+    let log = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    std::test::assert(done, "the work was handed in: " + log);
+
+    // what the legs asked of the head, in order
+    let verbs = head(w, "verbs.log");
+    let claimed = std::str::index_of(verbs, "\"next\"");
+    let briefed = std::str::index_of(verbs, "\"brief\"");
+    let allowed = std::str::index_of(verbs, "\"allowance\"");
+    let renewed = std::str::index_of(verbs, "\"renew\"");
+    let handed = std::str::index_of(verbs, "\"submit\"");
+    std::test::assert(
+        claimed >= 0 && briefed > claimed && allowed > briefed && handed > allowed,
+        "claimed, briefed, allowed, then handed in: " + verbs,
+    );
+    std::test::assert(
+        renewed > allowed && renewed < handed,
+        "the lease was renewed while the agent worked: " + verbs,
+    );
+    std::test::assert(
+        verbs.contains("\"--as\", \"position:docs\"")
+            && verbs.contains("\"--disposition\", \"done\"")
+            && verbs.contains("\"--token\", \"tok-1\""),
+        "as the position, with the claim's token, done",
+    );
+    std::test::assert(
+        head(w, "result-file.kept").contains("notes.txt written, with the word note"),
+        "what the agent said is the result: " + head(w, "result-file.kept"),
+    );
+    std::test::assert(
+        head(w, "evidence-file.kept").starts_with("["),
+        "and its model calls are the evidence",
+    );
+
+    // the agent the legs started: in org mode, its state kept through the legs, ended once settled
+    let rec = core::read_record(w.root + "/agents", "leg-a1");
+    std::test::assert(
+        rec.operating == "org" && rec.upstream == "legs:legs" && rec.identity == "position:docs",
+        "the claim's agent runs in org mode as the position: " + rec.operating + " " + rec.upstream,
+    );
+    std::test::assert(
+        len(rec.session) > 0
+            && w.read(
+                ".wand/conversations/" + rec.session + ".jsonl",
+            ).contains("notes.txt written"),
+        "its record went through the legs",
+    );
+    let mut tries = 0;
+    while tries < 100 && core::alive(core::read_record(w.root + "/agents", "leg-a1")) {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        !core::alive(core::read_record(w.root + "/agents", "leg-a1")),
+        "and it is ended once its work is handed in",
+    );
+    std::test::assert(
+        log.contains("ORG") && log.contains("position:docs claimed attempt:a1"),
+        "the legs say their mode and what they claimed: " + log,
+    );
+}
+
+/// An attempt claimed a second time is taken up where it was left. The agent
+/// on it is lost mid-turn; the legs hand the lease back, the head offers the
+/// attempt again, and the agent the legs start then opens the attempt's own
+/// session, with what the first did in it, and finishes there.
+fn claimed_again() {
+    let w = e2e::World { name: "legs-again", lane: 1 };
+    let slow = std::json::Builder { };
+    slow.begin_object();
+    slow.string_field("when", STEP);
+    slow.int_field("times", 1);
+    slow.string_field("say", "This answer is never heard.");
+    slow.int_field("delay_ms", 6000);
+    slow.end_object();
+    w.script(
+        slow.result() + "\n"
+            + e2e::call(STEP, 1, "Work__done", r#"{"summary":"finished by the second agent"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.legs_up(claiming(), beside(w));
+    // the first agent, waiting on its model: lost
+    let mut tries = 0;
+    let mut first = core::read_record(w.root + "/agents", "leg-a1");
+    while tries < 300 && !(first.mode == "goal" && first.state == "thinking") {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+        first = core::read_record(w.root + "/agents", "leg-a1");
+    }
+    std::test::assert(first.pid > 0 && first.state == "thinking", "the first agent is at work");
+    std::time::sleep(1500ms);
+    std::process::run("kill\n-KILL\n" + to_string(first.pid)) or discard;
+
+    let done = handed_in(w);
+    let log = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    std::test::assert(done, "the attempt was claimed again and handed in: " + log);
+    let verbs = head(w, "verbs.log");
+    let released = std::str::index_of(verbs, "the agent ended");
+    let handed = std::str::index_of(verbs, "\"submit\"");
+    std::test::assert(
+        released > 0 && handed > released,
+        "the lease went back when the agent was lost, before anything was handed in: " + verbs,
+    );
+    std::test::assert(
+        log.split("claimed attempt:a1").count() == 3 && !log.contains("did not start"),
+        "claimed twice, and the second agent was known for the one at work: " + log,
+    );
+    let second = core::read_record(w.root + "/agents", "leg-a1");
+    std::test::assert(
+        second.pid != first.pid && second.session == first.session && len(second.session) > 0,
+        "another agent, on the attempt's own session: " + first.session + " then "
+            + second.session,
+    );
+    let record = w.read(".wand/conversations/" + second.session + ".jsonl");
+    std::test::assert(
+        record.contains("taken up again") && record.contains("finished by the second agent"),
+        "the session was taken up, and finished in",
+    );
+    let sessions = std::io::fs::list_dir_count(w.tree + "/.wand/conversations") or 0;
+    std::test::assert(
+        sessions == 1,
+        "and it is the one session the attempt has",
+    );
+    std::test::assert(
+        head(w, "result-file.kept").contains("finished by the second agent"),
+        "what was handed in is what the second agent said: " + head(w, "result-file.kept"),
+    );
+}
+
+/// The legs keeping things in a database (`WAND_TEST_PG=<a DSN>`, as
+/// `e2e/store/up.sh` prints one; skipped without it): the record of a claim's
+/// agent is not in the tree's files, and what is handed in is read from
+/// where the legs keep it.
+fn kept_in_a_database() {
+    if !std::env::var_exists("WAND_TEST_PG") {
+        return;
+    }
+    e2e::lend_vault(
+        if std::env::var_exists("HALE_VAULT_DIR") { std::env::var("HALE_VAULT_DIR") } else { "" },
+    );
+    let given = std::env::var("WAND_TEST_PG");
+    let dsn = given + (if given.contains("?") { "&" } else { "?" }) + "space=e2e-legs&ttl=5";
+    let st = core::PgStore { place: dsn };
+    std::test::assert_eq_str(st.ready(), "", "the database is ready");
+    for table in "wand_kept wand_lines wand_holds".split(" ") {
+        let mine = db::Args { };
+        mine.add("e2e-legs");
+        let _ = st.ask("DELETE FROM " + table + " WHERE space = $1", mine, false);
+    }
+    let w = e2e::World { name: "legs-db", lane: 2 };
+    w.script(
+        e2e::call(STEP, 1, "Work__done", r#"{"summary":"kept far away, handed in from there"}"#)
+            + e2e::say("", "{}"),
+    );
+    w.legs_up(claiming() + " --org db", beside(w) + "\nHALE_DNA_DATABASE_DSN=" + dsn);
+    let done = handed_in(w);
+    let log = std::io::fs::read_file(w.root + "/legs-db.log") or "";
+    std::test::assert(done, "the work was handed in: " + log);
+    let rec = core::read_record(w.root + "/agents", "leg-a1");
+    std::test::assert(
+        st.read("conversations/" + rec.session + ".jsonl").contains("kept far away")
+            && !std::io::fs::file_exists(w.tree + "/.wand/conversations/" + rec.session + ".jsonl"),
+        "the agent's record is in the database and not in the tree",
+    );
+    std::test::assert(
+        head(w, "result-file.kept").contains("kept far away, handed in from there"),
+        "and what the agent said was handed in: " + head(w, "result-file.kept"),
+    );
+    std::test::assert(
+        head(w, "verbs.log").contains("kept in postgres://"),
+        "the hand-in says where the record is kept",
+    );
+}

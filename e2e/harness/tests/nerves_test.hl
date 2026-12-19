@@ -1,0 +1,132 @@
+// The legs are the host's nerves. With nerves to join (`WAND_TEST_NERVES=<a
+// NATS address>`, as `e2e/nerves/up.sh` prints one; skipped without it), the
+// legs put every agent of this host that runs in org mode on them, whoever
+// started it: its presence and its record's rows durably, under the host's
+// and the agent's name. A command said on the nerves for an agent comes back
+// down through the legs to that agent, and what the agent then does is on
+// the nerves in its turn. The agent itself joins no broker.
+import ".." as e2e;
+import "../../../core" as core;
+import "vendor/pond/realtime/nats" as nats;
+
+/// The newest message a stream holds under a filter that contains `want`,
+/// read through a consumer of this test's own; "" when there is none in time.
+fn found(
+    c: nats::NatsClient,
+    stream: String,
+    filter: String,
+    deliver: String,
+    want: String,
+    name: String
+) -> String {
+    let mut round = 0;
+    while round < 150 {
+        round = round + 1;
+        let mut made = true;
+        nats::js_consumer_create(
+            c,
+            stream,
+            nats::ConsumerSpec {
+                durable: name + "-" + to_string(round),
+                filter: filter,
+                deliver: deliver,
+            },
+        ) or {
+            made = false; // the stream is not there until the legs have made it
+        };
+        let mut more = made;
+        while more {
+            let m = nats::js_next(c, stream, name + "-" + to_string(round), 300) or {
+                more = false;
+                continue;
+            };
+            nats::js_ack(c, m) or discard;
+            let text = std::str::from_bytes(m.data);
+            if text.contains(want) {
+                return text;
+            }
+        }
+        std::time::sleep(200ms);
+    }
+    return "";
+}
+
+fn main() {
+    if !std::env::var_exists("WAND_TEST_NERVES") {
+        return;
+    }
+    let url = std::env::var("WAND_TEST_NERVES");
+    let w = e2e::World { name: "nerves" };
+    w.script(e2e::say("", "Heard over the nerves."));
+    w.legs_up("--poll 1 --nerves " + url, "");
+    // an agent of this run's own name, so another run's rows on the same nerves are not its
+    let id = "n" + to_string(std::process::pid());
+    w.second_with(id, "--upstream legs");
+    let me = "wand-test-" + to_string(std::process::pid());
+    let c = nats::NatsClient {
+        url: url,
+        credential: std::secret::Credential { vault: "" },
+        name: me,
+        echo: false,
+    };
+    std::test::assert(c.open(), "the test reaches the nerves: " + c.last_error);
+    let under = "wand." + core::host_short() + "." + id + ".";
+
+    // presence: the agent's registry record, in org mode
+    let presence = found(
+        c,
+        "WAND",
+        under + "agent",
+        "last_per_subject",
+        "\"id\":\"" + id + "\"",
+        me + "-p",
+    );
+    let log = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    std::test::assert(len(presence) > 0, "the legs put the agent's presence on the nerves: " + log);
+    let rec = core::AgentRecord::api_decode(presence) or core::AgentRecord { };
+    std::test::assert(
+        rec.operating == "org" && len(rec.hub) > 0,
+        "as the registry has it, in org mode: " + rec.operating,
+    );
+
+    // a command on the nerves comes down to the agent, once the legs' caller is on its hub
+    let mut tries = 0;
+    while tries < 100
+        && !(
+            std::io::fs::read_file(w.root + "/legs-legs.log") or ""
+        ).contains("an ear is on an agent's hub")
+    {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::time::sleep(500ms);
+    let ask = core::Ask { text: "prompt say something over the nerves" };
+    let mut why = "";
+    c.pub_msg(under + "wand.command", "", std::bytes::from_string(core::Ask::api_encode(ask))) or {
+        why = err.detail;
+    };
+    std::test::assert_eq_str(why, "", "the command is said on the nerves");
+
+    // and what the agent did with it is on the nerves: the rows of its record
+    let row = found(c, "WAND", under + "wand.row", "all", "Heard over the nerves.", me + "-r");
+    let after = std::io::fs::read_file(w.root + "/legs-legs.log") or "";
+    std::test::assert(len(row) > 0, "the agent's rows are on the nerves: " + after);
+    std::test::assert(
+        after.contains(id + ": a screen on the nerves asks: prompt say something over the nerves"),
+        "and the command came down through the legs: " + after,
+    );
+    std::test::assert(
+        found(
+            c,
+            "WAND",
+            under + "wand.row",
+            "all",
+            "say something over the nerves",
+            me + "-q",
+        ).contains(
+            "say something over the nerves",
+        ),
+        "what was asked is in the record too",
+    );
+    c.close();
+}

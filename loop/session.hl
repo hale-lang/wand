@@ -255,7 +255,13 @@ locus Session {
                 self.new_conversation(rest, "");
             },
             .NewAs -> {
-                self.new_conversation("", std::str::trim(rest));
+                let named = std::str::trim(rest);
+                if self.record.index_of(named) >= 0 && core::load_layers().launch.again {
+                    // the launch's own session, kept already: taken up as it was left
+                    self.take_again(named);
+                } else {
+                    self.new_conversation("", named);
+                }
             },
             .Open | .Resume -> {
                 self.open_conversation(rest);
@@ -948,6 +954,16 @@ locus Session {
             "you",
         );
         self.current = id;
+        core::Opened <- core::Where { conv: self.current };
+    }
+
+    /// A session this agent's launch names, kept from an agent before it: the
+    /// one in hand again, its tree put back. Nothing of it is run again here;
+    /// the brief that follows is what goes on.
+    fn take_again(id: String) {
+        self.current = id;
+        self.restore_tree(id);
+        self.plan_event(id, "resume", "taken up again by " + core::writer_agent(self.who));
         core::Opened <- core::Where { conv: self.current };
     }
 

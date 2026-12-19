@@ -28,6 +28,9 @@ type Claim {
     workdir: String = "";
     /// When the lease was last taken or renewed, as unix seconds.
     leased_at: Int = 0;
+    /// When the legs started the claim's agent, as unix seconds: a registry
+    /// record older than this was left by an agent of the same id before it.
+    begun: Int = 0;
     /// Whether the agent's session has been seen in goal mode yet.
     working: Bool = false;
     /// Whether an ear and a caller of the legs' are on the agent's hub yet.
@@ -67,6 +70,8 @@ locus Legs {
         polls: Int = 0;
         /// The legs' door, by name: the upstream of the agents they start (`legs:<name>`).
         door: String = "legs";
+        /// What the legs keep their agents' state in: "" for each tree's files, or a database's place.
+        backing: String = "";
         /// The agents put on the nerves beyond the ones claimed for: every one on this
         /// host that runs in org mode.
         followed: bounded[String; 256];
@@ -225,6 +230,7 @@ locus Legs {
         // the hat as the record has it, for the sections; without it the flat brief still serves
         let h = self.verb("brief\n--attempt\n" + c.attempt);
         let hat = if h.ok { std::json::find_field_raw(h.json, "hat") } else { "" };
+        c.begun = std::time::unix(core::clock());
         let why = self.start_agent(c, text, hat);
         if len(why) > 0 {
             self.say(c.attempt + ": " + why + "; released");
@@ -260,6 +266,10 @@ locus Legs {
             sp.launch.brief = objective;
         }
         sp.launch.mode = core::Mode::Goal;
+        // the attempt's session is its own: claimed a second time, the attempt
+        // is taken up where its last agent left it
+        sp.launch.session = c.agent;
+        sp.launch.again = true;
         sp.launch.identity = c.position;
         sp.launch.agents_dir = self.agents_root;
         sp.settings.approve = core::Approve::All;
@@ -306,7 +316,25 @@ locus Legs {
                 }
                 self.claims.set(i, c) or discard;
             }
-            let rec = core::read_record(self.agents_root, c.agent);
+            let mut rec = core::read_record(self.agents_root, c.agent);
+            if len(rec.id) > 0 && std::time::unix(rec.started) < c.begun {
+                // an attempt claimed again has an agent of the same id: the record the
+                // one before left says nothing of this one, which has yet to write its own
+                rec = core::AgentRecord { };
+            }
+            if len(rec.id) == 0 && now - c.begun > self.spawn.legs.ttl_s {
+                // a lease's length and no agent: the claim goes back, to be taken again
+                self.say(c.attempt + ": agent " + c.agent + " did not start; released");
+                let _ = self.verb(
+                    "release\n--as\n" + c.position + "\n--attempt\n" + c.attempt + "\n--token\n"
+                        + c.token + "\n--why\nthe agent did not start",
+                );
+                let last = self.claims.pop() or Claim { };
+                if i < self.claims.len() {
+                    self.claims.set(i, last) or discard;
+                }
+                continue;
+            }
             if !c.linked && len(rec.hub) > 0 && len(self.spawn.launch.nerves) > 0 {
                 let token = std::str::trim(std::io::fs::read_file(rec.token_file) or "");
                 Linked <- Hub { agent: c.agent, url: rec.hub, token: token };
@@ -367,7 +395,12 @@ locus Legs {
     /// calls the evidence; a failed step hands the lease back.
     fn settle(c: Claim, rec: core::AgentRecord, gone: Bool) {
         let base = c.workdir + "/.wand";
-        let record = core::read_conversation(base, rec.session);
+        // the agent's record is where the legs keep it, which the tree's files may not be
+        let kept = core::Stores {
+            base: base,
+            place: core::backing_place(self.backing, core::tree_space(base)),
+        };
+        let record = kept.read(core::conversation_key(rec.session));
         let outcome = core::goal_outcome(record);
         let result = core::last_reply(record);
         if gone && !std::str::starts_with(outcome, "done") {
@@ -410,8 +443,12 @@ locus Legs {
                 + dir + "/result.txt" + "\n--evidence-file\n" + dir + "/calls.json"
                 + "\n--narrative\n"
                 + "done by wand-agent " + c.agent + " as " + c.position
-                + (if len(op) > 0 { " for " + op } else { "" }) + "; its record is " + base
-                + "/conversations/" + rec.session + ".jsonl",
+                + (if len(op) > 0 { " for " + op } else { "" }) + "; its record is "
+                + (if len(self.backing) > 0 {
+                    "session " + rec.session + ", kept in " + core::upstream_shown(self.backing)
+                } else {
+                    base + "/conversations/" + rec.session + ".jsonl"
+                }),
         );
         if !s.ok {
             self.say(c.attempt + ": submit refused (" + s.reason + ")");
@@ -921,7 +958,14 @@ fn main() {
         nerves_slot: sp.launch.nerves_slot,
         nerves_root: sp.launch.nerves_root,
         host: host,
-        legs: Legs { spawn: sp, agents_root: root, agent_binary: agent, host: host, door: name },
+        legs: Legs {
+            spawn: sp,
+            agents_root: root,
+            agent_binary: agent,
+            host: host,
+            door: name,
+            backing: backing,
+        },
         keep_addr: "127.0.0.1:" + to_string(port),
         keep_token: token,
         keep_backing: backing,
