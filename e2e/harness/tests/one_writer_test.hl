@@ -1,0 +1,52 @@
+// One writer to a session. An agent holds a session from its first write to
+// it; a second agent in the same tree reads it and starts no turn in it, and
+// is told who holds it. When the first agent ends, the session is free at
+// once and the second writes on.
+import ".." as e2e;
+import "../../../core" as core;
+
+fn main() {
+    let w = e2e::World { name: "one-writer" };
+    let conv = w.new_session();
+    w.script(e2e::say("", "Done."));
+    let _ = w.prompt("the first agent's turn");
+    let first = w.agent_id();
+    let hold = ".wand/holds/session-" + conv + "/by";
+    std::test::assert(
+        w.read(hold).starts_with(first + "@"),
+        "the agent that wrote to the session holds it: " + w.read(hold),
+    );
+    std::test::assert(
+        w.read(".wand/holds/agent-" + first + "/by").starts_with(first + "@"),
+        "as it holds its own id",
+    );
+
+    // another agent, the same tree: it reads the session, and writes nothing to it
+    w.second("b");
+    w.take_up(conv);
+    std::test::assert(w.record.turn_count(conv) == 1, "the second agent reads the session");
+    w.command("prompt from the second agent");
+    std::time::sleep(1500ms);
+    std::test::assert(
+        w.load() > 0 && w.record.turn_count(conv) == 1,
+        "and starts no turn in a session the first holds",
+    );
+    std::test::assert(w.read(hold).starts_with(first + "@"), "which the first still holds");
+
+    // the first ends: what it held is free at once
+    w.follow(first);
+    w.wand("quit");
+    let mut tries = 0;
+    while tries < 100 && len(w.read(hold)) > 0 {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(len(w.read(hold)) == 0, "an agent that ends lets its sessions go");
+    w.follow("b");
+    let _ = w.prompt("now it is the second agent's");
+    std::test::assert_eq_int(w.record.turn_count(conv), 2, "and the second writes on");
+    std::test::assert(
+        w.read(hold).starts_with("b@"),
+        "as the session's one writer: " + w.read(hold),
+    );
+}

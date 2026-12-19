@@ -71,7 +71,7 @@ fn main() {
     std::test::assert(
         !std::io::fs::file_exists(a.tree + "/.wand/conversations/" + conv + ".jsonl")
             && !std::io::fs::file_exists(a.tree + "/.wand/keys/mind")
-            && !std::io::fs::file_exists(a.tree + "/.wand/clocks.json"),
+            && !std::io::fs::file_exists(a.tree + "/.wand/schedules"),
         "and none of it is on its machine",
     );
 
@@ -98,7 +98,7 @@ fn main() {
     a.lost();
     std::time::sleep(1s);
     std::test::assert(
-        st.hold("mover").contains("is held"),
+        st.hold("agent/mover", "another@elsewhere:1").contains("is held by"),
         "the id is still held while its hold lasts",
     );
     let mut waited = 0;
@@ -153,11 +153,12 @@ fn main() {
 
     // one agent to an id, across machines: this process is not the holder
     std::test::assert(
-        st.hold("mover").contains("is held"),
+        st.hold("agent/mover", "another@elsewhere:1").contains("is held by"),
         "while it runs nobody else takes the id",
     );
     std::test::assert(
-        st.append("conversations/" + conv + ".jsonl", "{}").contains("holds no id"),
-        "and a process that holds nothing writes nothing",
+        st.append("conversations/" + conv + ".jsonl", "{}", "another@elsewhere:1")
+            .contains("open in another agent"),
+        "and nobody else writes to the session it holds",
     );
 }

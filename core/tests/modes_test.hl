@@ -36,8 +36,8 @@ fn main() {
     // a place nothing serves is refused in the mode's own words, never served by the files
     let nobody = core::Stores { base: "/tmp/wand-modes-test-none", place: "legs" };
     std::test::assert(
-        nobody.write("clocks.json", "{}").starts_with("ORG: no wand-legs on this machine"),
-        "org with no legs here says so: " + nobody.write("clocks.json", "{}"),
+        nobody.write("clocks.json", "{}", "a@h:1").starts_with("ORG: no wand-legs on this machine"),
+        "org with no legs here says so: " + nobody.write("clocks.json", "{}", "a@h:1"),
     );
     let odd = core::Stores { base: "/tmp/wand-modes-test-none", place: "ftp://x/y" };
     std::test::assert(

@@ -112,13 +112,66 @@ const CLOCK_MAX_S: Int = 604800;
 /// The most a check's output is kept and shown.
 const CLOCK_OUT_MAX: Int = 4000;
 
+/// Where a session's schedules are kept: they are the session's, written by
+/// whoever holds it, never one book for the tree.
+fn schedules_key(conv: String) -> String {
+    return "schedules/" + conv + ".json";
+}
+
+/// Every schedule the tree keeps, whoever's: each session's own, and what
+/// the tree's one book of an earlier wand still holds (`clocks.json`), a
+/// session's own winning.
 fn load_clocks(root: String) -> ClockBook {
+    let base = root + "/.wand";
+    let mut out = ClockBook { };
+    for name in kept_names(base, "schedules").names {
+        if !std::str::ends_with(name, ".json") {
+            continue;
+        }
+        let book = ClockBook::api_decode(kept(base, "schedules/" + name)) or ClockBook { };
+        for s in book.schedules {
+            out.schedules.push(s) or discard;
+        }
+    }
+    for s in tree_clocks(root).schedules {
+        let mut there = false;
+        for o in out.schedules {
+            if o.conv == s.conv && o.name == s.name {
+                there = true;
+            }
+        }
+        if !there {
+            out.schedules.push(s) or discard;
+        }
+    }
+    return out;
+}
+
+/// The tree's one book, as a wand before sessions kept their own wrote it.
+fn tree_clocks(root: String) -> ClockBook {
     return ClockBook::api_decode(kept(root + "/.wand", "clocks.json")) or ClockBook { };
 }
 
-/// Write the book; "" when written, else why not.
-fn save_clocks(root: String, book: ClockBook) -> String {
-    return keep(root + "/.wand", "clocks.json", ClockBook::api_encode(book));
+/// A session's schedules out of a book, written by its holder; with none
+/// left the key goes. "" when written, else why not.
+fn save_session_clocks(root: String, conv: String, book: ClockBook, by: String) -> String {
+    let base = root + "/.wand";
+    let mut mine = ClockBook { };
+    for one in book.schedules {
+        if one.conv == conv {
+            let mut s = one; // the list owns what it holds: a value of its own
+            mine.schedules.push(s) or discard;
+        }
+    }
+    if mine.schedules.count() == 0 {
+        return unkeep(base, schedules_key(conv), by);
+    }
+    return keep(base, schedules_key(conv), ClockBook::api_encode(mine), by);
+}
+
+/// The tree's one book let go, once every schedule in it is kept by its session.
+fn drop_tree_clocks(root: String, by: String) -> String {
+    return unkeep(root + "/.wand", "clocks.json", by);
 }
 
 /// A span as a person or a model writes it, `90`, `90s`, `5m`, `2h`, `1d`, in

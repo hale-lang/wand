@@ -16,11 +16,11 @@
 // directory's name. So the same repository opened anywhere sees the same
 // sessions, clocks and keys.
 //
-// One agent to an id here too, by a hold with an expiry: an agent takes its
-// id when it starts and renews it while it runs; another may take the id
-// only once the hold has lapsed. Every write names its writer, and a
-// writer that holds nothing in the space is refused: an agent that was
-// replaced while it slept cannot write over its successor.
+// Holds here have an expiry: a writer takes one (its agent's id, a session)
+// and renews it while it runs; another may take it only once it has lapsed.
+// Every write names its writer and the hold its key needs, and lands only
+// while that writer has that hold: an agent replaced while it slept cannot
+// write over its successor.
 //
 // Each call dials, asks and hangs up. It is the simple shape; a kept
 // connection is a later one.
@@ -99,18 +99,6 @@ fn pg_place(place: String) -> PgPlace {
         p.why = "a hold lasts between 2 seconds and an hour (`ttl`)";
     }
     return p;
-}
-
-/// Who this process is to the store, before the server adds where it dials
-/// from: the machine's name, where the environment says one, and the pid.
-fn pg_me() -> String {
-    let host = if std::env::var_exists("HOSTNAME") { std::env::var("HOSTNAME") } else { "" };
-    return host + ":" + to_string(std::process::pid());
-}
-
-/// The holder a statement's `$n` names, as SQL: this process, from where the server sees it.
-fn pg_holder(n: Int) -> String {
-    return "($" + to_string(n) + "::text || '/' || coalesce(host(inet_client_addr()), 'local'))";
 }
 
 /// What a statement gave: its rows as text, how many, or why it failed.
@@ -213,46 +201,67 @@ locus PgStore {
         return said.text;
     }
 
-    fn write(key: String, text: String) -> String {
+    fn write(key: String, text: String, by: String) -> String {
+        let need = hold_for(key, by);
         let a = db::Args { };
         a.add(self.space());
         a.add(key);
         a.add(text);
-        a.add(pg_me());
+        a.add(need);
+        a.add(by);
         let said = self.ask(
-            "INSERT INTO wand_kept (space, key, body) SELECT $1, $2, $3 WHERE " + pg_holds(4)
+            "INSERT INTO wand_kept (space, key, body) SELECT $1, $2, $3 WHERE " + PG_HOLDS
                 + " ON CONFLICT (space, key) DO UPDATE SET body = excluded.body",
             a,
             false,
         );
-        return self.written(said);
+        return self.written(said, need);
     }
 
-    fn append(key: String, line: String) -> String {
+    fn append(key: String, line: String, by: String) -> String {
+        let need = hold_for(key, by);
         let a = db::Args { };
         a.add(self.space());
         a.add(key);
         a.add(line);
-        a.add(pg_me());
+        a.add(need);
+        a.add(by);
         let said = self.ask(
-            "INSERT INTO wand_lines (space, key, line) SELECT $1, $2, $3 WHERE " + pg_holds(4),
+            "INSERT INTO wand_lines (space, key, line) SELECT $1, $2, $3 WHERE " + PG_HOLDS,
             a,
             false,
         );
-        return self.written(said);
+        return self.written(said, need);
     }
 
-    /// A write's word: "" when it landed, why the store failed, or that this
-    /// writer holds nothing here any more.
-    fn written(said: PgSaid) -> String {
+    /// A write's word: "" when it landed, why the store failed, or who has
+    /// the hold the writer needed.
+    fn written(said: PgSaid, need: String) -> String {
         if len(said.why) > 0 {
             return said.why;
         }
-        if said.n == 0 {
-            return "this agent holds no id in the store's space `" + self.space()
-                + "` any more: another took its place, and nothing was written";
+        if said.n > 0 {
+            return "";
         }
-        return "";
+        let who = self.holder(need);
+        return if len(who) > 0 {
+            held_said(need, who)
+        } else {
+            "nothing is written by a writer that does not hold " + need
+        };
+    }
+
+    /// Who holds a name now; "" for nobody, or a hold that has lapsed.
+    fn holder(name: String) -> String {
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(name);
+        let said = self.ask(
+            "SELECT holder FROM wand_holds WHERE space = $1 AND id = $2 AND until >= now()",
+            a,
+            true,
+        );
+        return std::str::trim(said.text);
     }
 
     fn names(dir: String) -> Names {
@@ -275,14 +284,17 @@ locus PgStore {
         return out;
     }
 
-    fn remove(key: String) -> String {
+    fn remove(key: String, by: String) -> String {
+        let need = hold_for(key, by);
+        if self.holder(need) != by {
+            return self.written(PgSaid { }, need);
+        }
         for table in "wand_kept wand_lines".split(" ") {
             let a = db::Args { };
             a.add(self.space());
             a.add(key);
-            a.add(pg_me());
             let said = self.ask(
-                "DELETE FROM " + table + " WHERE space = $1 AND key = $2 AND " + pg_holds(3),
+                "DELETE FROM " + table + " WHERE space = $1 AND key = $2",
                 a,
                 false,
             );
@@ -293,17 +305,19 @@ locus PgStore {
         return "";
     }
 
-    /// Take an id for this process: "" when it is held, else who holds it.
-    fn hold(id: String) -> String {
+    fn hold(name: String, by: String) -> String {
+        if len(by) == 0 {
+            return "a hold is taken by a writer that names itself";
+        }
         let p = pg_place(self.place);
         let a = db::Args { };
         a.add(self.space());
-        a.add(id);
-        a.add(pg_me());
+        a.add(name);
+        a.add(by);
         a.add(to_string(p.ttl_s));
         let took = self.ask(
-            "INSERT INTO wand_holds (space, id, holder, gen, until) VALUES ($1, $2, "
-                + pg_holder(3) + ", 1, now() + ($4::int * interval '1 second'))"
+            "INSERT INTO wand_holds (space, id, holder, gen, until) VALUES ($1, $2, $3, 1,"
+                + " now() + ($4::int * interval '1 second'))"
                 + " ON CONFLICT (space, id) DO UPDATE SET holder = excluded.holder,"
                 + " gen = wand_holds.gen + 1, until = excluded.until"
                 + " WHERE wand_holds.until < now() OR wand_holds.holder = excluded.holder",
@@ -318,61 +332,45 @@ locus PgStore {
         }
         let b = db::Args { };
         b.add(self.space());
-        b.add(id);
+        b.add(name);
         let who = self.ask(
-            "SELECT holder || ' for another ' || greatest(ceil(extract(epoch FROM until - now())), 0)::int"
-                + " || 's' FROM wand_holds WHERE space = $1 AND id = $2",
+            "SELECT holder || ', for another ' || greatest(ceil(extract(epoch FROM until - now())), 0)::int"
+                + " || 's unless it renews' FROM wand_holds WHERE space = $1 AND id = $2",
             b,
             true,
         );
-        return "agent " + id + " is held in the store's space `" + self.space() + "` by "
-            + (if len(who.text) > 0 { who.text } else { "another agent" })
-            + ": one agent to an id; start again once its hold has lapsed";
+        return held_said(name, if len(who.text) > 0 { who.text } else { "another agent" });
     }
 
-    /// Keep a hold alive: "" while it is this process's, else that it is lost.
-    fn renew(id: String) -> String {
+    fn renew(name: String, by: String) -> String {
         let p = pg_place(self.place);
         let a = db::Args { };
         a.add(self.space());
-        a.add(id);
-        a.add(pg_me());
+        a.add(name);
+        a.add(by);
         a.add(to_string(p.ttl_s));
         let said = self.ask(
             "UPDATE wand_holds SET until = now() + ($4::int * interval '1 second')"
-                + " WHERE space = $1 AND id = $2 AND holder = " + pg_holder(3),
+                + " WHERE space = $1 AND id = $2 AND holder = $3",
             a,
             false,
         );
         if len(said.why) > 0 {
             return ""; // the store did not answer: the hold stands until it lapses
         }
-        if said.n == 0 {
-            return "agent " + id + " was taken by another in the store's space `" + self.space()
-                + "`";
-        }
-        return "";
+        return if said.n == 0 { held_said(name, self.holder(name)) } else { "" };
     }
 
-    /// Let a hold go, if it is this process's.
-    fn let_go(id: String) {
+    fn let_go(by: String) {
         let a = db::Args { };
         a.add(self.space());
-        a.add(id);
-        a.add(pg_me());
-        let _ = self.ask(
-            "DELETE FROM wand_holds WHERE space = $1 AND id = $2 AND holder = " + pg_holder(3),
-            a,
-            false,
-        );
+        a.add(by);
+        let _ = self.ask("DELETE FROM wand_holds WHERE space = $1 AND holder = $2", a, false);
     }
 }
 
-/// A write's condition, as SQL: the writer `$n` names holds an id in the space `$1`.
-fn pg_holds(n: Int) -> String {
-    return "EXISTS (SELECT 1 FROM wand_holds h WHERE h.space = $1 AND h.holder = " + pg_holder(n)
-        + ")";
-}
+/// A write's condition, as SQL: the writer `$5` has the hold `$4` in the space `$1`, unlapsed.
+const PG_HOLDS: String = "EXISTS (SELECT 1 FROM wand_holds h WHERE h.space = $1 AND h.id = $4 AND h.holder = $5 AND h.until >= now())";
 
 /// The tables: values kept whole, logs kept a line at a time, and the holds.
 fn pg_tables() -> [String; 4] {

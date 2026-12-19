@@ -3,6 +3,7 @@
 // that meets a busy thread and is held for when it is free, and the person
 // stopping one.
 import ".." as e2e;
+import "../../../core" as core;
 
 /// A rule whose answer takes `ms` to come.
 fn slow(when: String, ms: Int, text: String) -> String {
@@ -114,11 +115,14 @@ fn main() {
     // the person stops it
     w.command("clock cancel mon");
     tries = 0;
-    while w.read(".wand/clocks.json").contains("\"mon\"") && tries < 50 {
+    while w.read(".wand/schedules/" + w.conv + ".json").contains("\"mon\"") && tries < 50 {
         std::time::sleep(100ms);
         tries = tries + 1;
     }
-    std::test::assert(!w.read(".wand/clocks.json").contains("\"mon\""), "the person stops a clock");
+    std::test::assert(
+        !w.read(".wand/schedules/" + w.conv + ".json").contains("\"mon\""),
+        "the person stops a clock",
+    );
 
     // a fire that meets a busy thread waits for it, then wakes it once
     // a rule matches a request's whole body, history too: the most particular first
@@ -247,5 +251,39 @@ fn main() {
     std::test::assert(
         w.turn_state(chore) != "done",
         "the chore did not run to its end: " + w.turn_state(chore),
+    );
+
+    // a tree an earlier wand kept one book for: its schedules become their
+    // sessions', and the tree's book goes once they are
+    let _ = w.settle();
+    let conv = w.conv;
+    let mut old = core::ClockBook { };
+    old.schedules.push(
+        core::schedule_of(
+            conv,
+            "main",
+            "Clock::every",
+            r#"{"name":"older","every":"1h","note":"from the tree's one book"}"#,
+            core::clock(),
+        ),
+    ) or discard;
+    w.write(".wand/clocks.json", core::ClockBook::api_encode(old));
+    w.restart();
+    w.take_up(conv);
+    let listed = w.admin("tasks", "{}");
+    std::test::assert(listed.contains("older"), "the tree's old book is still read: " + listed);
+    w.command("clock cancel older");
+    tries = 0;
+    while len(w.read(".wand/clocks.json")) > 0 && tries < 50 {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        len(w.read(".wand/clocks.json")) == 0,
+        "the agent that holds its sessions took its schedules over, and the tree's book is gone",
+    );
+    std::test::assert(
+        !w.admin("tasks", "{}").contains("older"),
+        "and the one cancelled is cancelled",
     );
 }

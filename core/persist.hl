@@ -88,8 +88,8 @@ fn ensure_wand_dir() -> String {
 }
 
 /// Append one row to a conversation's file; "" when written, else why not.
-fn append_row(id: String, row: Row) -> String {
-    return keep_line(wand_dir(), conversation_key(id), Row::api_encode(row));
+fn append_row(id: String, row: Row, by: String) -> String {
+    return keep_line(wand_dir(), conversation_key(id), Row::api_encode(row), by);
 }
 
 /// The ids with a file, from the directory's names.
@@ -166,6 +166,6 @@ fn id_number(id: String) -> Int {
 }
 
 /// Remove a conversation's file; "" when gone, else why not.
-fn remove_conversation(id: String) -> String {
-    return unkeep(wand_dir(), conversation_key(id));
+fn remove_conversation(id: String, by: String) -> String {
+    return unkeep(wand_dir(), conversation_key(id), by);
 }
