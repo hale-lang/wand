@@ -5,10 +5,10 @@
 // output, the model client's dumps) stays plain files and never comes here.
 //
 // A key is a path under the tree's `.wand`: `conversations/c4.jsonl`,
-// `clocks.json`. Which store serves is one word, the place (`WAND_STORE`);
-// with none it is the files under `.wand`, as it has always been, and
-// `postgres://…` is a database (store_pg.hl), for an agent that may be
-// started again on another machine.
+// `clocks.json`. Which adapter serves is the upstream the process was
+// launched with (modes.hl): none is the files under `.wand`, as it has
+// always been; `postgres://…` is a database (store_pg.hl), for an agent
+// that may be started again on another machine.
 
 /// A store of keyed text.
 interface Store {
@@ -39,18 +39,6 @@ interface Store {
 /// The names a store listed.
 type Names {
     names: bounded[String; 512];
-}
-
-/// Where the tree's state is kept: `WAND_STORE`, "" for the files under `.wand`.
-fn store_place() -> String {
-    if std::env::var_exists("WAND_STORE") {
-        return std::str::trim(std::env::var("WAND_STORE"));
-    }
-    // under a habitat: the database it hands a heart that declares one
-    if std::env::var_exists("HALE_DNA_DATABASE_DSN") {
-        return std::str::trim(std::env::var("HALE_DNA_DATABASE_DSN"));
-    }
-    return "";
 }
 
 /// The files under a tree's `.wand`: a key is a path there.
@@ -160,15 +148,19 @@ locus FileStore {
 locus Stores {
     params {
         base: String = ".wand";
-        place: String = store_place();
+        place: String = upstream();
         file: FileStore = FileStore { base: self.base };
         pg: PgStore = PgStore { place: self.place, base: self.base };
     }
 
-    /// Why nothing can be kept, when no store serves the place.
+    /// Why nothing can be kept, when no adapter serves the upstream named.
     fn unserved() -> String {
-        return "no store serves `" + self.place
-            + "` (WAND_STORE): postgres://…, or unset for the files under .wand";
+        if operating_of(self.place) == Operating::Org {
+            return "ORG: no wand-legs on this machine serves agents an upstream (`--upstream "
+                + self.place + "`): start wand-legs here, or leave `--upstream` out to run local";
+        }
+        return "no adapter serves the upstream `" + upstream_shown(self.place)
+            + "`: it is `legs`, postgres://…, or left out for local";
     }
 
     fn has(key: String) -> Bool {
@@ -338,7 +330,7 @@ fn store_let_go(base: String, id: String) {
 /// How often an agent renews its hold, in seconds: a third of how long the
 /// hold lasts, so two renewals may be missed. 0 where the store keeps no hold.
 fn store_renew_every() -> Int {
-    let place = store_place();
+    let place = upstream();
     if !pg_named(place) {
         return 0;
     }
@@ -346,7 +338,7 @@ fn store_renew_every() -> Int {
     return if every < 1 { 1 } else { every };
 }
 
-/// Whether the store is somewhere other than the files of the tree.
+/// Whether the store is somewhere other than the files of the tree: any mode but local.
 fn store_is_remote() -> Bool {
-    return pg_named(store_place());
+    return operating_of(upstream()) != Operating::Local;
 }

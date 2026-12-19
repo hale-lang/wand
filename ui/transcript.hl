@@ -138,10 +138,22 @@ fn backend_text(s: core::Settings) -> String {
     return gateway + core::Backend::name(s.backend) + "  " + s.base;
 }
 
+/// The mode as the header's billboard says it, from a record's word:
+/// `LOCAL`, `REMOTE`, `ORG`; "" for a word that is none of them.
+fn mode_badge(operating: String) -> String {
+    return match operating {
+        "local" -> "LOCAL",
+        "remote" -> "REMOTE",
+        "org" -> "ORG",
+        _ -> "",
+    };
+}
+
 /// Draw the header's two rows: the tree and the backend at the left, cut
 /// to the room before the keys at the right so that a long path never runs
 /// under them. `note` follows the backend; `gone` says the agent is gone,
-/// over the backend line.
+/// over the backend line. `mode` is how the agent followed runs (`LOCAL`,
+/// `REMOTE`, `ORG`), the billboard under the name at the right.
 fn draw_header(
     s: tui::Screen,
     w: Int,
@@ -149,11 +161,13 @@ fn draw_header(
     settings: core::Settings,
     note: String,
     gone: Bool,
+    mode: String,
     pal: core::Palette
 ) {
     let wide_1 = tui::str_width(HEADER_KEYS_1);
     let wide_2 = tui::str_width(HEADER_KEYS_2);
-    let keys_x = w - 6 - (if wide_1 > wide_2 { wide_1 } else { wide_2 });
+    // the right edge holds the name and, under it, the mode in its own colours
+    let keys_x = w - 11 - (if wide_1 > wide_2 { wide_1 } else { wide_2 });
     let keys = keys_x > 40;
     let room = (if keys { keys_x } else { w - 6 }) - 11;
     s.put(1, 0, "Context:", -1, -1, DIM);
@@ -176,4 +190,15 @@ fn draw_header(
         s.put(1, 1, fit(AGENT_GONE, if keys { keys_x - 2 } else { w - 8 }), pal.fail, -1, BOLD);
     }
     s.put(w - 5, 0, "wand", -1, -1, BOLD);
+    if len(mode) > 0 {
+        let badge = " " + mode + " ";
+        let color = if mode == "REMOTE" {
+            pal.prompt
+        } else if mode == "ORG" {
+            pal.planner
+        } else {
+                -1
+        };
+        s.put(w - 1 - len(badge), 1, badge, color, -1, BOLD + REVERSE);
+    }
 }

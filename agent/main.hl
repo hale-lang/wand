@@ -570,15 +570,17 @@ fn main() {
         std::process::exit(3);
     }
     // and in the store, where another machine's agent would find it held
+    // an upstream that does not answer is a refusal to start, in the mode's own
+    // word, never a fall back to another mode
     let ready = core::store_ready(core::wand_dir());
     if len(ready) > 0 {
-        println(ready);
+        println(core::refusal_said(ready));
         core::release_id(root, id);
         std::process::exit(2);
     }
     let far = core::store_hold(core::wand_dir(), id);
     if len(far) > 0 {
-        println(far);
+        println(core::refusal_said(far));
         core::release_id(root, id);
         std::process::exit(3);
     }
@@ -630,7 +632,8 @@ fn main() {
         },
         mode: core::Mode::name(l.mode),
         identity: l.identity,
-        backend: core::LaunchBackend::name(l.backend),
+        operating: core::operating_word(core::upstream()),
+        upstream: core::upstream_shown(core::upstream()),
         parent: if len(l.parent) > 0 { l.parent } else { "person" },
         started: now,
         changed: now,
@@ -640,6 +643,15 @@ fn main() {
         println(why2);
         std::process::exit(2);
     }
+    // how it runs, in one line, once it is registered: a screen that started it
+    // reads anything said before then as why it did not start
+    println(
+        std::time::iso8601(core::clock()),
+        "  wand-agent ",
+        core::VERSION,
+        " · ",
+        core::billboard(core::upstream()),
+    );
     Agent {
         addr: "127.0.0.1:" + to_string(port),
         mcp_addr: if mcp_port > 0 { "127.0.0.1:" + to_string(mcp_port) } else { "" },

@@ -69,12 +69,12 @@ jobs:
       - name: The store in Postgres
         run: WAND_TEST_PG="$WAND_STORE_DSN" hale test ./core/tests/store_pg_test.hl
       - name: An agent moved to another machine
-        run: WAND_STORE="$WAND_STORE_DSN&space=e2e-move&ttl=3" hale test ./e2e/harness/tests/move_test.hl
+        run: WAND_UPSTREAM="$WAND_STORE_DSN&space=e2e-move&ttl=3" hale test ./e2e/harness/tests/move_test.hl
         env:
           WAND_CHECKPOINT: /tmp/wand-e2e-move-remote.git
           WAND_E2E_KEEP: "1"
       - name: A session picked up on another machine
-        run: HALE_DNA_DATABASE_DSN="$WAND_STORE_DSN" hale test ./e2e/harness/tests/pickup_test.hl
+        run: WAND_UPSTREAM="$WAND_STORE_DSN" hale test ./e2e/harness/tests/pickup_test.hl
         env:
           WAND_CHECKPOINT: /tmp/wand-e2e-pickup-remote.git
           WAND_E2E_KEEP: "1"

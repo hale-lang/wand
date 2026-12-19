@@ -1,6 +1,6 @@
-// A person picks a session up on another machine. With the store in
-// Postgres (`WAND_STORE` or the habitat's `HALE_DNA_DATABASE_DSN` in this
-// test's environment; skipped without one) and nothing else said, a
+// A person picks a session up on another machine. In REMOTE mode with a
+// database (`WAND_UPSTREAM=postgres://…` in this test's environment;
+// skipped without one) and nothing else said, a
 // session begun by one agent in one clone is there for another agent, with
 // another id, in another clone: at once, with no hold to wait out. The
 // space is the tree's own name, so nobody named it. With `WAND_CHECKPOINT`
@@ -10,7 +10,7 @@ import "../../../core" as core;
 import "vendor/pond/db" as db;
 
 fn main() {
-    let place = core::store_place();
+    let place = core::upstream();
     if !core::pg_named(place) {
         return;
     }

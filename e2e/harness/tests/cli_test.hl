@@ -40,6 +40,18 @@ fn main() {
         "-h after other flags is still a question, not a start: " + late.text + late.why,
     );
 
+    // how it would run, by its flags and environment, without running
+    let mode = asked(agent, root, "mode");
+    std::test::assert_eq_str(mode.text, "wand-agent LOCAL", "with no word it is local");
+    let org = asked(agent, root, "mode --upstream legs");
+    std::test::assert_eq_str(org.text, "wand-agent ORG · the legs on this host", "legs is org");
+    let far = asked(agent, root, "mode --upstream 'postgres://wand@db.internal/agents?vault=slot'");
+    std::test::assert_eq_str(
+        far.text,
+        "wand-agent REMOTE · postgres://wand@db.internal/agents",
+        "a database is remote, shown without its options",
+    );
+
     std::test::assert(
         !std::io::fs::file_exists(root + "/agents"),
         "none of them registered an agent",

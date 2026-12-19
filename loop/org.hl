@@ -31,6 +31,9 @@ type OrgSelf {
     position: String = "";
     /// What it is for, as it was started with it; "" when nothing said.
     charter: String = "";
+    /// How it runs, `local`, `remote` or `org`, and its upstream as it is shown.
+    operating: String = "";
+    upstream: String = "";
     /// Its participants and the agents it started.
     members: bounded[OrgMember; 48];
 }
@@ -112,6 +115,8 @@ locus Org {
             host: r.host,
             workspace: r.workspace,
             parent: r.parent,
+            operating: r.operating,
+            upstream: r.upstream,
             position: org_position(self.root, self.agent, r.identity),
             charter: std::str::trim(
                 std::io::fs::read_file(core::agent_dir(self.root, self.agent) + "/brief.txt") or "",

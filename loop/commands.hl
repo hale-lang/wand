@@ -591,7 +591,10 @@ fn status_command(session: Session, conv: String, rest: String) {
     }
     if len(verb) == 0 {
         let lines = session.statuses.listing(core::clock());
-        session.say(if len(lines) > 0 { lines } else { "status: no records yet" });
+        session.say(
+            core::billboard(core::upstream()) + "\n"
+                + (if len(lines) > 0 { lines } else { "status: no records yet" }),
+        );
     } else if verb == "answer" {
         let (id, words) = std::str::cut(std::str::trim(more), " ") or {
             (std::str::trim(more), "")

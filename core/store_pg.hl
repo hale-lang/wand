@@ -2,12 +2,10 @@
 // in three tables, so the machine an agent runs on keeps nothing an agent
 // cannot lose.
 //
-//     WAND_STORE=postgres://<role>@<host>:<port>/<database>?sslmode=verify-full&sslrootcert=<ca.pem>&vault=<slot>
+//     --upstream 'postgres://<role>@<host>:<port>/<database>?sslmode=verify-full&sslrootcert=<ca.pem>&vault=<slot>'
 //
-// It is the DSN an organism's habitat hands a heart that declares a
-// database (`HALE_DNA_DATABASE_DSN`), which is read when `WAND_STORE` is
-// not set: under a habitat nothing is configured. A password is never in
-// the place: `vault` names the vault slot that holds it, revealed into the
+// It is the shape of the DSN an organism's habitat hands a heart that
+// declares a database. A password is never in the place: `vault` names the vault slot that holds it, revealed into the
 // handshake and never held. `sslrootcert` is the CA the server is verified
 // against under `sslmode=verify-full`. `&ttl=<seconds>` is how long a hold
 // lasts without a renewal (30).

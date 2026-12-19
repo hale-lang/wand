@@ -1,0 +1,47 @@
+// The operating modes: one switch decides the mode, and the billboard says
+// it the same way everywhere, with nothing of a place's options in it.
+import ".." as core;
+
+fn main() {
+    std::test::assert(core::operating_of("") == core::Operating::Local, "no word is local");
+    std::test::assert(
+        core::operating_of("legs") == core::Operating::Org
+            && core::operating_of("legs:depot") == core::Operating::Org,
+        "the legs of this machine are org",
+    );
+    std::test::assert(
+        core::operating_of("postgres://wand@db/agents?vault=x") == core::Operating::Remote
+            && core::operating_of("https://up.example/mcp") == core::Operating::Remote,
+        "anything else an agent reaches itself is remote",
+    );
+    std::test::assert_eq_str(core::operating_word(""), "local", "a record's word");
+    std::test::assert_eq_str(core::operating_word("legs"), "org", "a record's word");
+    std::test::assert_eq_str(core::operating_word("postgres://a@b/c"), "remote", "a record's word");
+
+    std::test::assert_eq_str(core::billboard(""), "LOCAL", "local needs no more words");
+    std::test::assert_eq_str(core::billboard("legs"), "ORG · the legs on this host", "org");
+    std::test::assert_eq_str(
+        core::billboard(
+            "postgres://heart_7@db.internal:5432/heart_7?sslmode=verify-full&sslrootcert=%2Fca.pem&vault=postgres-heart_7",
+        ),
+        "REMOTE · postgres://heart_7@db.internal:5432/heart_7",
+        "remote says where, and none of the place's options",
+    );
+    std::test::assert_eq_str(
+        core::upstream_shown("https://someone:token@up.example/mcp?key=abc"),
+        "https://someone@up.example/mcp",
+        "nothing written as a credential is ever shown",
+    );
+
+    // a place nothing serves is refused in the mode's own words, never served by the files
+    let nobody = core::Stores { base: "/tmp/wand-modes-test-none", place: "legs" };
+    std::test::assert(
+        nobody.write("clocks.json", "{}").starts_with("ORG: no wand-legs on this machine"),
+        "org with no legs here says so: " + nobody.write("clocks.json", "{}"),
+    );
+    let odd = core::Stores { base: "/tmp/wand-modes-test-none", place: "ftp://x/y" };
+    std::test::assert(
+        odd.ready().contains("no adapter serves the upstream `ftp://x/y`"),
+        "an upstream no adapter serves says so",
+    );
+}

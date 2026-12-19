@@ -105,7 +105,16 @@ fn draw_splash(wand: Wand, s: tui::Screen, w: Int, h: Int) {
 fn draw_header(wand: Wand, s: tui::Screen, w: Int) {
     // the tree of the agent followed, which an attach changes
     let tree = if len(wand.workspace) > 1 { wand.workspace } else { std::env::var("PWD") };
-    ui::draw_header(s, w, tree, wand.settings, position_note(wand), wand.agent_down, wand.pal);
+    ui::draw_header(
+        s,
+        w,
+        tree,
+        wand.settings,
+        position_note(wand),
+        wand.agent_down,
+        ui::mode_badge(wand.operating),
+        wand.pal,
+    );
 }
 
 /// The prompt at the foot of the view: the prefix says which thread is

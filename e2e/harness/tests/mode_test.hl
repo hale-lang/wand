@@ -1,0 +1,58 @@
+// The operating mode is said once, as an agent starts, and read from its
+// record by everything that shows it. One switch decides it; an upstream
+// that nothing serves is a refusal to start, never another mode.
+import ".." as e2e;
+import "../../../core" as core;
+
+/// An agent started in the world with flags and an environment of its own.
+fn started(w: e2e::World, env: String, flags: String, limit_s: Int) -> core::Loaded {
+    return core::ran_within(
+        "sh\n-c\nXDG_CONFIG_HOME=\"$1/config\" XDG_DATA_HOME=\"$1/data\" WAND_USAGE_DIR=\"$1/usage\" WAND_AGENTS_DIR=\"$1/agents\" HALE_VAULT_DIR=\"$1/vault\" "
+            + env + " exec \"$0\" " + flags + "\n" + e2e::binary("WAND_AGENT", "agent/agent") + "\n"
+            + w.root,
+        w.tree,
+        limit_s,
+    );
+}
+
+fn main() {
+    let w = e2e::World { name: "mode" };
+    let rec = core::read_record(w.root + "/agents", w.agent_id());
+    std::test::assert(
+        rec.operating == "local" && rec.upstream == "",
+        "an agent started with no word is local, and its record says so: " + rec.operating,
+    );
+    let who = w.org("identity", "{}");
+    std::test::assert(
+        who.contains("\"operating\":\"local\""),
+        "and so it tells what is above it: " + who,
+    );
+
+    // org with no legs on the machine: refused, in the mode's own words
+    let org = started(w, "", "--upstream legs --id wants-org", 8);
+    std::test::assert(
+        org.why.contains("exit 2") && org.why.contains("ORG: no wand-legs on this machine"),
+        "an upstream nothing serves is a refusal to start: " + org.why + org.text,
+    );
+    std::test::assert(
+        !std::io::fs::file_exists(w.tree + "/.wand/holds")
+            && len(core::read_record(w.root + "/agents", "wants-org").hub) == 0,
+        "and nothing ran in another mode instead",
+    );
+    let env = started(w, "WAND_UPSTREAM=legs", "--id wants-org", 8);
+    std::test::assert(
+        env.why.contains("ORG: no wand-legs on this machine"),
+        "the environment says the same as the flag: " + env.why,
+    );
+    // the flag is the last word over the environment
+    let local = started(w, "WAND_UPSTREAM=legs", "--upstream local --id stays-local", 4);
+    std::test::assert(
+        local.why.contains("longer than"),
+        "the flag wins: it started and stayed up: " + local.why,
+    );
+    std::test::assert_eq_str(
+        core::read_record(w.root + "/agents", "stays-local").operating,
+        "local",
+        "and its record says local",
+    );
+}
