@@ -568,6 +568,7 @@ fn delegate(session: Session, id: String, k: Int, st: core::Step) {
         sp,
         session.allowed,
         session.root,
+        core::upstream(), // a child runs as its parent does
     );
     if len(why) > 0 {
         session.plan_event(

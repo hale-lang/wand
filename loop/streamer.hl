@@ -277,7 +277,7 @@ locus Shells {
             out = if ok { got.text } else { got.why };
         } else if len(a.tool) > 0 {
             let server = core::McpServer::api_decode(a.server) or core::McpServer { };
-            let r = mcp_call(server, a.tool, a.args);
+            let r = core::mcp_call(server, a.tool, a.args);
             ok = r.ok;
             out = r.content;
         } else {
@@ -930,7 +930,7 @@ locus Worker {
                     + "manage others (an agent started with --manage may)",
             }
         } else if len(server.name) > 0 {
-            mcp_call(server, wire, args)
+            core::mcp_call(server, wire, args)
         } else {
             h.dispatch(wire, args)
         };

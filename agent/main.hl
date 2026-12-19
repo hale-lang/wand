@@ -70,30 +70,6 @@ type SessionHat {
     name: String = "";
 }
 
-/// The one bearer the agent admits: the token in its directory.
-locus Bearer {
-    params {
-        token: String = "";
-    }
-
-    fn principal(token: String) -> std::api::Principal {
-        if len(self.token) > 0 && token == self.token {
-            return std::api::Principal { mode: "bearer", name: "screen" };
-        }
-        return std::api::Principal { mode: "bearer", name: "" };
-    }
-
-    fn refused() -> String {
-        return "the bearer is the token in the agent's directory";
-    }
-}
-
-locus Grants {
-    fn holds(p: std::api::Principal, r: String) -> Bool {
-        return r == "screen" && p.name == "screen";
-    }
-}
-
 /// The desk takes what screens ask and hands it to the session as a
 /// command; `quit` it keeps for itself.
 locus Desk {
@@ -395,8 +371,8 @@ main locus Agent {
         record: core::AgentRecord = core::AgentRecord { };
         /// This agent as the store knows a writer (core::writer).
         who: String = "";
-        bearer: Bearer = Bearer { token: self.token };
-        grants: Grants = Grants { };
+        bearer: core::Bearer = core::Bearer { token: self.token };
+        grants: core::Grants = core::Grants { };
         hub: ws::Hub = ws::Hub {
             bind: self.addr,
             principals: self.bearer,
