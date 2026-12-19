@@ -837,6 +837,38 @@ restart of the agent.
   holds `Keys::set` writes the same ones.
 - A clock whose check is a key query wakes when the key changes.
 
+## Where an agent's state is kept
+
+What an agent cannot make again goes through one seam, the store: the
+sessions' records, the clocks and the keys. With nothing said it is the
+files under the tree's `.wand/`, and one machine is the whole story.
+
+`WAND_STORE` names another place:
+
+    WAND_STORE='postgres://wand@db.internal:5432/agents?space=depot'
+
+Then the three live in a Postgres database (tables `wand_kept`, `wand_lines`
+and `wand_holds`, made at the first start) and the machine keeps nothing an
+agent needs. `space` names whose state it is, what a tree's `.wand` is to
+the files: agents given the same space see the same sessions, clocks and
+keys, wherever they run. An agent started again under its id on another
+machine (`wand-agent --id <id>`, the same `WAND_STORE`) carries on with its
+sessions, the keys its hat reads and the clocks it set.
+
+- **One agent to an id, across machines.** An agent takes its id in the
+  store when it starts and renews it while it runs. A start under an id
+  another holds is refused until that hold lapses (`&ttl=<seconds>`, 30 by
+  default); an agent that ends lets its id go at once.
+- **A replaced agent writes nothing.** Every write names its writer, and a
+  writer that holds no id in the space is refused. An agent that finds its
+  id taken stops.
+- **No password yet.** The server must trust the connection (a private
+  network). `&sslmode=require` or `verify-full` encrypts it; the default is
+  plain.
+- **What stays on the machine:** the tree itself, which is git's to move;
+  the registry, the settings and the vault, which are a machine's own; and
+  `.wand/`'s scratch (a call's dump, the watches, a check's output).
+
 ## Status and the organization
 
 Every agent keeps a status record, and so does each participant of its
@@ -1026,7 +1058,8 @@ core/         what the agent and the screen share: the record and its rows,
               the topics between the loop and a screen, settings and their
               layers, workflows, the setup walk, the admin surface's records,
               the registry, and the store: the one seam a tree's durable state
-              (the sessions' records, the clocks) is kept through
+              (the sessions' records, the clocks, the keys) is kept through,
+              as files or in Postgres
 loop/         the loop: the session, the streamer and the sidecar, the admin
               position's receiver (loop/admin.hl); linked by the agent alone
 agent/        wand-agent: one session, its hub, its registration

@@ -328,6 +328,7 @@ locus Registrar {
         }
         let _ = core::write_status_book(self.root, self.record.id, ended);
         core::release_id(self.root, self.record.id);
+        core::store_let_go(core::wand_dir(), self.record.id);
     }
 }
 
@@ -494,11 +495,26 @@ main locus Agent {
         shells: cooperative(pool = shells); // its own thread: a watched command that is slow holds only the next one
     }
 
+    /// The hold in the store, renewed: whether another agent holds this id
+    /// now. It has the record then, and this one ends. A method of its own,
+    /// so what a renewal allocates goes when it returns.
+    fn hold_lost() -> Bool {
+        let lost = core::store_renew(core::wand_dir(), self.record.id);
+        if len(lost) == 0 {
+            return false;
+        }
+        println(std::time::iso8601(core::clock()), "  ", lost, ": stopping");
+        return true;
+    }
+
     run() {
         self.desk.start(self.brief, self.mode, self.session_id, self.hat);
         let mut beats = 0;
         let mut i = 0;
-        while !self.draining && !self.desk.quit {
+        // a hold in the store is kept alive while the agent runs; 0 where there is none to keep
+        let renew = core::store_renew_every();
+        let mut replaced = false;
+        while !self.draining && !self.desk.quit && !replaced {
             std::time::sleep(200ms);
             i = i + 1;
             // a beat a second: the timers of the watches run on it
@@ -506,6 +522,9 @@ main locus Agent {
                 i = 0;
                 beats = beats + 1;
                 loop::Tick <- loop::Beat { n: beats };
+                if renew > 0 && beats % renew == 0 {
+                    replaced = self.hold_lost();
+                }
             }
         }
         self.registrar.end();
@@ -548,6 +567,19 @@ fn main() {
     let held = core::take_id(root, id);
     if len(held) > 0 {
         println(held);
+        std::process::exit(3);
+    }
+    // and in the store, where another machine's agent would find it held
+    let ready = core::store_ready(core::wand_dir());
+    if len(ready) > 0 {
+        println(ready);
+        core::release_id(root, id);
+        std::process::exit(2);
+    }
+    let far = core::store_hold(core::wand_dir(), id);
+    if len(far) > 0 {
+        println(far);
+        core::release_id(root, id);
         std::process::exit(3);
     }
     let workspace = core::real_cwd();

@@ -1,0 +1,117 @@
+// An agent moved to another machine. With the store in Postgres
+// (`WAND_STORE=postgres://…?space=…&ttl=3` in this test's environment;
+// skipped without it) the machine keeps nothing the agent needs: one
+// agent works in a tree, its machine is lost at once, and an agent started
+// under the same id in another tree carries on with the session, the key
+// its hat reads and the clock it set. While it runs, the id is its alone.
+import ".." as e2e;
+import "../../../core" as core;
+import "vendor/pond/db" as db;
+
+fn main() {
+    let place = core::store_place();
+    if !core::pg_named(place) {
+        return;
+    }
+    let p = core::pg_place(place);
+    std::test::assert_eq_str(p.why, "", "the place reads");
+    let st = core::PgStore { place: place };
+    std::test::assert_eq_str(st.ready(), "", "the store is ready");
+    for table in "wand_kept wand_lines wand_holds".split(" ") {
+        let mine = db::Args { };
+        mine.add(p.space);
+        let _ = st.ask("DELETE FROM " + table + " WHERE space = $1", mine, false);
+    }
+
+    // the first machine
+    let a = e2e::World { name: "box-a", id: "mover" };
+    let mut s = a.settings();
+    s.queries.push(
+        core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
+    ) or discard;
+    a.use_settings(s);
+    a.write_at(a.root + "/config/wand/hats/keeper.md", "# What you hold\nYou hold: [{mind}]\n");
+    let conv = a.new_session();
+    a.command("hat keeper");
+    a.script(
+        e2e::call(
+            "settle in",
+            1,
+            "Keys__set",
+            r#"{"key":"mind","text":"the migration is half done: tables first"}"#,
+        )
+            + e2e::call(
+                "settle in",
+                1,
+                "Clock__every",
+                r#"{"name":"tick","every":"1h","note":"look at the migration"}"#,
+            )
+            + e2e::say("settle in", "Settled.")
+            + e2e::say("", "Noted."),
+    );
+    let first = a.prompt("settle in");
+    std::test::assert(
+        a.calls(first).contains("Keys::set:ok") && a.calls(first).contains("Clock::every:ok"),
+        "the first agent wrote a key and set a clock: " + a.calls(first),
+    );
+    std::test::assert(
+        !std::io::fs::file_exists(a.tree + "/.wand/conversations/" + conv + ".jsonl")
+            && !std::io::fs::file_exists(a.tree + "/.wand/keys/mind")
+            && !std::io::fs::file_exists(a.tree + "/.wand/clocks.json"),
+        "and none of it is on its machine",
+    );
+
+    // the machine is lost; its hold lapses, and no sooner
+    a.lost();
+    std::time::sleep(1s);
+    std::test::assert(
+        st.hold("mover").contains("is held"),
+        "the id is still held while its hold lasts",
+    );
+    let mut waited = 0;
+    while waited < p.ttl_s + 2 {
+        std::time::sleep(1s);
+        waited = waited + 1;
+    }
+
+    // another machine, another tree, the same id
+    let b = e2e::World { name: "box-b", id: "mover", lane: 1 };
+    let mut t = b.settings(); // its own settings, and its own gateway
+    t.queries.push(
+        core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
+    ) or discard;
+    b.use_settings(t);
+    b.write_at(b.root + "/config/wand/hats/keeper.md", "# What you hold\nYou hold: [{mind}]\n");
+    b.take_up(conv);
+    std::test::assert(
+        b.load() == 1 && b.record.turn_count(conv) == 1,
+        "the session is there, with the turn the first agent ran",
+    );
+    b.script(e2e::say("", "Carrying on."));
+    let _ = b.prompt("where were we");
+    std::test::assert_eq_int(b.record.turn_count(conv), 2, "and it goes on from there");
+    std::test::assert(
+        b.request_with("where were we")
+            .contains("You hold: [the migration is half done: tables first]"),
+        "under the hat it wore, told what the first agent kept",
+    );
+    std::test::assert(
+        b.request_with("where were we").contains("Settled."),
+        "with the history of the first machine's turn",
+    );
+    let tasks = b.admin("tasks", "{}");
+    std::test::assert(
+        tasks.contains("tick"),
+        "the clock the first agent set is this one's: " + tasks,
+    );
+
+    // one agent to an id, across machines: this process is not the holder
+    std::test::assert(
+        st.hold("mover").contains("is held"),
+        "while it runs nobody else takes the id",
+    );
+    std::test::assert(
+        st.append("conversations/" + conv + ".jsonl", "{}").contains("holds no id"),
+        "and a process that holds nothing writes nothing",
+    );
+}

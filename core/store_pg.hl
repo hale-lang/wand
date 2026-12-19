@@ -1,0 +1,366 @@
+// The store in Postgres: the same keyed text as the files under `.wand`,
+// in three tables, so the machine an agent runs on keeps nothing an agent
+// cannot lose.
+//
+//     WAND_STORE=postgres://<user>@<host>:<port>/<database>?space=<name>
+//
+// `space` names whose state it is: what a tree's `.wand` is to the files.
+// Two agents given the same space see the same sessions, clocks and keys,
+// wherever they run. No password is sent yet: the server trusts the
+// connection (a private network), until the credential is a vault slot.
+// `&sslmode=require` or `verify-full` encrypts it; `&ttl=<seconds>` is how
+// long a hold lasts without a renewal (30).
+//
+// One agent to an id here too, by a hold with an expiry: an agent takes its
+// id when it starts and renews it while it runs; another may take the id
+// only once the hold has lapsed. Every write names its writer, and a
+// writer that holds nothing in the space is refused: an agent that was
+// replaced while it slept cannot write over its successor.
+//
+// Each call dials, asks and hangs up. It is the simple shape; a kept
+// connection is a later one.
+
+import "vendor/pond/db" as db;
+import "vendor/pond/pq" as pq;
+
+/// A Postgres place, read from its URL; `why` says what is wrong with it.
+type PgPlace {
+    host: String = "";
+    port: Int = 5432;
+    user: String = "";
+    database: String = "";
+    space: String = "";
+    /// How long a hold lasts without a renewal, in seconds (`ttl`).
+    ttl_s: Int = 30;
+    /// `sslmode`: `disable` (plain, the default, for a private network), `require`
+    /// (encrypted) or `verify-full` (encrypted, the server's name and chain checked).
+    sslmode: String = "disable";
+    why: String = "";
+}
+
+/// Whether a place is Postgres.
+fn pg_named(place: String) -> Bool {
+    return std::str::starts_with(place, "postgres://")
+        || std::str::starts_with(place, "postgresql://");
+}
+
+/// A place's parts: `postgres://user@host:port/database?space=name&ttl=30`.
+fn pg_place(place: String) -> PgPlace {
+    let shape = "a Postgres store is postgres://<user>@<host>:<port>/<database>?space=<name>";
+    if !pg_named(place) {
+        return PgPlace { why: shape };
+    }
+    let (_, after) = std::str::cut(place, "://") or { ("", "") };
+    let (front, query) = std::str::cut(after, "?") or { (after, "") };
+    let (authority, database) = std::str::cut(front, "/") or { (front, "") };
+    let (user, hostport) = std::str::cut(authority, "@") or { ("", authority) };
+    let (host, port) = std::str::cut(hostport, ":") or { (hostport, "5432") };
+    let mut p = PgPlace {
+        host: host,
+        port: std::str::parse_int(port) or 0,
+        user: user,
+        database: database,
+    };
+    for pair in std::str::split(query, "&") {
+        let (k, v) = std::str::cut(pair, "=") or { (pair, "") };
+        if k == "space" {
+            p.space = v;
+        } else if k == "ttl" {
+            p.ttl_s = std::str::parse_int(v) or 0;
+        } else if k == "sslmode" {
+            p.sslmode = v;
+            if v != "disable" && v != "require" && v != "verify-full" {
+                p.why = "sslmode is disable, require or verify-full";
+            }
+        } else if len(k) > 0 {
+            p.why = "a Postgres store takes space, ttl and sslmode; not `" + k + "`";
+        }
+    }
+    if std::str::contains(user, ":") {
+        p.why = "a Postgres store sends no password yet: name only the user";
+    } else if len(p.user) == 0 || len(p.host) == 0 || len(p.database) == 0 || p.port <= 0 {
+        p.why = shape;
+    } else if len(p.space) == 0 {
+        p.why = "a Postgres store names its space (`?space=<name>`): whose state it is";
+    } else if p.ttl_s < 2 || p.ttl_s > 3600 {
+        p.why = "a hold lasts between 2 seconds and an hour (`ttl`)";
+    }
+    return p;
+}
+
+/// Who this process is to the store, before the server adds where it dials
+/// from: the machine's name, where the environment says one, and the pid.
+fn pg_me() -> String {
+    let host = if std::env::var_exists("HOSTNAME") { std::env::var("HOSTNAME") } else { "" };
+    return host + ":" + to_string(std::process::pid());
+}
+
+/// The holder a statement's `$n` names, as SQL: this process, from where the server sees it.
+fn pg_holder(n: Int) -> String {
+    return "($" + to_string(n) + "::text || '/' || coalesce(host(inet_client_addr()), 'local'))";
+}
+
+/// What a statement gave: its rows as text, how many, or why it failed.
+type PgSaid {
+    text: String = "";
+    n: Int = 0;
+    why: String = "";
+}
+
+/// The store in Postgres.
+locus PgStore {
+    params {
+        place: String = "";
+    }
+
+    fn serves(place: String) -> Bool {
+        return pg_named(place);
+    }
+
+    /// One statement: dial, ask, hang up. `args` are its `$1`… in order, one a line.
+    fn ask(sql: String, a: db::Args, rows: Bool) -> PgSaid {
+        let p = pg_place(self.place);
+        if len(p.why) > 0 {
+            return PgSaid { why: p.why };
+        }
+        let c = pq::PgConn {
+            host: p.host,
+            port: p.port,
+            user: p.user,
+            database: p.database,
+            sslmode: p.sslmode,
+        };
+        let opened = c.open();
+        if !opened.ok {
+            return PgSaid {
+                why: "the store at " + p.host + ":" + to_string(p.port) + " did not answer: "
+                    + opened.err.detail,
+            };
+        }
+        let mut out = PgSaid { };
+        if rows {
+            let r = c.query_params(sql, a);
+            out = if r.ok { PgSaid { text: r.csv, n: r.n } } else { PgSaid { why: r.err.detail } };
+        } else {
+            let r = c.exec_params(sql, a);
+            out = if r.ok { PgSaid { n: r.rows_affected } } else { PgSaid { why: r.err.detail } };
+        }
+        c.close();
+        if len(out.why) > 0 {
+            out.why = "the store refused: " + out.why;
+        }
+        return out;
+    }
+
+    fn space() -> String {
+        return pg_place(self.place).space;
+    }
+
+    /// The tables, made when they are not there.
+    fn ready() -> String {
+        for sql in pg_tables() {
+            let said = self.ask(sql, db::Args { }, false);
+            if len(said.why) > 0 {
+                return said.why;
+            }
+        }
+        return "";
+    }
+
+    fn has(key: String) -> Bool {
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(key);
+        let said = self.ask(
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM wand_kept WHERE space = $1 AND key = $2)"
+                + " OR EXISTS (SELECT 1 FROM wand_lines WHERE space = $1 AND key = $2)",
+            a,
+            true,
+        );
+        return said.n > 0;
+    }
+
+    fn read(key: String) -> String {
+        // one row, one cell: the value as it was written, its line ends with it
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(key);
+        let said = self.ask(
+            "SELECT coalesce((SELECT body FROM wand_kept WHERE space = $1 AND key = $2),"
+                + " (SELECT string_agg(line, E'\\n' ORDER BY seq) || E'\\n' FROM wand_lines"
+                + " WHERE space = $1 AND key = $2), '')",
+            a,
+            true,
+        );
+        return said.text;
+    }
+
+    fn write(key: String, text: String) -> String {
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(key);
+        a.add(text);
+        a.add(pg_me());
+        let said = self.ask(
+            "INSERT INTO wand_kept (space, key, body) SELECT $1, $2, $3 WHERE " + pg_holds(4)
+                + " ON CONFLICT (space, key) DO UPDATE SET body = excluded.body",
+            a,
+            false,
+        );
+        return self.written(said);
+    }
+
+    fn append(key: String, line: String) -> String {
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(key);
+        a.add(line);
+        a.add(pg_me());
+        let said = self.ask(
+            "INSERT INTO wand_lines (space, key, line) SELECT $1, $2, $3 WHERE " + pg_holds(4),
+            a,
+            false,
+        );
+        return self.written(said);
+    }
+
+    /// A write's word: "" when it landed, why the store failed, or that this
+    /// writer holds nothing here any more.
+    fn written(said: PgSaid) -> String {
+        if len(said.why) > 0 {
+            return said.why;
+        }
+        if said.n == 0 {
+            return "this agent holds no id in the store's space `" + self.space()
+                + "` any more: another took its place, and nothing was written";
+        }
+        return "";
+    }
+
+    fn names(dir: String) -> Names {
+        let mut out = Names { };
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(dir + "/");
+        let said = self.ask(
+            "SELECT DISTINCT substr(key, length($2) + 1) FROM (SELECT key FROM wand_kept"
+                + " WHERE space = $1 UNION SELECT key FROM wand_lines WHERE space = $1) k"
+                + " WHERE left(key, length($2)) = $2",
+            a,
+            true,
+        );
+        for name in std::str::lines(said.text) {
+            if len(name) > 0 && !std::str::contains(name, "/") {
+                out.names.push(name) or { break; };
+            }
+        }
+        return out;
+    }
+
+    fn remove(key: String) -> String {
+        for table in "wand_kept wand_lines".split(" ") {
+            let a = db::Args { };
+            a.add(self.space());
+            a.add(key);
+            a.add(pg_me());
+            let said = self.ask(
+                "DELETE FROM " + table + " WHERE space = $1 AND key = $2 AND " + pg_holds(3),
+                a,
+                false,
+            );
+            if len(said.why) > 0 {
+                return said.why;
+            }
+        }
+        return "";
+    }
+
+    /// Take an id for this process: "" when it is held, else who holds it.
+    fn hold(id: String) -> String {
+        let p = pg_place(self.place);
+        let a = db::Args { };
+        a.add(p.space);
+        a.add(id);
+        a.add(pg_me());
+        a.add(to_string(p.ttl_s));
+        let took = self.ask(
+            "INSERT INTO wand_holds (space, id, holder, gen, until) VALUES ($1, $2, "
+                + pg_holder(3) + ", 1, now() + ($4::int * interval '1 second'))"
+                + " ON CONFLICT (space, id) DO UPDATE SET holder = excluded.holder,"
+                + " gen = wand_holds.gen + 1, until = excluded.until"
+                + " WHERE wand_holds.until < now() OR wand_holds.holder = excluded.holder",
+            a,
+            false,
+        );
+        if len(took.why) > 0 {
+            return took.why;
+        }
+        if took.n > 0 {
+            return "";
+        }
+        let b = db::Args { };
+        b.add(p.space);
+        b.add(id);
+        let who = self.ask(
+            "SELECT holder || ' for another ' || greatest(ceil(extract(epoch FROM until - now())), 0)::int"
+                + " || 's' FROM wand_holds WHERE space = $1 AND id = $2",
+            b,
+            true,
+        );
+        return "agent " + id + " is held in the store's space `" + p.space + "` by "
+            + (if len(who.text) > 0 { who.text } else { "another agent" })
+            + ": one agent to an id; start again once its hold has lapsed";
+    }
+
+    /// Keep a hold alive: "" while it is this process's, else that it is lost.
+    fn renew(id: String) -> String {
+        let p = pg_place(self.place);
+        let a = db::Args { };
+        a.add(p.space);
+        a.add(id);
+        a.add(pg_me());
+        a.add(to_string(p.ttl_s));
+        let said = self.ask(
+            "UPDATE wand_holds SET until = now() + ($4::int * interval '1 second')"
+                + " WHERE space = $1 AND id = $2 AND holder = " + pg_holder(3),
+            a,
+            false,
+        );
+        if len(said.why) > 0 {
+            return ""; // the store did not answer: the hold stands until it lapses
+        }
+        if said.n == 0 {
+            return "agent " + id + " was taken by another in the store's space `" + p.space + "`";
+        }
+        return "";
+    }
+
+    /// Let a hold go, if it is this process's.
+    fn let_go(id: String) {
+        let a = db::Args { };
+        a.add(self.space());
+        a.add(id);
+        a.add(pg_me());
+        let _ = self.ask(
+            "DELETE FROM wand_holds WHERE space = $1 AND id = $2 AND holder = " + pg_holder(3),
+            a,
+            false,
+        );
+    }
+}
+
+/// A write's condition, as SQL: the writer `$n` names holds an id in the space `$1`.
+fn pg_holds(n: Int) -> String {
+    return "EXISTS (SELECT 1 FROM wand_holds h WHERE h.space = $1 AND h.holder = " + pg_holder(n)
+        + ")";
+}
+
+/// The tables: values kept whole, logs kept a line at a time, and the holds.
+fn pg_tables() -> [String; 4] {
+    return [
+        "CREATE TABLE IF NOT EXISTS wand_kept (space text NOT NULL, key text NOT NULL, body text NOT NULL, PRIMARY KEY (space, key))",
+        "CREATE TABLE IF NOT EXISTS wand_lines (space text NOT NULL, key text NOT NULL, seq bigserial NOT NULL, line text NOT NULL, PRIMARY KEY (space, key, seq))",
+        "CREATE TABLE IF NOT EXISTS wand_holds (space text NOT NULL, id text NOT NULL, holder text NOT NULL, gen bigint NOT NULL, until timestamptz NOT NULL, PRIMARY KEY (space, id))",
+        "CREATE INDEX IF NOT EXISTS wand_holds_holder ON wand_holds (space, holder)"
+    ];
+}
