@@ -57,7 +57,7 @@ fn host_trees(agents_root: String, here: String) -> bounded[String; 128] {
 
 /// One stored session as its file's last rows say; an empty one when the file does not read.
 fn host_conv(tree: String, id: String) -> HostConv {
-    let text = std::str::trim(read_conversation(tree + "/.wand", id));
+    let text = std::str::trim(read_conversation_on_disk(tree + "/.wand", id));
     if len(text) == 0 {
         return HostConv { };
     }

@@ -94,6 +94,7 @@ locus World {
         }
         self.write_at(self.root + "/vault/test-key", "not-a-real-key");
         std::process::run("chmod\n600\n" + self.root + "/vault/test-key") or discard;
+        lend_vault(self.root + "/vault");
         if !self.empty {
             self.write("main.txt", "one\ntwo\nthree\n");
         }
@@ -608,6 +609,19 @@ fn binary(variable: String, built: String) -> String {
         return std::env::var(variable);
     }
     return repository() + "/" + built;
+}
+
+/// The slots a test's store needs (`WAND_TEST_VAULT`, a vault's directory),
+/// lent into another vault by their files, unread: a test and its agents
+/// each have a vault of their own.
+fn lend_vault(to: String) {
+    if !std::env::var_exists("WAND_TEST_VAULT") || len(to) == 0 {
+        return;
+    }
+    std::process::run(
+        "sh\n-c\nmkdir -p \"$1\" && cp -p \"$0\"/* \"$1\"/\n" + std::env::var("WAND_TEST_VAULT")
+            + "\n" + to,
+    ) or discard;
 }
 
 /// The repository the tests run in.

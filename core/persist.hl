@@ -95,14 +95,33 @@ fn append_row(id: String, row: Row) -> String {
 /// The ids with a file, from the directory's names.
 /// The ids of every session stored under a tree's `.wand`.
 fn stored_conversation_ids(base: String) -> bounded[String; 512] {
+    return session_ids(kept_names(base, "conversations"));
+}
+
+/// The sessions among a store's names: those that are records, in their order.
+fn session_ids(listed: Names) -> bounded[String; 512] {
     let mut out: bounded[String; 512] = [];
-    for name in kept_names(base, "conversations").names {
+    for name in listed.names {
         if !std::str::ends_with(name, ".jsonl") {
             continue;
         }
         out.push(std::str::trim_suffix(name, ".jsonl")) or { break; };
     }
     return sorted_ids(out);
+}
+
+/// The sessions a tree's `.wand` holds as files, whatever store is named: a
+/// screen's own look at the trees of its machine, which asks nothing of a
+/// database.
+fn conversation_ids_on_disk(base: String) -> bounded[String; 512] {
+    let files = FileStore { base: base };
+    return session_ids(files.names("conversations"));
+}
+
+/// A session's record as a file of a tree's `.wand`; "" when there is none.
+fn read_conversation_on_disk(base: String, id: String) -> String {
+    let files = FileStore { base: base };
+    return files.read(conversation_key(id));
 }
 
 /// Ids in numeric order (c2 before c10): the directory lists them in no

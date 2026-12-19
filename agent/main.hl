@@ -582,13 +582,6 @@ fn main() {
         core::release_id(root, id);
         std::process::exit(3);
     }
-    // an agent given its id may be one that worked elsewhere: the tree as it left it
-    if len(l.id) > 0 {
-        let restored = core::restore_checkpoint(core::real_cwd(), id);
-        if len(restored) > 0 {
-            println(restored);
-        }
-    }
     let workspace = core::real_cwd();
     let token = core::fresh_token();
     let token_file = core::agent_dir(root, id) + "/token";

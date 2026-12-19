@@ -323,7 +323,7 @@ locus Wand {
         core::admin_tool_list(self.admin_tools, self.tools);
         if self.offline {
             // a gone agent: its record as it was left, nothing to ask
-            self.record.load_at(self.workspace + "/.wand", true);
+            self.record.load_disk_at(self.workspace + "/.wand", true);
             self.current = if len(self.wanted) > 0 {
                 self.wanted
             } else {
@@ -373,7 +373,7 @@ locus Wand {
         if self.nerves {
             link::Retarget <- link::Target { nerves: true, host: r.host, agent: r.id };
         } else {
-            link::Retarget <- link::Target { url: r.hub, token: token };
+            link::Retarget <- link::Target { url: r.hub, token: token, tree: r.workspace };
         }
         self.say_flash("attaching to " + r.id + "…");
     }
@@ -386,7 +386,7 @@ locus Wand {
         self.agent_down = false;
         self.record.clear();
         if !self.nerves {
-            self.record.load_at(self.workspace + "/.wand", false);
+            self.record.load_disk_at(self.workspace + "/.wand", false);
         }
         if self.stop_when_attached {
             self.stop_when_attached = false;
@@ -479,7 +479,7 @@ locus Wand {
         self.host_convs.clear();
         self.host_order.clear();
         for tree in core::host_trees(self.agents_root, self.workspace) {
-            for id in core::stored_conversation_ids(tree + "/.wand") {
+            for id in core::conversation_ids_on_disk(tree + "/.wand") {
                 let c = core::host_conv(tree, id);
                 if len(c.id) > 0 {
                     self.host_convs.push(c);
@@ -582,8 +582,15 @@ locus Wand {
     }
 
     fn on_removed(w: core::Where) {
-        self.record.clear();
-        self.record.load_at(self.workspace + "/.wand", false);
+        if core::store_is_remote() && !self.nerves && len(self.agent_id) > 0 {
+            // a store this screen does not read: its link says what is left, afresh
+            let r = core::read_record(self.agents_root, self.agent_id);
+            let token = std::str::trim(std::io::fs::read_file(r.token_file) or "");
+            link::Retarget <- link::Target { url: r.hub, token: token, tree: r.workspace };
+        } else {
+            self.record.clear();
+            self.record.load_disk_at(self.workspace + "/.wand", false);
+        }
         if self.current == w.conv {
             self.current = "";
         }
@@ -1129,7 +1136,7 @@ main locus App {
         nerves_host: String = "";
         nerves_agent: String = "";
         link: link::Link = link::Link { url: self.hub_url, token: self.hub_token };
-        sayer: Sayer = Sayer { };
+        sayer: Sayer = Sayer { tree: self.workspace };
         ear: link::NervesEar = link::NervesEar {
             url: self.nerves_url,
             slot: self.nerves_slot,

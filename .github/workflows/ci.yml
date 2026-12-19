@@ -50,16 +50,6 @@ jobs:
     name: end to end
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # a database for the store's tests: it trusts the connection, as the store expects for now
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
@@ -69,15 +59,23 @@ jobs:
         run: hale test ./e2e/harness
         env:
           WAND_E2E_KEEP: "1"
+      - name: A Postgres as a habitat hands one out
+        # a role whose password is in a vault slot, a server verified by a CA
+        run: |
+          sh e2e/store/up.sh /tmp/wand-store | tail -n 1 > /tmp/wand-store/dsn
+          echo "WAND_STORE_DSN=$(cat /tmp/wand-store/dsn)" >> "$GITHUB_ENV"
+          echo "WAND_TEST_VAULT=/tmp/wand-store/vault" >> "$GITHUB_ENV"
       - name: The store in Postgres
-        run: hale test ./core/tests/store_pg_test.hl
-        env:
-          WAND_TEST_PG: postgres://postgres@127.0.0.1:5432/postgres
+        run: WAND_TEST_PG="$WAND_STORE_DSN" hale test ./core/tests/store_pg_test.hl
       - name: An agent moved to another machine
-        run: hale test ./e2e/harness/tests/move_test.hl
+        run: WAND_STORE="$WAND_STORE_DSN&space=e2e-move&ttl=3" hale test ./e2e/harness/tests/move_test.hl
         env:
-          WAND_STORE: postgres://postgres@127.0.0.1:5432/postgres?space=e2e-move&ttl=3
           WAND_CHECKPOINT: /tmp/wand-e2e-move-remote.git
+          WAND_E2E_KEEP: "1"
+      - name: A session picked up on another machine
+        run: HALE_DNA_DATABASE_DSN="$WAND_STORE_DSN" hale test ./e2e/harness/tests/pickup_test.hl
+        env:
+          WAND_CHECKPOINT: /tmp/wand-e2e-pickup-remote.git
           WAND_E2E_KEEP: "1"
       - name: Keep the worlds of a failed run
         if: failure()

@@ -848,45 +848,60 @@ const DESIGN: String = """
     sessions' records, the clocks and the keys. With nothing said it is the
     files under the tree's `.wand/`, and one machine is the whole story.
 
-    `WAND_STORE` names another place:
+    Named a database, the store is Postgres, and the machine keeps nothing an
+    agent needs: the same repository opened on any machine sees the same
+    sessions, with their hats, keys and clocks, and a session begun on one is
+    picked up on another.
 
-        WAND_STORE='postgres://wand@db.internal:5432/agents?space=depot'
+    **Under a habitat nothing is configured.** A heart whose genome declares a
+    `database` is handed `HALE_DNA_DATABASE_DSN` by its habitat, and wand reads
+    it. Anywhere else, name the same thing yourself, in the environment (an
+    `.envrc` in the tree does):
 
-    Then the three live in a Postgres database (tables `wand_kept`, `wand_lines`
-    and `wand_holds`, made at the first start) and the machine keeps nothing an
-    agent needs. `space` names whose state it is, what a tree's `.wand` is to
-    the files: agents given the same space see the same sessions, clocks and
-    keys, wherever they run. An agent started again under its id on another
-    machine (`wand-agent --id <id>`, the same `WAND_STORE`) carries on with its
-    sessions, the keys its hat reads and the clocks it set.
+        WAND_STORE='postgres://<role>@<host>:5432/<database>?sslmode=verify-full&sslrootcert=<ca.pem>&vault=<slot>'
 
+    - **The password is never in it.** `vault` names the vault slot that holds
+      the role's password (`~/.cache/hale/vault/<slot>`, as a gateway's key);
+      it is revealed into the handshake and never held. A machine needs the
+      slot and, for `verify-full`, the CA the server is verified against
+      (`sslrootcert`, percent-encoded as the toolchain writes it).
+    - **Whose state it is: the tree's.** The space is the tree's own name, its
+      origin as git knows it (`github.com/you/project`, the same in every
+      clone) or its directory's name, kept in `.wand/space` once known.
+      `&space=<name>` says otherwise.
     - **One agent to an id, across machines.** An agent takes its id in the
       store when it starts and renews it while it runs. A start under an id
       another holds is refused until that hold lapses (`&ttl=<seconds>`, 30 by
-      default); an agent that ends lets its id go at once.
+      default); an agent that ends lets its id go at once. A person's screen
+      starts an agent with an id of its own each time, so picking a session up
+      elsewhere waits for nothing.
     - **A replaced agent writes nothing.** Every write names its writer, and a
       writer that holds no id in the space is refused. An agent that finds its
       id taken stops.
-    - **No password yet.** The server must trust the connection (a private
-      network). `&sslmode=require` or `verify-full` encrypts it; the default is
-      plain.
     - **What stays on the machine:** the registry, the settings and the vault,
       which are a machine's own, and `.wand/`'s scratch (a call's dump, the
       watches, a check's output).
 
+    The tables are `wand_kept`, `wand_lines` and `wand_holds`, made at the
+    first start. `e2e/store/up.sh` starts a Postgres like the one a habitat
+    hands out (a password in a vault slot, a CA), for the store's tests.
+
     The tree is git's to move, and what is not committed yet is only on the
     machine. `WAND_CHECKPOINT=<git remote>` covers that: at each turn's end the
     tree as it stands (what git would add, so nothing ignored) is written as a
-    commit under the agent's own ref, `refs/wand/<id>`, and pushed to that
-    remote. Nothing of yours moves: not a branch, not the index, not HEAD. An
-    agent started with `--id <id>` in a clone elsewhere fetches the ref and puts
-    the files back as they were; a tree with changes of its own is left alone,
-    and says so. Where the work is sent is the launcher's word, in the
-    environment: no setting names it and no agent changes it.
+    commit under the session's own ref, `refs/wand/<session>`, and pushed to
+    that remote. Nothing of yours moves: not a branch, not the index, not HEAD.
+    When the session is opened in a clone elsewhere, the ref is fetched and the
+    files put back as they were, before a turn of it runs; a tree that has
+    changes of its own is left alone, and says so. Where the work is sent is
+    the launcher's word, in the environment: no setting names it and no agent
+    changes it.
 
-    Together: stop an agent however hard, start `wand-agent --id <id>` in a
-    clone on another machine with the same `WAND_STORE` and `WAND_CHECKPOINT`,
-    and it carries on, the turn that was in flight the only thing lost.
+    Together: with a store and a checkpoint named on both machines, leave a
+    session on one, open it on the other (`wand`, then the session), and it
+    carries on: the record, the hat and what its keys hold, its clocks, the
+    tree. A turn that was cut off runs again when the session is opened soon
+    after (`resume_within`).
 
     ## Status and the organization
 

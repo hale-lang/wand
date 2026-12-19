@@ -15,6 +15,10 @@ fn main() {
     if !core::pg_named(place) {
         return;
     }
+    // this test reads the store too, and has a vault of its own
+    e2e::lend_vault(
+        if std::env::var_exists("HALE_VAULT_DIR") { std::env::var("HALE_VAULT_DIR") } else { "" },
+    );
     let p = core::pg_place(place);
     std::test::assert_eq_str(p.why, "", "the place reads");
     let st = core::PgStore { place: place };
@@ -77,7 +81,7 @@ fn main() {
         let mut there = false;
         while tries < 100 && !there {
             let got = core::ran_within(
-                "git\n--git-dir=" + remote + "\nrev-parse\n-q\n--verify\nrefs/wand/mover",
+                "git\n--git-dir=" + remote + "\nrev-parse\n-q\n--verify\nrefs/wand/" + conv,
                 a.tree,
                 10,
             );
@@ -87,7 +91,7 @@ fn main() {
             }
             tries = tries + 1;
         }
-        std::test::assert(there, "the tree was checkpointed under the agent's ref");
+        std::test::assert(there, "the tree was checkpointed under the session's ref");
     }
 
     // the machine is lost; its hold lapses, and no sooner
@@ -105,13 +109,6 @@ fn main() {
 
     // another machine, another tree, the same id
     let b = e2e::World { name: "box-b", id: "mover", lane: 1, empty: len(remote) > 0 };
-    if len(remote) > 0 {
-        std::test::assert(
-            b.read("notes/plan.txt") == "tables first, then the indexes\n"
-                && b.read("main.txt") == "one\ntwo\nthree\n",
-            "the work nobody committed is in the second tree as the first left it",
-        );
-    }
     let mut t = b.settings(); // its own settings, and its own gateway
     t.queries.push(
         core::Query { name: "mind", key: "mind", refresh: core::Refresh::EveryTurn },
@@ -119,6 +116,19 @@ fn main() {
     b.use_settings(t);
     b.write_at(b.root + "/config/wand/hats/keeper.md", "# What you hold\nYou hold: [{mind}]\n");
     b.take_up(conv);
+    if len(remote) > 0 {
+        // opening the session puts its tree back, before a turn of it runs
+        let mut tries = 0;
+        while tries < 100 && len(b.read("notes/plan.txt")) == 0 {
+            std::time::sleep(100ms);
+            tries = tries + 1;
+        }
+        std::test::assert(
+            b.read("notes/plan.txt") == "tables first, then the indexes\n"
+                && b.read("main.txt") == "one\ntwo\nthree\n",
+            "the work nobody committed is in the second tree as the first left it",
+        );
+    }
     std::test::assert(
         b.load() == 1 && b.record.turn_count(conv) == 1,
         "the session is there, with the turn the first agent ran",

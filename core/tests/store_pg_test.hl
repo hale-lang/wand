@@ -1,5 +1,6 @@
-// The store in Postgres: its place read from a URL, and, against a live
-// database (`WAND_TEST_PG=postgres://user@host:port/database`, skipped
+// The store in Postgres: its place read from a URL, a tree's own name for
+// its space, and, against a live database (`WAND_TEST_PG=<a DSN>`, as
+// `e2e/store/up.sh` prints one, with `WAND_TEST_VAULT` its vault; skipped
 // without it), the same keyed text as the files, an id held by one agent
 // at a time, and a writer that holds nothing refused.
 import ".." as core;
@@ -12,14 +13,30 @@ fn main() {
             && p.database == "agents" && p.space == "depot" && p.ttl_s == 12,
         "a place's parts: " + p.why,
     );
-    std::test::assert(
-        core::pg_place("postgres://wand@h/d").why.contains("names its space"),
-        "a place names its space",
+    let h = core::pg_place(
+        "postgres://heart_7@db.internal:5432/heart_7?sslmode=verify-full&sslrootcert=%2Fetc%2Fhale%2Fca.d%2Fca.pem&vault=postgres-heart_7",
     );
     std::test::assert(
-        core::pg_place("postgres://wand:secret@h/d?space=x").why.contains("no password"),
-        "no password in a place",
+        h.why == "" && h.user == "heart_7" && h.vault == "postgres-heart_7"
+            && h.sslmode == "verify-full" && h.sslrootcert == "/etc/hale/ca.d/ca.pem"
+            && h.space == "" && h.ttl_s == 30,
+        "the DSN a habitat hands a heart reads as it is: " + h.why,
     );
+    std::test::assert(
+        core::pg_place("postgres://wand:secret@h/d?space=x").why.contains("never written"),
+        "a password is never in a place",
+    );
+    // a tree's own name: its origin however it was cloned, with nobody's name or token in it
+    for url in "https://github.com/hale-lang/wand.git git@github.com:hale-lang/wand.git ssh://git@github.com/hale-lang/wand https://someone:token@github.com/hale-lang/wand/".split(
+        " ",
+    ) {
+        std::test::assert_eq_str(
+            core::space_of_origin(url),
+            "github.com/hale-lang/wand",
+            "one name for a repository",
+        );
+    }
+    std::test::assert_eq_str(core::space_of_origin(""), "", "no origin, no name from it");
     std::test::assert(
         len(core::pg_place("postgres://h/d?space=x").why) > 0
             && len(core::pg_place("postgres://u@h/d?space=x&mode=y").why) > 0,
@@ -28,10 +45,18 @@ fn main() {
     if !std::env::var_exists("WAND_TEST_PG") {
         return;
     }
+    // a test has a vault of its own: the database's slot is lent into it, by its files
+    if std::env::var_exists("WAND_TEST_VAULT") {
+        std::process::run(
+            "sh\n-c\nmkdir -p \"$HALE_VAULT_DIR\" && cp -p \"$WAND_TEST_VAULT\"/* \"$HALE_VAULT_DIR\"/",
+        ) or discard;
+    }
 
     let space = "test-" + to_string(std::process::pid()) + "-"
         + to_string(std::time::unix(std::time::current()));
-    let place = std::env::var("WAND_TEST_PG") + "?space=" + space + "&ttl=30";
+    let given = std::env::var("WAND_TEST_PG");
+    let place = given + (if given.contains("?") { "&" } else { "?" }) + "space=" + space
+        + "&ttl=30";
     let st = core::PgStore { place: place };
     std::test::assert_eq_str(st.ready(), "", "the tables are made");
     std::test::assert_eq_str(st.ready(), "", "and made again, the same");

@@ -83,9 +83,10 @@ fn stock_flags() -> String {
         + "  -V, --version            which build this is\n\n"
         + "environment:\n"
         + "  WAND_STORE               where sessions, clocks and keys are kept: unset, the files under\n"
-        + "                           .wand; postgres://user@host:port/db?space=name, a database\n"
+        + "                           .wand; a Postgres DSN, postgres://role@host/db?vault=<slot>…\n"
+        + "  HALE_DNA_DATABASE_DSN    the same, as a habitat hands it to a heart; read when WAND_STORE is unset\n"
         + "  WAND_CHECKPOINT          a git remote the tree is checkpointed to at each turn's end,\n"
-        + "                           under refs/wand/<id>\n"
+        + "                           under refs/wand/<session>\n"
         + "  WAND_AGENTS_DIR          where agents register";
 }
 

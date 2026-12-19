@@ -65,6 +65,8 @@ locus Session {
         chart_said: Bool = false;
         /// Why the last checkpoint of the tree failed, said once; "" while they succeed.
         checkpoint_why: String = "";
+        /// The sessions whose tree this agent has looked to restore: once each.
+        restored: bounded[String; 64];
         statuses: Statuses = Statuses {
             agent: self.agent,
             parent: self.parent_agent,
@@ -545,15 +547,15 @@ locus Session {
 
     /// The tree checkpointed as a turn ends, off the loop: where the launcher
     /// named a remote (`WAND_CHECKPOINT`), the tree as it stands goes under
-    /// this agent's ref there, so what is not committed yet is not only here.
+    /// the session's ref there, so what is not committed yet is not only here.
     fn checkpoint(conv: String, turn: Int) {
         let remote = core::checkpoint_remote();
         if len(remote) == 0 {
             return;
         }
-        if !core::checkpoint_id_ok(self.agent) {
+        if !core::checkpoint_id_ok(conv) {
             self.checkpoint_said(
-                "no checkpoint: the agent's id `" + self.agent + "` cannot name a git ref",
+                "no checkpoint: the session's id `" + conv + "` cannot name a git ref",
             );
             return;
         }
@@ -561,8 +563,8 @@ locus Session {
             name: "checkpoint-" + conv,
             command: core::checkpoint_script(
                 remote,
-                self.agent,
-                "wand checkpoint: " + self.agent + ", " + conv + " turn " + to_string(turn),
+                conv,
+                "wand checkpoint: " + conv + " turn " + to_string(turn),
             ),
             root: self.root,
             out: core::wand_dir() + "/checkpoint.out",
@@ -864,8 +866,28 @@ locus Session {
             return;
         }
         self.current = id;
+        self.restore_tree(id);
         resume_if_needed(self, id);
         core::Opened <- core::Where { conv: self.current };
+    }
+
+    /// A session opened where it has not been before: its tree put as it
+    /// left it, from its checkpoint, before a turn of it runs again. Once a
+    /// session for this agent; a tree with changes of its own is left alone.
+    fn restore_tree(id: String) {
+        if len(core::checkpoint_remote()) == 0 || self.record.turn_count(id) == 0 {
+            return;
+        }
+        for seen in self.restored {
+            if seen == id {
+                return;
+            }
+        }
+        self.restored.push(id) or discard;
+        let said = core::restore_checkpoint(self.root, id);
+        if len(said) > 0 {
+            self.plan_event(id, "checkpoint", said);
+        }
     }
 
     fn bump_turns(id: String) {

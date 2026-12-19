@@ -2,14 +2,21 @@
 // in three tables, so the machine an agent runs on keeps nothing an agent
 // cannot lose.
 //
-//     WAND_STORE=postgres://<user>@<host>:<port>/<database>?space=<name>
+//     WAND_STORE=postgres://<role>@<host>:<port>/<database>?sslmode=verify-full&sslrootcert=<ca.pem>&vault=<slot>
 //
-// `space` names whose state it is: what a tree's `.wand` is to the files.
-// Two agents given the same space see the same sessions, clocks and keys,
-// wherever they run. No password is sent yet: the server trusts the
-// connection (a private network), until the credential is a vault slot.
-// `&sslmode=require` or `verify-full` encrypts it; `&ttl=<seconds>` is how
-// long a hold lasts without a renewal (30).
+// It is the DSN an organism's habitat hands a heart that declares a
+// database (`HALE_DNA_DATABASE_DSN`), which is read when `WAND_STORE` is
+// not set: under a habitat nothing is configured. A password is never in
+// the place: `vault` names the vault slot that holds it, revealed into the
+// handshake and never held. `sslrootcert` is the CA the server is verified
+// against under `sslmode=verify-full`. `&ttl=<seconds>` is how long a hold
+// lasts without a renewal (30).
+//
+// Whose state it is, the space, is what a tree's `.wand` is to the files.
+// Unless the place says (`&space=<name>`), it is the tree's own name: its
+// origin as git knows it, the same in every clone on every machine, or its
+// directory's name. So the same repository opened anywhere sees the same
+// sessions, clocks and keys.
 //
 // One agent to an id here too, by a hold with an expiry: an agent takes its
 // id when it starts and renews it while it runs; another may take the id
@@ -29,7 +36,12 @@ type PgPlace {
     port: Int = 5432;
     user: String = "";
     database: String = "";
+    /// Whose state it is; "" takes the tree's own name (tree_space).
     space: String = "";
+    /// The vault slot holding the role's password; "" sends none (a server that trusts the connection).
+    vault: String = "";
+    /// The CA the server is verified against under `verify-full`; "" is the system's trust store.
+    sslrootcert: String = "";
     /// How long a hold lasts without a renewal, in seconds (`ttl`).
     ttl_s: Int = 30;
     /// `sslmode`: `disable` (plain, the default, for a private network), `require`
@@ -46,7 +58,7 @@ fn pg_named(place: String) -> Bool {
 
 /// A place's parts: `postgres://user@host:port/database?space=name&ttl=30`.
 fn pg_place(place: String) -> PgPlace {
-    let shape = "a Postgres store is postgres://<user>@<host>:<port>/<database>?space=<name>";
+    let shape = "a Postgres store is postgres://<role>@<host>:<port>/<database>, with ?vault=<slot> for its password";
     if !pg_named(place) {
         return PgPlace { why: shape };
     }
@@ -67,21 +79,24 @@ fn pg_place(place: String) -> PgPlace {
             p.space = v;
         } else if k == "ttl" {
             p.ttl_s = std::str::parse_int(v) or 0;
+        } else if k == "vault" {
+            p.vault = v;
+        } else if k == "sslrootcert" {
+            p.sslrootcert = std::url::decode(v); // written percent-encoded, as the toolchain writes it
         } else if k == "sslmode" {
             p.sslmode = v;
             if v != "disable" && v != "require" && v != "verify-full" {
                 p.why = "sslmode is disable, require or verify-full";
             }
         } else if len(k) > 0 {
-            p.why = "a Postgres store takes space, ttl and sslmode; not `" + k + "`";
+            p.why = "a Postgres store takes sslmode, sslrootcert, vault, space and ttl; not `" + k
+                + "`";
         }
     }
     if std::str::contains(user, ":") {
-        p.why = "a Postgres store sends no password yet: name only the user";
+        p.why = "a password is never written in a store's place: name the vault slot that holds it (&vault=<slot>)";
     } else if len(p.user) == 0 || len(p.host) == 0 || len(p.database) == 0 || p.port <= 0 {
         p.why = shape;
-    } else if len(p.space) == 0 {
-        p.why = "a Postgres store names its space (`?space=<name>`): whose state it is";
     } else if p.ttl_s < 2 || p.ttl_s > 3600 {
         p.why = "a hold lasts between 2 seconds and an hour (`ttl`)";
     }
@@ -111,6 +126,8 @@ type PgSaid {
 locus PgStore {
     params {
         place: String = "";
+        /// The tree's `.wand`, for the space a place does not name.
+        base: String = ".wand";
     }
 
     fn serves(place: String) -> Bool {
@@ -129,6 +146,8 @@ locus PgStore {
             user: p.user,
             database: p.database,
             sslmode: p.sslmode,
+            vault: p.vault,
+            tls_options: std::io::tls::Options { min_version: "1.2", ca_file: p.sslrootcert },
         };
         let opened = c.open();
         if !opened.ok {
@@ -153,7 +172,8 @@ locus PgStore {
     }
 
     fn space() -> String {
-        return pg_place(self.place).space;
+        let named = pg_place(self.place).space;
+        return if len(named) > 0 { named } else { tree_space(self.base) };
     }
 
     /// The tables, made when they are not there.
@@ -279,7 +299,7 @@ locus PgStore {
     fn hold(id: String) -> String {
         let p = pg_place(self.place);
         let a = db::Args { };
-        a.add(p.space);
+        a.add(self.space());
         a.add(id);
         a.add(pg_me());
         a.add(to_string(p.ttl_s));
@@ -299,7 +319,7 @@ locus PgStore {
             return "";
         }
         let b = db::Args { };
-        b.add(p.space);
+        b.add(self.space());
         b.add(id);
         let who = self.ask(
             "SELECT holder || ' for another ' || greatest(ceil(extract(epoch FROM until - now())), 0)::int"
@@ -307,7 +327,7 @@ locus PgStore {
             b,
             true,
         );
-        return "agent " + id + " is held in the store's space `" + p.space + "` by "
+        return "agent " + id + " is held in the store's space `" + self.space() + "` by "
             + (if len(who.text) > 0 { who.text } else { "another agent" })
             + ": one agent to an id; start again once its hold has lapsed";
     }
@@ -316,7 +336,7 @@ locus PgStore {
     fn renew(id: String) -> String {
         let p = pg_place(self.place);
         let a = db::Args { };
-        a.add(p.space);
+        a.add(self.space());
         a.add(id);
         a.add(pg_me());
         a.add(to_string(p.ttl_s));
@@ -330,7 +350,8 @@ locus PgStore {
             return ""; // the store did not answer: the hold stands until it lapses
         }
         if said.n == 0 {
-            return "agent " + id + " was taken by another in the store's space `" + p.space + "`";
+            return "agent " + id + " was taken by another in the store's space `" + self.space()
+                + "`";
         }
         return "";
     }
@@ -363,4 +384,65 @@ fn pg_tables() -> [String; 4] {
         "CREATE TABLE IF NOT EXISTS wand_holds (space text NOT NULL, id text NOT NULL, holder text NOT NULL, gen bigint NOT NULL, until timestamptz NOT NULL, PRIMARY KEY (space, id))",
         "CREATE INDEX IF NOT EXISTS wand_holds_holder ON wand_holds (space, holder)"
     ];
+}
+
+/// A tree's own name, for a place that names no space: what `.wand/space`
+/// says once it is known, else the tree's origin as git has it (the same
+/// in every clone), else its directory's name. It is written beside the
+/// tree's scratch the first time, so git is asked once.
+fn tree_space(base: String) -> String {
+    let kept = std::str::trim(std::io::fs::read_file(base + "/space") or "");
+    if len(kept) > 0 {
+        return kept;
+    }
+    let tree = if base == ".wand" {
+        "."
+    } else {
+        std::str::trim_suffix(std::str::trim_suffix(base, ".wand"), "/")
+    };
+    // plain subprocesses, not the hands: the registrar comes this way as an agent ends
+    let mut named = space_of_origin(
+        printed("git\n-C\n" + tree + "\nconfig\n--get\nremote.origin.url"),
+    );
+    if len(named) == 0 {
+        named = printed("sh\n-c\nbasename \"$(cd \"$0\" && pwd -P)\"\n" + tree);
+    }
+    if len(named) == 0 {
+        named = "tree";
+    }
+    if std::io::fs::file_exists(base) {
+        std::io::fs::write_file(base + "/space", named + "\n") or discard;
+    }
+    return named;
+}
+
+/// What a command printed when it ended well, trimmed; "" otherwise.
+fn printed(argv: String) -> String {
+    let out = std::process::run(argv) or { return ""; };
+    return if out.code == 0 { std::str::trim(out.stdout) } else { "" };
+}
+
+/// A git origin as a name: its host and path, with no scheme, no user or
+/// token, and no `.git`: `github.com/hale-lang/wand` however it was cloned.
+fn space_of_origin(url: String) -> String {
+    let mut u = std::str::trim(url);
+    if len(u) == 0 {
+        return "";
+    }
+    let (_, after) = std::str::cut(u, "://") or { ("", u) };
+    u = after;
+    // whoever it was cloned as is not part of what it is
+    let slash = std::str::index_of(u, "/");
+    let at = std::str::index_of(u, "@");
+    if at >= 0 && (slash < 0 || at < slash) {
+        u = u[(at + 1)..len(u)];
+    }
+    // `host:path`, as ssh writes it, is `host/path`
+    let colon = std::str::index_of(u, ":");
+    let first = std::str::index_of(u, "/");
+    if colon >= 0 && (first < 0 || colon < first) {
+        u = u[0..colon] + "/" + u[(colon + 1)..len(u)];
+    }
+    u = std::str::trim_suffix(std::str::trim_suffix(u, "/"), ".git");
+    return std::str::trim_suffix(u, "/");
 }
