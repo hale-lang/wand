@@ -597,7 +597,7 @@ const KB_JSON: String = """
      {
       "topic": "module/loop/turns.hl",
       "title": "module loop/turns.hl",
-      "text": "A session's turns: a prompt begun as a turn, the call that answers it\nstreamed into its exit, the rounds of its tool loop, and the end that\nsettles it. The queue of prompts sent while one runs, and stopping one.\n\nDeclares: addressed, make_turn, turn_running, stop_turn, cancel_turn, enqueue, send_queued, begin_turn, history_main, earliest_kept, turn_is_admin, role_target, is_bare_session, start_answer, ask_thread, turn_thread, call_label, step_tag, on_round, show_progress, settle_rounds, on_turn_delta, heard_from, close_call, close_turn, after_turn, add_reasoning, close_reasoning, end_turn, conversation_history"
+      "text": "A session's turns: a prompt begun as a turn, the call that answers it\nstreamed into its exit, the rounds of its tool loop, and the end that\nsettles it. The queue of prompts sent while one runs, and stopping one.\n\nDeclares: addressed, make_turn, turn_running, stop_turn, cancel_turn, enqueue, send_queued, begin_turn, history_main, beside, earliest_kept, turn_is_admin, role_target, is_bare_session, start_answer, ask_thread, turn_thread, call_label, step_tag, on_round, show_progress, settle_rounds, on_turn_delta, heard_from, close_call, close_turn, after_turn, add_reasoning, close_reasoning, end_turn, conversation_history"
      },
      {
       "topic": "module/loop/wakes.hl",

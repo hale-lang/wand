@@ -206,7 +206,7 @@ fn history_main(session: Session, id: String, upto: Int) -> bounded[model::Turn;
         if turn_is_admin(session, id, e.turn) {
             continue;
         }
-        if e.kind == core::EventKind::Entry {
+        if e.kind == core::EventKind::Entry && !beside(session, id, e.turn, upto) {
             out.push(model::Turn { role: "user", content: e.detail }) or { break; };
         }
         if e.kind == core::EventKind::Exit && e.status == "done" {
@@ -214,6 +214,18 @@ fn history_main(session: Session, id: String, upto: Int) -> bounded[model::Turn;
         }
     }
     return out;
+}
+
+/// Whether a turn is running beside the one a history is built for: a
+/// sibling of a stage whose members run at once. Its brief is its own
+/// thread's and nobody has answered it yet; in another member's request it
+/// would read as a second instruction. It joins the history once it settles.
+fn beside(session: Session, id: String, turn: Int, upto: Int) -> Bool {
+    if turn == upto {
+        return false;
+    }
+    let t = session.record.turns.get(session.record.turn_index(id, turn)) or core::Turn { };
+    return t.state == core::TurnState::Running;
 }
 
 /// The first turn a request can hold: the newest turns are kept, and when
@@ -815,7 +827,7 @@ fn conversation_history(session: Session, id: String, upto: Int) -> bounded[mode
         if e.conv != id || e.turn > upto || e.turn <= c.compacted || e.turn < from {
             continue;
         }
-        if e.kind == core::EventKind::Entry {
+        if e.kind == core::EventKind::Entry && !beside(session, id, e.turn, upto) {
             out.push(model::Turn { role: "user", content: e.detail }) or { break; };
         }
         if e.kind == core::EventKind::Exit && e.status == "done" {

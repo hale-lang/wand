@@ -1,0 +1,62 @@
+// Two members of one stage run at once. Each is told the conversation that
+// was settled before the stage and its own brief: never the brief of the
+// sibling still running beside it, which nobody has answered yet and which
+// would read as an instruction of its own.
+import ".." as e2e;
+import "../../../core" as core;
+
+const STEP: String = "performing one step of a plan";
+
+/// The first request the gateway was sent that holds `text`; "" when none does.
+fn first_with(w: e2e::World, text: String) -> String {
+    let dir = w.root + "/gateway/requests";
+    let n = std::io::fs::list_dir_count(dir) or 0;
+    let mut i = 1;
+    while i <= n {
+        let body = std::io::fs::read_file(dir + "/" + to_string(i) + ".json") or "";
+        if body.contains(text) {
+            return body;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn main() {
+    let w = e2e::World { name: "parallel" };
+    let mut s = w.settings();
+    s.flows.push(
+        core::Flow {
+            name: "pair",
+            text: "Alpha @{main} work: paint the north wall green | Beta @{main} work: paint the south wall blue",
+        },
+    ) or discard;
+    s.parallel = 2;
+    w.use_settings(s);
+    let _ = w.new_session();
+    // something settled before the stage, which both members should see
+    w.script(e2e::say("which paint", "Use the matte paint."));
+    let _ = w.prompt("which paint do we use");
+    w.command("flow use pair");
+    w.script(
+        e2e::call(STEP, 2, "Work__done", r#"{"summary":"painted"}"#) + e2e::say("", "{}"),
+    );
+    w.command("goal paint both walls");
+    let _ = w.settle();
+    std::test::assert_eq_str(w.steps(), "done done", "both members settled: " + w.steps());
+
+    // a member's brief reaches it as an entry, `<step>: <brief>` (the plan, in every
+    // member's own instructions, words it otherwise); its own request is the first to hold it
+    let alpha = first_with(w, "Alpha: paint the north wall green");
+    let beta = first_with(w, "Beta: paint the south wall blue");
+    std::test::assert(len(alpha) > 0 && len(beta) > 0, "each member was asked with its own brief");
+    std::test::assert(
+        !beta.contains("Alpha: paint the north wall green")
+            && !alpha.contains("Beta: paint the south wall blue"),
+        "and neither was given the other's unanswered brief",
+    );
+    std::test::assert(
+        alpha.contains("Use the matte paint.") && beta.contains("Use the matte paint."),
+        "both hold what was settled before the stage",
+    );
+}
