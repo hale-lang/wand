@@ -282,7 +282,7 @@ locus Shells {
             out = r.content;
         } else {
             let stop = hands::stop_file(a.root, a.name);
-            let ran = hands::run_command(a.command, a.root, a.limit_s * 1s, stop) or {
+            let ran = hands::run_command(a.command, a.root, a.limit_s * 1s, stop, a.wall) or {
                 std::io::fs::unlink(stop) or discard;
                 write_check(a.out, false, "(" + err.reason + ")");
                 return;
@@ -307,7 +307,7 @@ locus Shells {
             std::io::fs::unlink(stop) or discard;
             return;
         }
-        let ran = hands::run_command(a.command, a.root, a.limit_s * 1s, stop) or {
+        let ran = hands::run_command(a.command, a.root, a.limit_s * 1s, stop, a.wall) or {
             std::io::fs::unlink(stop) or discard;
             if err.kind != "cancelled" {
                 std::io::fs::write_file(a.out, "(" + err.reason + ")") or discard;
@@ -391,6 +391,7 @@ locus Worker {
             web_deny: a.web_deny,
             read_roots: a.read_roots,
             cancels: cancel + "\n" + stop,
+            wall: a.wall,
         };
         self.open = open_array(a.messages);
         let mut round = 0;

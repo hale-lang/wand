@@ -94,12 +94,18 @@ locus Hands {
         /// Files whose presence stops the command a hand is running, one a line:
         /// the turn's cancel, and the stop a person (or a driving agent) asks for.
         cancels: String = "";
+        /// What confines what a thread has the hands run (sandbox.hl).
+        wall: Wall = Wall { };
         files: Files = Files { root: self.root, read_roots: self.read_roots };
-        toolchain: Toolchain = Toolchain { root: self.root, cancels: self.cancels };
+        toolchain: Toolchain = Toolchain {
+            root: self.root,
+            cancels: self.cancels,
+            wall: self.wall,
+        };
         web: Web = Web { root: self.root, deny: self.web_deny };
         sources: Sources = Sources { root: self.root };
-        ops: Ops = Ops { root: self.root, cancels: self.cancels };
-        git: Git = Git { root: self.root, cancels: self.cancels };
+        ops: Ops = Ops { root: self.root, cancels: self.cancels, wall: self.wall };
+        git: Git = Git { root: self.root, cancels: self.cancels, wall: self.wall };
         work: Work = Work { };
         status: Status = Status { };
         clock: Clock = Clock { };

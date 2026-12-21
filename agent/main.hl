@@ -394,6 +394,10 @@ fn main() {
     let mcp_port = core::free_port_after(port + 1);
     let door = if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" };
     let now = core::clock();
+    // whether what a thread has the hands run is confined here: asked once, said
+    // on the first line and in the record. Asked for and not to be had, the
+    // hands that would run something refuse; nothing runs unconfined instead
+    let sandbox = core::sandbox_state(sp.settings, workspace);
     let record = core::AgentRecord {
         id: id,
         host: core::host_short(),
@@ -411,6 +415,7 @@ fn main() {
         identity: l.identity,
         operating: core::operating_word(core::upstream()),
         upstream: core::upstream_shown(core::upstream()),
+        sandbox: sandbox,
         parent: if len(l.parent) > 0 { l.parent } else { "person" },
         started: now,
         changed: now,
@@ -428,6 +433,8 @@ fn main() {
         core::VERSION,
         " · ",
         core::billboard(core::upstream()),
+        " · sandbox ",
+        sandbox,
     );
     Agent {
         addr: "127.0.0.1:" + to_string(port),

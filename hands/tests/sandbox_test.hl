@@ -1,0 +1,136 @@
+// The wall around what the hands run: what its profile says, and, where
+// this machine can make one, what a command behind it can and cannot do.
+import ".." as hands;
+
+/// A place of the test's own that is not under the temp directory, which a
+/// wall leaves open: beside where the test runs, under a name git ignores.
+fn scratch() -> String {
+    let here = std::process::run("pwd\n-P") or { return "/tmp/wand-wall-test"; };
+    let root = std::str::trim(here.stdout) + "/.wand-wall-test-" + to_string(std::process::pid());
+    std::process::run("rm\n-rf\n" + root) or discard;
+    std::process::run(
+        "mkdir\n-p\n" + root + "/tree/.wand\n" + root + "/beside\n" + root + "/closed",
+    ) or discard;
+    std::io::fs::write_file(root + "/closed/key", "not for a child") or discard;
+    return root;
+}
+
+/// What a command behind the wall printed, with its exit as the last line.
+fn behind(w: hands::Wall, tree: String, command: String) -> String {
+    let out = hands::run_command(command, tree, 20s, "", w) or { return "refused: " + err.reason; };
+    return out.stdout + out.stderr + "\nexit " + to_string(out.code);
+}
+
+fn main() {
+    // off, a command is run as it was written
+    std::test::assert_eq_str(
+        hands::walled("sh\n-c\ntrue", "/x", hands::Wall { }) or "failed",
+        "sh\n-c\ntrue",
+        "with no wall the words are unchanged",
+    );
+
+    // the profile for macOS: one line, the tree open, its record and the closed places shut
+    let w = hands::Wall { on: true, secrets: "/vault/here\n/agents/there" };
+    let p = hands::seatbelt_profile(w, "/tmp/t", "/private/tmp/t");
+    std::test::assert(!p.contains("\n"), "the profile is one word of a command line");
+    std::test::assert(
+        p.contains("(deny network*)") && p.contains("(remote ip \"localhost:*\")"),
+        "no network but this machine's own",
+    );
+    std::test::assert(
+        p.contains("(deny file-write* (subpath \"/\"))")
+            && p.contains("(allow file-write* (subpath \"/tmp/t\")(subpath \"/private/tmp/t\")"),
+        "writes nowhere but the tree, named both ways",
+    );
+    std::test::assert(
+        p.contains("(deny file-write* (subpath \"/tmp/t/.wand\")"),
+        "and not the tree's record",
+    );
+    std::test::assert(
+        p.contains("(deny file-read* file-write* ") && p.contains("(subpath \"/vault/here\")")
+            && p.contains("(subpath \"/agents/there\")") && p.contains("/.ssh\")"),
+        "the harness's closed places and the home's are shut to reading too",
+    );
+    let open = hands::seatbelt_profile(hands::Wall { on: true, net: true }, "/t", "/t");
+    std::test::assert(
+        !open.contains("network"),
+        "with the network left open nothing is said of it",
+    );
+
+    // bubblewrap's words: the machine read-only, the tree bound to write, the network unshared
+    let b = hands::bwrap_words("/usr/bin/bwrap", w, "/work/tree");
+    std::test::assert(
+        b.starts_with("/usr/bin/bwrap\n--die-with-parent\n--ro-bind\n/\n/\n")
+            && b.contains("\n--bind\n/work/tree\n/work/tree")
+            && b.contains("\n--unshare-net")
+            && b.ends_with("\n--chdir\n/work/tree\n--"),
+        "bubblewrap's words: " + b,
+    );
+
+    // a wall that stands: what a command behind it can do
+    if len(hands::wall_tool()) == 0 {
+        std::test::assert(
+            hands::wall_state(hands::Wall { on: true }, "/tmp").starts_with("unavailable"),
+            "with nothing to make it, a wall asked for is unavailable",
+        );
+        return;
+    }
+    let root = scratch();
+    let tree = root + "/tree";
+    let wall = hands::Wall { on: true, secrets: root + "/closed" };
+    let state = hands::wall_state(wall, tree);
+    if state != "on" {
+        // a machine that has the program and may not use it: said, never passed over
+        std::test::assert(
+            state.starts_with("unavailable: "),
+            "the wall says why it does not stand: " + state,
+        );
+        std::process::run("rm\n-rf\n" + root) or discard;
+        return;
+    }
+    std::test::assert_eq_str(hands::wall_state(hands::Wall { }, tree), "off", "off is off");
+
+    let inside = behind(wall, tree, "echo made > made.txt && cat made.txt");
+    std::test::assert(
+        inside.contains("made") && inside.ends_with("exit 0"),
+        "it writes in the tree: " + inside,
+    );
+    let beside = behind(wall, tree, "echo x > ../beside/x.txt");
+    std::test::assert(
+        !beside.ends_with("exit 0") && !std::io::fs::file_exists(root + "/beside/x.txt"),
+        "not beside it: " + beside,
+    );
+    let record = behind(wall, tree, "echo x > .wand/x");
+    std::test::assert(
+        !record.ends_with("exit 0") && !std::io::fs::file_exists(tree + "/.wand/x"),
+        "not in the tree's record: " + record,
+    );
+    let secret = behind(wall, tree, "cat ../closed/key");
+    std::test::assert(
+        !secret.contains("not for a child") && !secret.ends_with("exit 0"),
+        "a closed place is not read: " + secret,
+    );
+    let many = behind(wall, tree, "echo one > a.txt\necho two >> a.txt\ncat a.txt");
+    std::test::assert(
+        many.contains("one\ntwo") && many.ends_with("exit 0"),
+        "a command of many lines runs behind it: " + many,
+    );
+    let reads = behind(wall, tree, "ls / > /dev/null && cat ../beside/../tree/made.txt");
+    std::test::assert(
+        reads.ends_with("exit 0"),
+        "the rest of the machine is read as before: " + reads,
+    );
+
+    // a hand says what a command may have met
+    let ops = hands::Ops { root: tree, wall: wall };
+    let met = ops.exec(
+        hands::OpsReq { command: "echo x > ../beside/y.txt", intent: "try", timeout: 10 },
+    ) or {
+        hands::RunOut { output: "refused: " + err.reason }
+    };
+    std::test::assert(
+        met.code != 0 && met.output.contains("the sandbox holds a command to the working tree"),
+        "a failed command's output says the wall may be why: " + met.output,
+    );
+    std::process::run("rm\n-rf\n" + root) or discard;
+}

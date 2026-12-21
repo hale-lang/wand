@@ -381,6 +381,7 @@ fn ask_thread(session: Session,
         },
         auto: session.settings.approve,
         read_roots: session.settings.read_roots,
+        wall: core::wall(session.settings),
         web_deny: core::tool_option(session.settings, "Web::fetch", "deny"),
         root: session.root,
         guard_model: if is_bare_session(session, id) {

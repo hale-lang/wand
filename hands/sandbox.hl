@@ -1,0 +1,229 @@
+// The wall around what the hands run for a thread: a shell command, a
+// watch, the tree's own toolchain, a commit and its hooks. What such a
+// process may touch is held by the kernel, not read off the command: it
+// writes to the tree, the temp directory and the home's caches and nowhere
+// else, never to the tree's `.wand/` (the record has one writer, and it is
+// not a child process), reads no place a secret lives, and reaches no host
+// but this one. On macOS the wall is `sandbox-exec`; on Linux, bubblewrap.
+// A wall that is asked for and cannot be made is a refusal: nothing runs
+// unconfined in its place.
+
+/// How a command a thread asked for is confined.
+type Wall {
+    /// Whether it is confined at all.
+    on: Bool = false;
+    /// Whether the network beyond this machine is left open to it.
+    net: Bool = false;
+    /// Places it may neither read nor write, beyond the ones every home
+    /// has: the harness's own (its vault, its registry of bearers), one a line.
+    secrets: String = "";
+}
+
+/// Under a home, where secrets live: read by nothing the hands run.
+const HOME_SECRETS: String = ".ssh\n.aws\n.gnupg\n.netrc\n.config/gh\n.docker\n.kube\nLibrary/Keychains";
+
+/// What a refused hand says when the wall is on and cannot be made.
+const NO_WALL: String = "the sandbox is on and cannot be made on this machine (no sandbox-exec, no bwrap): "
+    + "install bubblewrap (or name it with WAND_SANDBOX_TOOL), or set `sandbox` off; nothing runs unconfined in its place";
+
+/// What a bubblewrap that may not run is most often missing: Ubuntu 24.04
+/// and later keep user namespaces from programs with no AppArmor profile.
+const USERNS_HINT: String = " (bubblewrap needs unprivileged user namespaces: on Ubuntu 24.04 and later, "
+    + "`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, or an AppArmor profile that allows bwrap `userns`; "
+    + "or set `sandbox` off)";
+
+/// The program that makes the wall here, "" when there is none:
+/// `sandbox-exec` or `bwrap` in the places a system keeps them, or the one
+/// `WAND_SANDBOX_TOOL` names (a full path) where it is kept elsewhere.
+fn wall_tool() -> String {
+    if std::env::var_exists("WAND_SANDBOX_TOOL") {
+        let named = std::str::trim(std::env::var("WAND_SANDBOX_TOOL"));
+        return if std::io::fs::file_exists(named) { named } else { "" };
+    }
+    for p in std::str::lines(
+        "/usr/bin/sandbox-exec\n/usr/bin/bwrap\n/bin/bwrap\n/usr/local/bin/bwrap",
+    ) {
+        if std::io::fs::file_exists(p) {
+            return p;
+        }
+    }
+    return "";
+}
+
+/// A directory as the kernel names it, links followed; the path given when it cannot be asked.
+fn real_dir(path: String) -> String {
+    let out = std::process::run("sh\n-c\ncd \"$0\" 2>/dev/null && pwd -P\n" + path) or {
+        return path;
+    };
+    let real = std::str::trim(out.stdout);
+    return if out.code == 0 && len(real) > 0 { real } else { path };
+}
+
+/// Every place the wall keeps closed, one a line: the home's, then the harness's own.
+fn wall_secrets(w: Wall) -> String {
+    let home = if std::env::var_exists("HOME") { std::env::var("HOME") } else { "" };
+    let mut out = std::str::builder_new();
+    if len(home) > 0 {
+        for rel in std::str::lines(HOME_SECRETS) {
+            out = std::str::builder_append(out, home + "/" + rel + "\n");
+        }
+    }
+    for s in std::str::lines(w.secrets) {
+        if len(std::str::trim(s)) > 0 {
+            out = std::str::builder_append(out, std::str::trim(s) + "\n");
+        }
+    }
+    return std::str::builder_finish(out);
+}
+
+/// A path as a sandbox profile writes it: quoted.
+fn sb_path(path: String) -> String {
+    return "\"" + std::str::replace(std::str::replace(path, "\\", "\\\\"), "\"", "\\\"") + "\"";
+}
+
+/// `(subpath …)` for a path, and for where macOS really keeps it when it is
+/// one of the links at the root (`/tmp`, `/var`, `/etc`).
+fn sb_sub(path: String) -> String {
+    let p = std::str::trim_suffix(path, "/");
+    if len(p) == 0 {
+        return "";
+    }
+    let linked = std::str::starts_with(p, "/tmp") || std::str::starts_with(p, "/var")
+        || std::str::starts_with(p, "/etc");
+    return "(subpath " + sb_path(p) + ")"
+        + (if linked { "(subpath " + sb_path("/private" + p) + ")" } else { "" });
+}
+
+/// The profile `sandbox-exec` holds a command to, on one line: `tree` is
+/// the working tree as it was named, `real` as the kernel names it.
+// @unbounded: a line per closed place, a dozen or so
+@unbounded
+fn seatbelt_profile(w: Wall, tree: String, real: String) -> String {
+    let home = if std::env::var_exists("HOME") { std::env::var("HOME") } else { "" };
+    let tmp = if std::env::var_exists("TMPDIR") { std::env::var("TMPDIR") } else { "" };
+    let mut closed = std::str::builder_new();
+    for s in std::str::lines(wall_secrets(w)) {
+        closed = std::str::builder_append(closed, sb_sub(s));
+    }
+    let shut = std::str::builder_finish(closed);
+    return "(version 1)(allow default)"
+        + (if w.net {
+            ""
+        } else {
+            // this machine's own loopback stays: a tree's tests listen there
+            "(deny network*)(allow network-outbound (remote ip \"localhost:*\"))"
+                + "(allow network-inbound (local ip \"localhost:*\"))"
+                + "(allow network-bind (local ip \"localhost:*\"))"
+        })
+        + "(deny file-write* (subpath \"/\"))"
+        + "(allow file-write* " + sb_sub(tree) + sb_sub(real) + sb_sub("/tmp") + sb_sub(tmp)
+        + (
+            if len(home) > 0 {
+                sb_sub(home + "/Library/Caches") + sb_sub(home + "/.cache")
+            } else {
+                ""
+            }
+        )
+        + "(literal \"/dev/null\")(literal \"/dev/tty\")(literal \"/dev/dtracehelper\")(subpath \"/dev/fd\"))"
+        + "(deny file-write* " + sb_sub(tree + "/.wand") + sb_sub(real + "/.wand") + ")"
+        + (if len(shut) > 0 { "(deny file-read* file-write* " + shut + ")" } else { "" });
+}
+
+/// Whether a path is a directory that can be listed.
+fn is_dir(path: String) -> Bool {
+    let _ = std::io::fs::list_dir_count(path) or { return false; };
+    return true;
+}
+
+/// The words bubblewrap is run with before the command, one a line: the
+/// whole machine read-only, then what may be written, then what is closed.
+// @unbounded: a few words per closed place, a dozen or so places
+@unbounded
+fn bwrap_words(tool: String, w: Wall, tree: String) -> String {
+    let home = if std::env::var_exists("HOME") { std::env::var("HOME") } else { "" };
+    let mut out = std::str::builder_new();
+    out = std::str::builder_append(
+        out,
+        tool
+            + "\n--die-with-parent\n--ro-bind\n/\n/\n--dev\n/dev\n--proc\n/proc\n--bind\n/tmp\n/tmp",
+    );
+    if len(home) > 0 && is_dir(home + "/.cache") {
+        out = std::str::builder_append(out, "\n--bind\n" + home + "/.cache\n" + home + "/.cache");
+    }
+    out = std::str::builder_append(out, "\n--bind\n" + tree + "\n" + tree);
+    if is_dir(tree + "/.wand") {
+        out = std::str::builder_append(out, "\n--ro-bind\n" + tree + "/.wand\n" + tree + "/.wand");
+    }
+    for s in std::str::lines(wall_secrets(w)) {
+        if is_dir(s) {
+            out = std::str::builder_append(out, "\n--tmpfs\n" + s);
+        } else if std::io::fs::file_exists(s) {
+            out = std::str::builder_append(out, "\n--ro-bind\n/dev/null\n" + s);
+        }
+    }
+    if !w.net {
+        out = std::str::builder_append(out, "\n--unshare-net");
+    }
+    return std::str::builder_finish(out) + "\n--chdir\n" + tree + "\n--";
+}
+
+/// `argv` (one word a line) as it is run behind the wall for the tree; as
+/// it is, when the wall is off. A wall that is on and cannot be made is a refusal.
+fn walled(argv: String, tree: String, w: Wall) -> String fallible(HandError) {
+    if !w.on {
+        return argv;
+    }
+    let tool = wall_tool();
+    if len(tool) == 0 {
+        fail HandError { kind: "refused", reason: NO_WALL };
+    }
+    let real = real_dir(tree);
+    if std::str::ends_with(tool, "sandbox-exec") {
+        return tool + "\n-p\n" + seatbelt_profile(w, tree, real) + "\n" + argv;
+    }
+    return bwrap_words(tool, w, real) + "\n" + argv;
+}
+
+/// Whether the wall stands for a tree: `off`, `on`, or `unavailable: <why>`.
+/// Asked once, when an agent starts, by running nothing behind it.
+fn wall_state(w: Wall, tree: String) -> String {
+    if !w.on {
+        return "off";
+    }
+    let argv = walled("true", tree, w) or { return "unavailable: " + err.reason; };
+    let out = std::process::run_with(
+        argv,
+        std::process::SpawnOptions { cwd: tree, timeout: 10s },
+    ) or {
+        return "unavailable: cannot run " + first_word(argv) + ": " + err.kind;
+    };
+    if out.code != 0 {
+        let said = std::str::trim(out.stderr);
+        let (line, _) = std::str::cut(said, "\n") or { (said, "") };
+        return "unavailable: " + first_word(argv) + " could not make it"
+            + (if len(line) > 0 { ": " + line } else { "" })
+            + (if std::str::ends_with(first_word(argv), "bwrap") { USERNS_HINT } else { "" });
+    }
+    return "on";
+}
+
+/// What is added to a failed command's output when it may have met the
+/// wall, so a thread knows why in one turn; "" otherwise.
+fn wall_note(w: Wall, code: Int, text: String) -> String {
+    if !w.on || code == 0 {
+        return "";
+    }
+    if std::str::contains(text, "bwrap: ") {
+        return "\n(the sandbox could not be made for this command: nothing ran." + USERNS_HINT
+            + ")";
+    }
+    if std::str::contains(text, "Operation not permitted")
+        || std::str::contains(text, "Read-only file system")
+        || std::str::contains(text, "Could not resolve host")
+        || std::str::contains(text, "Network is unreachable")
+    {
+        return "\n(the sandbox holds a command to the working tree, the temp directory and the caches, "
+            + "with no network and no secrets: this one may have met it)";
+    }
+    return "";
+}

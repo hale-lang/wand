@@ -6,6 +6,8 @@ locus Toolchain {
         root: String = ".";
         /// Files whose presence stops a command it is running, one a line.
         cancels: String = "";
+        /// What confines the tree's check, tests, build and formatter: they run its code.
+        wall: Wall = Wall { };
     }
 
     /// What this repo is, by its manifest at the root: hale | go | cargo | node | none.
@@ -167,7 +169,8 @@ locus Toolchain {
             };
         }
         let t0 = std::time::monotonic();
-        let out = run_stoppable(argv, self.root, timeout, self.cancels) or raise;
+        let behind = walled(argv, self.root, self.wall) or raise;
+        let out = run_stoppable(behind, self.root, timeout, self.cancels) or raise;
         let ms = (std::time::monotonic() - t0) / 1ms;
         let text = out.stdout
             + (
@@ -180,7 +183,7 @@ locus Toolchain {
         return RunOut {
             command: std::str::replace(argv, "\n", " "),
             code: out.code,
-            output: clipped(text),
+            output: clipped(text) + wall_note(self.wall, out.code, text),
             timed_out: out.timed_out,
             ms: ms,
         };

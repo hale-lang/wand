@@ -7,6 +7,8 @@ locus Git {
         root: String = ".";
         /// Files whose presence stops a command it is running, one a line.
         cancels: String = "";
+        /// What confines git here: a commit runs the tree's hooks.
+        wall: Wall = Wall { };
     }
 
     fn status(req: StatusReq) -> RunOut fallible(HandError) {
@@ -46,7 +48,8 @@ locus Git {
 
     fn run_git(argv: String, timeout: Duration) -> RunOut fallible(HandError) {
         let t0 = std::time::monotonic();
-        let out = run_stoppable(argv, self.root, timeout, self.cancels) or raise;
+        let behind = walled(argv, self.root, self.wall) or raise;
+        let out = run_stoppable(behind, self.root, timeout, self.cancels) or raise;
         return run_out(argv, out, (std::time::monotonic() - t0) / 1ms);
     }
 }

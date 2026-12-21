@@ -35,6 +35,9 @@ type AgentRecord {
     /// How it runs, `local`, `remote` or `org`, and its upstream as it is shown: said once,
     /// as the agent starts, and read from here by everything that shows it.
     operating: String = "local";
+    /// Whether what a thread has the hands run is confined: `on`, `off`, or
+    /// `unavailable: <why>` (asked for, and it cannot be made here).
+    sandbox: String = "";
     upstream: String = "";
     /// The agent that spawned this one; `person` for one a person started.
     parent: String = "person";
