@@ -53,6 +53,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
+      - name: Whether the sandbox can be made on this runner
+        run: |
+          mkdir -p /tmp/probe-tree
+          try() { echo "--- $*"; "$@"; echo "exit $?"; }
+          try bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc --bind /tmp /tmp --bind /tmp/probe-tree /tmp/probe-tree --unshare-net --chdir /tmp/probe-tree sh -c 'echo in > ok.txt && cat ok.txt; touch /usr/nope 2>&1; curl -s -m 3 -o /dev/null http://1.1.1.1; echo curl=$?' || true
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone 2>&1 || true
+          uname -r
       - name: Build the agent and the scripted gateway
         run: hale build ./agent && hale build ./legs && hale build ./e2e/gateway
       - name: Drive the agent through its scenarios
