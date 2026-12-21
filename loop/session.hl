@@ -48,6 +48,8 @@ locus Session {
         queue: String = "";
         /// This agent as the store knows a writer (core::writer): every write names it.
         who: String = "";
+        /// The agent's proxy for confined commands, `127.0.0.1:<port>`; "" when it runs none.
+        egress: String = "";
         /// The clocks the session's threads set; the beat runs them.
         clocks: Clocks = Clocks { root: self.root, who: self.who };
         /// A wake that starts its thread's history afresh: its session and turn.
@@ -768,6 +770,12 @@ locus Session {
         }
     }
 
+    /// The wall around what a thread has the hands run, as the settings ask
+    /// for it now, with this agent's proxy.
+    fn wall() -> hands::Wall {
+        return core::wall_with(self.settings, self.egress);
+    }
+
     /// A key a thread set: this session writes it, as the keys' one writer
     /// in this agent. The turn answered the call; what it said was kept is
     /// kept here.
@@ -1283,7 +1291,7 @@ locus Session {
         // a change of scope is never the mode's to answer: a setting that draws it, or
         // a command that asks out of the sandbox
         let scope = core::changes_scope(t.name, t.args)
-            || leaves_wall(core::wall(self.settings), t.name, t.args);
+            || leaves_wall(self.wall(), t.name, t.args);
         if core::mode_answers(mode, t.verdict, scope) {
             let name = t.name;
             self.answer_ask("yes");
@@ -1533,7 +1541,7 @@ locus Session {
             root: self.root,
             out: core::wand_dir() + "/clocks/" + s.conv + "-" + s.name + ".json",
             limit_s: 60,
-            wall: core::wall(self.settings),
+            wall: self.wall(),
         };
     }
 
@@ -1801,7 +1809,7 @@ locus Session {
                     root: self.root,
                     out: out,
                     limit_s: hands::watch_limit_s(wt.every_s),
-                    wall: core::wall(self.settings),
+                    wall: self.wall(),
                 };
             } else {
                 let r = Admin { root: self.root, own: self.current }.dispatch(wt.row, wt.args);

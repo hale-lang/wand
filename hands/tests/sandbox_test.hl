@@ -57,6 +57,35 @@ fn main() {
         "with the network left open nothing is said of it",
     );
 
+    // a command pointed at the agent's proxy: the variables its tools read, this machine's names direct
+    let via = hands::proxy_words(hands::Wall { on: true, proxy: "127.0.0.1:30123" });
+    std::test::assert(
+        via.starts_with("/usr/bin/env\nHTTPS_PROXY=http://127.0.0.1:30123\n")
+            && via.contains("\nhttps_proxy=http://127.0.0.1:30123\n")
+            && via.contains("\nNO_PROXY=localhost,127.0.0.1,::1\n") && via.ends_with("\n"),
+        "the proxy's words: " + via,
+    );
+    std::test::assert_eq_str(hands::proxy_words(w), "", "with no proxy there are none");
+    std::test::assert_eq_str(
+        hands::proxy_words(hands::Wall { on: true, net: true, proxy: "127.0.0.1:30123" }),
+        "",
+        "nor with the network open",
+    );
+    std::test::assert(
+        hands::wall_note(
+            hands::Wall { on: true, proxy: "127.0.0.1:1", hosts: "github.com" },
+            56,
+            "curl: (56) CONNECT tunnel failed, response 403",
+        ).contains("reaches only github.com"),
+        "a command the proxy refused is told which hosts it may reach",
+    );
+    for closed in ".git-credentials .cargo/credentials.toml .pypirc .config/gh .ssh".split(" ") {
+        std::test::assert(
+            p.contains("/" + closed + "\")"),
+            "a place a publishing key lives is closed: " + closed,
+        );
+    }
+
     // bubblewrap's words: the machine read-only, the tree bound to write, the network unshared
     let b = hands::bwrap_words("/usr/bin/bwrap", w, "/work/tree");
     std::test::assert(

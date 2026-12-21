@@ -38,6 +38,9 @@ type AgentRecord {
     /// Whether what a thread has the hands run is confined: `on`, `off`, or
     /// `unavailable: <why>` (asked for, and it cannot be made here).
     sandbox: String = "";
+    /// The agent's proxy for confined commands, `127.0.0.1:<port>`: the one
+    /// way a command reaches a host the person listed. "" when it runs none.
+    egress: String = "";
     upstream: String = "";
     /// The agent that spawned this one; `person` for one a person started.
     parent: String = "person";

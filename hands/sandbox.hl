@@ -22,10 +22,17 @@ type Wall {
     strict: Bool = false;
     /// Other trees the person granted for reading, one a line: read, never written.
     roots: String = "";
+    /// The agent's proxy, `127.0.0.1:<port>`, when the person listed hosts a
+    /// confined command may reach: it is pointed there by the proxy
+    /// variables, and reaches those hosts and no other. "" for none.
+    proxy: String = "";
+    /// The hosts listed, as the settings write them: said to a command the proxy refused.
+    hosts: String = "";
 }
 
 /// Under a home, where secrets live: read by nothing the hands run.
-const HOME_SECRETS: String = ".ssh\n.aws\n.gnupg\n.netrc\n.config/gh\n.docker\n.kube\nLibrary/Keychains";
+const HOME_SECRETS: String = ".ssh\n.aws\n.gnupg\n.netrc\n.git-credentials\n.config/gh\n.config/hub\n.docker\n.kube\n"
+    + ".cargo/credentials\n.cargo/credentials.toml\n.pypirc\n.gem/credentials\nLibrary/Keychains";
 
 /// What a refused hand says when the wall is on and cannot be made.
 const NO_WALL: String = "the sandbox is on and cannot be made on this machine (no sandbox-exec, no bwrap): "
@@ -207,6 +214,19 @@ fn bwrap_words(tool: String, w: Wall, tree: String) -> String {
     return std::str::builder_finish(out) + "\n--chdir\n" + tree + "\n--";
 }
 
+/// The words that point a command at the agent's proxy, one a line, ending
+/// in a line break: `env` and the variables the tools read. "" with no
+/// proxy, or with the network open. This machine's own names go direct.
+fn proxy_words(w: Wall) -> String {
+    if len(w.proxy) == 0 || w.net {
+        return "";
+    }
+    let at = "http://" + w.proxy;
+    return "/usr/bin/env\nHTTPS_PROXY=" + at + "\nHTTP_PROXY=" + at + "\nhttps_proxy=" + at
+        + "\nhttp_proxy=" + at
+        + "\nNO_PROXY=localhost,127.0.0.1,::1\nno_proxy=localhost,127.0.0.1,::1\n";
+}
+
 /// `argv` (one word a line) as it is run behind the wall for the tree; as
 /// it is, when the wall is off. A wall that is on and cannot be made is a refusal.
 fn walled(argv: String, tree: String, w: Wall) -> String fallible(HandError) {
@@ -219,7 +239,7 @@ fn walled(argv: String, tree: String, w: Wall) -> String fallible(HandError) {
     }
     let real = real_dir(tree);
     if std::str::ends_with(tool, "sandbox-exec") {
-        return tool + "\n-p\n" + seatbelt_profile(w, tree, real) + "\n" + argv;
+        return tool + "\n-p\n" + seatbelt_profile(w, tree, real) + "\n" + proxy_words(w) + argv;
     }
     return bwrap_words(tool, w, real) + "\n" + argv;
 }
@@ -256,6 +276,18 @@ fn wall_note(w: Wall, code: Int, text: String) -> String {
     if std::str::contains(text, "bwrap: ") {
         return "\n(the sandbox could not be made for this command: nothing ran." + USERNS_HINT
             + ")";
+    }
+    if len(w.proxy) > 0
+        && (std::str::contains(text, "is not a host the sandbox may reach")
+                || std::str::contains(text, "response 403")
+                || std::str::contains(text, "code 403 from proxy")
+                || std::str::contains(text, "Tunnel connection failed: 403")
+                || std::str::contains(text, "proxyconnect tcp"))
+    {
+        return "\n(the sandbox's proxy refused a host: a confined command reaches only "
+            + std::str::trim(w.hosts)
+            + ". If it needs another, call it again with `outside: true` and the person is asked, "
+            + "or they add the host to `sandbox.hosts`)";
     }
     if std::str::contains(text, "Operation not permitted")
         || std::str::contains(text, "Read-only file system")

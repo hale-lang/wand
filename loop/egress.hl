@@ -1,0 +1,106 @@
+// The agent's proxy for what the hands run: the one way a confined command
+// reaches a host beyond this machine. It listens on loopback, takes an
+// HTTP `CONNECT`, and opens a tunnel only to a host the person listed
+// (`sandbox.hosts`); the bytes in the tunnel are the command's and the
+// host's own (TLS, unopened). Anything else is answered and closed. A
+// command is pointed here by the proxy variables the sandbox gives it
+// (hands/sandbox.hl), so git over https, cargo, npm, pip and curl come
+// through with nothing asked of them. The list is read at each connection,
+// so a change to it holds from the next.
+
+/// How long a tunnel may say nothing either way before it is closed.
+const EGRESS_QUIET: Duration = 10min;
+
+/// The longest a request's head may be, and how long it may take to arrive.
+const EGRESS_HEAD_MAX: Int = 8192;
+
+/// One answer of the proxy's own, with a line of why as its body.
+fn egress_said(status: String, why: String) -> String {
+    let body = "wand: " + why + "\n";
+    return "HTTP/1.1 " + status + "\r\nContent-Type: text/plain\r\nContent-Length: "
+        + to_string(len(body)) + "\r\nConnection: close\r\n\r\n" + body;
+}
+
+/// Bytes carried between two connections until either ends, or neither
+/// has said anything for `EGRESS_QUIET`. One coroutine reads both, each
+/// for a moment in turn: a side with nothing to say costs the other two
+/// milliseconds.
+// @unbounded: a tunnel lives as long as its connection; each pass allocates one chunk, freed with it
+@unbounded
+fn egress_relay(a: Int, b: Int) {
+    let buf = std::bytes::BytesBuilder { initial_cap: 65536 };
+    std::io::tcp::set_recv_timeout(a, 2ms) or discard;
+    std::io::tcp::set_recv_timeout(b, 2ms) or discard;
+    let mut heard = std::time::monotonic();
+    while std::time::monotonic() - heard < EGRESS_QUIET {
+        let there = egress_pass(a, b, buf);
+        let back = egress_pass(b, a, buf);
+        if there < 0 || back < 0 {
+            return;
+        }
+        if there > 0 || back > 0 {
+            heard = std::time::monotonic();
+        }
+    }
+}
+
+/// One read of `from` sent on to `to`: the bytes moved (left in `buf`), 0
+/// when it had nothing to say in time, -1 when either end is gone.
+fn egress_pass(from: Int, to: Int, buf: std::bytes::BytesBuilder) -> Int {
+    buf.clear();
+    let n = std::io::tcp::recv_into(from, buf, 65536);
+    if n == 0 || n == -1 {
+        return -1;
+    }
+    if n < 0 {
+        return 0;
+    }
+    let chunk = buf.snapshot() or { return -1; };
+    std::io::tcp::send_fd(to, chunk) or { return -1; };
+    return n;
+}
+
+/// One connection to the proxy: a tunnel to a listed host, or an answer
+/// that says why not.
+fn egress_tunnel(s: std::io::tcp::Stream) {
+    std::io::tcp::set_recv_timeout(s.conn_fd, 5s) or discard;
+    let mut head = "";
+    while !std::str::contains(head, "\r\n\r\n") && len(head) < EGRESS_HEAD_MAX {
+        let got = s.recv(4096) or { return; };
+        if len(got) == 0 {
+            return;
+        }
+        head = head + got;
+    }
+    let t = core::tunnel_asked(head);
+    if len(t.host) == 0 {
+        s.send(
+            egress_said(
+                "405 Method Not Allowed",
+                "this proxy opens tunnels (CONNECT host:port) and nothing else; it was asked "
+                    + t.verb,
+            ),
+        ) or discard;
+        return;
+    }
+    let hosts = core::egress_hosts(core::load_layers().settings);
+    if !core::host_allowed(hosts, t.host) {
+        s.send(
+            egress_said(
+                "403 Forbidden",
+                t.host
+                    + " is not a host the sandbox may reach; the person lists them (sandbox.hosts)",
+            ),
+        ) or discard;
+        println(std::time::iso8601(core::clock()), "  egress: refused ", t.host, ":", t.port);
+        return;
+    }
+    let up = std::io::tcp::connect_within(t.host, t.port, 15s) or {
+        s.send(egress_said("502 Bad Gateway", t.host + " did not answer: " + err.kind)) or discard;
+        return;
+    };
+    let upstream = std::io::tcp::Stream { conn_fd: up };
+    s.send("HTTP/1.1 200 Connection Established\r\n\r\n") or { return; };
+    println(std::time::iso8601(core::clock()), "  egress: ", t.host, ":", t.port);
+    egress_relay(s.conn_fd, upstream.conn_fd);
+}
