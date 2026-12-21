@@ -764,9 +764,19 @@ const DESIGN: String = """
     `~/.cargo/credentials.toml`, `~/.pypirc`, `~/.gem/credentials`, with the
     ones above) are closed to a confined command, and `~/.npmrc` is not,
     since npm does not run without it. It carries what speaks HTTP through a
-    proxy and nothing else: git over ssh still asks to leave. On Linux a
-    confined command has a network of its own and no way to the proxy yet, so
-    the list has no effect there.
+    proxy and nothing else: git over ssh still asks to leave.
+
+    On Linux a confined command has a network of its own, whose loopback is
+    not the machine's, so it cannot dial the proxy's port. It is given a way
+    by a file: the proxy also listens on a Unix socket (the record's
+    `egress_sock`, in a directory of your own under `/tmp` that the sandbox
+    binds read-only, so it is connected to and never removed), and the
+    sandbox starts `wand-relay` beside the command, which listens on the
+    command's own loopback at the port the proxy variables name and carries
+    each connection to the socket. The relay decides nothing; which hosts are
+    reached is still the proxy's to say. `wand-relay` is installed beside
+    `wand-agent` (`WAND_RELAY` names it elsewhere); without it a confined
+    command on Linux is pointed nowhere, as with no hosts listed.
 
     `"reads": "granted"` makes reading a grant as well: of your home, a
     confined process reads only the tree, the caches, git's own settings and
@@ -1334,6 +1344,8 @@ const DESIGN: String = """
                   position's receiver (loop/admin.hl); linked by the agent alone
     agent/        wand-agent: one session, its hub, its registration
     legs/         wand-legs: a host's claims against an organism's head, one agent per claim
+    relay/        wand-relay: beside a command confined on Linux, its loopback carried to the agent's proxy
+    tunnel/       bytes carried between two connections: the proxy's tunnels and the relay's
     ui/           drawing that needs no screen of its own to be tested: rows of
                   cells, wrapped text, the graph, the alert; pure functions over
                   a cell grid, each checked against what it draws
@@ -1398,7 +1410,7 @@ const DESIGN: String = """
     agent is lost, and held on to by legs that were lost and started again. With `WAND_TEST_PG=<a DSN>` (`e2e/store/up.sh` prints one)
     the same is run with the legs keeping things in a database, and with
     `WAND_TEST_NERVES=<a NATS address>` (`e2e/nerves/up.sh`) the legs' bridge to
-    the nerves is: an agent's presence and rows up, a command back down. A `v*` tag runs `release.yml`, which builds the three programs
+    the nerves is: an agent's presence and rows up, a command back down. A `v*` tag runs `release.yml`, which builds the programs
     for every target and attaches the tarballs to the release; a `v0.*` tag is a
     pre-release. `nightly.yml` publishes main's newest green commit daily as a
     `nightly-YYYY-MM-DD` pre-release, keeping fourteen, and once a day builds

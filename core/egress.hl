@@ -39,6 +39,55 @@ fn host_allowed(hosts: String, host: String) -> Bool {
     return false;
 }
 
+/// The port the relay listens on beside a command confined by bubblewrap,
+/// on that command's own loopback: its network is its own, so any port is free.
+const RELAY_PORT: Int = 3128;
+
+/// Where an agent's proxy listens on a Unix socket: a directory of this
+/// person's own under the temp directory, which a sandbox binds read-only,
+/// and a short name (a socket's path is at most a hundred or so bytes).
+fn egress_sock_dir() -> String {
+    return "/tmp/wand-" + to_string(std::process::uid());
+}
+
+fn egress_sock(pid: Int) -> String {
+    return egress_sock_dir() + "/eg-" + to_string(pid) + ".sock";
+}
+
+/// The sockets' directory made, for this person alone, and cleared of the
+/// sockets of agents that are gone: one killed outright leaves its file.
+fn egress_sock_ready() {
+    let dir = egress_sock_dir();
+    let script = "mkdir -p -m 700 \"$0\" && for f in \"$0\"/eg-*.sock; do [ -e \"$f\" ] || continue; "
+        + "p=${f##*/eg-}; p=${p%.sock}; kill -0 \"$p\" 2>/dev/null || rm -f \"$f\"; done";
+    std::process::run("sh\n-c\n" + script + "\n" + dir) or discard;
+}
+
+/// The relay a sandbox starts beside a command whose network is its own
+/// (`wand-relay`, relay/main.hl): the one `WAND_RELAY` names, else the one
+/// beside this program, as an install or a build of the tree puts it. ""
+/// when there is none, or where this program cannot say where it is (which
+/// is asked of the kernel, on Linux, the one place the relay is needed).
+fn relay_program() -> String {
+    if std::env::var_exists("WAND_RELAY") {
+        let named = std::str::trim(std::env::var("WAND_RELAY"));
+        return if std::io::fs::file_exists(named) { named } else { "" };
+    }
+    let out = std::process::run("readlink\n/proc/" + to_string(std::process::pid()) + "/exe") or {
+        return "";
+    };
+    if out.code != 0 {
+        return "";
+    }
+    let (dir, _) = std::str::cut_last(std::str::trim(out.stdout), "/") or { ("", "") };
+    for beside in std::str::lines(dir + "/wand-relay\n" + dir + "/../relay/relay") {
+        if len(dir) > 0 && std::io::fs::file_exists(beside) {
+            return beside;
+        }
+    }
+    return "";
+}
+
 /// A proxy's request line (`CONNECT host:port HTTP/1.1`) as the host and
 /// the port it asks a tunnel to; an empty host when it is not that.
 type Tunnel {

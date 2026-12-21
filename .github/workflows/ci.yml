@@ -24,7 +24,7 @@ jobs:
         run: hale fmt --check .
       - name: Check and verify every seed
         run: |
-          for s in core loop link agent ui tui legs model hands e2e/gateway e2e/harness; do
+          for s in core loop link agent ui tui legs tunnel relay model hands e2e/gateway e2e/harness; do
             hale check "./$s" && hale verify "./$s"
           done
           # what the Hale primer shows is real code: the tower and the fleet compile and verify
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
       - name: Build the agent and the scripted gateway
-        run: hale build ./agent && hale build ./legs && hale build ./e2e/gateway
+        run: hale build ./agent && hale build ./legs && hale build ./relay && hale build ./e2e/gateway
       - name: Drive the agent through its scenarios
         run: hale test ./e2e/harness
         env:
@@ -150,5 +150,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/hale
-      - name: Build the three programs
-        run: hale build ./agent && hale build ./tui && hale build ./legs
+      - name: Build the programs
+        run: hale build ./agent && hale build ./tui && hale build ./legs && hale build ./relay

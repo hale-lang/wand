@@ -181,17 +181,25 @@ fn main() {
 /// The agent's proxy: with hosts listed, a confined command is pointed at
 /// it, reaches a listed host through it and is refused any other. The
 /// listed host here is this machine's own scripted gateway, so nothing
-/// leaves it. (macOS; on Linux a confined command has a network of its own
-/// and no way to the proxy yet.)
+/// leaves it. Behind bubblewrap the command's network is its own, and it
+/// is pointed at the relay the sandbox starts beside it (`wand-relay`,
+/// built beside the agent or named by `WAND_RELAY`), which carries it to
+/// the proxy's socket.
 fn through_the_proxy(w: e2e::World) {
-    if !hands::wall_tool().ends_with("sandbox-exec") {
-        return;
-    }
-    let at = core::read_record(w.root + "/agents", "walled").egress;
+    let rec = core::read_record(w.root + "/agents", "walled");
     std::test::assert(
-        at.starts_with("127.0.0.1:"),
-        "the agent's record says where its proxy is: " + at,
+        rec.egress.starts_with("127.0.0.1:"),
+        "the agent's record says where its proxy is: " + rec.egress,
     );
+    let at = if hands::wall_tool().ends_with("sandbox-exec") {
+        rec.egress
+    } else {
+        std::test::assert(
+            std::io::fs::file_exists(rec.egress_sock),
+            "and its socket: " + rec.egress_sock,
+        );
+        "127.0.0.1:3128"
+    };
 
     w.script(shell("before any host", "echo proxy=[$HTTPS_PROXY]; echo said"));
     let _ = w.prompt("before any host");
@@ -219,7 +227,7 @@ fn through_the_proxy(w: e2e::World) {
     let listed = w.request_having("a listed host", "said");
     std::test::assert(
         listed.contains("proxy=[http://" + at + "]"),
-        "with one listed it is pointed at the proxy",
+        "with one listed it is pointed at the proxy, or at the relay to it",
     );
     std::test::assert(
         !listed.contains("code=000") && !listed.contains("tunnel failed"),

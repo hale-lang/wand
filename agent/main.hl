@@ -188,6 +188,9 @@ main locus Agent {
         record: core::AgentRecord = core::AgentRecord { };
         /// This agent as the store knows a writer (core::writer).
         who: String = "";
+        /// The relay a sandbox starts beside a command whose network is its own
+        /// (`wand-relay`); "" where there is none.
+        program: String = "";
         bearer: core::Bearer = core::Bearer {
             token: self.token,
             org_token: self.org_token,
@@ -237,6 +240,8 @@ main locus Agent {
             agent: self.record.id,
             who: self.who,
             egress: self.record.egress,
+            egress_sock: self.record.egress_sock,
+            program: self.program,
             parent_agent: self.record.parent,
             position: self.record.identity,
             charter: self.brief,
@@ -250,6 +255,16 @@ main locus Agent {
             port: self.egress_port,
             max_accepts: if self.egress_port > 0 { -1 } else { 0 },
             on_connection: loop::egress_tunnel,
+        };
+        // the same proxy on a Unix socket, for a command whose network is its own
+        egress_door: std::io::tcp::Connections = std::io::tcp::Connections {
+            listener: "egress-unix",
+            shard: 0,
+            handler: loop::EgressDoor { },
+        };
+        egress_unix: std::io::tcp::Acceptor = std::io::tcp::Acceptor {
+            path: self.record.egress_sock,
+            name: "egress-unix",
         };
         side: loop::Sidecar = loop::Sidecar { };
         shells: loop::Shells = loop::Shells { };
@@ -281,6 +296,8 @@ main locus Agent {
         streamer: cooperative(pool = net) where async_io; // the workers park on their model calls
         side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
         egress: cooperative(pool = egress) where async_io; // a coroutine a tunnel, parked on its sockets
+        egress_door: cooperative(pool = egress) where async_io;
+        egress_unix: pinned; // it only accepts, and hands each connection on
         shells: cooperative(pool = shells); // its own thread: a watched command that is slow holds only the next one
     }
 
@@ -406,6 +423,10 @@ fn main() {
     let door = if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" };
     // the proxy takes the free port after the door's
     let egress_port = core::free_port_after(if mcp_port > 0 { mcp_port } else { port + 1 });
+    // and listens on a Unix socket too, in a directory of this person's own that a
+    // sandbox binds read-only: how a command with a network of its own reaches it
+    core::egress_sock_ready();
+    let egress_sock = core::egress_sock(std::process::pid());
     let now = core::clock();
     // whether what a thread has the hands run is confined here: asked once, said
     // on the first line and in the record. Asked for and not to be had, the
@@ -430,6 +451,7 @@ fn main() {
         upstream: core::upstream_shown(core::upstream()),
         sandbox: sandbox,
         egress: if egress_port > 0 { "127.0.0.1:" + to_string(egress_port) } else { "" },
+        egress_sock: egress_sock,
         parent: if len(l.parent) > 0 { l.parent } else { "person" },
         started: now,
         changed: now,
@@ -467,5 +489,6 @@ fn main() {
         record: record,
         who: who,
         egress_port: egress_port,
+        program: core::relay_program(),
     };
 }

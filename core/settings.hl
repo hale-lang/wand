@@ -212,6 +212,17 @@ fn wall_with(s: Settings, egress: String) -> hands::Wall {
     return w;
 }
 
+/// The same, with what a command confined by bubblewrap needs to reach the
+/// proxy: the proxy's Unix socket and the program that relays to it.
+fn wall_bridged(s: Settings, egress: String, sock: String, program: String) -> hands::Wall {
+    let mut w = wall_with(s, egress);
+    if len(w.proxy) > 0 {
+        w.sock = sock;
+        w.relay = program;
+    }
+    return w;
+}
+
 /// The wall the settings ask for, with the harness's own closed places.
 fn wall(s: Settings) -> hands::Wall {
     return hands::Wall {

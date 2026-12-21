@@ -109,7 +109,7 @@ else
 fi
 
 if [ "$problems" -eq 0 ]; then
-  say "ready: hale fetch && hale build ./agent && hale build ./tui && hale build ./legs"
+  say "ready: hale fetch && hale build ./agent && hale build ./tui && hale build ./legs && hale build ./relay"
 else
   say "$problems to fix before building"
   exit 1

@@ -5,7 +5,7 @@
 # (09:23 UTC, about an hour long) has published. A manual run does both.
 #
 # publish: when main has moved since the newest nightly-* pre-release and
-#   ci.yml passed for its head, the three programs are built for every
+#   ci.yml passed for its head, the programs are built for every
 #   target (build-binaries.yml) and attached to a GitHub pre-release
 #   nightly-YYYY-MM-DD at that commit, never marked latest. A nightly is
 #   published once: a second run the same day publishes nothing. The newest
@@ -166,7 +166,7 @@ jobs:
             echo
             echo "- commit: \`$SHA\`"
             echo "- built with hale $hale (\`[dna] toolchain\` in hale.toml)"
-            echo "- one tarball per target, holding wand (the screen), wand-agent and wand-legs, with its sha256 beside it"
+            echo "- one tarball per target, holding wand (the screen), wand-agent, wand-legs and wand-relay, with its sha256 beside it"
             echo
             if [ -n "$from" ]; then
               n=$(git rev-list --count --no-merges "$from..$SHA")
@@ -229,4 +229,4 @@ jobs:
           hale fmt --check .
           for s in core loop link agent tui legs model hands; do hale check "./$s" && hale verify "./$s"; done
           hale test ./core && hale test ./hands && hale test ./model
-          hale build ./agent && hale build ./tui && hale build ./legs
+          hale build ./agent && hale build ./tui && hale build ./legs && hale build ./relay
