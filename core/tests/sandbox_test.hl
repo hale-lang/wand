@@ -8,12 +8,48 @@ fn main() {
         d.on && !d.net && !d.strict,
         "the default wall is on, with no network and reads open",
     );
-    std::test::assert_eq_int(
-        d.secrets.split("\n").count(),
-        2,
-        "it closes the harness's own two places, its vault and its registry: " + d.secrets,
+    // every place a registry or a vault may be, not only the one in use: another agent
+    // of this person keeps its bearer in the default one (W-34)
+    let home = std::env::var("HOME");
+    std::test::assert(
+        d.secrets.contains(home + "/.local/share/wand/agents")
+            && d.secrets.contains("/opt/hale/agents")
+            && d.secrets.contains(core::agents_dir("")),
+        "the registry in use and the default ones are closed: " + d.secrets,
     );
-    std::test::assert(d.secrets.contains("agents"), "the registry by its directory");
+    std::test::assert(
+        d.secrets.contains(home + "/.cache/hale/vault") && d.secrets.contains("/vault"),
+        "and the vault in use and the default one",
+    );
+    let mut places = 0;
+    for line in d.secrets.split("\n") {
+        places = places + 1;
+        std::test::assert(
+            (d.secrets + "\n").split(line + "\n").count() == 2,
+            "each place is said once: " + line,
+        );
+    }
+    std::test::assert(places >= 4, "several places in all");
+    let mut served = core::Settings { };
+    served.mcp.push(
+        core::McpServer {
+            name: "tracker",
+            url: "http://127.0.0.1:1/mcp",
+            token_file: "~/keys/tracker.token",
+        },
+    ) or discard;
+    served.mcp.push(
+        core::McpServer {
+            name: "other",
+            url: "http://127.0.0.1:2/mcp",
+            token_file: "/srv/keys/other",
+        },
+    ) or discard;
+    let ws = core::wall(served).secrets;
+    std::test::assert(
+        ws.contains(home + "/keys/tracker.token") && ws.contains("/srv/keys/other"),
+        "the bearer files the settings name for MCP servers are closed too: " + ws,
+    );
 
     // as a settings file writes it
     let s = core::Settings::api_decode(

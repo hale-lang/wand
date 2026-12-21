@@ -102,6 +102,69 @@ fn main() {
         "though what would refuse it is still looked for",
     );
 
+    // a command that reads is not let through when it writes or acts (W-35)
+    std::test::assert_eq_str(
+        said(none, "echo OVERWRITTEN > victim.txt"),
+        "none",
+        "a redirection into a file is a write: not allowed",
+    );
+    std::test::assert_eq_str(said(none, "cat a.txt >> b.txt"), "none", "nor an append");
+    std::test::assert_eq_str(
+        said(none, "date 2>&1 | head -1"),
+        "allow r-read",
+        "a descriptor joined to another writes nothing",
+    );
+    std::test::assert_eq_str(
+        said(none, "ls nothing 2> /dev/null"),
+        "allow r-read",
+        "nor does output sent nowhere",
+    );
+    std::test::assert_eq_str(
+        said(none, "find . -name '*.tmp' -delete"),
+        "ask r-find-acts",
+        "find told to delete asks",
+    );
+    std::test::assert_eq_str(
+        said(none, "find . -name '*.hl' -exec wc -l {} +"),
+        "ask r-find-acts",
+        "or to run something",
+    );
+    std::test::assert_eq_str(
+        said(none, "find . -name '*.hl' -newer x"),
+        "allow r-read",
+        "a find that only finds is allowed",
+    );
+    std::test::assert_eq_str(
+        said(none, "sort -o out.txt in.txt"),
+        "ask r-writes-a-file",
+        "sort told to write a file asks",
+    );
+    std::test::assert_eq_str(
+        said(none, "git log --output=log.txt"),
+        "ask r-writes-a-file",
+        "and git told to",
+    );
+    std::test::assert_eq_str(
+        said(none, "rg --pre ./x.sh pattern"),
+        "ask r-writes-a-file",
+        "and a search told to run a program",
+    );
+    std::test::assert_eq_str(
+        said(none, "git branch -D old"),
+        "ask r-git-branch",
+        "deleting a branch asks",
+    );
+    std::test::assert_eq_str(
+        said(none, "git branch --show-current"),
+        "allow r-git-read",
+        "listing branches is a read",
+    );
+    std::test::assert_eq_str(
+        said(none, "sort -u names.txt | uniq -c"),
+        "allow r-read",
+        "sorting and counting are reads",
+    );
+
     // the person's rules are read first, and stand over the rest for what they match
     let mut mine = core::Settings { };
     mine.rules.push(core::Rule {

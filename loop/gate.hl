@@ -26,6 +26,8 @@ type Gate {
     rule: String = "";
     /// A rule the ops position wrote with its ruling, as a `Rule` in JSON; "" for none.
     learn: String = "";
+    /// One it wrote that is not kept: its pattern and why, for the events.
+    unlearned: String = "";
     /// The call's arguments, rewritten when the ops position narrowed its command.
     args: String = "";
     /// What the ops position's judgment cost.
@@ -282,23 +284,42 @@ fn after_estimate(
     return OpsVerdict { verdict: core::Ruling::Other(""), command: command, safe: p };
 }
 
-/// The rule the ops position wrote with a ruling, as a `Rule` in JSON; ""
-/// when it wrote none, or one that is not kept (`core::learnable`).
-fn learned_of(json: String, command: String, verdict: core::Ruling) -> String {
+/// The rule a ruling carries, as the ops position wrote it; an empty one when it wrote none.
+fn ruling_rule(json: String) -> core::Rule {
     let raw = std::str::trim(std::json::find_field_raw(json, "rule"));
     if len(raw) == 0 || raw == "null" {
-        return "";
+        return core::Rule { pattern: "" };
     }
-    let r = core::Rule {
+    return core::Rule {
         pattern: std::json::find_string_field(raw, "pattern"),
         verdict: core::RuleVerdict::parse(std::json::find_string_field(raw, "verdict")),
         reason: std::json::find_string_field(raw, "reason"),
         by: "ops",
     };
-    if len(core::learnable(r, command, verdict)) > 0 {
+}
+
+/// The rule the ops position wrote with a ruling, as a `Rule` in JSON; ""
+/// when it wrote none, or one that is not kept (`core::learnable`).
+fn learned_of(json: String, command: String, verdict: core::Ruling) -> String {
+    let r = ruling_rule(json);
+    if len(r.pattern) == 0 || len(core::learnable(r, command, verdict)) > 0 {
         return "";
     }
     return core::Rule::api_encode(r);
+}
+
+/// A rule the ops position wrote that is not kept, as the events say it:
+/// its verdict, its pattern and why not. "" when it wrote none, or one that is kept.
+fn unlearned_of(json: String, command: String, verdict: core::Ruling) -> String {
+    let r = ruling_rule(json);
+    if len(r.pattern) == 0 {
+        return "";
+    }
+    let why = core::learnable(r, command, verdict);
+    if len(why) == 0 {
+        return "";
+    }
+    return core::RuleVerdict::name(r.verdict) + " `" + r.pattern + "`: " + why;
 }
 
 /// The ops position's answer as a ruling: run, refuse or ask as it said; a
@@ -320,6 +341,7 @@ fn ruling(text: String, command: String, p: Float, root: String, read_roots: Str
             command: command,
             safe: p,
             learn: learned_of(json, command, verdict),
+            unlearned: unlearned_of(json, command, verdict),
         };
     }
     if verdict == core::Ruling::Rewrite && len(rewritten) > 0 && rewritten != command {

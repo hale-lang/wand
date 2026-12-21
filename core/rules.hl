@@ -61,6 +61,9 @@ const SHIPPED_RULES: String = """
     deny	r-mkfs	mkfs(\.\w+)?( .*)?	it makes a filesystem
     ask	r-git-discard	git (reset --hard|clean( -\w+)+|checkout -- \.|restore( --staged)? \.)( .*)?	it discards work in the tree that no commit holds
     ask	r-remote-shell	(ssh|scp|rsync|docker|podman|kubectl)( .*)?	it acts on another machine or a container
+    ask	r-writes-a-file	(git( .*)? (--output|--output=\S+)( .*)?|sort( .*)? (-o|--output|--output=\S+)( .*)?|uniq( -\S+)* [^- ]\S* \S+|rg( .*)? --pre(=\S+)?( .*)?)	it writes a file or runs a program, though its command reads
+    ask	r-find-acts	find( .*)? (-delete|-exec|-execdir|-ok|-okdir|-fls|-fprint|-fprint0|-fprintf)( .*)?	it removes or runs what it finds
+    ask	r-git-branch	git branch( .*)? (-d|-D|-m|-M|-c|-C|-f|--delete|--move|--copy|--force|--set-upstream-to\S*|-u)( .*)?	it changes a branch
     allow	r-git-read	git (status|diff|log|show|branch|rev-parse|ls-files|blame|describe|remote -v)( .*)?	it reads the repository
     allow	r-hale	hale (check|test|build|fmt|verify|doc)( .*)?	the tree's toolchain
     allow	r-cargo	cargo (build|test|check|clippy|fmt|doc|tree|metadata)( .*)?	the tree's toolchain
@@ -158,18 +161,34 @@ fn rule_subject(name: String, args: String) -> String {
 }
 
 /// Whether a shell line can be read whole: it has no more words than are
-/// read, and no backquote, whose command hides inside a word. Nothing
-/// vouches for a line that cannot; what would refuse it is still looked for.
+/// read, no backquote (whose command hides inside a word), and it writes
+/// no file by a redirection: a rule reads a command, and `echo x > f` is a
+/// write that no pattern for `echo` meant. Sending output nowhere
+/// (`> /dev/null`) or to another descriptor (`2>&1`) writes nothing.
+/// Nothing vouches for a line that cannot be read whole; what would refuse
+/// it is still looked for.
 fn shell_readable(line: String) -> Bool {
     if std::str::contains(line, "`") {
         return false;
     }
+    let mut writes = false; // the last word was `>` or `>>` or `>&`: the next is where to
     for w in hands::shell_words(line) {
         if w.overflow {
             return false;
         }
+        if writes {
+            let nowhere = !w.op
+                && (w.text == "/dev/null" || std::regex::matches("[0-9]+|-", w.text));
+            if !nowhere {
+                return false;
+            }
+            writes = false;
+        }
+        if w.op && std::str::starts_with(w.text, ">") {
+            writes = true;
+        }
     }
-    return true;
+    return !writes;
 }
 
 /// A shell line as the commands it is made of, each on a line of its own

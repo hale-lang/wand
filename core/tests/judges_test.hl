@@ -131,15 +131,20 @@ fn main() {
     );
     std::test::assert(!once.contains("standing rules"), "and without a hat there are none");
     std::test::assert(
-        core::ops_system(rules).ends_with("when in doubt." + rules),
+        core::ops_system(rules).ends_with("When in doubt, null." + rules),
         "the ops position wears its hat",
     );
     std::test::assert(
-        core::ops_system("").contains("\"rule\": {\"pattern\"")
+        core::ops_system("").contains("\"rule\": null | {\"pattern\"")
             && core::ops_system("").contains("one command only"),
-        "and is told how a ruling carries a rule, and for what",
+        "the object it rules with has a place for a rule, and it is told for what",
     );
-    std::test::assert(core::ops_system("").ends_with("when in doubt."), "or none");
+    std::test::assert(
+        core::ops_system("").contains("You have no tools")
+            && core::ops_system("").contains("do not call a tool"),
+        "and it is told it has no tools (a small model wrote a tool call for a ruling)",
+    );
+    std::test::assert(core::ops_system("").ends_with("When in doubt, null."), "or none");
 
     let case = core::ops_case("GROUND", "rm -rf build", "clean", 0.5, "");
     std::test::assert(

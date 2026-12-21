@@ -97,6 +97,8 @@ type ToolCalled {
     /// A rule the ops position wrote with its ruling on this call, as a
     /// `Rule` in JSON; "" for none. The session keeps it.
     learned: String = "";
+    /// A rule it wrote that is not kept: its verdict, its pattern and why not.
+    unlearned: String = "";
 }
 
 topic ToolHappened {

@@ -346,6 +346,36 @@ fn main() {
             "a rule that is not one to keep is left out: " + bad,
         );
     }
+    let wide = loop::ruling(
+        r#"{"verdict":"run","rule":{"pattern":".*","verdict":"allow"}}"#,
+        "just test --all",
+        0.6,
+        "/work/tree",
+        "",
+    );
+    std::test::assert(
+        wide.unlearned.contains("allow `.*`") && wide.unlearned.contains("too much"),
+        "and why it is left out is kept for the events: " + wide.unlearned,
+    );
+    std::test::assert_eq_str(taught.unlearned, "", "a rule that is kept has no such word");
+    std::test::assert_eq_str(
+        loop::ruling(
+            r#"{"verdict":"run","reason":"fine","rule":null}"#,
+            "just test",
+            0.6,
+            "/work/tree",
+            "",
+        ).unlearned
+            + loop::ruling(
+                r#"{"verdict":"run","reason":"fine","rule":null}"#,
+                "just test",
+                0.6,
+                "/work/tree",
+                "",
+            ).learn,
+        "",
+        "and a ruling that says `rule: null` teaches nothing and says nothing",
+    );
     std::test::assert_eq_str(
         loop::ruling(
             r#"{"verdict":"run","rule":{"pattern":"just test( .*)?","verdict":"allow"}}"#,
