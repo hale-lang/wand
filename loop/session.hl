@@ -38,6 +38,9 @@ locus Session {
         mcp_tools: String = "";
         /// Whether the servers' tools have been asked for since the settings last changed.
         mcp_asked: Bool = false;
+        /// The rules the ops position added in this tree, a rule a line, as
+        /// the tree keeps them (`rules.jsonl`): this session writes them.
+        learned: String = "";
         /// What each model holds, as the gateway said, for the sessions born or
         /// rebound after it said so.
         known: bounded[ModelFact; 16];
@@ -121,6 +124,7 @@ locus Session {
             self.say(why);
         }
         self.record.load();
+        self.learned = core::kept(core::wand_dir(), core::LEARNED_KEY);
     }
 
     // ---- the desk's commands, and saying ------------------------------------
@@ -400,6 +404,9 @@ locus Session {
         if t.name == "Keys::set" && t.status == "ok" {
             self.took_key(t);
         }
+        if len(t.learned) > 0 {
+            self.took_rule(t);
+        }
         if t.name.starts_with("Clock::") && t.status == "ok" {
             self.took_clock(
                 if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },
@@ -534,6 +541,9 @@ locus Session {
                 act.changed,
                 act.objective,
             );
+        }
+        if act.name == "Admin::rule_drop" && len(act.action) > 0 {
+            self.drop_rule(act.action);
         }
         if act.name == "Admin::hat_refresh" && len(act.target) > 0 {
             let _ = refresh_hats(self, act.target, act.action);
@@ -760,6 +770,59 @@ locus Session {
         if len(got.why) > 0 {
             self.say("the key " + name + " was not kept: " + got.why);
         }
+    }
+
+    /// A rule the ops position wrote with its ruling on a call that is now
+    /// over: this session keeps it for the tree, as the rules' one writer in
+    /// this agent. An `allow` is kept only for a command that ran: one the
+    /// person declined teaches nothing.
+    fn took_rule(t: core::ToolCalled) {
+        let r = core::Rule::api_decode(t.learned) or { return; };
+        if r.verdict == core::RuleVerdict::Allow && t.status == "refused" {
+            return;
+        }
+        let got = core::learned_with(self.learned, r);
+        if len(got.why) > 0 {
+            self.plan_event(
+                t.conv,
+                "rule",
+                "a rule the ops position wrote was not kept: " + got.why,
+            );
+            return;
+        }
+        if got.text == self.learned {
+            return; // the tree holds it already
+        }
+        let failed = core::keep(core::wand_dir(), core::LEARNED_KEY, got.text, self.who);
+        if len(failed) > 0 {
+            self.plan_event(
+                t.conv,
+                "rule",
+                "a rule the ops position wrote was not kept: " + failed,
+            );
+            return;
+        }
+        self.learned = got.text;
+        self.plan_event(
+            t.conv,
+            "rule",
+            "the ops position adds a rule: " + core::RuleVerdict::name(r.verdict) + " `" + r.pattern
+                + "`" + (if len(r.reason) > 0 { " (" + r.reason + ")" } else { "" }),
+        );
+    }
+
+    /// A learned rule removed by its id (`Admin::rule_drop`): the tree keeps it no longer.
+    fn drop_rule(id: String) {
+        if !core::learned_has(self.learned, id) {
+            return;
+        }
+        let left = core::learned_without(self.learned, id);
+        let failed = core::keep(core::wand_dir(), core::LEARNED_KEY, left, self.who);
+        if len(failed) > 0 {
+            self.say("the rule " + id + " was not removed: " + failed);
+            return;
+        }
+        self.learned = left;
     }
 
     // ---- the record, written and told ---------------------------------------

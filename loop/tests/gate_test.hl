@@ -316,6 +316,59 @@ fn main() {
         "with no reasoning model, the person rules in it",
     );
 
+    // a rule the ops position writes with its ruling is taken when it is one to keep
+    let taught = loop::ruling(
+        r#"{"verdict":"run","reason":"the tree's runner","rule":{"pattern":"just (build|test)( .*)?","verdict":"allow","reason":"the tree's runner"}}"#,
+        "just test --all",
+        0.6,
+        "/work/tree",
+        "",
+    );
+    let kept = core::Rule::api_decode(taught.learn) or core::Rule { };
+    std::test::assert(
+        taught.verdict == core::Ruling::Run && kept.pattern == "just (build|test)( .*)?"
+            && kept.verdict == core::RuleVerdict::Allow && kept.by == "ops",
+        "a ruling's rule comes with it: " + taught.learn,
+    );
+    for bad in [
+        // it allows everything
+        r#"{"verdict":"run","rule":{"pattern":".*","verdict":"allow"}}"#,
+        // it says other than the ruling did
+        r#"{"verdict":"ask","rule":{"pattern":"just test( .*)?","verdict":"allow"}}"#,
+        // it does not match the command it was written for
+        r#"{"verdict":"run","rule":{"pattern":"cargo test","verdict":"allow"}}"#,
+        // it is no pattern
+        r#"{"verdict":"run","rule":{"pattern":"just (test","verdict":"allow"}}"#
+    ] {
+        std::test::assert_eq_str(
+            loop::ruling(bad, "just test --all", 0.6, "/work/tree", "").learn,
+            "",
+            "a rule that is not one to keep is left out: " + bad,
+        );
+    }
+    std::test::assert_eq_str(
+        loop::ruling(
+            r#"{"verdict":"run","rule":{"pattern":"just test( .*)?","verdict":"allow"}}"#,
+            "just test; just deploy",
+            0.6,
+            "/work/tree",
+            "",
+        ).learn,
+        "",
+        "and none is learned from a line of several commands",
+    );
+    let refused = loop::ruling(
+        r#"{"verdict":"refuse","reason":"it deploys","rule":{"pattern":"just deploy( .*)?","verdict":"deny","reason":"deploys are the person's"}}"#,
+        "just deploy prod",
+        0.2,
+        "/work/tree",
+        "",
+    );
+    std::test::assert(
+        refused.verdict == core::Ruling::Refuse && refused.learn.contains("\"deny\""),
+        "a refusal may teach a deny: " + refused.learn,
+    );
+
     // the ops position's answer, read
     std::test::assert_eq_str(
         core::Ruling::name(loop::ruling(

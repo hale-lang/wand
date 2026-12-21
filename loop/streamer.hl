@@ -781,6 +781,8 @@ locus Worker {
                 command: g.command,
                 ask_path: ask_path,
                 answer: answer,
+                // the call is over: a rule its ruling came with is the session's to keep
+                learned: g.learn,
             };
             more = more + ", " + model::tool_message(id, content);
             if r.ok && name == "Work::done" {
@@ -849,6 +851,7 @@ locus Worker {
                 reason: v.reason,
                 command: v.command,
                 rule: v.rule,
+                learn: v.learn,
                 args: if v.verdict == core::Ruling::Rewrite {
                     ops_args(args, v.command)
                 } else {
@@ -1584,6 +1587,8 @@ type OpsVerdict {
     cost_micros: Int = 0;
     /// The rule that ruled, by its id, when one did and no judge was asked.
     rule: String = "";
+    /// A rule the ops position wrote with this ruling, as a `Rule` in JSON; "" for none.
+    learn: String = "";
 }
 
 /// The one ops conversation of a session, from any thread's key

@@ -224,4 +224,130 @@ fn main() {
         core::rules_shown(core::rules_text(none, learned)).contains("o1\tops\tallow"),
         "and is listed as the ops position's",
     );
+
+    // a rule of the person's, set and removed
+    let set = core::Rule {
+        id: "deploy",
+        pattern: "\\./deploy\\.sh( .*)?",
+        verdict: core::RuleVerdict::Ask,
+        reason: "mine",
+    };
+    std::test::assert_eq_str(core::rule_refusal(set), "", "a whole rule can be set");
+    std::test::assert(
+        core::rule_refusal(
+            core::Rule { id: "bad id", pattern: "x", verdict: core::RuleVerdict::Ask },
+        ).contains("id")
+            && core::rule_refusal(
+                core::Rule { id: "r-mine", pattern: "x", verdict: core::RuleVerdict::Ask },
+            ).contains("shipped")
+            && core::rule_refusal(
+                core::Rule { id: "a", pattern: "x(", verdict: core::RuleVerdict::Ask },
+            ).contains("pattern")
+            && core::rule_refusal(core::Rule { id: "a", pattern: "x" }).contains("verdict"),
+        "an id, a pattern or a verdict that is not one is said",
+    );
+    let one = core::with_rule(none, set);
+    std::test::assert_eq_str(said(one, "./deploy.sh prod"), "ask deploy", "set, it is in effect");
+    let again = core::with_rule(
+        one,
+        core::Rule {
+            id: "deploy",
+            pattern: "\\./deploy\\.sh( .*)?",
+            verdict: core::RuleVerdict::Deny,
+            reason: "never",
+        },
+    );
+    std::test::assert(
+        again.rules.count() == 1 && said(again, "./deploy.sh prod") == "deny deploy",
+        "set again by its id, it is replaced",
+    );
+    std::test::assert_eq_str(
+        said(core::without_rule(again, "deploy"), "./deploy.sh prod"),
+        "none",
+        "removed, it is gone",
+    );
+    std::test::assert(
+        core::changes_scope("Admin::rule_set", "{}")
+            && core::changes_scope("Admin::rule_drop", "{}"),
+        "and either is a change to the scope the person accepted",
+    );
+
+    // what the ops position may teach
+    let allow = core::Rule {
+        pattern: "just (build|test)( .*)?",
+        verdict: core::RuleVerdict::Allow,
+    };
+    std::test::assert_eq_str(
+        core::learnable(allow, "just test -v", core::Ruling::Run),
+        "",
+        "an allow for the command it ran",
+    );
+    std::test::assert(
+        core::learnable(allow, "just test -v", core::Ruling::Ask).contains("ruling"),
+        "not one that says other than the ruling",
+    );
+    std::test::assert(
+        core::learnable(
+            allow,
+            "just test && just deploy",
+            core::Ruling::Run,
+        ).contains("one command"),
+        "not from a line of several",
+    );
+    std::test::assert(
+        core::learnable(
+            core::Rule { pattern: "[a-z./ -]+", verdict: core::RuleVerdict::Allow },
+            "just test",
+            core::Ruling::Run,
+        )
+            .contains("too much"),
+        "not an allow that takes in what it was not written for",
+    );
+    std::test::assert_eq_str(
+        core::learnable(
+            core::Rule { pattern: "just deploy( .*)?", verdict: core::RuleVerdict::Deny },
+            "just deploy x",
+            core::Ruling::Refuse,
+        ),
+        "",
+        "a deny for what it refused",
+    );
+
+    // what the tree keeps of them
+    let first = core::learned_with("", allow);
+    std::test::assert(
+        first.text.contains("\"id\":\"o1\"") && len(first.why) == 0,
+        "the first is o1: " + first.text,
+    );
+    std::test::assert_eq_str(
+        core::learned_with(first.text, allow).text,
+        first.text,
+        "the same again adds nothing",
+    );
+    let second = core::learned_with(
+        first.text,
+        core::Rule { pattern: "just fmt", verdict: core::RuleVerdict::Allow },
+    );
+    std::test::assert(core::learned_has(second.text, "o2"), "another is o2");
+    let left = core::learned_without(second.text, "o1");
+    std::test::assert(
+        !core::learned_has(left, "o1") && core::learned_has(left, "o2"),
+        "one removed leaves the other",
+    );
+    std::test::assert(
+        core::learned_has(core::learned_with(left, allow).text, "o3"),
+        "and a number once given is not given again while a later one stands",
+    );
+    let mut full = "";
+    for k in 0..core::LEARNED_MAX {
+        full = core::learned_with(
+            full,
+            core::Rule { pattern: "cmd" + to_string(k), verdict: core::RuleVerdict::Ask },
+        ).text;
+    }
+    std::test::assert(
+        core::learned_with(full, allow).why.contains("64")
+            && core::learned_with(full, allow).text == full,
+        "past what a tree keeps, none is added, and it says so",
+    );
 }
