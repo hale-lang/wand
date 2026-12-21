@@ -6,6 +6,12 @@
 //     # open work
 //     <!-- source: cmd:gh issue list --limit 10 | every turn -->
 //
+// A source that may not be there says so, `| if present`: when it gives
+// nothing the section is left out and nothing is said of it.
+//
+//     # the tree's notes
+//     <!-- source: file:AGENTS.md | if present -->
+//
 // A hat with no heading and no source is one section of plain words: a
 // prompt. wand reads nothing into a heading; what a section is for is the
 // hat's business.
@@ -21,6 +27,9 @@ type Section {
     source: String = "";
     /// A sourced section loads at its wearer's first turn; this one at every turn.
     every_turn: Bool = false;
+    /// A source that may not be there (`| if present`): when it gives nothing
+    /// the section is left out in silence, and asked again the next turn.
+    if_present: Bool = false;
     /// What wakes the wearer, as `<!-- wake: parent/goals, children/concerns -->`
     /// writes it: a key of a scope it sees, each a turn (or a check-in) when it
     /// changes. Comma-separated; "" wakes nothing.
@@ -252,6 +261,7 @@ fn parse_sections(text: String) -> bounded[Section; 32] {
             let (src, when) = std::str::cut(spec0, " | ") or { (spec0, "") };
             cur.source = std::str::trim(src);
             cur.every_turn = std::str::contains(std::str::lower(when), "turn");
+            cur.if_present = std::str::contains(std::str::lower(when), "present");
             any = true;
             continue;
         }
@@ -264,12 +274,24 @@ fn parse_sections(text: String) -> bounded[Section; 32] {
     return out;
 }
 
+/// What follows a section's source on its line: when it loads, and whether it may be absent.
+fn source_when(sec: Section) -> String {
+    return if sec.every_turn && sec.if_present {
+        " | every turn, if present"
+    } else if sec.every_turn {
+        " | every turn"
+    } else if sec.if_present {
+        " | if present"
+    } else {
+        ""
+    };
+}
+
 /// One section as a hat's file writes it.
 fn section_text(sec: Section) -> String {
     return (if len(sec.heading) > 0 { "# " + sec.heading + "\n" } else { "" })
         + (if len(sec.source) > 0 {
-            "<!-- source: " + sec.source + (if sec.every_turn { " | every turn" } else { "" })
-                + " -->\n"
+            "<!-- source: " + sec.source + source_when(sec) + " -->\n"
         } else {
             ""
         })
@@ -296,7 +318,7 @@ fn sections_text(secs: bounded[Section; 32]) -> String {
 fn section_line(sec: Section) -> String {
     return sec.heading + " :: "
         + (if len(sec.source) > 0 {
-            "source: " + sec.source + (if sec.every_turn { " | every turn" } else { "" })
+            "source: " + sec.source + source_when(sec)
         } else {
             std::str::replace(sec.body, "\n", "\\n")
         });
@@ -312,6 +334,7 @@ fn section_from_line(line: String) -> Section {
         let (src, when) = std::str::cut(spec, " | ") or { (spec, "") };
         sec.source = std::str::trim(src);
         sec.every_turn = std::str::contains(std::str::lower(when), "turn");
+        sec.if_present = std::str::contains(std::str::lower(when), "present");
     } else {
         sec.body = std::str::replace(content, "\\n", "\n");
     }

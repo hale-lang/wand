@@ -2144,13 +2144,17 @@ locus Session {
     }
 }
 
-/// A history with the language layer under whatever the system turn already
-/// says: after the hat, so the role is read first and the language's rules
-/// stand closest to the work. A thread already wearing the same text as a
-/// hat is not told twice.
-fn with_language(
+/// A history with a layer under whatever the system turn already says:
+/// after the hat, so the role is read first. The tree's hat goes under
+/// this way, then the language layer, whose rules stand closest to the
+/// work. A thread already wearing the same text as a hat is not told twice.
+/// A layer that `keeps` (it reads the same from turn to turn) goes before
+/// what the hats say as of this turn, so it stays cached with what does not
+/// change.
+fn with_layer(
     history: bounded[model::Turn; 256],
-    layer: String
+    layer: String,
+    keeps: Bool
 ) -> bounded[model::Turn; 256] {
     if len(layer) == 0 {
         return history;
@@ -2164,7 +2168,12 @@ fn with_language(
     for t in history {
         if i == 0 && t.role == "system" && !std::str::contains(t.content, layer) {
             let mut sys = t;
-            sys.content = t.content + "\n\n" + layer;
+            let live = if keeps { std::str::index_of(t.content, LIVE_HEAD) } else { -1 };
+            sys.content = if live < 0 {
+                t.content + "\n\n" + layer
+            } else {
+                t.content[0..live] + "\n\n" + layer + t.content[live..len(t.content)]
+            };
             out.push(sys) or { break; };
         } else {
             out.push(t) or { break; };

@@ -339,11 +339,16 @@ fn ask_thread(session: Session,
         reach: reach_of(ep),
         guard: reach_of(gp),
         ops: reach_of(op),
-        // a thread that holds the hands reads the tree's language under its hat
+        // a thread that holds the hands reads the tree's own notes, when the settings
+        // say so, and the tree's language, under its hat
         messages: model::messages_json(
             if works_tree(purpose, role)
             {
-                with_language(history, core::language_layer(session.settings, session.root))
+                with_layer(
+                    with_layer(history, tree_layer(session, id, thread), true),
+                    core::language_layer(session.settings, session.root),
+                    false,
+                )
             } else {
                 history
             },

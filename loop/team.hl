@@ -32,11 +32,25 @@ fn planner_hat(session: Session, conv: String) -> String {
     return hat_layer(session, conv, "planner", session.record.participant(conv, "planner").hat);
 }
 
+/// The tree's hat (`tree_hat` in the settings) as a layer for a thread that
+/// works the tree: "" when the setting names none, or the hat has nothing to
+/// say in this tree.
+fn tree_layer(session: Session, conv: String, wearer: String) -> String {
+    let name = std::str::trim(session.settings.tree_hat);
+    if len(name) == 0 {
+        return "";
+    }
+    return std::str::trim(hat_words(session, conv, wearer, name));
+}
+
 /// A wearer's layer of a system prompt: its hat's text, then its
 /// organization hat's. Nothing for the empty hat.
 fn hat_layer(session: Session, conv: String, wearer: String, names: String) -> String {
     return hat_words(session, conv, wearer, worn(session, conv, wearer, names));
 }
+
+/// What stands before the part of a hat's layer that changes by the turn.
+const LIVE_HEAD: String = "\n\nFrom your hat, as of this turn:";
 
 /// A hat's text as a layer of a system prompt; nothing for the empty hat.
 fn hat_words(session: Session, conv: String, wearer: String, names: String) -> String {
@@ -48,6 +62,9 @@ fn hat_words(session: Session, conv: String, wearer: String, names: String) -> S
             continue;
         }
         let mut words = std::str::builder_new();
+        // what the hat's sources gave so far: one that gives the same again (a
+        // file that is a link to another) is not said twice
+        let mut given: bounded[String; 32] = [];
         for sec in core::parse_sections(h.text) {
             let (text, fresh) = if len(sec.source) == 0 {
                 with_queries(session, conv, wearer, h.name, sec)
@@ -56,6 +73,16 @@ fn hat_words(session: Session, conv: String, wearer: String, names: String) -> S
             };
             if len(text) == 0 {
                 continue;
+            }
+            if len(sec.source) > 0 {
+                let mut twice = false;
+                for earlier in given {
+                    twice = twice || earlier == text;
+                }
+                if twice {
+                    continue;
+                }
+                given.push(text) or discard;
             }
             let piece = (if len(sec.heading) > 0 { "# " + sec.heading + "\n" } else { "" })
                 + text;
@@ -78,7 +105,7 @@ fn hat_words(session: Session, conv: String, wearer: String, names: String) -> S
     }
     let now = std::str::builder_finish(live);
     return std::str::builder_finish(stable)
-        + (if len(now) > 0 { "\n\nFrom your hat, as of this turn:" + now } else { "" });
+        + (if len(now) > 0 { LIVE_HEAD + now } else { "" });
 }
 
 /// A section's own words with each `{name}` of a query the settings keep
@@ -147,6 +174,9 @@ fn section_words(
     } else {
         core::load_source(session.settings, sec.source, session.root)
     };
+    if len(got.why) > 0 && sec.if_present {
+        return ""; // it may not be there, and is not: asked again the next turn
+    }
     if len(got.why) > 0 {
         load_failed(session,
             conv,
