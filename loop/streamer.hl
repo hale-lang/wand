@@ -686,7 +686,8 @@ locus Worker {
                 std::json::find_string_field(it.element, "arguments"),
             );
             let args = g.args;
-            let scope = scope_change(mcp_server_of(a.mcp, wire).name, name, wire, args);
+            let scope = scope_change(mcp_server_of(a.mcp, wire).name, name, wire, args)
+                || leaves_wall(a.wall, name, args);
             let ask = asking(
                 g,
                 hands::name_in(a.asked, name),
@@ -821,6 +822,17 @@ locus Worker {
         ) {
             // reading a watch, or stopping one, runs nothing new: nothing to judge or ask
             return Gate { allow: core::Allow::Off, harmless: true, args: args };
+        }
+        if leaves_wall(a.wall, name, args) {
+            // a command that asks out of the sandbox is the person's to rule on, and no
+            // judge's: it is a change of scope for the one command
+            return Gate {
+                allow: core::Allow::Allow,
+                verdict: core::Ruling::Ask,
+                reason: OUTSIDE_ASK,
+                command: std::str::trim(std::json::find_string_field(args, "command")),
+                args: args,
+            };
         }
         if name == "Ops::exec" || name == "Ops::watch" {
             // the ops position rules on every command; the guard's precheck is its job here.

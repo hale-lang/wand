@@ -121,6 +121,49 @@ fn main() {
         "the rest of the machine is read as before: " + reads,
     );
 
+    // the strict wall: of the home, only the tree and what was granted is read, and a grant is never written
+    let home = std::env::var("HOME");
+    if root.starts_with(home + "/") {
+        std::process::run("mkdir\n-p\n" + root + "/granted\n" + root + "/elsewhere") or discard;
+        std::io::fs::write_file(root + "/granted/doc.txt", "granted words") or discard;
+        std::io::fs::write_file(root + "/elsewhere/doc.txt", "words of somewhere else") or discard;
+        let strict = hands::Wall { on: true, strict: true, roots: root + "/granted" };
+        let sp = hands::seatbelt_profile(strict, tree, tree);
+        std::test::assert(
+            sp.contains("(deny file-read* (subpath \"" + home + "\"))")
+                && sp.contains("(subpath \"" + root + "/granted\")"),
+            "the strict profile shuts the home and opens what was granted",
+        );
+        let granted = behind(strict, tree, "cat ../granted/doc.txt");
+        std::test::assert(
+            granted.contains("granted words") && granted.ends_with("exit 0"),
+            "a granted tree is read: " + granted,
+        );
+        let kept = behind(strict, tree, "echo x > ../granted/new.txt");
+        std::test::assert(
+            !kept.ends_with("exit 0") && !std::io::fs::file_exists(root + "/granted/new.txt"),
+            "and never written: " + kept,
+        );
+        let other = behind(strict, tree, "cat ../elsewhere/doc.txt");
+        std::test::assert(
+            !other.contains("words of somewhere else") && !other.ends_with("exit 0"),
+            "the rest of the home is not read: " + other,
+        );
+        let own = behind(
+            strict,
+            tree,
+            "cat made.txt && git init -q . && git status --short | head -1",
+        );
+        std::test::assert(
+            own.contains("made") && own.ends_with("exit 0"),
+            "the tree is, and git runs in it: " + own,
+        );
+        std::test::assert(
+            behind(wall, tree, "cat ../elsewhere/doc.txt").contains("words of somewhere else"),
+            "with reads open the same file is read",
+        );
+    }
+
     // a hand says what a command may have met
     let ops = hands::Ops { root: tree, wall: wall };
     let met = ops.exec(

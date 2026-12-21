@@ -143,6 +143,10 @@ type OpsReq {
     command: String;
     /// Seconds before the command is killed.
     timeout: Int = 60;
+    /// Set only for a command that cannot do its job inside the sandbox: it
+    /// needs the network beyond this machine (a fetch, a push, an install), or
+    /// to write outside the working tree. The person is asked, every time.
+    outside: Bool = false;
 }
 
 /// `git status`, short form, with the branch.

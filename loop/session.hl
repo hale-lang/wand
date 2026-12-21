@@ -1209,7 +1209,11 @@ locus Session {
         }
         let mode = self.settings.approve;
         let t = self.asks.pending;
-        if core::mode_answers(mode, t.verdict, core::changes_scope(t.name, t.args)) {
+        // a change of scope is never the mode's to answer: a setting that draws it, or
+        // a command that asks out of the sandbox
+        let scope = core::changes_scope(t.name, t.args)
+            || leaves_wall(core::wall(self.settings), t.name, t.args);
+        if core::mode_answers(mode, t.verdict, scope) {
             let name = t.name;
             self.answer_ask("yes");
             self.say(f"allowed {name} (approve: {core::Approve::name(mode)})");

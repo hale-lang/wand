@@ -17,6 +17,11 @@ type Wall {
     /// Places it may neither read nor write, beyond the ones every home
     /// has: the harness's own (its vault, its registry of bearers), one a line.
     secrets: String = "";
+    /// Whether what it reads is granted too: of the home, only the tree,
+    /// `roots`, the caches and git's own settings; the system stays readable.
+    strict: Bool = false;
+    /// Other trees the person granted for reading, one a line: read, never written.
+    roots: String = "";
 }
 
 /// Under a home, where secrets live: read by nothing the hands run.
@@ -94,6 +99,30 @@ fn sb_sub(path: String) -> String {
         + (if linked { "(subpath " + sb_path("/private" + p) + ")" } else { "" });
 }
 
+/// Of a home, what git reads of its own: a commit needs who is committing.
+const HOME_GIT: String = ".gitconfig\n.config/git";
+
+/// Under the strict wall, what of the home is read, as a profile says it:
+/// the tree, the roots granted, the caches and git's own settings. A path
+/// through the home is still walked.
+// @unbounded: a line per root granted, thirty-two at most
+@unbounded
+fn seatbelt_reads(w: Wall, home: String, tree: String, real: String) -> String {
+    if !w.strict || len(home) == 0 {
+        return "";
+    }
+    let mut granted = std::str::builder_new();
+    for r in std::str::lines(w.roots) {
+        granted = std::str::builder_append(granted, sb_sub(std::str::trim(r)));
+    }
+    for g in std::str::lines(HOME_GIT) {
+        granted = std::str::builder_append(granted, sb_sub(home + "/" + g));
+    }
+    return "(deny file-read* " + sb_sub(home) + ")(allow file-read-metadata " + sb_sub(home) + ")"
+        + "(allow file-read* " + sb_sub(tree) + sb_sub(real) + sb_sub(home + "/Library/Caches")
+        + sb_sub(home + "/.cache") + std::str::builder_finish(granted) + ")";
+}
+
 /// The profile `sandbox-exec` holds a command to, on one line: `tree` is
 /// the working tree as it was named, `real` as the kernel names it.
 // @unbounded: a line per closed place, a dozen or so
@@ -115,6 +144,7 @@ fn seatbelt_profile(w: Wall, tree: String, real: String) -> String {
                 + "(allow network-inbound (local ip \"localhost:*\"))"
                 + "(allow network-bind (local ip \"localhost:*\"))"
         })
+        + seatbelt_reads(w, home, tree, real)
         + "(deny file-write* (subpath \"/\"))"
         + "(allow file-write* " + sb_sub(tree) + sb_sub(real) + sb_sub("/tmp") + sb_sub(tmp)
         + (
@@ -147,6 +177,16 @@ fn bwrap_words(tool: String, w: Wall, tree: String) -> String {
         tool
             + "\n--die-with-parent\n--ro-bind\n/\n/\n--dev\n/dev\n--proc\n/proc\n--bind\n/tmp\n/tmp",
     );
+    if w.strict && len(home) > 0 {
+        // the home is empty but for what was granted, bound back over it read-only
+        out = std::str::builder_append(out, "\n--tmpfs\n" + home);
+        for r in std::str::lines(w.roots + "\n" + home + "/.gitconfig\n" + home + "/.config/git") {
+            let root = std::str::trim(r);
+            if len(root) > 0 && (is_dir(root) || std::io::fs::file_exists(root)) {
+                out = std::str::builder_append(out, "\n--ro-bind\n" + root + "\n" + root);
+            }
+        }
+    }
     if len(home) > 0 && is_dir(home + "/.cache") {
         out = std::str::builder_append(out, "\n--bind\n" + home + "/.cache\n" + home + "/.cache");
     }
@@ -223,7 +263,8 @@ fn wall_note(w: Wall, code: Int, text: String) -> String {
         || std::str::contains(text, "Network is unreachable")
     {
         return "\n(the sandbox holds a command to the working tree, the temp directory and the caches, "
-            + "with no network and no secrets: this one may have met it)";
+            + "with no network and no secrets: this one may have met it. If it cannot do its job inside, "
+            + "call it again with `outside: true` and the person is asked)";
     }
     return "";
 }

@@ -21,7 +21,10 @@ locus Ops {
         }
         let secs = if req.timeout < 1 { 1 } else if req.timeout > 900 { 900 } else { req.timeout };
         let t0 = std::time::monotonic();
-        let out = run_command(cmd, self.root, secs * 1s, self.cancels, self.wall) or raise;
+        // a command the person let out of the sandbox runs with no wall; the
+        // gate asked them, and nothing reaches this hand another way
+        let wall = if req.outside { Wall { } } else { self.wall };
+        let out = run_command(cmd, self.root, secs * 1s, self.cancels, wall) or raise;
         let ms = (std::time::monotonic() - t0) / 1ms;
         let text = out.stdout
             + (
@@ -34,7 +37,7 @@ locus Ops {
         return RunOut {
             command: cmd,
             code: out.code,
-            output: clipped(text) + wall_note(self.wall, out.code, text),
+            output: clipped(text) + wall_note(wall, out.code, text),
             timed_out: out.timed_out,
             ms: ms,
         };

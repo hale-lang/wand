@@ -87,6 +87,17 @@ fn scope_change(server: String, name: String, wire: String, args: String) -> Boo
     return tool == "Desk__settings_put" || core::changes_scope(hands::row_name(tool), args);
 }
 
+/// Why a command that asks to leave the sandbox waits, as its row says.
+const OUTSIDE_ASK: String = "it asks to leave the sandbox (the network, or a write beyond the tree), so you rule, whatever the approve mode";
+
+/// Whether a call asks to leave the wall that stands: a shell command that
+/// says `outside`. That is a change to the scope the person accepted, for
+/// the one command. With no wall there is nothing to leave.
+fn leaves_wall(wall: hands::Wall, name: String, args: String) -> Bool {
+    return wall.on && name == "Ops::exec"
+        && std::str::trim(std::json::find_field_raw(args, "outside")) == "true";
+}
+
 /// Whether a call waits for the person, or the approve mode answers for them.
 type Asking {
     asks: Bool = false;

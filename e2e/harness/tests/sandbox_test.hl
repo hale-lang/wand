@@ -98,6 +98,51 @@ fn main() {
         "a command that met the wall is told so",
     );
 
+    // a command that asks out is the person's to rule on, though the approve mode is `all`
+    let out_args = std::json::Builder { };
+    out_args.begin_object();
+    out_args.string_field("intent", "write a report beside the tree");
+    out_args.string_field("command", "echo x > " + out + "/asked.txt; echo done");
+    out_args.bool_field("outside", true);
+    out_args.end_object();
+    for answer in "no yes".split(" ") {
+        w.script(
+            e2e::call("leave for " + answer, 1, "Ops__exec", out_args.result())
+                + e2e::say("leave for " + answer, "Asked."),
+        );
+        w.command("prompt leave for " + answer);
+        let mut tries = 0;
+        while tries < 200 && !w.waiting() {
+            std::time::sleep(50ms);
+            tries = tries + 1;
+        }
+        std::test::assert(
+            w.waiting(),
+            "a command that asks to leave the sandbox waits for the person",
+        );
+        w.command("answer " + answer);
+        let turn = w.settle();
+        if answer == "no" {
+            std::test::assert(
+                w.calls(turn).contains("Ops::exec:refused")
+                    && !std::io::fs::file_exists(out + "/asked.txt"),
+                "declined, it does not run: " + w.calls(turn),
+            );
+        } else {
+            std::test::assert(
+                std::io::fs::file_exists(out + "/asked.txt"),
+                "let out, that one command runs with no wall: " + w.calls(turn),
+            );
+        }
+    }
+    // and only that one: the next is confined as before
+    w.script(shell("write beside once more", "echo x > " + out + "/after.txt; echo done"));
+    let _ = w.prompt("write beside once more");
+    std::test::assert(
+        !std::io::fs::file_exists(out + "/after.txt"),
+        "the wall stands for the next command",
+    );
+
     // the person turns it off: the same command lands, so the wall was what stopped it
     std::test::assert(
         !w.admin("settings_set", r#"{"field":"sandbox","value":"off"}"#).contains("refused"),

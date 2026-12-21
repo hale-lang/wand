@@ -725,7 +725,21 @@ loopback of its own. It is on unless you say otherwise:
 
 `on: off` runs commands as your user, as before; `net: on` leaves the
 network open. Either is a change to the scope you accepted, so it asks
-you whatever the approve mode. A wall that is asked for and cannot be made
+you whatever the approve mode.
+
+A command that cannot do its job inside (a fetch, a push, an install, a
+write beyond the tree) says so: `Ops::exec` takes `outside: true`. That is
+a change of scope for the one command, so no judge rules on it and no
+approve mode answers it: you are asked, each time, and the command you
+allow runs with no wall. With nobody to ask it does not run. A command
+that fails against the wall is told how to ask.
+
+`"reads": "granted"` makes reading a grant as well: of your home, a
+confined process reads only the tree, the caches, git's own settings and
+the trees `read_roots` names, and a granted tree is read and never
+written. The system's own directories stay readable. A toolchain that
+lives under your home is a root you add (`~/.hale`, `~/.cargo`, …). The
+default, `open`, reads everything but the closed places above. A wall that is asked for and cannot be made
 (no `bwrap`, or a system that will not let it run) is never passed over:
 the agent says so on its first line and in its registry record (`sandbox:
 on`, `off`, or `unavailable: <why>`), and every hand that would run
