@@ -34,6 +34,7 @@ api Admin {
     rpc Admin::theme_define;
     rpc Admin::profile_save;
     rpc Admin::profile_load;
+    rpc Admin::rules;
     rpc Admin::kb_topics;
     rpc Admin::kb;
     rpc Admin::kb_search;
@@ -1095,6 +1096,16 @@ locus Admin {
                 + ", orientation " + pr.orientation, pr.name, "", "");
     }
 
+    /// The rules in effect for the hands, a line each: id, whose it is (person,
+    /// shipped, ops), its verdict (allow, ask, deny), the hand, the pattern and
+    /// the reason. A rule answers for a call before any judge is asked.
+    fn rules(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
+        return core::TextOut {
+            text: "id\twhose\tverdict\thand\tpattern\treason\n"
+                + core::rules_shown(core::rules_text(core::load_settings(), "")),
+        };
+    }
+
     /// The knowledge base about the harness: its topics, one per line as `topic: title`.
     fn kb_topics(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
         let mut out = std::str::builder_new();
@@ -1369,6 +1380,13 @@ locus Admin {
                 };
                 let out = self.profile_load(req) or { return failed_admin(err, t0); };
                 core::ChangeOut::api_encode(out)
+            },
+            "Admin::rules" -> {
+                let req = core::NoReq::api_decode(a) or {
+                    return bad(name, err.kind, err.field, t0);
+                };
+                let out = self.rules(req) or { return failed_admin(err, t0); };
+                core::TextOut::api_encode(out)
             },
             "Admin::kb_topics" -> {
                 let req = core::NoReq::api_decode(a) or {

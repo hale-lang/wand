@@ -65,6 +65,9 @@ type StreamAsk {
     /// The queries the session's settings hold, by name, space-joined: what a
     /// clock may name as its check.
     queries: String = "";
+    /// The rules in effect for the hands, a rule a line (core/rules.hl): what
+    /// answers for a call before a judge is asked.
+    rules: String = "";
     /// The caps the settings put on the organization's lists.
     caps: core::Caps = core::Caps { };
     /// The gateway's `prompt_cache_key` for this thread of the conversation.

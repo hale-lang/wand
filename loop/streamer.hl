@@ -848,6 +848,7 @@ locus Worker {
                 verdict: v.verdict,
                 reason: v.reason,
                 command: v.command,
+                rule: v.rule,
                 args: if v.verdict == core::Ruling::Rewrite {
                     ops_args(args, v.command)
                 } else {
@@ -880,6 +881,16 @@ locus Worker {
             };
         }
         let server = mcp_server_of(a.mcp, wire).name;
+        // a rule for this hand, or for a tool of a server by the name it is called
+        // by, answers before the guard is asked
+        let by_rule = ruled_gate(
+            core::rule_for(a.rules, if len(server) > 0 { wire } else { name }, args),
+            a.wall.on,
+            args,
+        );
+        if len(by_rule.rule) > 0 {
+            return by_rule;
+        }
         if len(server) > 0 {
             // a tool of an MCP server: not the guard's to judge, the person's, unless
             // the approve mode answers for them; the guard still reads what comes back
@@ -1208,6 +1219,7 @@ locus Worker {
                 verdict: v.verdict,
                 reason: v.reason,
                 command: v.command,
+                rule: v.rule,
                 args: if v.verdict == core::Ruling::Rewrite {
                     clock_run_args(args, v.command)
                 } else {
@@ -1291,6 +1303,25 @@ locus Worker {
                 verdict: core::Ruling::Redirect,
                 reason: "use " + covered + " for this; Ops::exec is for what no typed hand does",
                 command: command,
+            };
+        }
+        // a rule answers before any judge is asked: refused or the person's wherever
+        // it matches; run, when no rail under it says otherwise (a path outside
+        // the tree and an effect beyond it are still the person's)
+        let hit = core::rule_for(a.rules, "Ops::exec", args);
+        let by_rule = ruled_gate(hit, a.wall.on, args);
+        let railed_out = len(outside) > 0 || external_effect(command);
+        if len(by_rule.rule) > 0 && !(hit.verdict == core::RuleVerdict::Allow && railed_out) {
+            return OpsVerdict {
+                verdict: if hit.verdict == core::RuleVerdict::Allow {
+                    core::Ruling::Run
+                } else {
+                    by_rule.verdict
+                },
+                reason: by_rule.reason,
+                command: command,
+                safe: by_rule.safe,
+                rule: by_rule.rule,
             };
         }
         if len(a.guard_model) == 0 {
@@ -1551,6 +1582,8 @@ type OpsVerdict {
     tokens_in: Int = 0;
     tokens_out: Int = 0;
     cost_micros: Int = 0;
+    /// The rule that ruled, by its id, when one did and no judge was asked.
+    rule: String = "";
 }
 
 /// The one ops conversation of a session, from any thread's key

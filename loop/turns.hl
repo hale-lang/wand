@@ -357,6 +357,7 @@ fn ask_thread(session: Session,
         max_rounds: session.settings.max_rounds,
         mcp: servers_json(session.settings.mcp),
         queries: core::query_names(session.settings),
+        rules: core::rules_text(session.settings, ""),
         caps: session.settings.caps,
         tools: offered_tools(
             purpose,
