@@ -54,6 +54,8 @@ type StreamAsk {
     web_deny: String = "";
     /// Other trees the person granted for reading, `;`-separated (/roots).
     read_roots: String = "";
+    /// What confines what this thread has the hands run.
+    wall: hands::Wall = hands::Wall { };
     /// 0 sends no cap: the model's own maximum applies.
     max_tokens: Int = 0;
     /// Rounds of tool calls this turn may run before it is asked to conclude.
@@ -185,6 +187,9 @@ type ShellAsk {
     root: String = "";
     out: String = "";
     limit_s: Int = 5;
+    /// What confines the command: a thread's watch or check runs behind the
+    /// wall; the harness's own (a checkpoint) does not.
+    wall: hands::Wall = hands::Wall { };
 }
 
 topic ShellAsked {

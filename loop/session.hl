@@ -1458,6 +1458,7 @@ locus Session {
             root: self.root,
             out: core::wand_dir() + "/clocks/" + s.conv + "-" + s.name + ".json",
             limit_s: 60,
+            wall: core::wall(self.settings),
         };
     }
 
@@ -1725,6 +1726,7 @@ locus Session {
                     root: self.root,
                     out: out,
                     limit_s: hands::watch_limit_s(wt.every_s),
+                    wall: core::wall(self.settings),
                 };
             } else {
                 let r = Admin { root: self.root, own: self.current }.dispatch(wt.row, wt.args);

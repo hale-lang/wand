@@ -41,6 +41,9 @@ runs:
           clang-18 lld-18 libc6-dev libssl-dev \
           libffi8 libtinfo6 libzstd1 zlib1g-dev libstdc++6 ripgrep bubblewrap
         sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+        # the runner's Ubuntu keeps user namespaces from programs with no AppArmor
+        # profile, and bubblewrap, which wand confines commands with, is one
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - name: Cache the toolchain
       id: cache
       uses: actions/cache@v4

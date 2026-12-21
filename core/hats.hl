@@ -409,7 +409,8 @@ fn ran_shell(command: String, root: String, limit_s: Int) -> Loaded {
     if !std::str::contains(command, "\n") {
         return ran_within("sh\n-c\n" + command, root, limit_s);
     }
-    let out = hands::run_command(command, root, limit_s * 1s, "") or {
+    // the person's own: a hat's command they allowed, a query they keep, the checkpoint
+    let out = hands::run_command(command, root, limit_s * 1s, "", hands::Wall { }) or {
         return Loaded { why: err.reason };
     };
     return loaded_from(out, limit_s);

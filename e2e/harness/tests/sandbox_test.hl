@@ -1,0 +1,135 @@
+// What a thread has the hands run is confined: a command writes in the
+// working tree and not beside it, never in the tree's record, reads no
+// place the harness keeps a secret, and reaches no host but this one. The
+// agent's record says whether the wall stands. Asked for where it cannot
+// be made (`WAND_SANDBOX_TOOL` naming nothing, as CI runs this a second
+// time), the hand refuses: nothing runs unconfined in its place.
+import ".." as e2e;
+import "../../../core" as core;
+import "../../../hands" as hands;
+
+/// A place of the test's own outside the temp directory, which a wall
+/// leaves open: under the repository, by a name git ignores.
+fn outside() -> String {
+    return e2e::repository() + "/.wand-e2e-wall-" + to_string(std::process::pid());
+}
+
+/// An `Ops::exec` of one command as the model's call, then a word to end the
+/// turn. A command says what it reached by a number it works out, so the
+/// word is in what it printed and never in what was asked.
+fn shell(when: String, command: String) -> String {
+    let args = std::json::Builder { };
+    args.begin_object();
+    args.string_field("intent", "try the wall");
+    args.string_field("command", command);
+    args.int_field("timeout", 20);
+    args.end_object();
+    return e2e::call(when, 1, "Ops__exec", args.result()) + e2e::say(when, "Tried.");
+}
+
+fn main() {
+    if std::env::var_exists("WAND_SANDBOX_TOOL") {
+        cannot_be_made();
+        return;
+    }
+    if len(hands::wall_tool()) == 0 {
+        return; // a machine with nothing to make a wall of: the second run covers it
+    }
+    let w = e2e::World { name: "sandbox", id: "walled" };
+    let state = core::read_record(w.root + "/agents", "walled").sandbox;
+    std::test::assert_eq_str(state, "on", "the agent's record says the wall stands");
+    let out = outside();
+    std::process::run("mkdir\n-p\n" + out) or discard;
+    let _ = w.new_session();
+
+    w.script(shell("write inside", "echo in > made.txt && cat made.txt"));
+    let _ = w.prompt("write inside");
+    std::test::assert_eq_str(w.read("made.txt").trim(), "in", "a command writes in the tree");
+
+    w.script(shell("write beside", "echo x > " + out + "/x.txt; echo done"));
+    let _ = w.prompt("write beside");
+    std::test::assert(
+        !std::io::fs::file_exists(out + "/x.txt"),
+        "and not outside it",
+    );
+
+    w.script(shell("write the record", "echo x > .wand/planted; echo done"));
+    let _ = w.prompt("write the record");
+    std::test::assert(
+        !std::io::fs::file_exists(w.tree + "/.wand/planted"),
+        "nor in the tree's record",
+    );
+
+    w.script(
+        shell(
+            "read the closed places",
+            "ls " + w.root + "/vault/test-key && echo vault-$((40+2)); ls " + w.root
+                + "/agents/walled/token && echo bearer-$((40+3)); echo looked",
+        ),
+    );
+    let _ = w.prompt("read the closed places");
+    let looked = w.request_having("read the closed places", "looked");
+    std::test::assert(
+        looked.contains("looked")
+            && !looked.contains("vault-42")
+            && !looked.contains("bearer-43"),
+        "the vault and the registry of bearers are closed to it",
+    );
+
+    w.script(
+        shell(
+            "reach out",
+            "curl -s -m 4 -o /dev/null http://1.1.1.1 && echo reached-$((40+4)); echo tried",
+        ),
+    );
+    let _ = w.prompt("reach out");
+    let reached = w.request_having("reach out", "tried");
+    std::test::assert(
+        reached.contains("tried") && !reached.contains("reached-44"),
+        "no host beyond this machine answers it",
+    );
+
+    w.script(shell("fail beside", "echo x > " + out + "/y.txt"));
+    let _ = w.prompt("fail beside");
+    std::test::assert(
+        w.request_having("fail beside", "the sandbox holds").contains(
+            "the sandbox holds a command to the working tree",
+        ),
+        "a command that met the wall is told so",
+    );
+
+    // the person turns it off: the same command lands, so the wall was what stopped it
+    std::test::assert(
+        !w.admin("settings_set", r#"{"field":"sandbox","value":"off"}"#).contains("refused"),
+        "the setting is the person's to change",
+    );
+    w.script(shell("write beside again", "echo x > " + out + "/z.txt; echo done"));
+    let _ = w.prompt("write beside again");
+    std::test::assert(
+        std::io::fs::file_exists(out + "/z.txt"),
+        "off, nothing confines the command",
+    );
+    std::process::run("rm\n-rf\n" + out) or discard;
+}
+
+/// The wall asked for and nothing to make it of: said in the record, and the hand refuses.
+fn cannot_be_made() {
+    let w = e2e::World { name: "sandbox-none", id: "unwalled" };
+    let state = core::read_record(w.root + "/agents", "unwalled").sandbox;
+    std::test::assert(
+        state.starts_with("unavailable: "),
+        "the record says the wall cannot be made: " + state,
+    );
+    let _ = w.new_session();
+    w.script(shell("write anyway", "echo x > made.txt; echo ran-$((40+5))"));
+    let turn = w.prompt("write anyway");
+    std::test::assert(
+        !std::io::fs::file_exists(w.tree + "/made.txt"),
+        "nothing ran: " + w.calls(turn),
+    );
+    let told = w.request_having("write anyway", "cannot be made");
+    std::test::assert(
+        told.contains("the sandbox is on and cannot be made") && !told.contains("ran-45"),
+        "and the thread is told why",
+    );
+}

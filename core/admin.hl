@@ -85,10 +85,10 @@ type TextOut {
 }
 
 /// One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,
-/// suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals, compact_at.
+/// suggest_strength, approve, read_roots, sandbox, sandbox_net, language_layer, tree_hat, admin_hello, proposals, compact_at.
 type FieldReq {
     /// The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,
-    /// max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals or compact_at.
+    /// max_tokens, max_rounds, suggest_strength, approve, read_roots, sandbox, sandbox_net, language_layer, tree_hat, admin_hello, proposals or compact_at.
     field: String;
     /// Its new value. endpoint is `name backend address [key_slot]` (the name alone removes one), mcp is
     /// `name url [token_file]`, hat is `name: text`.
@@ -321,8 +321,8 @@ fn admin_thread_tools() -> String {
 
 /// The settings that draw the scope the person accepted: what runs without
 /// them (approve, proposals, the hats the judges read), what the hands may
-/// reach (read_roots, mcp), and where the work is sent (the gateways).
-const SCOPE_FIELDS: String = "approve,proposals,hat,read_roots,mcp,endpoint,gateway,backend,base,key_slot";
+/// reach (read_roots, the sandbox, mcp), and where the work is sent (the gateways).
+const SCOPE_FIELDS: String = "approve,proposals,hat,read_roots,sandbox,sandbox_net,mcp,endpoint,gateway,backend,base,key_slot";
 
 /// Whether an admin call changes the scope the person accepted: one of the
 /// settings above, a hand's policy loosened (declared, or back to its

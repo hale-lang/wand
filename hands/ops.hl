@@ -9,6 +9,8 @@ locus Ops {
         root: String = ".";
         /// Files whose presence stops the command it is running, one a line.
         cancels: String = "";
+        /// What confines a command it runs.
+        wall: Wall = Wall { };
     }
 
     /// Run a command as `sh -c` in the tree, for at most `timeout` seconds.
@@ -19,7 +21,7 @@ locus Ops {
         }
         let secs = if req.timeout < 1 { 1 } else if req.timeout > 900 { 900 } else { req.timeout };
         let t0 = std::time::monotonic();
-        let out = run_command(cmd, self.root, secs * 1s, self.cancels) or raise;
+        let out = run_command(cmd, self.root, secs * 1s, self.cancels, self.wall) or raise;
         let ms = (std::time::monotonic() - t0) / 1ms;
         let text = out.stdout
             + (
@@ -32,7 +34,7 @@ locus Ops {
         return RunOut {
             command: cmd,
             code: out.code,
-            output: clipped(text),
+            output: clipped(text) + wall_note(self.wall, out.code, text),
             timed_out: out.timed_out,
             ms: ms,
         };
@@ -101,7 +103,7 @@ locus Ops {
             };
         }
         let limit = watch_limit_s(req.every);
-        let out = run_command(cmd, self.root, limit * 1s, self.cancels) or raise;
+        let out = run_command(cmd, self.root, limit * 1s, self.cancels, self.wall) or raise;
         let shown = watch_shown(clipped(out.stdout + out.stderr), out.code, out.timed_out, limit);
         std::io::fs::mkdir(self.root + "/.wand") or discard;
         std::io::fs::mkdir(self.root + "/.wand/watch") or discard;

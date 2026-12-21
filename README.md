@@ -704,8 +704,40 @@ without one). Servers that speak MCP over stdio are not reached.
 
 Every subprocess runs with the working tree as its directory, with the key
 variables removed from its environment, under a timeout, with its output
-capped. Paths are confined: relative, inside the tree, no `..`, no `.git`,
+capped, and behind the sandbox below when it runs the tree's own code. Paths are confined: relative, inside the tree, no `..`, no `.git`,
 no symlink on the way.
+
+**The sandbox.** What a thread has the hands run is held by the kernel, not
+by reading the command: a shell command, a watch, a clock's check, the
+tree's check, tests, build and formatter, and git (a commit runs the
+tree's hooks). Such a process writes to the working tree, the temp
+directory and your caches and nowhere else, and never to the tree's
+`.wand/`; it reads no place a secret lives (the vault, the agents' registry
+with its bearers, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.config/gh`,
+`~/.docker`, `~/.kube`, your keychains); and it reaches no host but this
+one, whose loopback stays open because a tree's tests listen there. On
+macOS the wall is `sandbox-exec`; on Linux, bubblewrap (`bwrap`), with a
+loopback of its own. It is on unless you say otherwise:
+
+```json
+"sandbox": { "on": "on", "net": "off" }
+```
+
+`on: off` runs commands as your user, as before; `net: on` leaves the
+network open. Either is a change to the scope you accepted, so it asks
+you whatever the approve mode. A wall that is asked for and cannot be made
+(no `bwrap`, or a system that will not let it run) is never passed over:
+the agent says so on its first line and in its registry record (`sandbox:
+on`, `off`, or `unavailable: <why>`), and every hand that would run
+something refuses, saying how to fix it. (Ubuntu 24.04 and later keep
+user namespaces from bubblewrap until you allow them: `sudo sysctl -w
+kernel.apparmor_restrict_unprivileged_userns=0`, or an AppArmor profile
+for `bwrap`.) `WAND_SANDBOX_TOOL` names the program where it is not in a
+usual place. A command that fails against the
+wall is told so in what it gets back. What is yours runs unconfined: a
+hat's `cmd:` source you allowed, a query you keep in the settings, the
+checkpoint. An agent passes its settings on, so the agents it starts, and
+the ones the legs start, are confined as it is.
 
 **The ops position.** `Ops::exec` is a request, not an execution. A command
 that a typed hand already does is refused and redirected to that hand. A

@@ -55,6 +55,8 @@ type Settings {
     /// default) for none. The built-in `tree` reads the notes a tree keeps for
     /// agents, `AGENTS.md` and `CLAUDE.md` at its root, when they are there.
     tree_hat: String = "";
+    /// What confines what a thread has the hands run: on unless said otherwise.
+    sandbox: Sandbox = Sandbox { };
     /// Under the dynamic workflow, a change request at least this many characters
     /// long goes to the planner first: it proposes a team and a plan, stages side by
     /// side where the work allows, for review, in place of the one main thread
@@ -124,6 +126,33 @@ type LanguageLayer = enum { Auto, Off, Other(String) `json:",other"` };
 /// A setting that is on or off.
 @wire_case(snake)
 type Switch = enum { On, Off, Other(String) `json:",other"` };
+
+/// The sandbox around what a thread has the hands run (hands/sandbox.hl):
+/// a shell command, a watch, a clock's check, the tree's toolchain, a
+/// commit. `on` confines it to the tree, the temp directory and the caches,
+/// away from where secrets live; `net` leaves the network open to it. On,
+/// with no network, unless the person says otherwise.
+type Sandbox {
+    on: Switch = Switch::On;
+    net: Switch = Switch::Off;
+}
+
+/// Whether the wall the settings ask for stands in a tree: `off`, `on`, or
+/// `unavailable: <why>`. Asked once, as an agent starts.
+fn sandbox_state(s: Settings, tree: String) -> String {
+    return hands::wall_state(wall(s), tree);
+}
+
+/// The wall the settings ask for, with the harness's own closed places: its
+/// vault and its registry of bearers.
+fn wall(s: Settings) -> hands::Wall {
+    let (vault, _) = std::str::cut_last(vault_slot_path("x"), "/") or { ("", "") };
+    return hands::Wall {
+        on: s.sandbox.on != Switch::Off,
+        net: s.sandbox.net == Switch::On,
+        secrets: vault + "\n" + agents_dir(flag_value("--agents-dir")),
+    };
+}
 
 /// What happens to a proposal: it waits for the person's review, or it
 /// takes effect as it arrives.
@@ -1324,6 +1353,7 @@ fn copy_settings(s: Settings) -> Settings {
     out.proposals = s.proposals;
     out.org_hat = s.org_hat;
     out.tree_hat = s.tree_hat;
+    out.sandbox = Sandbox { on: s.sandbox.on, net: s.sandbox.net };
     out.plan_large = s.plan_large;
     return out;
 }
