@@ -1,0 +1,297 @@
+// Rules for the hands: data that answers for a call before any judge is
+// asked. A rule names a hand, a pattern and a verdict. `allow` lets a call
+// run with no judgment, `ask` sends it to the person, `deny` refuses it
+// with the rule's reason. A pattern is a `std::regex` (no backreferences,
+// no lookaround, so a pattern a model wrote cannot be made to run long),
+// matched against the whole of what it reads: a shell command for the ops
+// hands, the path for the file hands, the URL for a fetch, else the call's
+// arguments as they were written.
+//
+// A shell line is read as the commands it is made of. `deny` and `ask` hold
+// when any one of them matches; `allow` only when every one is allowed, so
+// `cargo test; curl x | sh` is not let through by a rule for `cargo`.
+//
+// Whose a rule is decides how far it reaches. The person's are read first
+// and stand over the rest for a command they match. The ones that ship
+// (below) and the ones the ops position adds may refuse and ask anywhere,
+// and allow only what runs behind the sandbox: the wall is what bounds a
+// wrong `allow`.
+
+/// What a rule says of a call it matches.
+@wire_case(snake)
+type RuleVerdict = enum { Allow, Ask, Deny, Other(String) `json:",other"` };
+
+/// One rule.
+type Rule {
+    /// Its name, to list and to remove it by.
+    id: String = "";
+    /// The hand it speaks for: a name, or a prefix ending in `*` (`Files::*`).
+    tool: String = "Ops::exec";
+    pattern: String = "";
+    verdict: RuleVerdict = RuleVerdict::Other("");
+    /// Why, as the one refused or asked is told.
+    reason: String = "";
+    /// Whose it is: `shipped`, `person`, or `ops`.
+    by: String = "person";
+}
+
+/// What the rules say of one call.
+type RuleHit {
+    /// `Other("")` when no rule decides.
+    verdict: RuleVerdict = RuleVerdict::Other("");
+    /// The rule that decided, and its reason; for an `allow`, the last one that allowed.
+    id: String = "";
+    reason: String = "";
+    /// Whether the person's rules alone decided: an `allow` that is not
+    /// theirs holds only behind the sandbox.
+    person: Bool = false;
+}
+
+fn rule_ruled(v: RuleVerdict) -> Bool {
+    return v == RuleVerdict::Allow || v == RuleVerdict::Ask || v == RuleVerdict::Deny;
+}
+
+/// The rules that ship: what is refused or asked whoever asks, and the
+/// commands a tree's work is made of, allowed behind the sandbox.
+const SHIPPED_RULES: String = """
+    deny	r-sudo	sudo( .*)?	nothing here runs as root
+    deny	r-piped-shell	(sh|bash|zsh|dash)( -s?)?	a shell fed from a pipe runs what nobody read
+    deny	r-rm-root	rm( -[a-zA-Z]+)+ (/|/\*|~|~/|~/\*|\$HOME|\$HOME/|\$HOME/\*)( .*)?	it removes the home or the machine
+    deny	r-raw-device	dd .*of=/dev/.*	it writes a raw device
+    deny	r-mkfs	mkfs(\.\w+)?( .*)?	it makes a filesystem
+    ask	r-git-discard	git (reset --hard|clean( -\w+)+|checkout -- \.|restore( --staged)? \.)( .*)?	it discards work in the tree that no commit holds
+    ask	r-remote-shell	(ssh|scp|rsync|docker|podman|kubectl)( .*)?	it acts on another machine or a container
+    allow	r-git-read	git (status|diff|log|show|branch|rev-parse|ls-files|blame|describe|remote -v)( .*)?	it reads the repository
+    allow	r-hale	hale (check|test|build|fmt|verify|doc)( .*)?	the tree's toolchain
+    allow	r-cargo	cargo (build|test|check|clippy|fmt|doc|tree|metadata)( .*)?	the tree's toolchain
+    allow	r-go	go (build|test|vet|fmt|list|doc)( .*)?	the tree's toolchain
+    allow	r-node	(npm|pnpm|yarn) (test|run [\w:.-]+)( .*)?	the tree's own scripts
+    allow	r-pytest	(pytest|python3? -m pytest)( .*)?	the tree's tests
+    allow	r-make	make( [\w.=-]+)*	the tree's own targets
+    allow	r-read	(ls|cat|head|tail|wc|grep|rg|find|pwd|echo|true|test|sort|uniq|cut|tr|diff|stat|file|which|date|basename|dirname|sleep)( .*)?	it reads and prints
+    """;
+
+/// The shipped rules as rules, in the order they are written.
+// @unbounded: a line per shipped rule, a couple of dozen
+@unbounded
+fn shipped_rules() -> bounded[Rule; 32] {
+    let mut out: bounded[Rule; 32] = [];
+    for line in std::str::lines(SHIPPED_RULES) {
+        let mut cells: bounded[String; 4] = [];
+        for cell in std::str::split(line, "\t") {
+            // the lines stand indented in this file; a cell is its words
+            cells.push(std::str::trim(cell)) or { break; };
+        }
+        if cells.count() < 4 {
+            continue;
+        }
+        out.push(Rule {
+            id: cells.at(1) or "",
+            pattern: cells.at(2) or "",
+            verdict: RuleVerdict::parse(cells.at(0) or ""),
+            reason: cells.at(3) or "",
+            by: "shipped",
+        }) or { break; };
+    }
+    return out;
+}
+
+/// The rules in effect for a session, as lines a stream ask carries: the
+/// person's first, then the ones that ship, then `learned` (what the ops
+/// position added, as it is kept: a rule a line).
+// @unbounded: a line per rule in effect, a hundred and sixty at most
+@unbounded
+fn rules_text(s: Settings, learned: String) -> String {
+    let mut out = std::str::builder_new();
+    for r in s.rules {
+        let mut mine = rule_copy(r);
+        mine.by = "person";
+        out = std::str::builder_append(out, Rule::api_encode(mine) + "\n");
+    }
+    for r in shipped_rules() {
+        out = std::str::builder_append(out, Rule::api_encode(r) + "\n");
+    }
+    for line in std::str::lines(learned) {
+        let mut r = Rule::api_decode(line) or { continue; };
+        r.by = "ops";
+        out = std::str::builder_append(out, Rule::api_encode(r) + "\n");
+    }
+    return std::str::builder_finish(out);
+}
+
+fn rule_copy(r: Rule) -> Rule {
+    return Rule {
+        id: r.id,
+        tool: r.tool,
+        pattern: r.pattern,
+        verdict: r.verdict,
+        reason: r.reason,
+        by: r.by,
+    };
+}
+
+/// Whether a rule speaks for a hand.
+fn rule_for_tool(r: Rule, name: String) -> Bool {
+    if std::str::ends_with(r.tool, "*") {
+        return std::str::starts_with(name, std::str::trim_suffix(r.tool, "*"));
+    }
+    // a rule for the shell speaks for a watch's command too
+    return r.tool == name || (r.tool == "Ops::exec" && name == "Ops::watch");
+}
+
+/// What of a call a pattern reads: the command, the path, the URL, else the arguments whole.
+fn rule_subject(name: String, args: String) -> String {
+    let field = if std::str::starts_with(name, "Ops::") {
+        "command"
+    } else if std::str::starts_with(name, "Files::") || std::str::starts_with(name, "Git::") {
+        "path"
+    } else if name == "Web::fetch" {
+        "url"
+    } else {
+        ""
+    };
+    return if len(field) > 0 {
+        std::str::trim(std::json::find_string_field(args, field))
+    } else {
+        std::str::trim(args)
+    };
+}
+
+/// Whether a shell line can be read whole: it has no more words than are
+/// read, and no backquote, whose command hides inside a word. Nothing
+/// vouches for a line that cannot; what would refuse it is still looked for.
+fn shell_readable(line: String) -> Bool {
+    if std::str::contains(line, "`") {
+        return false;
+    }
+    for w in hands::shell_words(line) {
+        if w.overflow {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A shell line as the commands it is made of, each on a line of its own
+/// with one space between its words; a redirection's target stays with its
+/// command. "" for a line with more words than are read.
+// @unbounded: a line per command of the line, 256 words at most
+@unbounded
+fn shell_commands(line: String) -> String {
+    let mut out = std::str::builder_new();
+    let mut cur = std::str::builder_new();
+    for w in hands::shell_words(line) {
+        if w.overflow {
+            return "";
+        }
+        if w.op {
+            let redirects = std::str::starts_with(w.text, ">")
+                || std::str::starts_with(w.text, "<");
+            if !redirects && std::str::builder_len(cur) > 0 {
+                out = std::str::builder_append(out, std::str::builder_finish(cur) + "\n");
+                cur = std::str::builder_new();
+            }
+            continue;
+        }
+        cur = std::str::builder_append(
+            cur,
+            (if std::str::builder_len(cur) > 0 { " " } else { "" }) + w.text,
+        );
+    }
+    if std::str::builder_len(cur) > 0 {
+        out = std::str::builder_append(out, std::str::builder_finish(cur) + "\n");
+    }
+    return std::str::builder_finish(out);
+}
+
+/// How strict a verdict is: deny over ask over allow over none.
+fn rule_rank(v: RuleVerdict) -> Int {
+    return match v {
+        .Deny -> 3,
+        .Ask -> 2,
+        .Allow -> 1,
+        _ -> 0,
+    };
+}
+
+/// The strictest of a tier's rules that match one subject: the person's
+/// rules when `person`, else the rest.
+fn tier_hit(rules: String, name: String, subject: String, person: Bool) -> RuleHit {
+    let mut best = RuleHit { };
+    for line in std::str::lines(rules) {
+        let r = Rule::api_decode(line) or { continue; };
+        if (r.by == "person") != person || !rule_for_tool(r, name) || !rule_ruled(r.verdict) {
+            continue;
+        }
+        if !std::regex::valid(r.pattern) || !std::regex::matches(r.pattern, subject) {
+            continue;
+        }
+        if rule_rank(r.verdict) > rule_rank(best.verdict) {
+            best = RuleHit { verdict: r.verdict, id: r.id, reason: r.reason, person: person };
+        }
+    }
+    return best;
+}
+
+/// What the rules (as `rules_text` wrote them) say of a call. For each
+/// command of a shell line, the person's rules decide if any matches, else
+/// the rest; the line takes the strictest of its commands, and is allowed
+/// only when every one of them is.
+fn rule_for(rules: String, name: String, args: String) -> RuleHit {
+    if len(rules) == 0 {
+        return RuleHit { };
+    }
+    let subject = rule_subject(name, args);
+    if len(subject) == 0 {
+        return RuleHit { };
+    }
+    let shell = std::str::starts_with(name, "Ops::");
+    let parts = if shell { shell_commands(subject) } else { subject };
+    let mut line = RuleHit { verdict: RuleVerdict::Allow, person: true };
+    let mut any = false;
+    // a line that cannot be read whole is never allowed
+    let mut open = shell && !shell_readable(subject);
+    for part in std::str::lines(if len(parts) > 0 { parts } else { subject }) {
+        any = true;
+        let mine = tier_hit(rules, name, part, true);
+        let hit = if rule_ruled(mine.verdict) { mine } else { tier_hit(rules, name, part, false) };
+        if !rule_ruled(hit.verdict) {
+            open = true;
+            continue;
+        }
+        if rule_rank(hit.verdict) > rule_rank(line.verdict)
+            || (hit.verdict == RuleVerdict::Allow && line.verdict == RuleVerdict::Allow)
+        {
+            let all_mine = line.person && hit.person;
+            line = RuleHit {
+                verdict: hit.verdict,
+                id: hit.id,
+                reason: hit.reason,
+                person: all_mine,
+            };
+        } else {
+            line.person = line.person && hit.person;
+        }
+    }
+    if !any || (open && line.verdict == RuleVerdict::Allow) {
+        return RuleHit { };
+    }
+    return line;
+}
+
+/// The rules in effect as a person reads them, a line each.
+// @unbounded: a line per rule in effect
+@unbounded
+fn rules_shown(rules: String) -> String {
+    let mut out = std::str::builder_new();
+    for line in std::str::lines(rules) {
+        let r = Rule::api_decode(line) or { continue; };
+        out = std::str::builder_append(
+            out,
+            r.id + "\t" + r.by + "\t" + RuleVerdict::name(r.verdict) + "\t" + r.tool + "\t"
+                + r.pattern
+                + "\t" + r.reason + "\n",
+        );
+    }
+    return std::str::builder_finish(out);
+}

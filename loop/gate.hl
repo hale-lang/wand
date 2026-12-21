@@ -22,6 +22,8 @@ type Gate {
     reason: String = "";
     /// The command that runs, as the ops position ruled it.
     command: String = "";
+    /// The rule that answered for the call, by its id; "" when a judge did, or nobody.
+    rule: String = "";
     /// The call's arguments, rewritten when the ops position narrowed its command.
     args: String = "";
     /// What the ops position's judgment cost.
@@ -87,6 +89,36 @@ fn scope_change(server: String, name: String, wire: String, args: String) -> Boo
     return tool == "Desk__settings_put" || core::changes_scope(hands::row_name(tool), args);
 }
 
+/// What a rule says of a call, as the gate holds it: refused, the person's
+/// to rule on, or let through with no judge asked. An empty gate (`rule`
+/// "") when no rule decides, or when its `allow` does not hold: one that is
+/// not the person's own lets a call run only behind the sandbox.
+fn ruled_gate(hit: core::RuleHit, walled: Bool, args: String) -> Gate {
+    let said = "the rule " + hit.id + (if len(hit.reason) > 0 { ": " + hit.reason } else { "" });
+    return match hit.verdict {
+        .Deny -> Gate {
+            allow: core::Allow::Deny,
+            verdict: core::Ruling::Refuse,
+            reason: said,
+            rule: hit.id,
+            args: args,
+        },
+        .Ask -> Gate {
+            allow: core::Allow::Allow,
+            verdict: core::Ruling::Ask,
+            reason: said,
+            rule: hit.id,
+            args: args,
+        },
+        .Allow -> if hit.person || walled {
+            Gate { allow: core::Allow::Allow, safe: 1.0, reason: said, rule: hit.id, args: args }
+        } else {
+            Gate { args: args }
+        },
+        _ -> Gate { args: args },
+    };
+}
+
 /// Why a command that asks to leave the sandbox waits, as its row says.
 const OUTSIDE_ASK: String = "it asks to leave the sandbox (the network, or a write beyond the tree), so you rule, whatever the approve mode";
 
@@ -132,6 +164,10 @@ fn refusal(g: Gate, name: String, asks: Bool, answer: String) -> String {
         } else {
             "refused: the person did not answer in time. Do not retry it; ask them what they want instead."
         };
+    }
+    if g.allow == core::Allow::Deny && len(g.rule) > 0 {
+        return "refused by a rule (" + g.rule + "): " + g.reason
+            + ". Do not retry it as is; explain to the person, or try something narrower.";
     }
     if g.verdict == core::Ruling::Redirect {
         return "refused: " + g.reason + ". Call that hand now with the same aim.";

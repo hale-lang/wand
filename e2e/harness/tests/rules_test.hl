@@ -1,0 +1,120 @@
+// Rules answer for a call before any judge is asked. Under `approve: auto`
+// a command a rule allows runs and nobody is asked, where one no rule
+// speaks for waits for the person; one a rule denies is refused with the
+// rule's reason. An allowed command does not carry the one after it. A
+// shipped `allow` holds only behind the sandbox; the person's own holds
+// wherever it runs, and is read first. `Admin::rules` lists what is in
+// effect.
+import ".." as e2e;
+import "../../../core" as core;
+
+/// An `Ops::exec` of one command as the model's call, then a word to end the turn.
+fn shell(when: String, command: String) -> String {
+    let args = std::json::Builder { };
+    args.begin_object();
+    args.string_field("intent", "try the rules");
+    args.string_field("command", command);
+    args.int_field("timeout", 20);
+    args.end_object();
+    return e2e::call(when, 1, "Ops__exec", args.result()) + e2e::say(when, "Tried.");
+}
+
+/// A command asked for as a turn's one call: `ran` when it ran with nobody
+/// asked, `asked` when it waited for the person (who says no), else what
+/// the call came to.
+fn outcome(w: e2e::World, when: String, command: String) -> String {
+    w.script(shell(when, command));
+    w.command("prompt " + when);
+    let mut tries = 0;
+    while tries < 60 && !w.waiting() {
+        std::time::sleep(50ms);
+        tries = tries + 1;
+    }
+    if w.waiting() {
+        w.command("answer no");
+        let _ = w.settle();
+        return "asked";
+    }
+    let turn = w.settle();
+    return if w.calls(turn).contains("Ops::exec:ok") { "ran" } else { w.calls(turn) };
+}
+
+fn main() {
+    let w = e2e::World { name: "rules" };
+    let mut s = w.settings();
+    s.approve = core::Approve::Auto;
+    w.use_settings(s);
+    let _ = w.new_session();
+
+    std::test::assert_eq_str(
+        outcome(w, "no rule", "printf unruled"),
+        "asked",
+        "a command no rule speaks for is the person's, with no judge bound",
+    );
+    std::test::assert_eq_str(
+        outcome(w, "allowed", "date +%Y-allowed"),
+        "ran",
+        "one a shipped rule allows runs, and nobody is asked",
+    );
+    let _ = w.load();
+    std::test::assert(
+        w.read(".wand/conversations/" + w.conv + ".jsonl").contains("the rule r-read"),
+        "and the record says which rule let it",
+    );
+
+    // a shipped rule denies it: refused, with the rule's reason
+    std::test::assert_eq_str(
+        outcome(w, "denied", "sudo date"),
+        "Ops::exec:refused",
+        "a denied command does not run",
+    );
+    std::test::assert(
+        w.request_having("denied", "refused by a rule").contains("refused by a rule (r-sudo)"),
+        "and the thread is told which rule",
+    );
+
+    std::test::assert_eq_str(
+        outcome(w, "carried", "date +%Y-first; printf second"),
+        "asked",
+        "an allowed command does not carry the one after it",
+    );
+
+    // the person's own rule, read first
+    let mut mine = w.settings();
+    mine.rules.push(core::Rule {
+        id: "my-printf",
+        pattern: "printf mine( .*)?",
+        verdict: core::RuleVerdict::Allow,
+        reason: "mine to run",
+    }) or discard;
+    w.use_settings(mine);
+    std::test::assert_eq_str(
+        outcome(w, "my rule", "printf mine now"),
+        "ran",
+        "a rule of the person's allows, and nobody is asked",
+    );
+
+    // what is in effect, listed
+    let listed = w.admin("rules", "{}");
+    std::test::assert(
+        listed.contains("my-printf\\tperson\\tallow") && listed.contains("r-sudo\\tshipped\\tdeny"),
+        "Admin::rules lists the person's and the shipped: " + listed,
+    );
+    std::test::assert(
+        listed.index_of("my-printf") < listed.index_of("r-sudo"),
+        "the person's first",
+    );
+
+    // with no sandbox a shipped allow does not hold; the person's does
+    let _ = w.admin("settings_set", r#"{"field":"sandbox","value":"off"}"#);
+    std::test::assert_eq_str(
+        outcome(w, "unwalled", "date +%Y-unwalled"),
+        "asked",
+        "off the sandbox, what a shipped rule allowed is asked again",
+    );
+    std::test::assert_eq_str(
+        outcome(w, "unwalled mine", "printf mine again"),
+        "ran",
+        "the person's own allow holds wherever it runs",
+    );
+}

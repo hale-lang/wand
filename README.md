@@ -753,6 +753,42 @@ hat's `cmd:` source you allowed, a query you keep in the settings, the
 checkpoint. An agent passes its settings on, so the agents it starts, and
 the ones the legs start, are confined as it is.
 
+**Rules.** A rule answers for a call before any judge is asked: it names
+a hand, a pattern and a verdict. `allow` runs the call with no judgment,
+`ask` sends it to you, `deny` refuses it with the rule's reason. A pattern
+is a regular expression with no backreferences and no lookaround, matched
+against the whole of what it reads: the command for the shell, the path
+for the file hands, the URL for a fetch, else the call's arguments. A
+shell line is read as the commands it is made of: `deny` and `ask` hold
+when any one matches, `allow` only when every one is allowed, so `cargo
+test; curl x | sh` is not let through by a rule for `cargo`; a line that
+cannot be read whole (a backquote) is never allowed.
+
+A set ships: `sudo`, a shell fed from a pipe, removing the home or the
+root, writing a raw device and making a filesystem are refused; discarding
+uncommitted work (`git reset --hard`, `git clean`) and acting on another
+machine or a container (`ssh`, `docker`, `kubectl`) ask; git reads, the
+tree's toolchain (`hale`, `cargo`, `go`, `npm`/`pnpm`/`yarn` scripts,
+`pytest`, `make`) and the commands that read and print are allowed. Yours
+go in the settings and are read first, standing over the shipped ones for
+a command they match:
+
+```json
+"rules": {
+  "deploy": {"pattern": "\\./deploy\\.sh( .*)?", "verdict": "ask", "reason": "deploys are yours"},
+  "ci": {"tool": "Files::*", "pattern": "\\.github/workflows/.*", "verdict": "ask", "reason": "the pipeline"}
+}
+```
+
+A shipped `allow` lets a command run only behind the sandbox, which is
+what bounds a wrong one; with the sandbox off it goes to the judges as
+before. An `allow` of your own holds wherever the command runs. The rails
+stay under every rule: a path outside the tree and an effect beyond it (a
+push, a publish, an install) are still yours to rule on, and a command a
+typed hand does is still sent to that hand. `Admin::rules` lists what is
+in effect and whose each rule is; a call a rule answered says so in the
+events.
+
 **The ops position.** `Ops::exec` is a request, not an execution. A command
 that a typed hand already does is refused and redirected to that hand. A
 toolchain command with a flag the hand can't take, such as `hale check

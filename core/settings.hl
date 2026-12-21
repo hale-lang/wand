@@ -82,6 +82,8 @@ type Settings {
     /// Named queries: deterministic fetches a hat names as `{name}` and a
     /// clock may run as its check (core/queries.hl).
     queries: bounded[Query; 32] indexed_by name;
+    /// The person's rules for the hands (rules.hl): read before the ones that ship.
+    rules: bounded[Rule; 64] indexed_by id;
     /// Source schemes beside the built-in kinds, by name: `dna` → a command.
     sources: bounded[SourceScheme; 8] indexed_by name;
     /// Participants kept to add to any session (`/meta add <name>`), by name.
@@ -1330,6 +1332,16 @@ fn copy_settings(s: Settings) -> Settings {
     }
     for g in s.sources {
         out.sources.push(SourceScheme { name: g.name, command: g.command }) or discard;
+    }
+    for r in s.rules {
+        out.rules.push(Rule {
+            id: r.id,
+            tool: r.tool,
+            pattern: r.pattern,
+            verdict: RuleVerdict::parse(RuleVerdict::name(r.verdict)),
+            reason: r.reason,
+            by: r.by,
+        }) or discard;
     }
     for q in s.queries {
         out.queries.push(Query {

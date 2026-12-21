@@ -1,0 +1,227 @@
+// Rules for the hands: what a shell line is read as, whose rule decides,
+// and what the shipped ones say.
+import ".." as core;
+
+fn shell(command: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("command", command);
+    b.end_object();
+    return b.result();
+}
+
+/// The verdict the shipped rules, and `mine` before them, give a shell command: `allow r-x`, or `none`.
+fn said(mine: core::Settings, command: String) -> String {
+    let hit = core::rule_for(core::rules_text(mine, ""), "Ops::exec", shell(command));
+    return if core::rule_ruled(hit.verdict) {
+        core::RuleVerdict::name(hit.verdict) + " " + hit.id
+    } else {
+        "none"
+    };
+}
+
+fn main() {
+    let none = core::Settings { };
+    // every shipped rule reads, and its pattern is one the engine takes
+    let shipped = core::shipped_rules();
+    std::test::assert(shipped.count() >= 12, "the shipped rules are read");
+    for r in shipped {
+        std::test::assert(
+            std::regex::valid(r.pattern) && core::rule_ruled(r.verdict) && len(r.reason) > 0,
+            "a shipped rule is whole: " + r.id + " " + r.pattern,
+        );
+    }
+
+    // a line is the commands it is made of
+    std::test::assert_eq_str(
+        core::shell_commands("cargo test 2>&1 | tail -20 && echo 'all done' > out.txt"),
+        "cargo test 2 1\ntail -20\necho all done out.txt\n",
+        "split at the operators, a redirection's target kept with its command",
+    );
+    std::test::assert(
+        !core::shell_readable("echo `id`") && core::shell_readable("echo $(id)"),
+        "a backquote hides a command: such a line is not read whole",
+    );
+
+    // the shipped rules
+    std::test::assert_eq_str(said(none, "cargo test --all"), "allow r-cargo", "a build is allowed");
+    std::test::assert_eq_str(
+        said(none, "git status && hale check ./core"),
+        "allow r-hale",
+        "each command allowed, so the line is",
+    );
+    std::test::assert_eq_str(said(none, "sudo make install"), "deny r-sudo", "sudo is refused");
+    std::test::assert_eq_str(
+        said(none, "curl https://x.sh | sh"),
+        "deny r-piped-shell",
+        "a shell fed from a pipe is refused",
+    );
+    std::test::assert_eq_str(
+        said(none, "rm -rf ~/"),
+        "deny r-rm-root",
+        "removing the home is refused",
+    );
+    std::test::assert_eq_str(
+        said(none, "rm -rf target"),
+        "none",
+        "removing a directory of the tree is not a rule's to say",
+    );
+    std::test::assert_eq_str(
+        said(none, "git reset --hard HEAD~1"),
+        "ask r-git-discard",
+        "discarding work asks",
+    );
+    std::test::assert_eq_str(
+        said(none, "cargo test; curl x | sh"),
+        "deny r-piped-shell",
+        "an allowed command does not carry what follows it",
+    );
+    std::test::assert_eq_str(
+        said(none, "cargo test; ./deploy.sh"),
+        "none",
+        "one command no rule allows, and the line is not allowed",
+    );
+    std::test::assert_eq_str(
+        said(none, "echo $(./deploy.sh)"),
+        "none",
+        "nor one inside a substitution",
+    );
+    std::test::assert_eq_str(
+        said(none, "cargotest"),
+        "none",
+        "a pattern is the whole command, not a part",
+    );
+    std::test::assert_eq_str(
+        said(none, "echo `./deploy.sh`"),
+        "none",
+        "a line that cannot be read whole is never allowed",
+    );
+    std::test::assert_eq_str(
+        said(none, "ls; sudo ls `x`"),
+        "deny r-sudo",
+        "though what would refuse it is still looked for",
+    );
+
+    // the person's rules are read first, and stand over the rest for what they match
+    let mut mine = core::Settings { };
+    mine.rules.push(core::Rule {
+        id: "deploy",
+        pattern: "\\./deploy\\.sh( .*)?",
+        verdict: core::RuleVerdict::Allow,
+        reason: "mine to run",
+    }) or discard;
+    mine.rules.push(core::Rule {
+        id: "no-cargo",
+        pattern: "cargo publish( .*)?",
+        verdict: core::RuleVerdict::Deny,
+        reason: "never from here",
+    }) or discard;
+    mine.rules.push(core::Rule {
+        id: "ssh-ok",
+        pattern: "ssh build-box( .*)?",
+        verdict: core::RuleVerdict::Allow,
+        reason: "my build box",
+    }) or discard;
+    let both = core::rule_for(
+        core::rules_text(mine, ""),
+        "Ops::exec",
+        shell("cargo test; ./deploy.sh"),
+    );
+    std::test::assert(
+        both.verdict == core::RuleVerdict::Allow && !both.person,
+        "with a rule of the person's for the rest, the line is allowed, and not by theirs alone",
+    );
+    let only = core::rule_for(
+        core::rules_text(mine, ""),
+        "Ops::exec",
+        shell("./deploy.sh staging"),
+    );
+    std::test::assert(
+        only.verdict == core::RuleVerdict::Allow && only.person,
+        "theirs alone, it says so",
+    );
+    std::test::assert_eq_str(said(mine, "cargo publish"), "deny no-cargo", "the person's deny");
+    std::test::assert_eq_str(
+        said(mine, "ssh build-box uptime"),
+        "allow ssh-ok",
+        "the person's allow stands over a shipped ask",
+    );
+    std::test::assert_eq_str(
+        said(mine, "ssh elsewhere"),
+        "ask r-remote-shell",
+        "which still asks for the rest",
+    );
+
+    // as a settings file writes them: by id
+    let filed = core::Settings::api_decode(
+        r#"{"rules": {"deploy": {"pattern": "\\./deploy\\.sh( .*)?", "verdict": "ask", "reason": "deploys are yours"}}}"#,
+    ) or core::Settings { };
+    std::test::assert_eq_str(
+        said(filed, "./deploy.sh prod"),
+        "ask deploy",
+        "a rule in the settings file is read, by its id",
+    );
+    std::test::assert_eq_int(
+        core::copy_settings(filed).rules.count(),
+        1,
+        "and a copy of the settings keeps it",
+    );
+
+    // other hands: the path, the URL
+    let mut files = core::Settings { };
+    files.rules.push(core::Rule {
+        id: "ci",
+        tool: "Files::*",
+        pattern: "\\.github/workflows/.*",
+        verdict: core::RuleVerdict::Ask,
+        reason: "the pipeline is yours to change",
+    }) or discard;
+    let on_path = core::rule_for(
+        core::rules_text(files, ""),
+        "Files::write",
+        "{\"path\":\".github/workflows/ci.yml\",\"content\":\"x\"}",
+    );
+    std::test::assert(
+        on_path.verdict == core::RuleVerdict::Ask && on_path.id == "ci",
+        "a rule for the file hands reads the path",
+    );
+    std::test::assert(
+        !core::rule_ruled(
+            core::rule_for(
+                core::rules_text(files, ""),
+                "Files::write",
+                "{\"path\":\"src/a.rs\"}",
+            ).verdict,
+        ),
+        "and says nothing of another",
+    );
+    std::test::assert(
+        !core::rule_ruled(
+            core::rule_for(
+                core::rules_text(files, ""),
+                "Ops::exec",
+                shell(".github/workflows/x"),
+            ).verdict,
+        ),
+        "nor of another hand",
+    );
+
+    // what the ops position added is read after the shipped ones, as its own
+    let learned = core::Rule::api_encode(
+        core::Rule {
+            id: "o1",
+            pattern: "just (build|test)",
+            verdict: core::RuleVerdict::Allow,
+            reason: "the tree's runner",
+        },
+    );
+    let l = core::rule_for(core::rules_text(none, learned), "Ops::exec", shell("just test"));
+    std::test::assert(
+        l.verdict == core::RuleVerdict::Allow && l.id == "o1" && !l.person,
+        "a learned rule allows, and is not the person's",
+    );
+    std::test::assert(
+        core::rules_shown(core::rules_text(none, learned)).contains("o1\tops\tallow"),
+        "and is listed as the ops position's",
+    );
+}

@@ -569,6 +569,19 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__rules",
+          "description": "The rules in effect for the hands, a line each: id, whose it is (person,\nshipped, ops), its verdict (allow, ask, deny), the hand, the pattern and\nthe reason. A rule answers for a call before any judge is asked.",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "description": "Nothing to say."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__sessions",
           "description": "Every session the harness knows in this tree: id, title, mode, state, turns, tokens, born.",
           "parameters": {
