@@ -85,10 +85,10 @@ type TextOut {
 }
 
 /// One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,
-/// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at.
+/// suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals, compact_at.
 type FieldReq {
     /// The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,
-    /// max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals or compact_at.
+    /// max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals or compact_at.
     field: String;
     /// Its new value. endpoint is `name backend address [key_slot]` (the name alone removes one), mcp is
     /// `name url [token_file]`, hat is `name: text`.

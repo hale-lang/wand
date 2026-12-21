@@ -1,0 +1,115 @@
+// The notes a tree keeps for agents (`AGENTS.md`, `CLAUDE.md` at its root)
+// reach a prompt only when the person says so: the setting `tree_hat` names
+// the hat every thread that works the tree wears under its own, and names
+// none until it is set. The built-in `tree` reads the two files when they
+// are there, says a file that is a link to the other once, and says nothing
+// of a file that is not there.
+import ".." as e2e;
+
+const RULE: String = "Run the linter before every commit.";
+
+/// How many times `text` holds `part`.
+fn times(text: String, part: String) -> Int {
+    return text.split(part).count() - 1;
+}
+
+fn main() {
+    let w = e2e::World { name: "tree-hat" };
+    w.write("AGENTS.md", "# House rules\n\n" + RULE + "\n");
+    let _ = w.new_session();
+    w.script(e2e::say("", "ok"));
+
+    // nothing is read until the person says so
+    let _ = w.prompt("turn one");
+    std::test::assert(
+        !w.asked("turn one").contains(RULE),
+        "by default a tree's notes are not in the prompt",
+    );
+
+    // a hat that is not there is refused; the built-in one is taken
+    std::test::assert(
+        w.admin(
+            "settings_set",
+            r#"{"field":"tree_hat","value":"nosuch"}"#,
+        ).contains("no hat nosuch"),
+        "the setting names a hat that exists",
+    );
+    std::test::assert(
+        !w.admin("settings_set", r#"{"field":"tree_hat","value":"tree"}"#).contains("refused"),
+        "the built-in hat is set",
+    );
+    let _ = w.prompt("turn two");
+    let two = w.asked("turn two");
+    std::test::assert(
+        two.contains(RULE)
+            && two.contains("You wear the hat `tree`")
+            && two.contains("(AGENTS.md)"),
+        "set, the tree's notes are in the prompt, and say where they are from",
+    );
+    let live = std::str::index_of(two, "From your hat, as of this turn");
+    std::test::assert(
+        live > 0 && std::str::index_of(two, RULE) < live,
+        "before what its hats say as of this turn, so the notes stay cached",
+    );
+    let _ = w.load();
+    std::test::assert(
+        w.notes("hat").contains("from file:AGENTS.md") && !w.notes("hat").contains("CLAUDE.md"),
+        "the events say what was loaded, and nothing of the file that is not there: "
+            + w.notes("hat"),
+    );
+
+    // a second file that is a link to the first appears: read, and said once
+    std::process::run("ln\n-s\nAGENTS.md\n" + w.tree + "/CLAUDE.md") or discard;
+    let _ = w.prompt("turn three");
+    let three = w.asked("turn three");
+    std::test::assert_eq_int(times(three, RULE), 1, "a link to the same notes is not said twice");
+    let _ = w.load();
+    std::test::assert(
+        w.notes("hat").contains("from file:CLAUDE.md"),
+        "though the file that appeared was read: " + w.notes("hat"),
+    );
+
+    // notes of its own in the second file, and a refresh: both are said
+    std::process::run("rm\n" + w.tree + "/CLAUDE.md") or discard;
+    w.write("CLAUDE.md", "Never touch the vendor directory.\n");
+    w.write("AGENTS.md", "# House rules\n\nRun the linter and the tests before every commit.\n");
+    let _ = w.prompt("turn four");
+    std::test::assert(
+        w.asked("turn four").contains(RULE),
+        "what was loaded is kept through the session",
+    );
+    w.tell("hat refresh");
+    let _ = w.prompt("turn five");
+    let five = w.asked("turn five");
+    std::test::assert(
+        five.contains("Run the linter and the tests")
+            && five.contains("Never touch the vendor directory."),
+        "until a refresh, which reads both files as they are now",
+    );
+
+    // off again
+    let _ = w.admin("settings_set", r#"{"field":"tree_hat","value":"off"}"#);
+    let _ = w.prompt("turn six");
+    std::test::assert(
+        !w.asked("turn six").contains("Never touch the vendor directory."),
+        "and off, nothing of them is in the prompt",
+    );
+    bare_tree();
+}
+
+/// A tree with neither file: the hat says nothing and nothing is said of it.
+fn bare_tree() {
+    let w = e2e::World { name: "tree-hat-bare", lane: 1 };
+    let mut s = w.settings();
+    s.tree_hat = "tree";
+    w.use_settings(s);
+    let _ = w.new_session();
+    w.script(e2e::say("", "ok"));
+    let _ = w.prompt("turn one");
+    std::test::assert(
+        !w.asked("turn one").contains("You wear the hat `tree`"),
+        "with no notes in the tree the hat adds nothing",
+    );
+    let _ = w.load();
+    std::test::assert_eq_str(w.notes("hat"), "", "and the events say nothing of it");
+}

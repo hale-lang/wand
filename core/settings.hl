@@ -51,6 +51,10 @@ type Settings {
     /// it reads of the organization and what wakes it. `member` is built in;
     /// "" wears none, and then the harness puts no organization in a prompt.
     org_hat: String = "member";
+    /// The hat every thread that works the tree wears under its own: "" (the
+    /// default) for none. The built-in `tree` reads the notes a tree keeps for
+    /// agents, `AGENTS.md` and `CLAUDE.md` at its root, when they are there.
+    tree_hat: String = "";
     /// Under the dynamic workflow, a change request at least this many characters
     /// long goes to the planner first: it proposes a team and a plan, stages side by
     /// side where the work allows, for review, in place of the one main thread
@@ -1021,6 +1025,16 @@ const MEMBER_HAT: String = "# The organization\n"
     + "<!-- source: org:chart | every turn -->\n"
     + "<!-- wake: chart/goals -->\n";
 
+/// The built-in hat of a tree: the notes the tree keeps for the agents that
+/// work in it, read from its root when they are there. Worn under their own
+/// hat by the threads that work the tree when `tree_hat` names it; a hat of
+/// the same name takes its place. A tree's notes are whatever the tree's
+/// authors wrote, which is why nothing wears this unless the person says so.
+const TREE_HAT: String = "# What this tree asks of agents that work in it (AGENTS.md)\n"
+    + "<!-- source: file:AGENTS.md | if present -->\n"
+    + "# What this tree asks of agents that work in it (CLAUDE.md)\n"
+    + "<!-- source: file:CLAUDE.md | if present -->\n";
+
 /// The hat named; an empty one when there is none.
 fn hat_named(s: Settings, name: String) -> Hat {
     for h in s.hats {
@@ -1033,6 +1047,9 @@ fn hat_named(s: Settings, name: String) -> Hat {
     }
     if name == "member" {
         return Hat { name: "member", text: MEMBER_HAT };
+    }
+    if name == "tree" {
+        return Hat { name: "tree", text: TREE_HAT };
     }
     return Hat { };
 }
@@ -1306,6 +1323,7 @@ fn copy_settings(s: Settings) -> Settings {
     out.admin_hello = s.admin_hello;
     out.proposals = s.proposals;
     out.org_hat = s.org_hat;
+    out.tree_hat = s.tree_hat;
     out.plan_large = s.plan_large;
     return out;
 }

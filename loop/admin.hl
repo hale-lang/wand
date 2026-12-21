@@ -287,7 +287,7 @@ locus Admin {
     }
 
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
-    /// suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.
+    /// suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals, compact_at, plan_large) and `value`.
     fn settings_set(req: core::FieldReq) -> core::ChangeOut fallible(hands::HandError) {
         let mut s = core::load_settings();
         let v = std::str::trim(req.value);
@@ -341,6 +341,17 @@ locus Admin {
                     reason: "language_layer is one of: auto, off",
                 };
             }
+        } else if f == "tree_hat" {
+            // a hat's name, or nothing (`off`, `none`) for no hat
+            let name = if v == "off" || v == "none" { "" } else { v };
+            if len(name) > 0 && len(core::hat_live(s, name).name) == 0 {
+                fail hands::HandError {
+                    kind: "refused",
+                    reason: "tree_hat names a hat (the built-in `tree` reads AGENTS.md and CLAUDE.md), or `off`; there is no hat "
+                        + name,
+                };
+            }
+            s.tree_hat = name;
         } else if f == "admin_hello" {
             s.admin_hello = core::Switch::parse(v);
             if !core::switch_known(s.admin_hello) {
@@ -451,7 +462,7 @@ locus Admin {
             fail hands::HandError {
                 kind: "refused",
                 reason: "no setting named " + f
-                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large",
+                    + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals, compact_at, plan_large",
             };
         }
         let why = core::save_settings(s);
@@ -1418,6 +1429,7 @@ fn setting_text(s: core::Settings, f: String) -> String {
         "approve" -> core::Approve::name(s.approve),
         "read_roots" -> s.read_roots,
         "language_layer" -> core::LanguageLayer::name(s.language_layer),
+        "tree_hat" -> s.tree_hat,
         "admin_hello" -> core::Switch::name(s.admin_hello),
         "proposals" -> core::Proposals::name(s.proposals),
         "compact_at" -> to_string(s.compact_at),

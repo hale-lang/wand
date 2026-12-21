@@ -453,6 +453,9 @@ const DESIGN: String = """
     what was loaded, for one wearer or all, and the next turn loads it again;
     `Admin::hat_refresh` is the same over MCP. `/hat loads` lists what each
     wearer holds. Words written in the file itself are read at every turn.
+    A source that may not be there says so (`<!-- source: file:AGENTS.md | if
+    present -->`): when it gives nothing the section is left out, nothing is
+    said of it, and it is asked again the next turn.
 
     A `cmd:` or `url:` source, or an `mcp:` tool call, runs only once you allow it: `/hat allow <name>`
     approves the sources that hat has now, and a source that is rewritten
@@ -754,6 +757,22 @@ const DESIGN: String = """
     compiler takes; the hat and the topics come from the Hale handbook, which
     was measured against a raw reference on the same task before it shipped.
     The setting `language_layer` is `auto` or `off`.
+
+    **The tree's own notes.** A tree may keep notes for the agents that work
+    in it: `AGENTS.md`, or `CLAUDE.md`, at its root. wand reads neither unless
+    you say so. The setting `tree_hat` names a hat that every thread that
+    holds the hands wears under its own, and it names none by default; a
+    tree's notes are whatever its authors wrote, and a tree you cloned is not
+    yet one you trust. `"tree_hat": "tree"` in the settings (or ask the admin
+    thread; `Admin::settings_set` over MCP) names the built-in hat `tree`,
+    which reads both files when they are there: each loads at a thread's first turn and is kept in the
+    session's record, so the events say what was read and from where, and a
+    session picked up elsewhere says the same; `/hat refresh` reads them again.
+    A file that is not there is left out in silence and looked for again the
+    next turn, and one that is a link to the other is said once. An agent
+    passes its settings to the agents it starts, so they wear it too.
+    `tree_hat` takes any hat's name: write your own `tree` (a hat of that name
+    takes the built-in's place) to read other files, or `off` for none.
 
     ## The clock
 
@@ -1357,6 +1376,7 @@ const DESIGN: String = """
     - `admin_hello` (default Switch::On): Whether the admin thread says hello when a session is switched to it. Off, switching to admin sends nothing, and the admin waits for your prompt.
     - `proposals` (default Proposals::Review): What happens to a proposal for the plan, the team or a flow.
     - `org_hat` (default "member"): The hat every thread that keeps a status record wears under its own: what it reads of the organization and what wakes it. `member` is built in; "" wears none, and then the harness puts no organization in a prompt.
+    - `tree_hat` (default ""): The hat every thread that works the tree wears under its own: "" (the default) for none. The built-in `tree` reads the notes a tree keeps for agents, `AGENTS.md` and `CLAUDE.md` at its root, when they are there.
     - `plan_large` (default 0): Under the dynamic workflow, a change request at least this many characters long goes to the planner first: it proposes a team and a plan, stages side by side where the work allows, for review, in place of the one main thread working the fixed template alone. 0, the default, never does.
     - `resume_within` (default 15): A turn interrupted by a quit is resumed when the session is reopened within this many minutes; 0 never resumes by itself.
     - `caps` (default Caps { }): How many entries the organization's lists hold: goals for each child, concerns, initiatives. One more than the cap pushes the lowest out.

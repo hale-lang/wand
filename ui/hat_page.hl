@@ -55,6 +55,7 @@ fn section_shown(s: core::Settings, sec: core::Section, loaded: String) -> Strin
         return sec.body.replace("\n", " ⏎ ");
     }
     return sec.source + (if sec.every_turn { "   every turn" } else { "   at the first turn" })
+        + (if sec.if_present { ", if present" } else { "" })
         + (if core::source_ok(s, sec.source) { "" } else { "   waits for you" }) + loaded;
 }
 

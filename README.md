@@ -448,6 +448,9 @@ prompt so what does not change stays cached. `/hat refresh [who]` forgets
 what was loaded, for one wearer or all, and the next turn loads it again;
 `Admin::hat_refresh` is the same over MCP. `/hat loads` lists what each
 wearer holds. Words written in the file itself are read at every turn.
+A source that may not be there says so (`<!-- source: file:AGENTS.md | if
+present -->`): when it gives nothing the section is left out, nothing is
+said of it, and it is asked again the next turn.
 
 A `cmd:` or `url:` source, or an `mcp:` tool call, runs only once you allow it: `/hat allow <name>`
 approves the sources that hat has now, and a source that is rewritten
@@ -749,6 +752,22 @@ that CI checks, tests and verifies, so what a thread is shown is what the
 compiler takes; the hat and the topics come from the Hale handbook, which
 was measured against a raw reference on the same task before it shipped.
 The setting `language_layer` is `auto` or `off`.
+
+**The tree's own notes.** A tree may keep notes for the agents that work
+in it: `AGENTS.md`, or `CLAUDE.md`, at its root. wand reads neither unless
+you say so. The setting `tree_hat` names a hat that every thread that
+holds the hands wears under its own, and it names none by default; a
+tree's notes are whatever its authors wrote, and a tree you cloned is not
+yet one you trust. `"tree_hat": "tree"` in the settings (or ask the admin
+thread; `Admin::settings_set` over MCP) names the built-in hat `tree`,
+which reads both files when they are there: each loads at a thread's first turn and is kept in the
+session's record, so the events say what was read and from where, and a
+session picked up elsewhere says the same; `/hat refresh` reads them again.
+A file that is not there is left out in silence and looked for again the
+next turn, and one that is a link to the other is said once. An agent
+passes its settings to the agents it starts, so they wear it too.
+`tree_hat` takes any hat's name: write your own `tree` (a hat of that name
+takes the built-in's place) to read other files, or `off` for none.
 
 ## The clock
 

@@ -613,13 +613,13 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__settings_set",
-          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at, plan_large) and `value`.",
+          "description": "Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals, compact_at, plan_large) and `value`.",
           "parameters": {
             "type": "object",
             "properties": {
               "field": {
                 "type": "string",
-                "description": "The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,\nmax_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, admin_hello, proposals or compact_at."
+                "description": "The setting: gateway, endpoint, mcp, hat, backend, base, key_slot, model, default_workflow,\nmax_tokens, max_rounds, suggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals or compact_at."
               },
               "value": {
                 "type": "string",
@@ -630,7 +630,7 @@ const ADMIN_TOOLS_JSON: String = """
               "field",
               "value"
             ],
-            "description": "One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, admin_hello, proposals, compact_at."
+            "description": "One scalar setting: backend, base, model, default_workflow, max_tokens, max_rounds,\nsuggest_strength, approve, read_roots, language_layer, tree_hat, admin_hello, proposals, compact_at."
           }
         }
       },

@@ -2,6 +2,42 @@
 import ".." as core;
 
 fn main() {
+    // a source that may not be there says so, and its line is written back as it was read
+    let maybe = core::parse_sections(
+        "# notes\n<!-- source: file:AGENTS.md | if present -->\n# now\n<!-- source: cmd:date | every turn, if present -->\n# always\n<!-- source: file:x.md -->",
+    );
+    let m0 = maybe.at(0) or core::Section { };
+    let m1 = maybe.at(1) or core::Section { };
+    let m2 = maybe.at(2) or core::Section { };
+    std::test::assert(
+        m0.if_present && !m0.every_turn && m0.source == "file:AGENTS.md",
+        "`| if present` marks a source that may be absent",
+    );
+    std::test::assert(m1.if_present && m1.every_turn, "with `every turn` beside it");
+    std::test::assert(!m2.if_present, "and a source says nothing of it otherwise");
+    std::test::assert(
+        core::section_text(m0).contains("<!-- source: file:AGENTS.md | if present -->")
+            && core::section_text(m1).contains("| every turn, if present -->"),
+        "written back as read",
+    );
+    let again = core::section_from_line(core::section_line(m0));
+    std::test::assert(
+        again.if_present && again.source == "file:AGENTS.md",
+        "through the one-line form too",
+    );
+    // the hat that ships for a tree's notes: both files, each only if present, neither run
+    let tree = core::parse_sections(core::hat_named(core::Settings { }, "tree").text);
+    std::test::assert_eq_int(tree.count(), 2, "the built-in tree hat has two sections");
+    for sec in tree {
+        std::test::assert(
+            sec.if_present
+                && sec.source.starts_with("file:")
+                && core::source_ok(core::Settings { }, sec.source),
+            "each a file of the tree, if present, with nothing to allow: " + sec.source,
+        );
+    }
+    std::test::assert_eq_str(core::Settings { }.tree_hat, "", "and no thread wears it by default");
+
     // a hat of more sections than it holds keeps every word: the tail stays in the last
     let mut long = "";
     for k in 0..40 {
