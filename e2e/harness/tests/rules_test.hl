@@ -62,6 +62,22 @@ fn main() {
         "and the record says which rule let it",
     );
 
+    // a command that reads is not let through when it writes or acts
+    std::test::assert_eq_str(
+        outcome(w, "redirected", "echo over > victim.txt"),
+        "asked",
+        "a redirection into a file is a write no rule for `echo` allows",
+    );
+    std::test::assert_eq_str(
+        outcome(w, "find acts", "find . -name nothing.tmp -delete"),
+        "asked",
+        "and a find told to delete asks",
+    );
+    std::test::assert(
+        !std::io::fs::file_exists(w.tree + "/victim.txt"),
+        "declined, nothing was written",
+    );
+
     // a shipped rule denies it: refused, with the rule's reason
     std::test::assert_eq_str(
         outcome(w, "denied", "sudo date"),

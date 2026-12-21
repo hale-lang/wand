@@ -712,8 +712,9 @@ by reading the command: a shell command, a watch, a clock's check, the
 tree's check, tests, build and formatter, and git (a commit runs the
 tree's hooks). Such a process writes to the working tree, the temp
 directory and your caches and nowhere else, and never to the tree's
-`.wand/`; it reads no place a secret lives (the vault, the agents' registry
-with its bearers, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.config/gh`,
+`.wand/`; it reads no place a secret lives (the vault and the agents' registry
+with its bearers, wherever either may be on the machine and not only the
+one this agent uses; the bearer files your settings name for MCP servers; `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.config/gh`,
 `~/.docker`, `~/.kube`, your keychains); and it reaches no host but this
 one, whose loopback stays open because a tree's tests listen there. On
 macOS the wall is `sandbox-exec`; on Linux, bubblewrap (`bwrap`), with a
@@ -761,13 +762,17 @@ against the whole of what it reads: the command for the shell, the path
 for the file hands, the URL for a fetch, else the call's arguments. A
 shell line is read as the commands it is made of: `deny` and `ask` hold
 when any one matches, `allow` only when every one is allowed, so `cargo
-test; curl x | sh` is not let through by a rule for `cargo`; a line that
-cannot be read whole (a backquote) is never allowed.
+test; curl x | sh` is not let through by a rule for `cargo`. A line that
+cannot be read whole is never allowed: one with a backquote, or one that
+writes a file by a redirection (`echo x > f` is a write that no pattern
+for `echo` meant; `2>&1` and `> /dev/null` write nothing).
 
 A set ships: `sudo`, a shell fed from a pipe, removing the home or the
 root, writing a raw device and making a filesystem are refused; discarding
-uncommitted work (`git reset --hard`, `git clean`) and acting on another
-machine or a container (`ssh`, `docker`, `kubectl`) ask; git reads, the
+uncommitted work (`git reset --hard`, `git clean`), changing a branch,
+acting on another machine or a container (`ssh`, `docker`, `kubectl`), and
+a reading command told to write or to act (`find -delete` or `-exec`,
+`sort -o`, `--output`, `rg --pre`) ask; git reads, the
 tree's toolchain (`hale`, `cargo`, `go`, `npm`/`pnpm`/`yarn` scripts,
 `pytest`, `make`) and the commands that read and print are allowed. Yours
 go in the settings and are read first, standing over the shipped ones for
@@ -800,7 +805,8 @@ whose shape will come again, its ruling may carry a rule, and the next
 such command is answered with no model asked. It teaches only what it
 ruled, of one command: a `deny` with a refusal, an `ask` with an ask, an
 `allow` with a run, and an `allow` whose pattern takes in more than it was
-written for is left out. An `allow` is kept only when the command ran, so
+written for is left out; a rule it wrote that is not kept is said in the
+events, with why. An `allow` is kept only when the command ran, so
 one you declined teaches nothing. These are the tree's (`.wand/rules.jsonl`
 through the store, sixty-four at most), written by the session, said in
 the events when one is added, listed by `Admin::rules` as the ops

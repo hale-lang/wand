@@ -56,6 +56,24 @@ locus Agents {
 
 /// Where agents register: `WAND_AGENTS_DIR`, else the launch's, else
 /// `/opt/hale/agents` when it can be written, else the user's own.
+/// Every place a registry of agents may be on this machine, one a line:
+/// the one in use (`WAND_AGENTS_DIR`, else `launch`), and the places one is
+/// by default, where other agents of this person keep their bearers.
+fn agents_dirs_all(launch: String) -> String {
+    let home = if std::env::var_exists("HOME") { std::env::var("HOME") } else { "" };
+    let mut out = agents_dir(launch) + "\n/opt/hale/agents";
+    if len(launch) > 0 {
+        out = out + "\n" + launch;
+    }
+    if std::env::var_exists("XDG_DATA_HOME") {
+        out = out + "\n" + std::env::var("XDG_DATA_HOME") + "/wand/agents";
+    }
+    if len(home) > 0 {
+        out = out + "\n" + home + "/.local/share/wand/agents";
+    }
+    return out;
+}
+
 fn agents_dir(launch: String) -> String {
     if std::env::var_exists("WAND_AGENTS_DIR") {
         return std::env::var("WAND_AGENTS_DIR");

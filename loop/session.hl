@@ -407,6 +407,14 @@ locus Session {
         if len(t.learned) > 0 {
             self.took_rule(t);
         }
+        if len(t.unlearned) > 0 {
+            // said, so a rule that is never kept is not a silence
+            self.plan_event(
+                t.conv,
+                "rule",
+                "a rule the ops position wrote was not kept: " + t.unlearned,
+            );
+        }
         if t.name.starts_with("Clock::") && t.status == "ok" {
             self.took_clock(
                 if len(t.thread) > 0 { t.thread } else { turn_thread(self, t.conv, t.turn) },

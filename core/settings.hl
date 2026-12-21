@@ -157,14 +157,50 @@ fn sandbox_state(s: Settings, tree: String) -> String {
     return hands::wall_state(wall(s), tree);
 }
 
-/// The wall the settings ask for, with the harness's own closed places: its
-/// vault and its registry of bearers.
-fn wall(s: Settings) -> hands::Wall {
+/// The harness's own closed places, one a line: every vault and every
+/// registry of bearers this machine may hold (the ones in use and the ones
+/// that are there by default, which another agent of this person uses), and
+/// the bearer files the settings name for MCP servers.
+// @unbounded: a line per place, a dozen or so
+@unbounded
+fn harness_secrets(s: Settings) -> String {
+    let home = if std::env::var_exists("HOME") { std::env::var("HOME") } else { "" };
     let (vault, _) = std::str::cut_last(vault_slot_path("x"), "/") or { ("", "") };
+    let mut out = std::str::builder_new();
+    out = std::str::builder_append(out, vault + "\n");
+    if std::env::var_exists("XDG_CACHE_HOME") {
+        out = std::str::builder_append(out, std::env::var("XDG_CACHE_HOME") + "/hale/vault\n");
+    }
+    if len(home) > 0 {
+        out = std::str::builder_append(out, home + "/.cache/hale/vault\n");
+    }
+    out = std::str::builder_append(out, agents_dirs_all(flag_value("--agents-dir")) + "\n");
+    for m in s.mcp {
+        let file = std::str::trim(m.token_file);
+        if std::str::starts_with(file, "~/") && len(home) > 0 {
+            out = std::str::builder_append(out, home + file[1..len(file)] + "\n");
+        } else if len(file) > 0 {
+            out = std::str::builder_append(out, file + "\n");
+        }
+    }
+    // each place once
+    let mut seen = "\n";
+    let mut once = std::str::builder_new();
+    for line in std::str::lines(std::str::builder_finish(out)) {
+        if len(line) > 0 && !std::str::contains(seen, "\n" + line + "\n") {
+            seen = seen + line + "\n";
+            once = std::str::builder_append(once, line + "\n");
+        }
+    }
+    return std::str::trim(std::str::builder_finish(once));
+}
+
+/// The wall the settings ask for, with the harness's own closed places.
+fn wall(s: Settings) -> hands::Wall {
     return hands::Wall {
         on: s.sandbox.on != Switch::Off,
         net: s.sandbox.net == Switch::On,
-        secrets: vault + "\n" + agents_dir(flag_value("--agents-dir")),
+        secrets: harness_secrets(s),
         strict: s.sandbox.reads == Reads::Granted,
         roots: std::str::replace(s.read_roots, ";", "\n"),
     };

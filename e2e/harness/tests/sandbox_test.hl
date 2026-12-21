@@ -64,7 +64,8 @@ fn main() {
         shell(
             "read the closed places",
             "ls " + w.root + "/vault/test-key && echo vault-$((40+2)); ls " + w.root
-                + "/agents/walled/token && echo bearer-$((40+3)); echo looked",
+                + "/agents/walled/token && echo bearer-$((40+3)); "
+                + "ls $HOME/.local/share/wand/agents && echo registry-$((40+6)); echo looked",
         ),
     );
     let _ = w.prompt("read the closed places");
@@ -72,8 +73,9 @@ fn main() {
     std::test::assert(
         looked.contains("looked")
             && !looked.contains("vault-42")
-            && !looked.contains("bearer-43"),
-        "the vault and the registry of bearers are closed to it",
+            && !looked.contains("bearer-43")
+            && !looked.contains("registry-46"),
+        "the vault and the registries of bearers, the one in use and the default one, are closed to it",
     );
 
     w.script(

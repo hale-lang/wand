@@ -783,6 +783,7 @@ locus Worker {
                 answer: answer,
                 // the call is over: a rule its ruling came with is the session's to keep
                 learned: g.learn,
+                unlearned: g.unlearned,
             };
             more = more + ", " + model::tool_message(id, content);
             if r.ok && name == "Work::done" {
@@ -852,6 +853,7 @@ locus Worker {
                 command: v.command,
                 rule: v.rule,
                 learn: v.learn,
+                unlearned: v.unlearned,
                 args: if v.verdict == core::Ruling::Rewrite {
                     ops_args(args, v.command)
                 } else {
@@ -1589,6 +1591,8 @@ type OpsVerdict {
     rule: String = "";
     /// A rule the ops position wrote with this ruling, as a `Rule` in JSON; "" for none.
     learn: String = "";
+    /// One it wrote that is not kept: its pattern and why.
+    unlearned: String = "";
 }
 
 /// The one ops conversation of a session, from any thread's key
