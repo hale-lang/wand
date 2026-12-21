@@ -720,7 +720,8 @@ const DESIGN: String = """
     `.wand/`; it reads no place a secret lives (the vault and the agents' registry
     with its bearers, wherever either may be on the machine and not only the
     one this agent uses; the bearer files your settings name for MCP servers; `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.config/gh`,
-    `~/.docker`, `~/.kube`, your keychains); and it reaches no host but this
+    `~/.docker`, `~/.kube`, your keychains and the files publishing keys are
+    kept in); and it reaches no host but this
     one, whose loopback stays open because a tree's tests listen there. On
     macOS the wall is `sandbox-exec`; on Linux, bubblewrap (`bwrap`), with a
     loopback of its own. It is on unless you say otherwise:
@@ -739,6 +740,33 @@ const DESIGN: String = """
     approve mode answers it: you are asked, each time, and the command you
     allow runs with no wall. With nobody to ask it does not run. A command
     that fails against the wall is told how to ask.
+
+    `"hosts"` lists the hosts a confined command may reach, and the agent's
+    own proxy is the one way to them:
+
+    ```json
+    "sandbox": { "hosts": "github.com, *.githubusercontent.com, crates.io, static.crates.io" }
+    ```
+
+    With hosts listed, a confined command is given the proxy variables
+    (`HTTPS_PROXY` and its kin), so git over https, `hale fetch`, cargo, npm,
+    pip and curl go through it with nothing asked of them, and stay behind
+    the wall as they do: a fetch no longer has to leave the sandbox to run.
+    The proxy listens on loopback (the registry record's `egress`), takes an
+    HTTP `CONNECT`, and opens a tunnel only to a listed name, or to a name
+    under a listed `*.domain`; the bytes in the tunnel are the command's and
+    the host's own, unopened. A host that is not listed is refused, the
+    command is told which hosts it may reach, and the agent's log says each
+    tunnel and each refusal. No host is listed by default. Listing one is a
+    change of scope. Know what it is: a tunnel is chosen by name alone, so a
+    listed host is reachable for anything it serves, a push as much as a
+    fetch; the places publishing keys live (`~/.git-credentials`,
+    `~/.cargo/credentials.toml`, `~/.pypirc`, `~/.gem/credentials`, with the
+    ones above) are closed to a confined command, and `~/.npmrc` is not,
+    since npm does not run without it. It carries what speaks HTTP through a
+    proxy and nothing else: git over ssh still asks to leave. On Linux a
+    confined command has a network of its own and no way to the proxy yet, so
+    the list has no effect there.
 
     `"reads": "granted"` makes reading a grant as well: of your home, a
     confined process reads only the tree, the caches, git's own settings and

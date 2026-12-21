@@ -1,0 +1,114 @@
+// The hosts a confined command may reach: how the list is read, what it
+// lets through, what a proxy's request line asks, and when a command is
+// pointed at the proxy at all.
+import ".." as core;
+
+fn listed(hosts: String) -> core::Settings {
+    let mut s = core::Settings { };
+    s.sandbox.hosts = hosts;
+    return s;
+}
+
+fn main() {
+    std::test::assert_eq_str(
+        core::egress_hosts(core::Settings { }),
+        "",
+        "by default no host is listed",
+    );
+    let hosts = core::egress_hosts(
+        listed("GitHub.com, *.githubusercontent.com\n crates.io  static.crates.io"),
+    );
+    std::test::assert_eq_str(
+        hosts,
+        "github.com\n*.githubusercontent.com\ncrates.io\nstatic.crates.io",
+        "commas, spaces and line breaks part the names, lowercased",
+    );
+    std::test::assert(core::host_allowed(hosts, "github.com"), "a listed name");
+    std::test::assert(core::host_allowed(hosts, "GITHUB.COM"), "whatever its case");
+    std::test::assert(
+        core::host_allowed(hosts, "raw.githubusercontent.com"),
+        "a name under a listed domain",
+    );
+    std::test::assert(
+        !core::host_allowed(hosts, "githubusercontent.com"),
+        "not the domain itself, which was not listed",
+    );
+    std::test::assert(
+        !core::host_allowed(hosts, "api.github.com"),
+        "not a name under one listed whole",
+    );
+    std::test::assert(
+        !core::host_allowed(hosts, "evilgithub.com")
+            && !core::host_allowed(hosts, "github.com.evil.net"),
+        "not a name that only looks like one",
+    );
+    std::test::assert(
+        !core::host_allowed(hosts, "xgithubusercontent.com"),
+        "nor one that ends as a listed domain does without being under it",
+    );
+    std::test::assert(
+        !core::host_allowed(hosts, "127.0.0.1") && !core::host_allowed(hosts, ""),
+        "an address is reached only when it is listed",
+    );
+    std::test::assert(!core::host_allowed("", "github.com"), "with nothing listed, nothing");
+
+    // a proxy's request line
+    let t = core::tunnel_asked("CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n");
+    std::test::assert(
+        t.host == "github.com" && t.port == 443,
+        "a tunnel asked for: its host and port",
+    );
+    let six = core::tunnel_asked("CONNECT [::1]:8443 HTTP/1.1\r\n\r\n");
+    std::test::assert(six.host == "::1" && six.port == 8443, "an address in brackets");
+    std::test::assert_eq_str(
+        core::tunnel_asked("GET http://example.com/ HTTP/1.1\r\n\r\n").host,
+        "",
+        "anything else is no tunnel",
+    );
+    std::test::assert_eq_str(
+        core::tunnel_asked("GET http://example.com/ HTTP/1.1\r\n\r\n").verb,
+        "GET",
+        "and says what it was",
+    );
+    std::test::assert_eq_str(
+        core::tunnel_asked("CONNECT github.com:notaport HTTP/1.1\r\n\r\n").host,
+        "",
+        "a port that is none is no tunnel",
+    );
+
+    // a command is pointed at the proxy only when the person listed hosts, behind a wall with no network
+    let on = core::wall_with(listed("github.com"), "127.0.0.1:30123");
+    std::test::assert(
+        on.proxy == "127.0.0.1:30123" && on.hosts == "github.com",
+        "hosts listed: the wall carries the proxy",
+    );
+    std::test::assert_eq_str(
+        core::wall_with(core::Settings { }, "127.0.0.1:30123").proxy,
+        "",
+        "none listed: no proxy",
+    );
+    std::test::assert_eq_str(
+        core::wall_with(listed("github.com"), "").proxy,
+        "",
+        "no proxy running: none",
+    );
+    let mut open = listed("github.com");
+    open.sandbox.net = core::Switch::On;
+    std::test::assert_eq_str(
+        core::wall_with(open, "127.0.0.1:30123").proxy,
+        "",
+        "the network open: nothing to point at",
+    );
+    let mut off = listed("github.com");
+    off.sandbox.on = core::Switch::Off;
+    std::test::assert_eq_str(core::wall_with(off, "127.0.0.1:30123").proxy, "", "no wall: none");
+    std::test::assert_eq_str(
+        core::copy_settings(listed("a.example")).sandbox.hosts,
+        "a.example",
+        "a copy of the settings keeps the hosts",
+    );
+    std::test::assert(
+        core::changes_scope("Admin::settings_set", "{\"field\":\"sandbox_hosts\",\"value\":\"x\"}"),
+        "and listing a host is a change of scope",
+    );
+}

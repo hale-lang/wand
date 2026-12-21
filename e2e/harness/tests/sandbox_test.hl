@@ -100,6 +100,8 @@ fn main() {
         "a command that met the wall is told so",
     );
 
+    through_the_proxy(w);
+
     // a command that asks out is the person's to rule on, though the approve mode is `all`
     let out_args = std::json::Builder { };
     out_args.begin_object();
@@ -174,6 +176,69 @@ fn main() {
         "off, nothing confines the command",
     );
     std::process::run("rm\n-rf\n" + out) or discard;
+}
+
+/// The agent's proxy: with hosts listed, a confined command is pointed at
+/// it, reaches a listed host through it and is refused any other. The
+/// listed host here is this machine's own scripted gateway, so nothing
+/// leaves it. (macOS; on Linux a confined command has a network of its own
+/// and no way to the proxy yet.)
+fn through_the_proxy(w: e2e::World) {
+    if !hands::wall_tool().ends_with("sandbox-exec") {
+        return;
+    }
+    let at = core::read_record(w.root + "/agents", "walled").egress;
+    std::test::assert(
+        at.starts_with("127.0.0.1:"),
+        "the agent's record says where its proxy is: " + at,
+    );
+
+    w.script(shell("before any host", "echo proxy=[$HTTPS_PROXY]; echo said"));
+    let _ = w.prompt("before any host");
+    std::test::assert(
+        w.request_having("before any host", "said").contains("proxy=[]"),
+        "with no host listed a command is pointed nowhere",
+    );
+
+    std::test::assert(
+        !w.admin(
+            "settings_set",
+            r#"{"field":"sandbox_hosts","value":"localhost"}"#,
+        ).contains("refused"),
+        "the person lists a host",
+    );
+    w.script(
+        shell(
+            "a listed host",
+            "echo proxy=[$HTTPS_PROXY]; curl -sS -m 8 --proxytunnel --noproxy '' -x \"$HTTPS_PROXY\" -o /dev/null "
+                + "-w 'code=%{http_code}' http://localhost:" + to_string(w.port)
+                + "/v1/models; echo; echo said",
+        ),
+    );
+    let _ = w.prompt("a listed host");
+    let listed = w.request_having("a listed host", "said");
+    std::test::assert(
+        listed.contains("proxy=[http://" + at + "]"),
+        "with one listed it is pointed at the proxy",
+    );
+    std::test::assert(
+        !listed.contains("code=000") && !listed.contains("tunnel failed"),
+        "and reaches the listed host through it",
+    );
+
+    w.script(
+        shell(
+            "an unlisted host",
+            "curl -sS -m 8 --proxytunnel --noproxy '' -x \"$HTTPS_PROXY\" -o /dev/null http://unlisted.example:80/",
+        ),
+    );
+    let _ = w.prompt("an unlisted host");
+    let refused = w.request_having("an unlisted host", "the sandbox's proxy refused a host");
+    std::test::assert(
+        refused.contains("response 403") && refused.contains("reaches only localhost"),
+        "a host that is not listed is refused, and the command is told which it may reach",
+    );
+    let _ = w.admin("settings_set", r#"{"field":"sandbox_hosts","value":"none"}"#);
 }
 
 /// The wall asked for and nothing to make it of: said in the record, and the hand refuses.

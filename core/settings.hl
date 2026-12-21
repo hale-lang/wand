@@ -141,6 +141,10 @@ type Sandbox {
     /// live; `granted`, of the home only the tree and `read_roots`, each
     /// read and never written.
     reads: Reads = Reads::Open;
+    /// The hosts a confined command may reach through the agent's proxy,
+    /// by name (`github.com`, `*.githubusercontent.com`), parted by commas
+    /// or spaces. None by default: no host is reached.
+    hosts: String = "";
 }
 
 /// What a confined process may read.
@@ -193,6 +197,19 @@ fn harness_secrets(s: Settings) -> String {
         }
     }
     return std::str::trim(std::str::builder_finish(once));
+}
+
+/// The wall the settings ask for, with the agent's proxy at `egress`
+/// (`127.0.0.1:<port>`, "" when it runs none): a command is pointed there
+/// only when the person listed hosts for it to reach.
+fn wall_with(s: Settings, egress: String) -> hands::Wall {
+    let mut w = wall(s);
+    let hosts = egress_hosts(s);
+    if w.on && !w.net && len(hosts) > 0 && len(egress) > 0 {
+        w.proxy = egress;
+        w.hosts = std::str::replace(hosts, "\n", ", ");
+    }
+    return w;
 }
 
 /// The wall the settings ask for, with the harness's own closed places.
@@ -1415,7 +1432,12 @@ fn copy_settings(s: Settings) -> Settings {
     out.proposals = s.proposals;
     out.org_hat = s.org_hat;
     out.tree_hat = s.tree_hat;
-    out.sandbox = Sandbox { on: s.sandbox.on, net: s.sandbox.net, reads: s.sandbox.reads };
+    out.sandbox = Sandbox {
+        on: s.sandbox.on,
+        net: s.sandbox.net,
+        reads: s.sandbox.reads,
+        hosts: s.sandbox.hosts,
+    };
     out.plan_large = s.plan_large;
     return out;
 }

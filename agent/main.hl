@@ -236,11 +236,21 @@ main locus Agent {
             agents_root: self.agents_root,
             agent: self.record.id,
             who: self.who,
+            egress: self.record.egress,
             parent_agent: self.record.parent,
             position: self.record.identity,
             charter: self.brief,
         };
         streamer: loop::Streamer = loop::Streamer { };
+        // the proxy for what the hands run: the one way a confined command reaches a
+        // host the person listed (loop/egress.hl). A port of 0 runs none
+        egress_port: Int = 0;
+        egress: std::io::tcp::Listener = std::io::tcp::Listener {
+            host: "127.0.0.1",
+            port: self.egress_port,
+            max_accepts: if self.egress_port > 0 { -1 } else { 0 },
+            on_connection: loop::egress_tunnel,
+        };
         side: loop::Sidecar = loop::Sidecar { };
         shells: loop::Shells = loop::Shells { };
         registrar: Registrar = Registrar {
@@ -270,6 +280,7 @@ main locus Agent {
         session: cooperative(pool = loop); // the loop's own thread: handlers and the record's writes
         streamer: cooperative(pool = net) where async_io; // the workers park on their model calls
         side: cooperative(pool = side); // its own thread: a suggestion in flight never holds a turn
+        egress: cooperative(pool = egress) where async_io; // a coroutine a tunnel, parked on its sockets
         shells: cooperative(pool = shells); // its own thread: a watched command that is slow holds only the next one
     }
 
@@ -393,6 +404,8 @@ fn main() {
     // the hub holds its port and the next; the one MCP door takes the one after those
     let mcp_port = core::free_port_after(port + 1);
     let door = if mcp_port > 0 { "http://127.0.0.1:" + to_string(mcp_port) + "/mcp" } else { "" };
+    // the proxy takes the free port after the door's
+    let egress_port = core::free_port_after(if mcp_port > 0 { mcp_port } else { port + 1 });
     let now = core::clock();
     // whether what a thread has the hands run is confined here: asked once, said
     // on the first line and in the record. Asked for and not to be had, the
@@ -416,6 +429,7 @@ fn main() {
         operating: core::operating_word(core::upstream()),
         upstream: core::upstream_shown(core::upstream()),
         sandbox: sandbox,
+        egress: if egress_port > 0 { "127.0.0.1:" + to_string(egress_port) } else { "" },
         parent: if len(l.parent) > 0 { l.parent } else { "person" },
         started: now,
         changed: now,
@@ -452,5 +466,6 @@ fn main() {
         agents_root: root,
         record: record,
         who: who,
+        egress_port: egress_port,
     };
 }

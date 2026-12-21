@@ -1,0 +1,70 @@
+// The hosts a confined command may reach. The sandbox leaves a command no
+// network beyond this machine; the agent's proxy (loop/egress.hl) is the one
+// way out, and it opens a tunnel only to a host the person listed
+// (`sandbox.hosts` in the settings). This file is the list as it is read.
+
+/// The hosts the settings list, one a line, lowercased: commas, spaces and
+/// line breaks all part them.
+// @unbounded: a line per host listed, a few dozen
+@unbounded
+fn egress_hosts(s: Settings) -> String {
+    let mut out = std::str::builder_new();
+    for chunk in std::str::split(std::str::replace(s.sandbox.hosts, "\n", ","), ",") {
+        for word in std::str::words(chunk) {
+            out = std::str::builder_append(out, std::str::lower(word) + "\n");
+        }
+    }
+    return std::str::trim(std::str::builder_finish(out));
+}
+
+/// Whether a host is one of those listed (as `egress_hosts` gives them): by
+/// its whole name, or under a listed `*.domain`. A name is matched as it is
+/// asked for: nothing is listed by default, and an address is reached only
+/// when the address itself is listed.
+fn host_allowed(hosts: String, host: String) -> Bool {
+    let h = std::str::lower(std::str::trim(host));
+    if len(h) == 0 {
+        return false;
+    }
+    for pat in std::str::lines(hosts) {
+        if pat == h {
+            return true;
+        }
+        if std::str::starts_with(pat, "*.") && len(h) > len(pat) - 1
+            && std::str::ends_with(h, pat[1..len(pat)])
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A proxy's request line (`CONNECT host:port HTTP/1.1`) as the host and
+/// the port it asks a tunnel to; an empty host when it is not that.
+type Tunnel {
+    host: String = "";
+    port: Int = 443;
+    /// What the line asked for when it was not a tunnel: its first word.
+    verb: String = "";
+}
+
+fn tunnel_asked(head: String) -> Tunnel {
+    let (line, _) = std::str::cut(head, "\r\n") or { (head, "") };
+    let (verb, rest) = std::str::cut(std::str::trim(line), " ") or { (std::str::trim(line), "") };
+    let (target, _) = std::str::cut(std::str::trim(rest), " ") or { (std::str::trim(rest), "") };
+    if verb != "CONNECT" || len(target) == 0 {
+        return Tunnel { verb: verb };
+    }
+    let bracketed = std::str::starts_with(target, "[");
+    let (host, port_s) = std::str::cut_last(target, ":") or { (target, "443") };
+    let name = if bracketed {
+        std::str::trim_suffix(std::str::trim_prefix(host, "["), "]")
+    } else {
+        host
+    };
+    let port = std::str::parse_int(port_s) or 0;
+    if port <= 0 || port > 65535 || len(name) == 0 {
+        return Tunnel { verb: verb };
+    }
+    return Tunnel { host: name, port: port, verb: verb };
+}
