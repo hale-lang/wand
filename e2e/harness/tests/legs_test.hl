@@ -26,14 +26,24 @@ fn beside(w: e2e::World) -> String {
         + e2e::binary("WAND_AGENT", "agent/agent");
 }
 
-/// Wait for the stand-in's work to be handed in; whether it was.
+/// Wait for the stand-in's work to be handed in; whether it was. The legs end
+/// the claim's agent once its work is in, and that is waited for too, so
+/// a world that ends leaves no agent of its own behind.
 fn handed_in(w: e2e::World) -> Bool {
     let mut tries = 0;
     while tries < 900 && head(w, "state") != "settled" {
         std::time::sleep(100ms);
         tries = tries + 1;
     }
-    return head(w, "state") == "settled";
+    if head(w, "state") != "settled" {
+        return false;
+    }
+    tries = 0;
+    while tries < 150 && core::alive(core::read_record(w.root + "/agents", "leg-a1")) {
+        std::time::sleep(100ms);
+        tries = tries + 1;
+    }
+    return true;
 }
 
 fn main() {
