@@ -143,6 +143,23 @@ fn main() {
         "the wall stands for the next command",
     );
 
+    // the words of the settings are taken as the README writes them
+    std::test::assert(
+        !w.admin(
+            "settings_set",
+            r#"{"field":"sandbox_reads","value":"granted"}"#,
+        ).contains("refused")
+            && w.admin(
+                "settings_set",
+                r#"{"field":"sandbox_reads","value":"some"}"#,
+            ).contains("open, granted")
+            && !w.admin(
+                "settings_set",
+                r#"{"field":"sandbox_reads","value":"open"}"#,
+            ).contains("refused"),
+        "reads are `open` or `granted`, and nothing else",
+    );
+
     // the person turns it off: the same command lands, so the wall was what stopped it
     std::test::assert(
         !w.admin("settings_set", r#"{"field":"sandbox","value":"off"}"#).contains("refused"),

@@ -1,0 +1,45 @@
+// The sandbox as the settings say it, and the wall they ask the hands for.
+import ".." as core;
+
+fn main() {
+    // by default: on, no network, reads open
+    let d = core::wall(core::Settings { });
+    std::test::assert(
+        d.on && !d.net && !d.strict,
+        "the default wall is on, with no network and reads open",
+    );
+    std::test::assert_eq_int(
+        d.secrets.split("\n").count(),
+        2,
+        "it closes the harness's own two places, its vault and its registry: " + d.secrets,
+    );
+    std::test::assert(d.secrets.contains("agents"), "the registry by its directory");
+
+    // as a settings file writes it
+    let s = core::Settings::api_decode(
+        r#"{"read_roots": "/srv/docs;/opt/sdk", "sandbox": {"on": "on", "net": "on", "reads": "granted"}}"#,
+    ) or core::Settings { };
+    std::test::assert(
+        core::reads_known(s.sandbox.reads) && s.sandbox.reads == core::Reads::Granted,
+        "`granted` is read as a word of the setting",
+    );
+    let w = core::wall(s);
+    std::test::assert(w.on && w.net && w.strict, "on, the network open, reads granted");
+    std::test::assert_eq_str(
+        w.roots,
+        "/srv/docs\n/opt/sdk",
+        "the granted trees are the wall's roots",
+    );
+    let off = core::Settings::api_decode(r#"{"sandbox": {"on": "off"}}"#) or core::Settings { };
+    std::test::assert(!core::wall(off).on, "off is off");
+    std::test::assert_eq_str(
+        core::Reads::name(core::Reads::Open),
+        "open",
+        "and the words are written as they are read",
+    );
+    let kept = core::copy_settings(s);
+    std::test::assert(
+        kept.sandbox.reads == core::Reads::Granted && kept.sandbox.net == core::Switch::On,
+        "a copy of the settings keeps the sandbox",
+    );
+}

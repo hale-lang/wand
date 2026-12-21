@@ -141,6 +141,8 @@ type Sandbox {
     reads: Reads = Reads::Open;
 }
 
+/// What a confined process may read.
+@wire_case(snake)
 type Reads = enum { Open, Granted, Other(String) `json:",other"` };
 
 fn reads_known(r: Reads) -> Bool {
