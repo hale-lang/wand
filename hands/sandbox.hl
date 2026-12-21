@@ -33,11 +33,30 @@ type Wall {
     /// (`wand-relay`). "" where there is no bridge.
     sock: String = "";
     relay: String = "";
+    /// A copy of the person's git settings without the rewrites that turn an
+    /// https address into ssh, which cannot pass the wall: given to a
+    /// command pointed at the proxy as its global git settings. "" when
+    /// their settings have no such rewrite, and nothing is put in their place.
+    gitconfig: String = "";
 }
 
 /// Under a home, where secrets live: read by nothing the hands run.
 const HOME_SECRETS: String = ".ssh\n.aws\n.gnupg\n.netrc\n.git-credentials\n.config/gh\n.config/hub\n.docker\n.kube\n"
     + ".cargo/credentials\n.cargo/credentials.toml\n.pypirc\n.gem/credentials\nLibrary/Keychains";
+
+/// Under a home, where package managers keep what they download: written
+/// by a command that is pointed at the proxy, since a fetch that cannot
+/// keep what it fetched fetches nothing. Not otherwise: a command with no
+/// way out has nothing to put there, and what is kept there is trusted by
+/// every later build.
+const HOME_STORES: String = ".cargo/registry\n.cargo/git\n.cargo/.package-cache\n.cargo/.package-cache-mutate\n"
+    + ".npm\ngo/pkg\nLibrary/pnpm\n.local/share/pnpm\n.yarn/berry\n.bun/install/cache\n"
+    + ".gradle/caches\n.m2/repository";
+
+/// Whether a command is pointed at the agent's proxy: it may fetch, and so keep what it fetches.
+fn fetches(w: Wall) -> Bool {
+    return len(w.proxy) > 0 && !w.net;
+}
 
 /// What a refused hand says when the wall is on and cannot be made.
 const NO_WALL: String = "the sandbox is on and cannot be made on this machine (no sandbox-exec, no bwrap): "
@@ -111,6 +130,17 @@ fn sb_sub(path: String) -> String {
         + (if linked { "(subpath " + sb_path("/private" + p) + ")" } else { "" });
 }
 
+/// The package managers' stores under a home, as a profile's rule lists them.
+// @unbounded: a line per store, a dozen
+@unbounded
+fn seatbelt_stores(home: String) -> String {
+    let mut out = std::str::builder_new();
+    for rel in std::str::lines(HOME_STORES) {
+        out = std::str::builder_append(out, sb_sub(home + "/" + rel));
+    }
+    return std::str::builder_finish(out);
+}
+
 /// Of a home, what git reads of its own: a commit needs who is committing.
 const HOME_GIT: String = ".gitconfig\n.config/git";
 
@@ -132,7 +162,8 @@ fn seatbelt_reads(w: Wall, home: String, tree: String, real: String) -> String {
     }
     return "(deny file-read* " + sb_sub(home) + ")(allow file-read-metadata " + sb_sub(home) + ")"
         + "(allow file-read* " + sb_sub(tree) + sb_sub(real) + sb_sub(home + "/Library/Caches")
-        + sb_sub(home + "/.cache") + std::str::builder_finish(granted) + ")";
+        + sb_sub(home + "/.cache") + (if fetches(w) { seatbelt_stores(home) } else { "" })
+        + std::str::builder_finish(granted) + ")";
 }
 
 /// The profile `sandbox-exec` holds a command to, on one line: `tree` is
@@ -166,6 +197,7 @@ fn seatbelt_profile(w: Wall, tree: String, real: String) -> String {
                 ""
             }
         )
+        + (if fetches(w) && len(home) > 0 { seatbelt_stores(home) } else { "" })
         + "(literal \"/dev/null\")(literal \"/dev/tty\")(literal \"/dev/dtracehelper\")(subpath \"/dev/fd\"))"
         + "(deny file-write* " + sb_sub(tree + "/.wand") + sb_sub(real + "/.wand") + ")"
         + (if len(shut) > 0 { "(deny file-read* file-write* " + shut + ")" } else { "" });
@@ -249,6 +281,16 @@ fn bwrap_words(tool: String, w: Wall, tree: String) -> String {
                 + "\n--setenv\nhttp_proxy\n" + at
                 + "\n--setenv\nNO_PROXY\nlocalhost,127.0.0.1,::1\n--setenv\nno_proxy\nlocalhost,127.0.0.1,::1",
         );
+        if len(w.gitconfig) > 0 {
+            out = std::str::builder_append(out, "\n--setenv\nGIT_CONFIG_GLOBAL\n" + w.gitconfig);
+        }
+        // what it fetches it may keep: the package managers' stores that are there
+        for rel in std::str::lines(HOME_STORES) {
+            let store = home + "/" + rel;
+            if len(home) > 0 && (is_dir(store) || std::io::fs::file_exists(store)) {
+                out = std::str::builder_append(out, "\n--bind\n" + store + "\n" + store);
+            }
+        }
     }
     return std::str::builder_finish(out) + "\n--chdir\n" + tree + "\n--"
         + (if bridged(w) { "\n" + relay_words(w) } else { "" });
@@ -264,7 +306,8 @@ fn proxy_words(w: Wall) -> String {
     let at = "http://" + w.proxy;
     return "/usr/bin/env\nHTTPS_PROXY=" + at + "\nHTTP_PROXY=" + at + "\nhttps_proxy=" + at
         + "\nhttp_proxy=" + at
-        + "\nNO_PROXY=localhost,127.0.0.1,::1\nno_proxy=localhost,127.0.0.1,::1\n";
+        + "\nNO_PROXY=localhost,127.0.0.1,::1\nno_proxy=localhost,127.0.0.1,::1\n"
+        + (if len(w.gitconfig) > 0 { "GIT_CONFIG_GLOBAL=" + w.gitconfig + "\n" } else { "" });
 }
 
 /// `argv` (one word a line) as it is run behind the wall for the tree; as

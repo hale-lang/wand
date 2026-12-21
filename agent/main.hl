@@ -335,6 +335,10 @@ main locus Agent {
         }
         self.registrar.end();
         self.hub.stop();
+        // the copy of the git settings it kept for confined commands, when it made one
+        std::io::fs::unlink(
+            core::egress_sock_dir() + "/gitconfig-" + to_string(std::process::pid()),
+        ) or discard;
     }
 }
 
@@ -427,6 +431,12 @@ fn main() {
     // sandbox binds read-only: how a command with a network of its own reaches it
     core::egress_sock_ready();
     let egress_sock = core::egress_sock(std::process::pid());
+    // and a copy of the person's git settings without the rewrites that turn https
+    // into ssh, which a confined command cannot use: made once, when they have any
+    let _ = core::git_for_wall(
+        core::git_settings(),
+        core::egress_sock_dir() + "/gitconfig-" + to_string(std::process::pid()),
+    );
     let now = core::clock();
     // whether what a thread has the hands run is confined here: asked once, said
     // on the first line and in the record. Asked for and not to be had, the

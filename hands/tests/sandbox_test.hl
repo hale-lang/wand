@@ -66,6 +66,35 @@ fn main() {
         "the proxy's words: " + via,
     );
     std::test::assert_eq_str(hands::proxy_words(w), "", "with no proxy there are none");
+    std::test::assert(
+        hands::proxy_words(
+            hands::Wall { on: true, proxy: "127.0.0.1:1", gitconfig: "/tmp/w/gitconfig-7" },
+        )
+            .ends_with("\nGIT_CONFIG_GLOBAL=/tmp/w/gitconfig-7\n")
+            && !via.contains("GIT_CONFIG_GLOBAL"),
+        "git is given other settings only when the person's had a rewrite to ssh",
+    );
+    // a command that may fetch may keep what it fetches: the package managers' stores, and only then
+    let fetching = hands::seatbelt_profile(
+        hands::Wall { on: true, proxy: "127.0.0.1:1" },
+        "/t",
+        "/t",
+    );
+    std::test::assert(
+        fetching.contains("/.cargo/registry\")")
+            && fetching.contains("/.npm\")")
+            && fetching.contains("/go/pkg\")"),
+        "pointed at the proxy, a command writes the package managers' stores",
+    );
+    std::test::assert(
+        !p.contains("/.cargo/registry\")") && !p.contains("/.npm\")"),
+        "with no way out it does not",
+    );
+    std::test::assert(
+        fetching.contains("/.cargo/credentials.toml\")")
+            && !fetching.contains("(subpath \"" + std::env::var("HOME") + "/.cargo\")"),
+        "the stores, not the whole of a tool's home: its keys stay closed",
+    );
     std::test::assert_eq_str(
         hands::proxy_words(hands::Wall { on: true, net: true, proxy: "127.0.0.1:30123" }),
         "",

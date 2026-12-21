@@ -111,4 +111,41 @@ fn main() {
         core::changes_scope("Admin::settings_set", "{\"field\":\"sandbox_hosts\",\"value\":\"x\"}"),
         "and listing a host is a change of scope",
     );
+
+    // git's settings for a command behind the wall: the person's, without the rewrites
+    // that turn an https address into ssh, which cannot pass it
+    let dir = "/tmp/wand-egress-test-" + to_string(std::process::pid());
+    std::process::run("mkdir\n-p\n" + dir) or discard;
+    std::io::fs::write_file(
+        dir + "/mine",
+        "[user]\n\tname = A Person\n[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n"
+            + "[url \"https://mirror.example/\"]\n\tinsteadOf = https://slow.example/\n",
+    ) or discard;
+    let copy = core::git_for_wall(dir + "/mine", dir + "/copy");
+    std::test::assert_eq_str(copy, dir + "/copy", "settings with a rewrite to ssh get a copy");
+    let kept = std::io::fs::read_file(dir + "/copy") or "";
+    std::test::assert(
+        kept.contains("A Person")
+            && kept.contains("mirror.example")
+            && !kept.contains("git@github.com"),
+        "theirs, but for that rewrite; one from https to https stays: " + kept,
+    );
+    std::test::assert(
+        (std::io::fs::read_file(dir + "/mine") or "").contains("git@github.com"),
+        "and their own file is as it was",
+    );
+    std::io::fs::write_file(dir + "/plain", "[user]\n\tname = A Person\n") or discard;
+    std::test::assert_eq_str(
+        core::git_for_wall(dir + "/plain", dir + "/none"),
+        "",
+        "settings with no such rewrite get no copy",
+    );
+    std::test::assert(!std::io::fs::file_exists(dir + "/none"), "and nothing is left in its place");
+    std::test::assert_eq_str(
+        core::git_for_wall(dir + "/absent", dir + "/none"),
+        "",
+        "nor with no settings at all",
+    );
+    std::test::assert_eq_str(core::git_for_wall("", dir + "/none"), "", "or none named");
+    std::process::run("rm\n-rf\n" + dir) or discard;
 }

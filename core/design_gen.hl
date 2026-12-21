@@ -766,6 +766,21 @@ const DESIGN: String = """
     since npm does not run without it. It carries what speaks HTTP through a
     proxy and nothing else: git over ssh still asks to leave.
 
+    Two things come with a command that may fetch. It may keep what it
+    fetches: the stores package managers download into are opened to it for
+    writing (`~/.cargo/registry` and `~/.cargo/git`, `~/.npm`, `~/go/pkg`, the
+    pnpm, yarn and bun stores, `~/.gradle/caches`, `~/.m2/repository`), the
+    stores and not the rest of a tool's home; what is kept there is trusted by
+    every later build, which is why they are closed to a command with no way
+    out. And git is given settings that can work: if your git settings
+    rewrite an https address into ssh (`url."git@github.com:".insteadOf`),
+    every fetch behind the wall would fail, ssh being closed to it; such a
+    command is given a copy of your settings without those rewrites
+    (`GIT_CONFIG_GLOBAL`, a file beside the proxy's socket, made when the
+    agent starts), so a public repository is fetched over https through the
+    proxy. Your own file is not touched, and with no such rewrite nothing is
+    put in its place.
+
     On Linux a confined command has a network of its own, whose loopback is
     not the machine's, so it cannot dial the proxy's port. It is given a way
     by a file: the proxy also listens on a Unix socket (the record's

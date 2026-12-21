@@ -219,6 +219,13 @@ fn wall_bridged(s: Settings, egress: String, sock: String, program: String) -> h
     if len(w.proxy) > 0 {
         w.sock = sock;
         w.relay = program;
+        // git's settings without the rewrites to ssh, when the person's have any: kept
+        // beside the proxy's socket by the agent as it started (core::git_for_wall)
+        let (dir, _) = std::str::cut_last(sock, "/") or { ("", "") };
+        let copy = dir + "/gitconfig-" + to_string(std::process::pid());
+        if len(dir) > 0 && std::io::fs::file_exists(copy) {
+            w.gitconfig = copy;
+        }
     }
     return w;
 }

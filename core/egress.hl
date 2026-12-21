@@ -54,13 +54,58 @@ fn egress_sock(pid: Int) -> String {
     return egress_sock_dir() + "/eg-" + to_string(pid) + ".sock";
 }
 
-/// The sockets' directory made, for this person alone, and cleared of the
-/// sockets of agents that are gone: one killed outright leaves its file.
+/// The sockets' directory made, for this person alone, and cleared of what
+/// agents that are gone left there (a socket, a copy of the git settings):
+/// one killed outright leaves its files.
 fn egress_sock_ready() {
     let dir = egress_sock_dir();
-    let script = "mkdir -p -m 700 \"$0\" && for f in \"$0\"/eg-*.sock; do [ -e \"$f\" ] || continue; "
-        + "p=${f##*/eg-}; p=${p%.sock}; kill -0 \"$p\" 2>/dev/null || rm -f \"$f\"; done";
+    let script = "mkdir -p -m 700 \"$0\" && for f in \"$0\"/eg-*.sock \"$0\"/gitconfig-*; do "
+        + "[ -e \"$f\" ] || continue; p=${f##*-}; p=${p%.sock}; "
+        + "kill -0 \"$p\" 2>/dev/null || rm -f \"$f\"; done";
     std::process::run("sh\n-c\n" + script + "\n" + dir) or discard;
+}
+
+/// The person's own git settings file: the one `GIT_CONFIG_GLOBAL` names,
+/// else `~/.gitconfig`, else the one under `~/.config/git`. "" when there is none.
+fn git_settings() -> String {
+    if std::env::var_exists("GIT_CONFIG_GLOBAL") {
+        return std::str::trim(std::env::var("GIT_CONFIG_GLOBAL"));
+    }
+    let home = if std::env::var_exists("HOME") { std::env::var("HOME") } else { "" };
+    for file in std::str::lines(home + "/.gitconfig\n" + home + "/.config/git/config") {
+        if len(home) > 0 && std::io::fs::file_exists(file) {
+            return file;
+        }
+    }
+    return "";
+}
+
+/// What makes `$1` a copy of the git settings at `$0` without the rewrites
+/// that turn an address into one that is not http: git itself removes
+/// them, so the file is read as git reads it. It prints how many it
+/// removed, and keeps no copy when that is none. A rewrite the file
+/// includes from another is left as it is.
+const GIT_FOR_WALL: String = "[ -f \"$0\" ] || exit 0; n=0; cp \"$0\" \"$1\" || exit 0; "
+    + "for k in $(git config -f \"$1\" --name-only --get-regexp '^url\\..*\\.insteadof$' 2>/dev/null); do "
+    + "b=${k#url.}; b=${b%.insteadof}; case \"$b\" in http://*|https://*) ;; "
+    + "*) git config -f \"$1\" --unset-all \"$k\" 2>/dev/null && n=$((n+1));; esac; done; "
+    + "[ $n -gt 0 ] || rm -f \"$1\"; echo $n";
+
+/// A copy of the person's git settings (`source`) for a command pointed at
+/// the proxy, kept at `to`: theirs but for the rewrites that turn an https
+/// address into ssh, which cannot pass the wall (its keys are closed and
+/// its port is not a proxy's to carry), so with them every fetch fails.
+/// "" when their settings have no such rewrite: then nothing is put in
+/// their place.
+fn git_for_wall(source: String, to: String) -> String {
+    if len(source) == 0 {
+        return "";
+    }
+    let out = std::process::run("sh\n-c\n" + GIT_FOR_WALL + "\n" + source + "\n" + to) or {
+        return "";
+    };
+    let removed = std::str::parse_int(std::str::trim(out.stdout)) or 0;
+    return if removed > 0 && std::io::fs::file_exists(to) { to } else { "" };
 }
 
 /// The relay a sandbox starts beside a command whose network is its own
