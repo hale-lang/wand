@@ -28,6 +28,11 @@ type Wall {
     proxy: String = "";
     /// The hosts listed, as the settings write them: said to a command the proxy refused.
     hosts: String = "";
+    /// For a command whose network is its own (bubblewrap): the proxy's Unix
+    /// socket, and the program that relays the command's loopback to it
+    /// (`wand-relay`). "" where there is no bridge.
+    sock: String = "";
+    relay: String = "";
 }
 
 /// Under a home, where secrets live: read by nothing the hands run.
@@ -172,6 +177,28 @@ fn is_dir(path: String) -> Bool {
     return true;
 }
 
+/// The port the relay listens on, on a confined command's own loopback.
+const RELAY_AT: Int = 3128;
+
+/// Whether a command behind bubblewrap is given a way to the agent's proxy.
+fn bridged(w: Wall) -> Bool {
+    return len(w.proxy) > 0 && !w.net && len(w.sock) > 0 && len(w.relay) > 0;
+}
+
+/// What a command behind bubblewrap is run by when it is bridged, one word
+/// a line: a shell that starts the relay, waits until it listens (two
+/// seconds at the longest), runs the command, stops the relay and ends as
+/// the command ended.
+const RELAY_SCRIPT: String = "x=$1; p=$2; s=$3; shift 3; r=/tmp/.wand-relay-$$; "
+    + "\"$x\" \"$p\" \"$s\" \"$r\" >/dev/null 2>&1 & k=$!; n=0; "
+    + "until [ -s \"$r\" ] || [ $n -gt 100 ]; do sleep 0.02; n=$((n+1)); done; "
+    + "\"$@\"; c=$?; kill $k 2>/dev/null; rm -f \"$r\"; exit $c";
+
+fn relay_words(w: Wall) -> String {
+    return "sh\n-c\n" + RELAY_SCRIPT + "\nsh\n" + w.relay + "\n" + to_string(RELAY_AT) + "\n"
+        + w.sock;
+}
+
 /// The words bubblewrap is run with before the command, one a line: the
 /// whole machine read-only, then what may be written, then what is closed.
 // @unbounded: a few words per closed place, a dozen or so places
@@ -211,7 +238,20 @@ fn bwrap_words(tool: String, w: Wall, tree: String) -> String {
     if !w.net {
         out = std::str::builder_append(out, "\n--unshare-net");
     }
-    return std::str::builder_finish(out) + "\n--chdir\n" + tree + "\n--";
+    if bridged(w) {
+        // the proxy's socket, in a directory bound read-only: connected to, never removed
+        let (dir, _) = std::str::cut_last(w.sock, "/") or { ("", "") };
+        let at = "http://127.0.0.1:" + to_string(RELAY_AT);
+        out = std::str::builder_append(
+            out,
+            "\n--ro-bind\n" + dir + "\n" + dir + "\n--setenv\nHTTPS_PROXY\n" + at
+                + "\n--setenv\nHTTP_PROXY\n" + at + "\n--setenv\nhttps_proxy\n" + at
+                + "\n--setenv\nhttp_proxy\n" + at
+                + "\n--setenv\nNO_PROXY\nlocalhost,127.0.0.1,::1\n--setenv\nno_proxy\nlocalhost,127.0.0.1,::1",
+        );
+    }
+    return std::str::builder_finish(out) + "\n--chdir\n" + tree + "\n--"
+        + (if bridged(w) { "\n" + relay_words(w) } else { "" });
 }
 
 /// The words that point a command at the agent's proxy, one a line, ending

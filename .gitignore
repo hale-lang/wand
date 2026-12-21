@@ -6,6 +6,7 @@
 /tui/tui
 /agent/agent
 /legs/legs
+/relay/relay
 /fleet/fleet
 /link/link
 /loop/loop

@@ -96,6 +96,46 @@ fn main() {
         "bubblewrap's words: " + b,
     );
 
+    // behind bubblewrap a command's network is its own: bridged, it is given the proxy's
+    // socket read-only, the proxy variables at the relay's port, and is run by a
+    // shell that starts the relay beside it
+    let over = hands::Wall {
+        on: true,
+        proxy: "127.0.0.1:30123",
+        hosts: "github.com",
+        sock: "/tmp/wand-1000/eg-77.sock",
+        relay: "/opt/wand/wand-relay",
+    };
+    let bb = hands::bwrap_words("/usr/bin/bwrap", over, "/work/tree");
+    std::test::assert(
+        bb.contains("\n--unshare-net") && bb.contains("\n--ro-bind\n/tmp/wand-1000\n/tmp/wand-1000")
+            && bb.contains("\n--setenv\nHTTPS_PROXY\nhttp://127.0.0.1:3128")
+            && bb.contains("\n--setenv\nno_proxy\nlocalhost,127.0.0.1,::1"),
+        "bridged: the socket's directory read-only, the variables at the relay's port: " + bb,
+    );
+    std::test::assert(
+        bb.contains("\n--\nsh\n-c\n")
+            && bb.ends_with("\nsh\n/opt/wand/wand-relay\n3128\n/tmp/wand-1000/eg-77.sock"),
+        "and the command is run by a shell that starts the relay first",
+    );
+    std::test::assert(
+        hands::RELAY_SCRIPT.contains("\"$@\"; c=$?; kill $k")
+            && hands::RELAY_SCRIPT.ends_with("exit $c"),
+        "which stops the relay and ends as the command ended",
+    );
+    std::test::assert(
+        !hands::bwrap_words(
+            "/usr/bin/bwrap",
+            hands::Wall { on: true, proxy: "127.0.0.1:1" },
+            "/t",
+        ).contains("setenv"),
+        "with no relay to start there is no bridge, and nothing is pointed anywhere",
+    );
+    std::test::assert(
+        !b.contains("setenv") && b.ends_with("\n--chdir\n/work/tree\n--"),
+        "nor with no proxy",
+    );
+
     // a wall that stands: what a command behind it can do
     if len(hands::wall_tool()) == 0 {
         std::test::assert(

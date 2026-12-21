@@ -8,8 +8,8 @@
 // through with nothing asked of them. The list is read at each connection,
 // so a change to it holds from the next.
 
-/// How long a tunnel may say nothing either way before it is closed.
-const EGRESS_QUIET: Duration = 10min;
+import "../core" as core;
+import "../tunnel" as tunnel;
 
 /// The longest a request's head may be, and how long it may take to arrive.
 const EGRESS_HEAD_MAX: Int = 8192;
@@ -19,45 +19,6 @@ fn egress_said(status: String, why: String) -> String {
     let body = "wand: " + why + "\n";
     return "HTTP/1.1 " + status + "\r\nContent-Type: text/plain\r\nContent-Length: "
         + to_string(len(body)) + "\r\nConnection: close\r\n\r\n" + body;
-}
-
-/// Bytes carried between two connections until either ends, or neither
-/// has said anything for `EGRESS_QUIET`. One coroutine reads both, each
-/// for a moment in turn: a side with nothing to say costs the other two
-/// milliseconds.
-// @unbounded: a tunnel lives as long as its connection; each pass allocates one chunk, freed with it
-@unbounded
-fn egress_relay(a: Int, b: Int) {
-    let buf = std::bytes::BytesBuilder { initial_cap: 65536 };
-    std::io::tcp::set_recv_timeout(a, 2ms) or discard;
-    std::io::tcp::set_recv_timeout(b, 2ms) or discard;
-    let mut heard = std::time::monotonic();
-    while std::time::monotonic() - heard < EGRESS_QUIET {
-        let there = egress_pass(a, b, buf);
-        let back = egress_pass(b, a, buf);
-        if there < 0 || back < 0 {
-            return;
-        }
-        if there > 0 || back > 0 {
-            heard = std::time::monotonic();
-        }
-    }
-}
-
-/// One read of `from` sent on to `to`: the bytes moved (left in `buf`), 0
-/// when it had nothing to say in time, -1 when either end is gone.
-fn egress_pass(from: Int, to: Int, buf: std::bytes::BytesBuilder) -> Int {
-    buf.clear();
-    let n = std::io::tcp::recv_into(from, buf, 65536);
-    if n == 0 || n == -1 {
-        return -1;
-    }
-    if n < 0 {
-        return 0;
-    }
-    let chunk = buf.snapshot() or { return -1; };
-    std::io::tcp::send_fd(to, chunk) or { return -1; };
-    return n;
 }
 
 /// One connection to the proxy: a tunnel to a listed host, or an answer
@@ -102,5 +63,24 @@ fn egress_tunnel(s: std::io::tcp::Stream) {
     let upstream = std::io::tcp::Stream { conn_fd: up };
     s.send("HTTP/1.1 200 Connection Established\r\n\r\n") or { return; };
     println(std::time::iso8601(core::clock()), "  egress: ", t.host, ":", t.port);
-    egress_relay(s.conn_fd, upstream.conn_fd);
+    tunnel::carry(s.conn_fd, upstream.conn_fd);
+}
+
+// ---- under bubblewrap -----------------------------------------------------------
+//
+// A command confined by bubblewrap has a network of its own: its loopback is
+// not this machine's, so it cannot dial the proxy's port. It reaches the
+// proxy by a file instead. The proxy also listens on a Unix socket, in a
+// directory the sandbox binds read-only (the socket can be connected to and
+// not removed); and the sandbox starts a relay beside the command
+// (`wand-relay`, relay/main.hl), which listens on the command's own
+// loopback at the port the proxy variables name and carries each connection
+// to the socket. The command's tools see an ordinary proxy.
+
+/// The proxy's door on a Unix socket: each connection is served as one on its port is.
+locus EgressDoor {
+    fn serve(c: std::io::tcp::Accepted) {
+        let s = std::io::tcp::Stream { conn_fd: c.fd };
+        egress_tunnel(s);
+    }
 }

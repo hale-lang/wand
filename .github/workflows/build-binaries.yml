@@ -54,6 +54,7 @@ jobs:
           hale build --target-cpu portable ./agent
           hale build --target-cpu portable ./tui
           hale build --target-cpu portable ./legs
+          hale build --target-cpu portable ./relay
       - name: Pack
         shell: bash
         run: |
@@ -63,6 +64,7 @@ jobs:
           cp agent/agent "dist/$name/wand-agent"
           cp tui/tui "dist/$name/wand"
           cp legs/legs "dist/$name/wand-legs"
+          cp relay/relay "dist/$name/wand-relay"
           cp LICENSE README.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           cd dist

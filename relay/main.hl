@@ -1,0 +1,62 @@
+// wand-relay: the way from a command confined by bubblewrap to the agent's
+// proxy. Such a command has a network of its own, whose loopback is not
+// this machine's, so it cannot dial the proxy's port; the proxy also
+// listens on a Unix socket in a directory the sandbox binds read-only. The
+// sandbox starts this program beside the command:
+//
+//     wand-relay <port> <socket> <ready file>
+//
+// It listens on the command's own loopback at `port`, the port the proxy
+// variables name, and carries each connection to the socket, a coroutine a
+// connection. It writes the ready file once it listens, and runs until the
+// command's wrapper stops it. It decides nothing: which hosts are reached
+// is the proxy's to say (loop/egress.hl).
+
+import "../tunnel" as tunnel;
+
+/// One connection, carried to the agent's proxy.
+fn relayed(s: std::io::tcp::Stream) {
+    let up = std::io::unix::connect(std::env::arg(2)) or {
+        let body = "wand: the agent's proxy is not there (" + err.kind + ")\n";
+        s.send(
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: "
+                + to_string(len(body)) + "\r\nConnection: close\r\n\r\n" + body,
+        ) or discard;
+        return;
+    };
+    let upstream = std::io::tcp::Stream { conn_fd: up };
+    tunnel::carry(s.conn_fd, upstream.conn_fd);
+}
+
+main locus Relay {
+    params {
+        port: Int = 0;
+        ready: String = "";
+        listener: std::io::tcp::Listener = std::io::tcp::Listener {
+            host: "127.0.0.1",
+            port: self.port,
+            max_accepts: -1,
+            on_connection: relayed,
+        };
+    }
+    placement {
+        listener: cooperative(pool = relay) where async_io;
+    }
+    run() {
+        std::io::fs::write_file(self.ready, "up") or discard;
+        while !self.draining {
+            std::time::sleep(200ms);
+        }
+    }
+}
+
+fn main() {
+    let port = std::str::parse_int(std::env::arg(1)) or 0;
+    if port <= 0 || len(std::env::arg(2)) == 0 || len(std::env::arg(3)) == 0 {
+        println("usage: wand-relay <port> <socket> <ready file>");
+        println("  carries connections on 127.0.0.1:<port> to the agent's proxy at <socket>;");
+        println("  started by the sandbox beside a confined command, not by hand");
+        std::process::exit(2);
+    }
+    Relay { port: port, ready: std::env::arg(3) };
+}

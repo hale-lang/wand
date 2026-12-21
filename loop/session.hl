@@ -50,6 +50,10 @@ locus Session {
         who: String = "";
         /// The agent's proxy for confined commands, `127.0.0.1:<port>`; "" when it runs none.
         egress: String = "";
+        /// The proxy's Unix socket and this program's own file: how a command
+        /// whose network is its own (bubblewrap) reaches the proxy.
+        egress_sock: String = "";
+        program: String = "";
         /// The clocks the session's threads set; the beat runs them.
         clocks: Clocks = Clocks { root: self.root, who: self.who };
         /// A wake that starts its thread's history afresh: its session and turn.
@@ -773,7 +777,7 @@ locus Session {
     /// The wall around what a thread has the hands run, as the settings ask
     /// for it now, with this agent's proxy.
     fn wall() -> hands::Wall {
-        return core::wall_with(self.settings, self.egress);
+        return core::wall_bridged(self.settings, self.egress, self.egress_sock, self.program);
     }
 
     /// A key a thread set: this session writes it, as the keys' one writer

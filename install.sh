@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/hale-lang/wand/main/install.sh | sh
 #
-# Downloads a prebuilt wand (the screen `wand`, wand-agent, wand-legs) from GitHub
+# Downloads a prebuilt wand (the screen `wand`, wand-agent, wand-legs, wand-relay) from GitHub
 # releases, checks its sha256, and installs it to ~/.local/bin (override
 # with WAND_INSTALL). Without WAND_VERSION the latest release (a v* tag);
 # while there is none yet, the newest nightly, and it says so.
@@ -81,6 +81,8 @@ for b in wand-agent wand-legs; do
   [ -f "$dir/$b" ] || die "the archive holds no $b"
   install -m 755 "$dir/$b" "$dest/$b"
 done
+# the relay a sandbox starts beside a confined command on Linux; an archive from before it has none
+if [ -f "$dir/wand-relay" ]; then install -m 755 "$dir/wand-relay" "$dest/wand-relay"; fi
 # the screen is `wand`; an archive from before the rename calls it wand-tui
 if [ -f "$dir/wand" ]; then install -m 755 "$dir/wand" "$dest/wand"
 elif [ -f "$dir/wand-tui" ]; then install -m 755 "$dir/wand-tui" "$dest/wand"
