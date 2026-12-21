@@ -730,7 +730,21 @@ const DESIGN: String = """
 
     `on: off` runs commands as your user, as before; `net: on` leaves the
     network open. Either is a change to the scope you accepted, so it asks
-    you whatever the approve mode. A wall that is asked for and cannot be made
+    you whatever the approve mode.
+
+    A command that cannot do its job inside (a fetch, a push, an install, a
+    write beyond the tree) says so: `Ops::exec` takes `outside: true`. That is
+    a change of scope for the one command, so no judge rules on it and no
+    approve mode answers it: you are asked, each time, and the command you
+    allow runs with no wall. With nobody to ask it does not run. A command
+    that fails against the wall is told how to ask.
+
+    `"reads": "granted"` makes reading a grant as well: of your home, a
+    confined process reads only the tree, the caches, git's own settings and
+    the trees `read_roots` names, and a granted tree is read and never
+    written. The system's own directories stay readable. A toolchain that
+    lives under your home is a root you add (`~/.hale`, `~/.cargo`, …). The
+    default, `open`, reads everything but the closed places above. A wall that is asked for and cannot be made
     (no `bwrap`, or a system that will not let it run) is never passed over:
     the agent says so on its first line and in its registry record (`sandbox:
     on`, `off`, or `unavailable: <why>`), and every hand that would run
@@ -1350,7 +1364,9 @@ const DESIGN: String = """
     - `Keys::set`(key: string (The key's name: one word of letters, digits, `-` and `_`.), text?: string (What it holds from now on, whole, at most 4000 characters; "" clears it.)): Keep words past this turn under a key, replacing what it held: where your prompt reads
     that key, this is what you are told from your next turn on. Notes to your later self,
     a standing decision, what you learned; not a log.
-    - `Ops::exec`(intent?: string (Why the command is needed, in one sentence: context for the ops position, not the thing judged.), command: string (The command, as `sh -c` runs it, in the working tree.), timeout?: integer (Seconds before the command is killed.)): A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
+    - `Ops::exec`(intent?: string (Why the command is needed, in one sentence: context for the ops position, not the thing judged.), command: string (The command, as `sh -c` runs it, in the working tree.), timeout?: integer (Seconds before the command is killed.), outside?: boolean (Set only for a command that cannot do its job inside the sandbox: it
+    needs the network beyond this machine (a fetch, a push, an install), or
+    to write outside the working tree. The person is asked, every time.)): A shell command in the working tree, for what no typed hand does (a build step, a script, a tool of the
     repo). Not for reading, listing or searching files, git status or diff, or the toolchain: those calls are
     refused and redirected to the typed hand. `intent` (one sentence, why), `command` (as `sh -c` runs it),
     optional `timeout` seconds. The ops position may run it, rewrite it, ask the person, or refuse.

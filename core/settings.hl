@@ -135,6 +135,16 @@ type Switch = enum { On, Off, Other(String) `json:",other"` };
 type Sandbox {
     on: Switch = Switch::On;
     net: Switch = Switch::Off;
+    /// What a confined process reads: `open`, everything but where secrets
+    /// live; `granted`, of the home only the tree and `read_roots`, each
+    /// read and never written.
+    reads: Reads = Reads::Open;
+}
+
+type Reads = enum { Open, Granted, Other(String) `json:",other"` };
+
+fn reads_known(r: Reads) -> Bool {
+    return r == Reads::Open || r == Reads::Granted;
 }
 
 /// Whether the wall the settings ask for stands in a tree: `off`, `on`, or
@@ -151,6 +161,8 @@ fn wall(s: Settings) -> hands::Wall {
         on: s.sandbox.on != Switch::Off,
         net: s.sandbox.net == Switch::On,
         secrets: vault + "\n" + agents_dir(flag_value("--agents-dir")),
+        strict: s.sandbox.reads == Reads::Granted,
+        roots: std::str::replace(s.read_roots, ";", "\n"),
     };
 }
 
@@ -1353,7 +1365,7 @@ fn copy_settings(s: Settings) -> Settings {
     out.proposals = s.proposals;
     out.org_hat = s.org_hat;
     out.tree_hat = s.tree_hat;
-    out.sandbox = Sandbox { on: s.sandbox.on, net: s.sandbox.net };
+    out.sandbox = Sandbox { on: s.sandbox.on, net: s.sandbox.net, reads: s.sandbox.reads };
     out.plan_large = s.plan_large;
     return out;
 }

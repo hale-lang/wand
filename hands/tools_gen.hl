@@ -406,6 +406,10 @@ const TOOLS_JSON: String = """
               "timeout": {
                 "type": "integer",
                 "description": "Seconds before the command is killed."
+              },
+              "outside": {
+                "type": "boolean",
+                "description": "Set only for a command that cannot do its job inside the sandbox: it\nneeds the network beyond this machine (a fetch, a push, an install), or\nto write outside the working tree. The person is asked, every time."
               }
             },
             "required": [
