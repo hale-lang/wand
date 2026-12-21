@@ -126,6 +126,28 @@ type PolicyReq {
     policy: String;
 }
 
+/// A rule of the person's for the hands, set or replaced by its id. It
+/// answers for a call before any judge is asked, and is read before the
+/// rules that ship.
+type RuleReq {
+    /// Its name: letters, digits, `-` and `_`.
+    id: String;
+    /// The hand it speaks for: `Ops::exec` for the shell, `Files::*` for the file hands, `name__*` for the tools of an MCP server.
+    tool: String = "Ops::exec";
+    /// A regular expression matched against the whole of what the rule reads: one command of a shell line, a path, a URL.
+    pattern: String;
+    /// allow (runs, no judge asked), ask (the person rules) or deny (refused, with the reason).
+    verdict: String;
+    /// Why, as the one refused or asked is told.
+    reason: String = "";
+}
+
+/// Remove a rule by its id: one of the person's, or one the ops position added.
+type RuleDropReq {
+    /// The rule's id, as Admin::rules lists it.
+    id: String;
+}
+
 /// The harness-wide ledger of admin actions, latest last.
 type LedgerReq {
     /// At most this many of the latest admin actions.
@@ -264,7 +286,7 @@ type PlanAmendReq {
 }
 
 /// The admin rows that change something; the rest only read.
-const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::goal,Admin::hat_refresh,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend,Admin::layout_set";
+const ADMIN_WRITES: String = "Admin::settings_set,Admin::role_bind,Admin::policy_set,Admin::rule_set,Admin::rule_drop,Admin::goal,Admin::hat_refresh,Admin::ui_set,Admin::theme_define,Admin::profile_save,Admin::profile_load,Admin::plan_amend,Admin::layout_set";
 
 /// The hands an admin thread holds besides its own: the readers.
 const ADMIN_READS: String = "Files::read,Files::search,Files::list";
@@ -338,6 +360,8 @@ fn changes_scope(name: String, args: String) -> Bool {
         "Admin::policy_set" -> loosens(
             std::str::trim(std::json::find_string_field(args, "policy")),
         ),
+        // the rules draw what runs without the person: setting or removing one is theirs
+        "Admin::rule_set" | "Admin::rule_drop" -> true,
         _ -> false,
     };
 }

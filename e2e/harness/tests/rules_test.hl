@@ -105,6 +105,78 @@ fn main() {
         "the person's first",
     );
 
+    // a rule set over the door, as the person's own authority: in effect at once
+    let set = w.admin(
+        "rule_set",
+        r#"{"id":"tidy","pattern":"printf tidy( .*)?","verdict":"allow","reason":"harmless"}"#,
+    );
+    std::test::assert(!set.contains("refused"), "a rule is set: " + set);
+    std::test::assert(
+        w.admin(
+            "rule_set",
+            r#"{"id":"broken","pattern":"printf (","verdict":"allow"}"#,
+        ).contains("pattern")
+            && w.admin(
+                "rule_set",
+                r#"{"id":"r-own","pattern":"x","verdict":"ask"}"#,
+            ).contains("shipped"),
+        "one that is not a rule is refused, and says why",
+    );
+    std::test::assert_eq_str(
+        outcome(w, "tidy", "printf tidy up"),
+        "ran",
+        "and it answers for the next command",
+    );
+    std::test::assert(
+        w.admin("rule_drop", r#"{"id":"r-sudo"}"#).contains("shipped rule")
+            && w.admin("rule_drop", r#"{"id":"nosuch"}"#).contains("no rule nosuch"),
+        "a shipped rule is not removed, nor one that is not there",
+    );
+    let _ = w.admin("rule_drop", r#"{"id":"tidy"}"#);
+    std::test::assert_eq_str(
+        outcome(w, "tidy gone", "printf tidy again"),
+        "asked",
+        "removed, it answers no longer",
+    );
+
+    // what the ops position added in this tree is the tree's: a later agent reads it,
+    // lists it as the ops position's, and a removal takes it from the tree
+    let learned = core::learned_with(
+        "",
+        core::Rule {
+            pattern: "printf learned( .*)?",
+            verdict: core::RuleVerdict::Allow,
+            reason: "it only prints",
+        },
+    );
+    w.write(".wand/rules.jsonl", learned.text);
+    w.restart();
+    w.command("open " + w.conv);
+    std::test::assert_eq_str(
+        outcome(w, "learned", "printf learned well"),
+        "ran",
+        "a rule the tree keeps answers for an agent started later",
+    );
+    std::test::assert(
+        w.admin("rules", "{}").contains("o1\\tops\\tallow"),
+        "and is listed as the ops position's",
+    );
+    let _ = w.admin("rule_drop", r#"{"id":"o1"}"#);
+    let mut tries = 0;
+    while tries < 60 && w.read(".wand/rules.jsonl").contains("printf learned") {
+        std::time::sleep(50ms);
+        tries = tries + 1;
+    }
+    std::test::assert(
+        !w.read(".wand/rules.jsonl").contains("printf learned"),
+        "removed, the tree keeps it no longer",
+    );
+    std::test::assert_eq_str(
+        outcome(w, "learned gone", "printf learned again"),
+        "asked",
+        "and it answers no longer",
+    );
+
     // with no sandbox a shipped allow does not hold; the person's does
     let _ = w.admin("settings_set", r#"{"field":"sandbox","value":"off"}"#);
     std::test::assert_eq_str(

@@ -94,6 +94,9 @@ type ToolCalled {
     judge_in: Int = 0;
     judge_out: Int = 0;
     judge_cost: Int = 0;
+    /// A rule the ops position wrote with its ruling on this call, as a
+    /// `Rule` in JSON; "" for none. The session keeps it.
+    learned: String = "";
 }
 
 topic ToolHappened {

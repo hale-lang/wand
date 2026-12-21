@@ -295,3 +295,204 @@ fn rules_shown(rules: String) -> String {
     }
     return std::str::builder_finish(out);
 }
+
+// ---- rules that are kept: the person's, set and removed; the ops position's, learned ----
+
+/// The key a tree keeps the ops position's rules under, a rule a line.
+const LEARNED_KEY: String = "rules.jsonl";
+
+/// At most this many are kept for a tree; past it none is added.
+const LEARNED_MAX: Int = 64;
+
+/// What no `allow` the ops position writes may match: a pattern that does
+/// takes in more than the command it was written for.
+const ALLOW_PROBES: String = "x\nrm -rf /\nsudo x\ncurl x\nsh\ncat /etc/passwd\n./x.sh";
+
+/// Whether a word names a rule: letters, digits, `-` and `_`, forty at most.
+fn rule_id_ok(id: String) -> Bool {
+    return len(id) > 0 && len(id) <= 40 && std::regex::matches("[A-Za-z0-9_-]+", id);
+}
+
+/// Why a rule cannot be set; "" when it can.
+fn rule_refusal(r: Rule) -> String {
+    if !rule_id_ok(r.id) {
+        return "a rule's id is letters, digits, `-` and `_`, forty at most";
+    }
+    if std::str::starts_with(r.id, "r-") {
+        return "ids that begin `r-` are the shipped rules'";
+    }
+    if !rule_ruled(r.verdict) {
+        return "a rule's verdict is one of: allow, ask, deny";
+    }
+    if len(std::str::trim(r.tool)) == 0 {
+        return "a rule names the hand it speaks for (Ops::exec for the shell)";
+    }
+    if len(r.pattern) == 0 || !std::regex::valid(r.pattern) {
+        return "the pattern is not a regular expression the engine takes (no backreferences, no lookaround)";
+    }
+    return "";
+}
+
+/// The person's rule of an id; an empty one when there is none.
+fn rule_named(s: Settings, id: String) -> Rule {
+    for r in s.rules {
+        if r.id == id && len(id) > 0 {
+            return rule_copy(r);
+        }
+    }
+    return Rule { };
+}
+
+/// The settings with one rule set or replaced.
+fn with_rule(s: Settings, r: Rule) -> Settings {
+    let mut out = copy_settings(s);
+    out.rules.clear();
+    let mut placed = false;
+    for g in s.rules {
+        let mine = g.id == r.id;
+        placed = placed || mine;
+        // a fresh value each time: the list owns what it holds
+        out.rules.push(Rule {
+            id: g.id,
+            tool: if mine { r.tool } else { g.tool },
+            pattern: if mine { r.pattern } else { g.pattern },
+            verdict: RuleVerdict::parse(
+                RuleVerdict::name(if mine { r.verdict } else { g.verdict }),
+            ),
+            reason: if mine { r.reason } else { g.reason },
+            by: "person",
+        }) or discard;
+    }
+    if !placed {
+        out.rules.push(Rule {
+            id: r.id,
+            tool: r.tool,
+            pattern: r.pattern,
+            verdict: RuleVerdict::parse(RuleVerdict::name(r.verdict)),
+            reason: r.reason,
+            by: "person",
+        }) or discard;
+    }
+    return out;
+}
+
+/// The settings without the rule of an id.
+fn without_rule(s: Settings, id: String) -> Settings {
+    let mut out = copy_settings(s);
+    out.rules.clear();
+    for g in s.rules {
+        if g.id != id {
+            out.rules.push(Rule {
+                id: g.id,
+                tool: g.tool,
+                pattern: g.pattern,
+                verdict: RuleVerdict::parse(RuleVerdict::name(g.verdict)),
+                reason: g.reason,
+                by: g.by,
+            }) or discard;
+        }
+    }
+    return out;
+}
+
+/// The verdict a rule gives for what the ops position ruled: run is allow,
+/// refuse is deny, ask is ask; a rewrite teaches no rule.
+fn ruling_verdict(v: Ruling) -> RuleVerdict {
+    return match v {
+        .Run -> RuleVerdict::Allow,
+        .Refuse -> RuleVerdict::Deny,
+        .Ask -> RuleVerdict::Ask,
+        _ -> RuleVerdict::Other(""),
+    };
+}
+
+/// Why a rule the ops position wrote with a ruling is not kept; "" when it
+/// is. It says what the ruling said, of one command, with a pattern that
+/// matches that command; and an `allow` takes in nothing it was not written for.
+fn learnable(r: Rule, command: String, ruled: Ruling) -> String {
+    if !rule_ruled(r.verdict) || r.verdict != ruling_verdict(ruled) {
+        return "a rule says what its ruling said";
+    }
+    if len(r.pattern) == 0 || !std::regex::valid(r.pattern) {
+        return "its pattern is not one the engine takes";
+    }
+    if !shell_readable(command) {
+        return "the command cannot be read whole";
+    }
+    let parts = std::str::trim(shell_commands(command));
+    if len(parts) == 0 || std::str::contains(parts, "\n") {
+        return "a rule is learned from one command, not a line of several";
+    }
+    if !std::regex::matches(r.pattern, parts) {
+        return "its pattern does not match the command it was written for";
+    }
+    if r.verdict == RuleVerdict::Allow {
+        if std::regex::matches(r.pattern, "") {
+            return "its pattern takes in too much";
+        }
+        for probe in std::str::lines(ALLOW_PROBES) {
+            if std::regex::matches(r.pattern, probe) {
+                return "its pattern takes in too much";
+            }
+        }
+    }
+    return "";
+}
+
+/// Whether the kept rules hold one of an id.
+fn learned_has(text: String, id: String) -> Bool {
+    for line in std::str::lines(text) {
+        let r = Rule::api_decode(line) or { continue; };
+        if r.id == id && len(id) > 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The kept rules with one more, named `o<n>`: `text` is what to keep (as
+/// it was, when the same pattern already says the same), `why` when the
+/// tree holds as many as it keeps.
+// @unbounded: a line per kept rule, sixty-four at most
+@unbounded
+fn learned_with(text: String, r: Rule) -> Loaded {
+    let mut n = 0;
+    let mut top = 0;
+    for line in std::str::lines(text) {
+        let g = Rule::api_decode(line) or { continue; };
+        if g.pattern == r.pattern && g.verdict == r.verdict {
+            return Loaded { text: text };
+        }
+        n = n + 1;
+        let number = std::str::parse_int(std::str::trim_prefix(g.id, "o")) or 0;
+        if number > top {
+            top = number;
+        }
+    }
+    if n >= LEARNED_MAX {
+        return Loaded {
+            text: text,
+            why: "the tree keeps " + to_string(LEARNED_MAX)
+                + " learned rules and holds as many; remove one (Admin::rule_drop)",
+        };
+    }
+    let mut one = rule_copy(r);
+    one.id = "o" + to_string(top + 1);
+    one.tool = "Ops::exec";
+    one.by = "ops";
+    return Loaded { text: text + Rule::api_encode(one) + "\n" };
+}
+
+/// The kept rules without the one of an id.
+// @unbounded: a line per kept rule
+@unbounded
+fn learned_without(text: String, id: String) -> String {
+    let mut out = std::str::builder_new();
+    for line in std::str::lines(text) {
+        let r = Rule::api_decode(line) or { continue; };
+        if r.id != id {
+            out = std::str::builder_append(out, line + "\n");
+        }
+    }
+    return std::str::builder_finish(out);
+}

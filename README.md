@@ -789,6 +789,25 @@ typed hand does is still sent to that hand. `Admin::rules` lists what is
 in effect and whose each rule is; a call a rule answered says so in the
 events.
 
+`Admin::rule_set` sets a rule of yours by its id and `Admin::rule_drop`
+removes one (ask the admin thread, or call them over MCP). The rules draw
+what runs without you, so either is a change of scope: asked of you
+whatever the approve mode. A shipped rule is not removed; a rule of your
+own for the same command stands over it.
+
+The ops position adds to them as it works. When it rules on a command
+whose shape will come again, its ruling may carry a rule, and the next
+such command is answered with no model asked. It teaches only what it
+ruled, of one command: a `deny` with a refusal, an `ask` with an ask, an
+`allow` with a run, and an `allow` whose pattern takes in more than it was
+written for is left out. An `allow` is kept only when the command ran, so
+one you declined teaches nothing. These are the tree's (`.wand/rules.jsonl`
+through the store, sixty-four at most), written by the session, said in
+the events when one is added, listed by `Admin::rules` as the ops
+position's, and removed by `Admin::rule_drop` like any other. Like the
+shipped ones they refuse and ask anywhere, and allow only behind the
+sandbox.
+
 **The ops position.** `Ops::exec` is a request, not an execution. A command
 that a typed hand already does is refused and redirected to that hand. A
 toolchain command with a flag the hand can't take, such as `hale check

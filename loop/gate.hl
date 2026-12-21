@@ -24,6 +24,8 @@ type Gate {
     command: String = "";
     /// The rule that answered for the call, by its id; "" when a judge did, or nobody.
     rule: String = "";
+    /// A rule the ops position wrote with its ruling, as a `Rule` in JSON; "" for none.
+    learn: String = "";
     /// The call's arguments, rewritten when the ops position narrowed its command.
     args: String = "";
     /// What the ops position's judgment cost.
@@ -280,6 +282,25 @@ fn after_estimate(
     return OpsVerdict { verdict: core::Ruling::Other(""), command: command, safe: p };
 }
 
+/// The rule the ops position wrote with a ruling, as a `Rule` in JSON; ""
+/// when it wrote none, or one that is not kept (`core::learnable`).
+fn learned_of(json: String, command: String, verdict: core::Ruling) -> String {
+    let raw = std::str::trim(std::json::find_field_raw(json, "rule"));
+    if len(raw) == 0 || raw == "null" {
+        return "";
+    }
+    let r = core::Rule {
+        pattern: std::json::find_string_field(raw, "pattern"),
+        verdict: core::RuleVerdict::parse(std::json::find_string_field(raw, "verdict")),
+        reason: std::json::find_string_field(raw, "reason"),
+        by: "ops",
+    };
+    if len(core::learnable(r, command, verdict)) > 0 {
+        return "";
+    }
+    return core::Rule::api_encode(r);
+}
+
 /// The ops position's answer as a ruling: run, refuse or ask as it said; a
 /// rewrite to another command, unless the rewrite reaches beyond the tree or
 /// names a path outside it (the tree at `root`, and the `read_roots` the
@@ -293,7 +314,13 @@ fn ruling(text: String, command: String, p: Float, root: String, read_roots: Str
         || verdict == core::Ruling::Refuse
         || verdict == core::Ruling::Ask
     {
-        return OpsVerdict { verdict: verdict, reason: why, command: command, safe: p };
+        return OpsVerdict {
+            verdict: verdict,
+            reason: why,
+            command: command,
+            safe: p,
+            learn: learned_of(json, command, verdict),
+        };
     }
     if verdict == core::Ruling::Rewrite && len(rewritten) > 0 && rewritten != command {
         if external_effect(rewritten) {

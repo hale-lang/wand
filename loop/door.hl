@@ -57,6 +57,8 @@ api Door {
     rpc Admin::profile_save requires: [admin_rows];
     rpc Admin::profile_load requires: [admin_rows];
     rpc Admin::rules requires: [admin_reads];
+    rpc Admin::rule_set requires: [admin_rows];
+    rpc Admin::rule_drop requires: [admin_rows];
     rpc Admin::kb_topics requires: [admin_reads];
     rpc Admin::kb requires: [admin_reads];
     rpc Admin::kb_search requires: [admin_reads];

@@ -131,10 +131,15 @@ fn main() {
     );
     std::test::assert(!once.contains("standing rules"), "and without a hat there are none");
     std::test::assert(
-        core::ops_system(rules).ends_with("say why." + rules),
+        core::ops_system(rules).ends_with("when in doubt." + rules),
         "the ops position wears its hat",
     );
-    std::test::assert(core::ops_system("").ends_with("say why."), "or none");
+    std::test::assert(
+        core::ops_system("").contains("\"rule\": {\"pattern\"")
+            && core::ops_system("").contains("one command only"),
+        "and is told how a ruling carries a rule, and for what",
+    );
+    std::test::assert(core::ops_system("").ends_with("when in doubt."), "or none");
 
     let case = core::ops_case("GROUND", "rm -rf build", "clean", 0.5, "");
     std::test::assert(

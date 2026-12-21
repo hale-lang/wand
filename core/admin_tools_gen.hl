@@ -569,6 +569,64 @@ const ADMIN_TOOLS_JSON: String = """
       {
         "type": "function",
         "function": {
+          "name": "Admin__rule_drop",
+          "description": "Remove a rule by its `id`: one of the person's, or one the ops position added (as Admin::rules lists them).\nA shipped rule is not removed; a rule of the person's for the same command stands over it.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The rule's id, as Admin::rules lists it."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "description": "Remove a rule by its id: one of the person's, or one the ops position added."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "Admin__rule_set",
+          "description": "Set a rule of the person's for the hands, by `id`: `tool` (Ops::exec for the shell), `pattern`, `verdict`\n(allow, ask, deny) and `reason`. A rule draws what runs without the person, so the person rules on this call.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Its name: letters, digits, `-` and `_`."
+              },
+              "tool": {
+                "type": "string",
+                "description": "The hand it speaks for: `Ops::exec` for the shell, `Files::*` for the file hands, `name__*` for the tools of an MCP server."
+              },
+              "pattern": {
+                "type": "string",
+                "description": "A regular expression matched against the whole of what the rule reads: one command of a shell line, a path, a URL."
+              },
+              "verdict": {
+                "type": "string",
+                "description": "allow (runs, no judge asked), ask (the person rules) or deny (refused, with the reason)."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why, as the one refused or asked is told."
+              }
+            },
+            "required": [
+              "id",
+              "pattern",
+              "verdict"
+            ],
+            "description": "A rule of the person's for the hands, set or replaced by its id. It\nanswers for a call before any judge is asked, and is read before the\nrules that ship."
+          }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
           "name": "Admin__rules",
           "description": "The rules in effect for the hands, a line each: id, whose it is (person,\nshipped, ops), its verdict (allow, ask, deny), the hand, the pattern and\nthe reason. A rule answers for a call before any judge is asked.",
           "parameters": {
