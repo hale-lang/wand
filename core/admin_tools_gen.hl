@@ -654,7 +654,7 @@ const ADMIN_TOOLS_JSON: String = """
         "type": "function",
         "function": {
           "name": "Admin__settings_get",
-          "description": "The settings file as it is.",
+          "description": "The settings this agent runs by, as they are kept: the settings file as it is, or, for an agent\nstarted by a record that carries settings, that record's.",
           "parameters": {
             "type": "object",
             "properties": {},

@@ -119,6 +119,58 @@ type Spawn {
     has_settings: Bool = false;
 }
 
+/// The record this process was started by (`--config`) when it carries
+/// settings: where this agent's settings are kept, and not the person's
+/// file. "" for an agent that runs by the file.
+fn settings_record() -> String {
+    let config = flag_value("--config");
+    if len(config) == 0 {
+        return "";
+    }
+    let rec = Spawn::api_decode(std::io::fs::read_file(config) or "") or { return ""; };
+    return if rec.has_settings { config } else { "" };
+}
+
+/// The settings this agent runs by, as they are kept: its record's when it
+/// was started by one that carries settings (a child's, a leg's, a
+/// person's `--config`), else the person's file. What a row that changes a
+/// setting reads, so it changes what the session will read back; a
+/// launch's flags are not in it, and are laid over it again at each read
+/// (`load_layers`).
+fn own_settings() -> Settings {
+    let config = settings_record();
+    if len(config) == 0 {
+        return load_settings();
+    }
+    let rec = Spawn::api_decode(std::io::fs::read_file(config) or "") or {
+        return load_settings();
+    };
+    return rec.settings;
+}
+
+/// Keep the settings this agent runs by, where they are kept: in its
+/// record, or the person's file. "" when kept, else why not. A row that
+/// saved to the file while the agent read its record answered as if it had
+/// taken, and the session never saw the change.
+fn keep_settings(s: Settings) -> String {
+    let config = settings_record();
+    if len(config) == 0 {
+        return save_settings(s);
+    }
+    let mut rec = Spawn::api_decode(std::io::fs::read_file(config) or "") or {
+        return "cannot read " + config + ", the record this agent's settings are kept in";
+    };
+    rec.settings = normalize_settings(s);
+    rec.has_settings = true;
+    std::io::fs::write_file(config + ".new", Spawn::api_encode(rec) + "\n") or {
+        return "cannot write " + config + ": " + err.kind;
+    };
+    std::io::fs::rename(config + ".new", config) or {
+        return "cannot write " + config + ": " + err.kind;
+    };
+    return "";
+}
+
 /// The three layers folded: the user's file, the record, the flags.
 fn load_layers() -> Spawn {
     let mut out = Spawn { settings: load_settings() };

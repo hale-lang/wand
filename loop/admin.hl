@@ -280,8 +280,12 @@ locus Admin {
         return core::EventsOut { lines: std::str::builder_finish(out), count: total - from };
     }
 
-    /// The settings file as it is.
+    /// The settings this agent runs by, as they are kept: the settings file as it is, or, for an agent
+    /// started by a record that carries settings, that record's.
     fn settings_get(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
+        if len(core::settings_record()) > 0 {
+            return core::TextOut { text: core::Settings::api_encode(core::own_settings()) };
+        }
         let path = core::settings_path();
         if !std::io::fs::file_exists(path) {
             return core::TextOut { text: "(no settings file yet: every value is its default)" };
@@ -292,7 +296,7 @@ locus Admin {
     /// Set one scalar setting: `field` (backend, base, key_slot, model, default_workflow, max_tokens, max_rounds,
     /// suggest_strength, approve, read_roots, sandbox, sandbox_net, sandbox_reads, sandbox_hosts, language_layer, tree_hat, admin_hello, proposals, compact_at, plan_large) and `value`.
     fn settings_set(req: core::FieldReq) -> core::ChangeOut fallible(hands::HandError) {
-        let mut s = core::load_settings();
+        let mut s = core::own_settings();
         let v = std::str::trim(req.value);
         let f = std::str::trim(req.field);
         let before = setting_text(s, f);
@@ -489,7 +493,7 @@ locus Admin {
                     + "; the settings are gateway, endpoint, mcp, hat, participant (read), backend, base, key_slot, model, default_workflow, max_tokens, max_rounds, suggest_strength, approve, read_roots, sandbox, sandbox_net, sandbox_reads, sandbox_hosts, language_layer, tree_hat, admin_hello, proposals, compact_at, plan_large",
             };
         }
-        let why = core::save_settings(s);
+        let why = core::keep_settings(s);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -510,7 +514,7 @@ locus Admin {
                 reason: "settings are the settings file's JSON: " + err.kind,
             };
         };
-        let why = core::save_settings(s);
+        let why = core::keep_settings(s);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -526,14 +530,14 @@ locus Admin {
     /// Bind a role to a model: `role` (`<mode>.<size>`: think, tools or do; quick, standard or deep; or decision), `model` (a model id, or `model@gateway` to answer from a gateway by name; "" unbinds it).
     fn role_bind(req: core::RoleReq) -> core::ChangeOut fallible(hands::HandError) {
         let role = std::str::trim(req.role);
-        let s = core::load_settings();
+        let s = core::own_settings();
         let why = core::role_refusal(s, role, std::str::trim(req.model));
         if len(why) > 0 {
             fail hands::HandError { kind: "refused", reason: why };
         }
         let before = core::model_for(s, role);
         let next = core::with_role(s, role, std::str::trim(req.model));
-        let why = core::save_settings(next);
+        let why = core::keep_settings(next);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -567,7 +571,7 @@ locus Admin {
                 reason: "a policy is one of: " + core::POLICIES + ", or default",
             };
         }
-        let s = core::load_settings();
+        let s = core::own_settings();
         let mut row = core::tool_setting(s, tool);
         let before = if core::policy_set(row.policy) {
             core::Policy::name(row.policy)
@@ -579,7 +583,7 @@ locus Admin {
         if len(full) > 0 {
             fail hands::HandError { kind: "refused", reason: full };
         }
-        let why = core::save_settings(core::with_tool(s, row));
+        let why = core::keep_settings(core::with_tool(s, row));
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -869,7 +873,7 @@ locus Admin {
 
     /// The screen as it is: layout (side, stack), orientation (left, right), theme, and every theme with its colors.
     fn ui_get(req: core::NoReq) -> core::TextOut fallible(hands::HandError) {
-        let s = core::load_settings();
+        let s = core::own_settings();
         let mut out = "layout: " + s.ui.layout + "\norientation: " + s.ui.orientation + "\ntheme: "
             + s.ui.theme + "\nspec: "
             + (
@@ -949,7 +953,7 @@ locus Admin {
 
     /// Lay the screen out your own way: `spec` is a tree of splits whose leaves are panes, with sizes and conditions (ui_get shows the grammar, the panes and the spec in force); "" or `default` restores the shipped layout. Applies at once on every screen.
     fn layout_set(req: core::LayoutReq) -> core::ChangeOut fallible(hands::HandError) {
-        let s = core::load_settings();
+        let s = core::own_settings();
         let text = std::str::trim(req.spec);
         let spec = if text == "default" { "" } else { text };
         if len(spec) > 0 {
@@ -963,7 +967,7 @@ locus Admin {
         }
         let mut next = core::copy_settings(s);
         next.ui.spec = spec;
-        let why = core::save_settings(next);
+        let why = core::keep_settings(next);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -982,7 +986,7 @@ locus Admin {
 
     /// Set the screen's `layout` (side, stack), `orientation` (left, right) or `theme`; "" leaves one as it is. Applies at once.
     fn ui_set(req: core::UiReq) -> core::ChangeOut fallible(hands::HandError) {
-        let s = core::load_settings();
+        let s = core::own_settings();
         let layout = std::str::trim(req.layout);
         let orientation = std::str::trim(req.orientation);
         let theme = std::str::trim(req.theme);
@@ -1003,7 +1007,7 @@ locus Admin {
             fail hands::HandError { kind: "refused", reason: "nothing to set" };
         }
         let next = core::with_ui(s, layout, orientation, theme);
-        let why = core::save_settings(next);
+        let why = core::keep_settings(next);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -1025,7 +1029,7 @@ locus Admin {
         if len(why) > 0 {
             fail hands::HandError { kind: "refused", reason: why };
         }
-        let s = core::load_settings();
+        let s = core::own_settings();
         let full = core::no_room(s, core::Kept::Theme, name);
         if len(full) > 0 {
             fail hands::HandError { kind: "refused", reason: full };
@@ -1034,7 +1038,7 @@ locus Admin {
             s,
             core::Theme { name: name, colors: std::str::trim(req.colors) },
         );
-        let saved = core::save_settings(next);
+        let saved = core::keep_settings(next);
         if len(saved) > 0 {
             fail hands::HandError { kind: "failed", reason: saved };
         }
@@ -1050,7 +1054,7 @@ locus Admin {
         if len(name) == 0 || std::str::contains(name, " ") {
             fail hands::HandError { kind: "refused", reason: "a profile name is one word" };
         }
-        let s = core::load_settings();
+        let s = core::own_settings();
         let full = core::no_room(s, core::Kept::Profile, name);
         if len(full) > 0 {
             fail hands::HandError { kind: "refused", reason: full };
@@ -1064,7 +1068,7 @@ locus Admin {
             side_w: prior.side_w,
             spec: s.ui.spec,
         });
-        let why = core::save_settings(next);
+        let why = core::keep_settings(next);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -1076,7 +1080,7 @@ locus Admin {
 
     /// Apply a saved profile: `name`. Applies at once.
     fn profile_load(req: core::ProfileReq) -> core::ChangeOut fallible(hands::HandError) {
-        let s = core::load_settings();
+        let s = core::own_settings();
         let pr = core::profile_named(s, std::str::trim(req.name));
         if len(pr.name) == 0 {
             fail hands::HandError {
@@ -1091,7 +1095,7 @@ locus Admin {
                     ),
             };
         }
-        let why = core::save_settings(core::with_profile_applied(s, pr));
+        let why = core::keep_settings(core::with_profile_applied(s, pr));
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -1109,7 +1113,7 @@ locus Admin {
             text: "id\twhose\tverdict\thand\tpattern\treason\n"
                 + core::rules_shown(
                     core::rules_text(
-                        core::load_settings(),
+                        core::own_settings(),
                         core::kept(core::wand_dir(), core::LEARNED_KEY),
                     ),
                 ),
@@ -1131,7 +1135,7 @@ locus Admin {
         if len(refused) > 0 {
             fail hands::HandError { kind: "refused", reason: refused };
         }
-        let s = core::load_settings();
+        let s = core::own_settings();
         let was = core::rule_named(s, r.id);
         if len(was.id) == 0 && s.rules.count() >= 64 {
             fail hands::HandError {
@@ -1139,7 +1143,7 @@ locus Admin {
                 reason: "the settings hold 64 rules; remove one first (Admin::rule_drop)",
             };
         }
-        let why = core::save_settings(core::with_rule(s, r));
+        let why = core::keep_settings(core::with_rule(s, r));
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }
@@ -1161,10 +1165,10 @@ locus Admin {
     /// A shipped rule is not removed; a rule of the person's for the same command stands over it.
     fn rule_drop(req: core::RuleDropReq) -> core::ChangeOut fallible(hands::HandError) {
         let id = std::str::trim(req.id);
-        let s = core::load_settings();
+        let s = core::own_settings();
         let mine = core::rule_named(s, id);
         if len(mine.id) > 0 {
-            let why = core::save_settings(core::without_rule(s, id));
+            let why = core::keep_settings(core::without_rule(s, id));
             if len(why) > 0 {
                 fail hands::HandError { kind: "failed", reason: why };
             }
