@@ -1,8 +1,8 @@
-# Troubleshooting and gotchas (`wand fe83c8f`)
+# Troubleshooting and gotchas (`wand 76b9c8d`)
 
 The failures an operator or an outside agent actually hits, and the facts that save a
-wrong guess. Grounded in `../README.md` and `core/` for `wand fe83c8f` /
-`nightly-2026-12-19-10-gfe83c8f`.
+wrong guess. Grounded in `../README.md` and `core/` for `wand 76b9c8d` /
+`nightly-2026-12-22-2-g76b9c8d`.
 
 ## Removed switches — do not recommend them
 
@@ -23,7 +23,7 @@ the mode is LOCAL and nothing is inferred.
 | SIGILL on another machine | the build was tuned to the CPU it was built on; take the released portable build (or `--target-cpu portable`). |
 
 **Do not read a log line as failure.** The agent's first line names its version and
-mode (`wand-agent nightly-… · LOCAL`). A harness should wait for `agent.json` in the
+mode (`wand-agent nightly-… · LOCAL · sandbox on`). A harness should wait for `agent.json` in the
 agents directory and read the bearer from the file named beside it, not parse stderr or
 stdout.
 
@@ -39,10 +39,11 @@ live (that is what a screen's record does), so `has_settings` is the switch that
 decides which world you are in. A child agent's record always sets it true (the
 parent's settings are the child's), so a child inherits the parent's world verbatim.
 
-**False alarm with `Admin__settings_get`:** on a `has_settings: true` agent running under
-an isolated `XDG_CONFIG_HOME`, `Admin__settings_get` reads the on-disk `settings.json`
-and returns `"(no settings file yet: every value is its default)"` even when `spawn.json`
-decoded cleanly. Verify loaded hats and flows with `Admin__team_show` instead.
+**Where a changed setting goes.** On a `has_settings: true` agent, `Admin__settings_get`
+gives the record's settings, and a row that changes one (`settings_set`, `rule_set`,
+`policy_set`, …) writes the spawn record, never the person's `settings.json`; the session
+takes it at once. `Admin__team_show` still shows decoded hats and flows. (Before
+`b53726c` those rows read and wrote `settings.json`, which such an agent does not read.)
 
 ## Clocks that never fire (or fire too often)
 
@@ -62,6 +63,9 @@ decoded cleanly. Verify loaded hats and flows with `Admin__team_show` instead.
   position when the clock is set, and is held only by a thread that holds `Ops::exec`;
   a child started with `--no-admin` or a narrow `--allow` may not hold it. Prefer
   `tool` or a named `query` there.
+- **a `run` check or a watch that needs the network gets none.** Both run behind the
+  sandbox (below). A named `query` is the person's own and runs unconfined: use one for a
+  check that reaches a host.
 - A failing check backs off (doubling, up to eight times the span or an hour) — a
   failing check is quiet, not silent forever.
 - **Unexpected wakes when pushing `Org__goal`s:** by default `org_hat` is `"member"`,
@@ -85,14 +89,69 @@ decoded cleanly. Verify loaded hats and flows with `Admin__team_show` instead.
   added gateway or MCP server. A headless agent should set `"approve": "all"` in
   `spawn.json` (or `--approve all` on the CLI) with a deliberate `--allow` rail.
 
+## The sandbox: a command that fails where it used to work
+
+What a thread has the hands run (`Ops::exec`, `Ops::watch` and its later runs, a clock's
+`run` check, `Toolchain::*`, the git hands) is confined by the kernel, **on by default**:
+`sandbox-exec` on macOS, `bwrap` on Linux.
+
+- It writes the working tree, the temp directory and the caches, and **never the tree's
+  `.wand/`**; it cannot read the vault, the agents registry (any of them), `~/.ssh`,
+  `~/.aws`, `~/.gnupg`, `~/.netrc`, `~/.config/gh` and the like; it reaches no host but
+  loopback.
+- **`Operation not permitted`, `Read-only file system`, `Could not resolve host`** from a
+  command are the wall. Its output ends with a note saying so.
+- **A fetch, a push, an install:** call `Ops::exec` again with `"outside": true`. That
+  asks the person every time, whatever the approve mode, and runs with no wall if they
+  say yes. With nobody to ask it does not run: a headless daemon that must fetch lists
+  hosts instead.
+- **Or list hosts:** `"sandbox": {"hosts": "github.com, static.crates.io"}`. A confined
+  command is then given `HTTPS_PROXY` at the agent's own proxy (`agent.json` `egress`),
+  reaches those hosts and no other, may write the package managers' stores, and stays
+  confined. An unlisted host gets `403` from the proxy and a note naming the hosts
+  allowed. On Linux this needs `wand-relay` beside `wand-agent`.
+- **`sandbox unavailable: …`** on the first log line and in `agent.json`: the wall was
+  asked for and cannot be made, and every shell hand **refuses** (nothing runs unconfined
+  in its place). Ubuntu 24.04 and later need
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` for `bwrap`.
+- **Off:** `"sandbox": {"on": "off"}` in settings or the spawn record is the old
+  behaviour; `"net": "on"` leaves the network open; `"reads": "granted"` confines reading
+  to the tree and `read_roots`. Each is a change of scope.
+- **Not confined:** what is the person's own: a hat's `cmd:` source they allowed, a
+  `query` in the settings, the checkpoint.
+
+## Rules: a command refused or run before any judge
+
+Rules (a hand, a regex, `allow` / `ask` / `deny`) answer for a call before a model is
+asked. `Admin__rules` lists what is in effect and whose each is.
+
+- **Refused outright by a shipped rule:** `sudo …`, a shell fed from a pipe
+  (`curl … | sh`), `rm -rf` of the home or the root, `dd` to a device, `mkfs`. The receipt
+  says `refused by a rule (<id>)`.
+- **Ask:** `git reset --hard`, `git clean`, a branch changed, `ssh`, `docker`, `kubectl`,
+  and a reading command told to write or act (`find -delete` / `-exec`, `sort -o`,
+  `--output`, `rg --pre`).
+- **Run with no judge asked** (behind the sandbox only): git reads, the tree's toolchain
+  (`hale`, `cargo`, `go`, `npm`/`pnpm`/`yarn` scripts, `pytest`, `make`), commands that
+  read and print. Under `approve: ask` the person is still asked, as for any `Ops::exec`.
+- A line is read as its commands: `cargo test; curl x | sh` is not allowed by the rule
+  for `cargo`, and a line that writes a file with `>` or holds a backquote is never
+  allowed by a rule.
+- **Yours:** `"rules": {"<id>": {"pattern": "…", "verdict": "ask", "reason": "…"}}` in
+  settings, or `Admin__rule_set` / `Admin__rule_drop` (both ask the person). Yours are
+  read first. A pattern is the whole command; `^` and `$` around it are taken off.
+- The ops position may add rules of its own as it rules (kept in the tree's
+  `.wand/rules.jsonl`, listed as `ops`, an event labelled `rule` when one is added or
+  left out).
+
 ## MCP: the door, the bearer, the response
 
 - `agent.json` has `mcp`, `mcp_control` and `mcp_org` pointing at the **same URL**: one
   door, no second port. Wait for `agent.json` before dialing.
-- Bearer rows are per file: `token` (~45 rows), `token.org` (exactly 4 rows), and
-  `token.observer` (17 read-only rows). `tools/list` is filtered per bearer; an
+- Bearer rows are per file: `token` (~48 rows), `token.org` (exactly 4 rows), and
+  `token.observer` (18 read-only rows). `tools/list` is filtered per bearer; an
   out-of-scope call returns JSON-RPC `-32005 unauthorized`, and a missing or wrong
-  bearer returns HTTP `401`. A supervisor that lists four tools and not forty-five is
+  bearer returns HTTP `401`. A supervisor that lists four tools and not forty-eight is
   not broken — that is the design.
 - Streamable HTTP: send `Accept: application/json, text/event-stream`. The answer may
   be an SSE `data: {...}` line or plain JSON; parse both. A server holding the client

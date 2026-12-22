@@ -1,10 +1,10 @@
-# Clocks and headless daemons (`wand fe83c8f`)
+# Clocks and headless daemons (`wand 76b9c8d`)
 
 A `wand-agent` can watch something all day without a cron around it: it sets its own
 clocks, keeps notes to its later self in keys, and wakes on a change. Grounded in
 `../README.md` ("The clock", "Queries", "Keys", "Operating modes") and
 `../core/clocks.hl`, `core/spawn.hl`, `core/queries.hl`, `core/keys.hl` for
-`wand fe83c8f` / `nightly-2026-12-19-10-gfe83c8f`.
+`wand 76b9c8d` / `nightly-2026-12-22-2-g76b9c8d`.
 
 ## Starting a headless agent
 
@@ -29,7 +29,7 @@ wand-agent --config spawn.json --id <id> --agents-dir <dir> --manage
   `--config <file>`, then individual flags. `--upstream` is the launcher's word and no
   setting names it.
 - **Wait for `agent.json`, not for a log line.** The first log line is version and mode
-  (`wand-agent nightly-… · LOCAL`); a harness that treats it as a startup failure will
+  (`wand-agent nightly-… · LOCAL · sandbox on`); a harness that treats it as a startup failure will
   lie to itself.
 - An upstream that does not answer is a refusal to start, never another mode.
   Registration writes `agent.json` (pid, hub, session, `operating`, `upstream`, `mcp`,
@@ -53,7 +53,7 @@ wand-agent --config spawn.json --id <id> --agents-dir <dir> --manage
 
 | Field | What it is |
 |---|---|
-| `run` | a shell command in the tree, ruled on once by the ops position when the clock is set; the thread must hold `Ops::exec` |
+| `run` | a shell command in the tree, ruled on once by the ops position when the clock is set; the thread must hold `Ops::exec`. It runs behind the sandbox: no network beyond loopback, writes only in the tree (use a `query` for a check that reaches a host) |
 | `tool` + `args` | an MCP tool the thread is offered (`<server>__<tool>` style) |
 | `query` | one of the person's `queries`, by name (including a key query) |
 

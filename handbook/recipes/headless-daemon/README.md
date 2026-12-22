@@ -27,7 +27,7 @@ wand-agent --config recipes/headless-daemon/spawn.json \
   (a `.wand/` in the tree). `WAND_STORE` and `--launch-backend` are gone — do not pass
   them.
 - **Wait for `agent.json`**, not for the first log line: that line is version and mode
-  (`wand-agent nightly-… · LOCAL`) and is not a failure.
+  (`wand-agent nightly-… · LOCAL · sandbox on`) and is not a failure.
 
 ## What the record carries
 
@@ -40,7 +40,7 @@ This record sets up:
 
 | Field | What it does |
 |---|---|
-| `approve` | `"all"` for headless execution (same effect as CLI `--approve all`, within your `--allow` rail). |
+| `approve` | `"all"` for headless execution (same effect as CLI `--approve all`, within your `--allow` rail). It does not answer a change of scope: a command that asks to leave the sandbox (`"outside": true`) has nobody to ask and does not run, so a daemon that must fetch sets `"sandbox": {"hosts": "…"}`. |
 | `org_hat` | `""` disables the default `"member"` hat so pushing or displacing `Org__goal`s never burns extra LLM turns on a clock-only daemon. |
 | `roles` | maps logical roles (`do.standard`, `think.quick`, …) to `<model>@<endpoint>`; required for live LLM turns under `has_settings: true`. |
 | `caps` | `goals: 3, concerns: 3, initiatives: 5` (each `1..8`), propagated to child agents. Pushing past a cap loudly displaces the lowest-priority item and records `"why": "over the cap of <N>..."` in `dropped`. |

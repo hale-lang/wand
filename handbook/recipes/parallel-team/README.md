@@ -1,8 +1,8 @@
 # Recipe: a parallel team (two members on one stage)
 
 A copy-pasteable session setup that puts several voices on one stage of a flow, so
-the stage settles only when every member has. Grounded in `wand fe83c8f`
-(`nightly-2026-12-19-10-gfe83c8f`); the depth is in
+the stage settles only when every member has. Grounded in `wand 76b9c8d`
+(`nightly-2026-12-22-2-g76b9c8d`); the depth is in
 [workflows-and-teams.md](../../topics/workflows-and-teams.md) and
 [hats-and-queries.md](../../topics/hats-and-queries.md).
 

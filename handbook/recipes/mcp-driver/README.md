@@ -5,7 +5,7 @@
 it, speaks Streamable HTTP MCP (plain JSON or SSE `data:` frames), and steers the
 session. Python 3.6+ stdlib only — no `pip install`, no SDK.
 
-It targets `wand fe83c8f` / `nightly-2026-12-19-10-gfe83c8f`.
+It targets `wand 76b9c8d` / `nightly-2026-12-22-2-g76b9c8d`.
 
 ## What the door is
 
@@ -15,9 +15,9 @@ port to open. Admission is per bearer:
 
 | Bearer file | Rows it reaches |
 |---|---|
-| `token` | every row (~45: `Desk__*`, `Admin__*`, `Org__*`) |
+| `token` | every row (~48: `Desk__*`, `Admin__*`, `Org__*`) |
 | `token.org` | exactly 4: `Org__identity`, `Org__status`, `Org__goal`, `Org__answer` |
-| `token.observer` | 17 read-only rows (`Admin__events`, `kb`, `kb_search`, `kb_topics`, `ledger`, `models`, `plan_show`, `record`, `sessions`, `settings_get`, `streams`, `tasks`, `team_show`, `ui_get`, `vault_check`, `Org__identity`, `Org__status`) |
+| `token.observer` | 18 read-only rows (`Admin__events`, `kb`, `kb_search`, `kb_topics`, `ledger`, `models`, `plan_show`, `record`, `rules`, `sessions`, `settings_get`, `streams`, `tasks`, `team_show`, `ui_get`, `vault_check`, `Org__identity`, `Org__status`) |
 
 - `tools/list` is filtered per bearer. A call outside the bearer's rows comes back as
   JSON-RPC **`-32005 unauthorized`**; a missing or wrong bearer is refused at the HTTP
@@ -25,7 +25,7 @@ port to open. Admission is per bearer:
 - Send `Accept: application/json, text/event-stream`; the answer is JSON or an SSE frame.
   A server that wants a session first gets an `initialize` hello from this driver.
 - **Wait for `agent.json`**, not for a log line: the first line (`wand-agent
-  nightly-… · LOCAL`) is version and mode, not a failure.
+  nightly-… · LOCAL · sandbox on`) is version and mode, not a failure.
 - The bearer is read from the file `agent.json` names — never pasted into a script.
 
 ## Running it

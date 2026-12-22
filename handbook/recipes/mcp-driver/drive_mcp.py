@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """drive_mcp.py — drive a running wand agent over its single role-based /mcp door.
 
-Zero dependencies: Python 3 standard library only. Targets `wand fe83c8f`
-(nightly-2026-12-19-10-gfe83c8f), where `wand-agent` serves ONE Streamable HTTP
+Zero dependencies: Python 3 standard library only. Targets `wand 76b9c8d`
+(nightly-2026-12-22-2-g76b9c8d), where `wand-agent` serves ONE Streamable HTTP
 MCP door on loopback and admits each bearer to its own rows:
 
-    token            the agent's own bearer: every row (~45: Desk__*, Admin__*, Org__*)
+    token            the agent's own bearer: every row (~48: Desk__*, Admin__*, Org__*)
     token.org        what sits above the agent: exactly 4 rows
                      (Org__identity, Org__status, Org__goal, Org__answer)
-    token.observer   17 read-only rows (Admin__events, kb, kb_search, kb_topics,
-                     ledger, models, plan_show, record, sessions, settings_get,
-                     streams, tasks, team_show, ui_get, vault_check, Org__identity,
-                     Org__status)
+    token.observer   18 read-only rows (Admin__events, kb, kb_search, kb_topics,
+                     ledger, models, plan_show, record, rules, sessions,
+                     settings_get, streams, tasks, team_show, ui_get, vault_check,
+                     Org__identity, Org__status)
 
 Commands
     agents      list registry records (agent.json) under the agents directories
@@ -26,7 +26,7 @@ Commands
                 HTTP 401 on a bad bearer, tools/list counts org == 4,
                 observer == 17, full >= 40
 
-Facts this driver depends on (wand fe83c8f)
+Facts this driver depends on (wand 76b9c8d)
     * agent.json is the thing to wait for. The first log line is version and mode
       (`wand-agent nightly-... - LOCAL`) and is NOT a startup failure.
     * A bearer is read from the file agent.json names, never pasted in a script.
@@ -805,7 +805,7 @@ def build_parser():
     ap = argparse.ArgumentParser(
         prog="drive_mcp.py",
         description="Drive a wand agent over its single role-based /mcp door "
-                    "(wand fe83c8f). Zero dependencies: Python 3 stdlib only.",
+                    "(wand 76b9c8d). Zero dependencies: Python 3 stdlib only.",
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         parents=[shared],

@@ -1,9 +1,9 @@
-# MCP door and roles (`wand fe83c8f`)
+# MCP door and roles (`wand 76b9c8d`)
 
 How an outside agent — or another harness, or a supervisor — reaches a running `wand`
 agent, and which rows a bearer may reach. Grounded in `../README.md` ("The same rows
 over MCP, at one door", "Wand as a member of any organization", "Three rings of
-authority") for `wand fe83c8f` / `nightly-2026-12-19-10-gfe83c8f`.
+authority") for `wand 76b9c8d` / `nightly-2026-12-22-2-g76b9c8d`.
 
 ## Surfaces, in one breath
 
@@ -24,19 +24,21 @@ second port to open.
 An agent registers one directory per agent under `$WAND_AGENTS_DIR` (else
 `/opt/hale/agents` when it exists, else `~/.local/share/wand/agents`), with:
 
-- `agent.json` — pid, hub address, session, title, state, `operating` and `upstream`, the
-  `mcp` URL and `mcp_control` / `mcp_org` (same address), and three bearer file names.
-- `token` — the agent's own bearer. **All rows** (~45: `Desk__*`, `Admin__*`, `Org__*`).
+- `agent.json` — pid, hub address, session, title, state, `operating` and `upstream`,
+  `sandbox` (`on`, `off`, or `unavailable: <why>`), `egress` and `egress_sock` (the
+  agent's proxy for confined commands), the `mcp` URL and `mcp_control` / `mcp_org` (same
+  address), and three bearer file names.
+- `token` — the agent's own bearer. **All rows** (~48: `Desk__*`, `Admin__*`, `Org__*`).
 - `token.org` — the bearer for what is above the agent: **exactly 4 rows**
   (`Org__identity`, `Org__status`, `Org__goal`, `Org__answer`).
-- `token.observer` — a read-only bearer: **17 rows** (`Admin__events`, `kb`, `kb_search`,
-  `kb_topics`, `ledger`, `models`, `plan_show`, `record`, `sessions`, `settings_get`,
-  `streams`, `tasks`, `team_show`, `ui_get`, `vault_check`, `Org__identity`,
-  `Org__status`).
+- `token.observer` — a read-only bearer: **18 rows** (`Admin__events`, `kb`, `kb_search`,
+  `kb_topics`, `ledger`, `models`, `plan_show`, `record`, `rules`, `sessions`,
+  `settings_get`, `streams`, `tasks`, `team_show`, `ui_get`, `vault_check`,
+  `Org__identity`, `Org__status`).
 - when spawned by a launcher/screen, an agent log may sit beside them (foreground `wand-agent` writes logs to stderr).
 
 **Wait for `agent.json`**, never for a log line: the first log line is version and mode
-(`wand-agent nightly-… · LOCAL`) and a harness that reads stderr as failure will lie to
+(`wand-agent nightly-… · LOCAL · sandbox on`) and a harness that reads stderr as failure will lie to
 itself. Read the bearer from the file named beside the record rather than pasting it
 anywhere.
 
@@ -72,9 +74,11 @@ and `mcp == mcp_control == mcp_org` in the record.
   `Admin__sessions`, `Admin__events` or `Admin__tasks` for completion.
 - **`Admin__*`** — the harness's record and configuration: `sessions`, `events`,
   `record` (rows from a byte cursor, `next` to read on), `streams` (each stream's subject,
-  payload type and example), `settings_get` (reads the on-disk `settings.json`, NOT
-  in-memory `has_settings: true` spawn settings — use `Admin__team_show` to verify decoded
-  hats and flows), `settings_put`, `models`, `vault_check` (requires `{"slot": "<name>"}`
+  payload type and example), `settings_get` (the settings the agent runs by, as they are
+  kept: its spawn record's on a `has_settings: true` agent, else `settings.json`; a row
+  that changes a setting writes the same place), `settings_put`, `rules` (the rules in
+  effect for the hands: id, whose, verdict, hand, pattern, reason), `rule_set` and
+  `rule_drop` (a rule of the person's by id; both ask the person), `models`, `vault_check` (requires `{"slot": "<name>"}`
   — existence only, never contents; `{}` returns `-32602`), `plan_show`, `plan_amend`,
   `goal`, `ledger`, `tasks` (every clock and watch in the tree), `ui_get` / `layout_set` /
   `theme_define`, `kb`, `kb_topics`, `kb_search`, `hat_refresh`, `team_show`,
@@ -101,7 +105,9 @@ Three rings of authority bound what a caller may do:
 
 Out-of-ring calls return a refusal receipt and land in the ledger like any other call. A
 change of scope asks the person whatever the approve mode: a settings write, a loosened
-hand, a new read root, a rewritten hat, a new gateway or MCP server.
+hand, a new read root, a rewritten hat, a new gateway or MCP server, a change to the
+sandbox (`sandbox`, `sandbox_net`, `sandbox_reads`, `sandbox_hosts`), a rule set or
+dropped, and an `Ops::exec` that asks to leave the sandbox (`"outside": true`).
 
 ## MCP as a client (wand calling out)
 
