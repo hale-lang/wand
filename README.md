@@ -173,7 +173,11 @@ settings as a screen plus a launch: `wand-agent --brief "…" --mode goal
 --allow Files::read,Files::list --approve all` starts on a brief with only
 those hands and settles on its own. Configuration is three layers, each
 overriding the one below: the settings file, `--config <file>` (a spawn
-record with the same field names), then individual flags.
+record with the same field names), then individual flags. A setting
+changed while an agent runs (by its admin thread, or an `Admin` row over
+MCP) is kept where that agent's settings are kept: in its record, when it
+was started by one that carries settings, and in the settings file
+otherwise; the flags are laid over either again at each read.
 
 The gateway key lives in a vault slot, a file wand never reads as text:
 write the raw key, with no trailing newline, to

@@ -333,7 +333,7 @@ fn meta_save(session: Session, p: core::Participant) {
         session.say(full);
         return;
     }
-    let why = core::save_settings(core::with_participant(session.settings, core::meta_kept(p)));
+    let why = core::keep_settings(core::with_participant(session.settings, core::meta_kept(p)));
     if len(why) > 0 {
         session.say(why);
         return;

@@ -161,7 +161,7 @@ locus Desk {
                 reason: "settings are the settings file's JSON: " + err.kind,
             };
         };
-        let why = core::save_settings(s);
+        let why = core::keep_settings(s);
         if len(why) > 0 {
             fail hands::HandError { kind: "failed", reason: why };
         }

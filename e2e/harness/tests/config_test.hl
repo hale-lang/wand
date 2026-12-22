@@ -38,4 +38,59 @@ fn main() {
         w.calls(turn).contains("Clock::every:ok"),
         "a clock names a query of the record's: " + w.calls(turn),
     );
+    changed_where_it_is_kept(w);
+}
+
+/// A setting changed on an agent that runs by its record is changed in the
+/// record: the session takes it, the row that reads the settings shows it,
+/// and the person's own file is as it was. (The rows saved to the file,
+/// which this agent does not read, and answered as if the change had taken.)
+fn changed_where_it_is_kept(w: e2e::World) {
+    let file = w.root + "/config/wand/settings.json";
+    let before = std::io::fs::read_file(file) or "";
+    std::test::assert(
+        !w.admin("settings_set", r#"{"field":"max_rounds","value":"7"}"#).contains("refused"),
+        "a setting is set on an agent started by a record",
+    );
+    std::test::assert(
+        !w.admin(
+            "rule_set",
+            r#"{"id":"mine","pattern":"printf mine( .*)?","verdict":"deny","reason":"not here"}"#,
+        ).contains("refused"),
+        "and a rule",
+    );
+    let kept = core::Spawn::api_decode(std::io::fs::read_file(w.config) or "") or core::Spawn { };
+    std::test::assert(
+        kept.has_settings && kept.settings.max_rounds == 7 && kept.settings.rules.count() == 1,
+        "both are in its record, where its settings are kept",
+    );
+    std::test::assert(
+        kept.settings.queries.count() == 1 && kept.launch.hat == "mon",
+        "which keeps the rest of what it held",
+    );
+    std::test::assert_eq_str(
+        std::io::fs::read_file(file) or "",
+        before,
+        "the person's own settings file is as it was",
+    );
+    std::test::assert(
+        w.admin("settings_get", "{}").contains("\\\"max_rounds\\\":7")
+            && w.admin("rules", "{}").contains("mine\\tperson\\tdeny"),
+        "the rows that read the settings read the record",
+    );
+    // and the session runs by it: the rule answers for the next command
+    let args = std::json::Builder { };
+    args.begin_object();
+    args.string_field("intent", "try the rule");
+    args.string_field("command", "printf mine now");
+    args.end_object();
+    w.script(
+        e2e::call("ruled", 1, "Ops__exec", args.result()) + e2e::say("ruled", "Tried."),
+    );
+    let turn = w.prompt("ruled");
+    std::test::assert(
+        w.calls(turn).contains("Ops::exec:refused")
+            && w.request_having("ruled", "refused by a rule").contains("refused by a rule (mine)"),
+        "the session took the rule: " + w.calls(turn),
+    );
 }

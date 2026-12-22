@@ -210,7 +210,7 @@ fn hat_command(session: Session, conv: String, rest: String) {
     if ask.verb == core::HatVerb::Drop {
         core::drop_hat_file(name); // a hat is a file: it goes with it
     }
-    let why = core::save_settings(done.settings);
+    let why = core::keep_settings(done.settings);
     if len(why) > 0 {
         session.say(why);
         return;
@@ -353,7 +353,7 @@ fn flow_command(session: Session, conv: String, rest: String) {
             session.settings,
             core::Flow { name: std::str::trim(name), text: core::steps_text(parsed.steps) },
         );
-        let why = core::save_settings(s);
+        let why = core::keep_settings(s);
         if len(why) > 0 {
             session.say(why);
             return;
