@@ -1420,7 +1420,14 @@ locus Worker {
         };
         // one ops conversation a session, whoever asked: the ruling keeps no history, so
         // every worker's call shares the same prefix at the gateway
-        let ans = om.gather(a.ops_model, turns, 0, ops_cache_key(a.cache_key), a.turn, OPS_IDLE_MS);
+        let ans = om.gather_json(
+            a.ops_model,
+            turns,
+            0,
+            ops_cache_key(a.cache_key),
+            a.turn,
+            OPS_IDLE_MS,
+        );
         let mut v = if len(ans.error) > 0 {
             OpsVerdict {
                 verdict: core::Ruling::Ask,

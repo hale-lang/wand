@@ -399,6 +399,33 @@ fn main() {
         "a refusal may teach a deny: " + refused.learn,
     );
 
+    // the three a live model wrote, each with `^…$` around it, and each left out before
+    for pair in [
+        (
+            "mv scratch2.tmp scratch2_moved.tmp",
+            "^mv [A-Za-z0-9_-]+\\\\.tmp [A-Za-z0-9_-]+\\\\.tmp$"
+        ),
+        ("chmod 644 notes.txt", "^chmod 644 [A-Za-z0-9_][A-Za-z0-9_./-]*$"),
+        (
+            "cp notes.txt notes.txt.bak",
+            "^cp [A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)* [A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*\\\\.bak$"
+        )
+    ] {
+        let (command, pattern) = pair;
+        let got = loop::ruling(
+            "{\"verdict\":\"run\",\"reason\":\"fine\",\"rule\":{\"pattern\":\"" + pattern
+                + "\",\"verdict\":\"allow\",\"reason\":\"scratch\"}}",
+            command,
+            0.6,
+            "/work/tree",
+            "",
+        );
+        std::test::assert(
+            len(got.learn) > 0 && len(got.unlearned) == 0,
+            "a rule written with ^ and $ around it is kept: " + command + " " + got.unlearned,
+        );
+    }
+
     // the ops position's answer, read
     std::test::assert_eq_str(
         core::Ruling::name(loop::ruling(

@@ -288,6 +288,86 @@ fn main() {
         "and is listed as the ops position's",
     );
 
+    // a pattern is matched against the whole of what it reads, and the engine reads `^`
+    // and `$` as the characters they are: the marks nearly everyone writes are taken off
+    std::test::assert(
+        !std::regex::matches("^chmod 644 [a-z.]+$", "chmod 644 notes.txt")
+            && std::regex::matches("chmod 644 [a-z.]+", "chmod 644 notes.txt"),
+        "the engine's own reading, which this rests on",
+    );
+    std::test::assert_eq_str(
+        core::rule_pattern("^chmod 644 [a-z.]+$"),
+        "chmod 644 [a-z.]+",
+        "one of each is taken off",
+    );
+    std::test::assert_eq_str(
+        core::rule_pattern("echo cost\\$"),
+        "echo cost\\$",
+        "a `$` that means the character stays",
+    );
+    std::test::assert_eq_str(
+        core::rule_pattern("cargo test"),
+        "cargo test",
+        "a pattern with none is as it was",
+    );
+    let mut anchored = core::Settings { };
+    anchored.rules.push(core::Rule {
+        id: "perm",
+        pattern: "^chmod 644 [A-Za-z0-9_][A-Za-z0-9_./-]*$",
+        verdict: core::RuleVerdict::Ask,
+        reason: "modes are mine",
+    }) or discard;
+    std::test::assert_eq_str(
+        said(anchored, "chmod 644 notes.txt"),
+        "ask perm",
+        "a rule written with the marks matches as it was meant",
+    );
+    std::test::assert_eq_str(
+        core::rule_refusal(
+            core::Rule {
+                id: "a",
+                pattern: "^mv [a-z.]+ [a-z.]+$",
+                verdict: core::RuleVerdict::Allow,
+            },
+        ),
+        "",
+        "and is one that can be set",
+    );
+    let marked = core::Rule {
+        pattern: "^mv [A-Za-z0-9_-]+\\.tmp [A-Za-z0-9_-]+\\.tmp$",
+        verdict: core::RuleVerdict::Allow,
+    };
+    std::test::assert_eq_str(
+        core::learnable(marked, "mv scratch2.tmp scratch2_moved.tmp", core::Ruling::Run),
+        "",
+        "a rule the ops position wrote with the marks is one to keep (a live model wrote this one, and it was left out)",
+    );
+    let stored = core::learned_with("", marked);
+    std::test::assert(
+        stored.text.contains("\"pattern\":\"mv [A-Za-z0-9_-]+") && !stored.text.contains("^mv"),
+        "and is kept as the engine takes it: " + stored.text,
+    );
+    std::test::assert_eq_str(
+        core::learned_with(
+            stored.text,
+            core::Rule {
+                pattern: "mv [A-Za-z0-9_-]+\\.tmp [A-Za-z0-9_-]+\\.tmp",
+                verdict: core::RuleVerdict::Allow,
+            },
+        ).text,
+        stored.text,
+        "the same pattern with and without the marks is one rule",
+    );
+    std::test::assert(
+        core::learnable(
+            core::Rule { pattern: "^.*$", verdict: core::RuleVerdict::Allow },
+            "mv a.tmp b.tmp",
+            core::Ruling::Run,
+        )
+            .contains("too much"),
+        "the marks do not get a pattern that takes in everything past the check",
+    );
+
     // a rule of the person's, set and removed
     let set = core::Rule {
         id: "deploy",

@@ -820,7 +820,8 @@ const DESIGN: String = """
     a hand, a pattern and a verdict. `allow` runs the call with no judgment,
     `ask` sends it to you, `deny` refuses it with the rule's reason. A pattern
     is a regular expression with no backreferences and no lookaround, matched
-    against the whole of what it reads: the command for the shell, the path
+    against the whole of what it reads (so it needs no `^` or `$` around it,
+    and one of each is taken off a pattern written with them): the command for the shell, the path
     for the file hands, the URL for a fetch, else the call's arguments. A
     shell line is read as the commands it is made of: `deny` and `ask` hold
     when any one matches, `allow` only when every one is allowed, so `cargo

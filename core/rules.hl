@@ -133,6 +133,22 @@ fn rule_copy(r: Rule) -> Rule {
     };
 }
 
+/// A rule's pattern as the engine takes it. A pattern is matched against
+/// the whole of what it reads, and the engine reads `^` and `$` as the
+/// characters they are; nearly everyone, and every model, writes
+/// `^…$` around a pattern all the same. One `^` at the head and one `$` at
+/// the end (not `\$`, which means the character) are taken off.
+fn rule_pattern(pattern: String) -> String {
+    let mut p = std::str::trim(pattern);
+    if std::str::starts_with(p, "^") {
+        p = p[1..len(p)];
+    }
+    if std::str::ends_with(p, "$") && !std::str::ends_with(p, "\\$") {
+        p = p[0..(len(p) - 1)];
+    }
+    return p;
+}
+
 /// Whether a rule speaks for a hand.
 fn rule_for_tool(r: Rule, name: String) -> Bool {
     if std::str::ends_with(r.tool, "*") {
@@ -242,7 +258,8 @@ fn tier_hit(rules: String, name: String, subject: String, person: Bool) -> RuleH
         if (r.by == "person") != person || !rule_for_tool(r, name) || !rule_ruled(r.verdict) {
             continue;
         }
-        if !std::regex::valid(r.pattern) || !std::regex::matches(r.pattern, subject) {
+        let pattern = rule_pattern(r.pattern);
+        if !std::regex::valid(pattern) || !std::regex::matches(pattern, subject) {
             continue;
         }
         if rule_rank(r.verdict) > rule_rank(best.verdict) {
@@ -346,7 +363,7 @@ fn rule_refusal(r: Rule) -> String {
     if len(std::str::trim(r.tool)) == 0 {
         return "a rule names the hand it speaks for (Ops::exec for the shell)";
     }
-    if len(r.pattern) == 0 || !std::regex::valid(r.pattern) {
+    if len(rule_pattern(r.pattern)) == 0 || !std::regex::valid(rule_pattern(r.pattern)) {
         return "the pattern is not a regular expression the engine takes (no backreferences, no lookaround)";
     }
     return "";
@@ -432,7 +449,8 @@ fn learnable(r: Rule, command: String, ruled: Ruling) -> String {
     if !rule_ruled(r.verdict) || r.verdict != ruling_verdict(ruled) {
         return "a rule says what its ruling said";
     }
-    if len(r.pattern) == 0 || !std::regex::valid(r.pattern) {
+    let pattern = rule_pattern(r.pattern);
+    if len(pattern) == 0 || !std::regex::valid(pattern) {
         return "its pattern is not one the engine takes";
     }
     if !shell_readable(command) {
@@ -442,15 +460,15 @@ fn learnable(r: Rule, command: String, ruled: Ruling) -> String {
     if len(parts) == 0 || std::str::contains(parts, "\n") {
         return "a rule is learned from one command, not a line of several";
     }
-    if !std::regex::matches(r.pattern, parts) {
+    if !std::regex::matches(pattern, parts) {
         return "its pattern does not match the command it was written for";
     }
     if r.verdict == RuleVerdict::Allow {
-        if std::regex::matches(r.pattern, "") {
+        if std::regex::matches(pattern, "") {
             return "its pattern takes in too much";
         }
         for probe in std::str::lines(ALLOW_PROBES) {
-            if std::regex::matches(r.pattern, probe) {
+            if std::regex::matches(pattern, probe) {
                 return "its pattern takes in too much";
             }
         }
@@ -479,7 +497,7 @@ fn learned_with(text: String, r: Rule) -> Loaded {
     let mut top = 0;
     for line in std::str::lines(text) {
         let g = Rule::api_decode(line) or { continue; };
-        if g.pattern == r.pattern && g.verdict == r.verdict {
+        if rule_pattern(g.pattern) == rule_pattern(r.pattern) && g.verdict == r.verdict {
             return Loaded { text: text };
         }
         n = n + 1;
@@ -496,6 +514,7 @@ fn learned_with(text: String, r: Rule) -> Loaded {
         };
     }
     let mut one = rule_copy(r);
+    one.pattern = rule_pattern(r.pattern);
     one.id = "o" + to_string(top + 1);
     one.tool = "Ops::exec";
     one.by = "ops";
