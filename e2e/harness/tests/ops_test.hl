@@ -1,0 +1,102 @@
+// The ops position is asked once more when what it answers holds no ruling.
+// A small model answers a command it would like to look into with prose, or
+// with a call of a tool it does not have; it is shown what it said, told it
+// has no tools, and asked again. A ruling the second time is the ruling. A
+// second miss is the person's, and it is not asked a third time.
+import ".." as e2e;
+import "../../../core" as core;
+
+/// What a small model said in place of a ruling, as one was caught saying it.
+const NOT_A_RULING: String = "I'll run this as-is. Let me verify the file exists first."
+    + "<tool_call><function=exec>ls -la notes.txt</function></tool_call>";
+
+/// The head of every ask of the ops position.
+const OPS: String = "You are the ops position of a coding harness";
+
+/// The head of every ask of the main thread: the planner's asks about the same
+/// prompt (a title, a guess at the next one) hold the prompt and not this.
+const MAIN: String = "You are the main thread of a coding harness";
+
+/// An `Ops::exec` of one command as the main thread's call, then a word to end the turn.
+fn shell(command: String) -> String {
+    let args = std::json::Builder { };
+    args.begin_object();
+    args.string_field("intent", "set its mode");
+    args.string_field("command", command);
+    args.int_field("timeout", 20);
+    args.end_object();
+    return e2e::call(MAIN, 1, "Ops__exec", args.result()) + e2e::say(MAIN, "Tried.");
+}
+
+/// A command asked for as a turn's one call, with the ops position scripted
+/// by `ops`: `ran` when it ran with nobody asked, `asked` when it waited for
+/// the person (who says no), else what the call came to.
+fn outcome(w: e2e::World, ops: String, when: String, command: String) -> String {
+    w.script(ops + shell(command));
+    w.command("prompt " + when);
+    let mut tries = 0;
+    while tries < 100 && !w.waiting() && w.requests_with("\"role\": \"tool\"") == 0 {
+        std::time::sleep(50ms);
+        tries = tries + 1;
+    }
+    if w.waiting() {
+        w.command("answer no");
+        let _ = w.settle();
+        return "asked";
+    }
+    let turn = w.settle();
+    return if w.calls(turn).contains("Ops::exec:ok") { "ran" } else { w.calls(turn) };
+}
+
+fn main() {
+    let w = e2e::World { name: "ops" };
+    // a decision model is bound, so a command no rule speaks for is judged; the
+    // scripted gateway gives no probability, so each one is the ops position's
+    let mut s = w.settings();
+    s.approve = core::Approve::Auto;
+    s.backend = core::Backend::Voice;
+    let base = s.base;
+    s.endpoints.clear();
+    s.endpoints.push(core::Endpoint {
+        name: "test", backend: core::Backend::Voice, base: base, key_slot: "test-key",
+    }) or discard;
+    s.roles.push(core::RoleModel { role: "decision", model: "m1" }) or discard;
+    // a flow of its own: a bare session has no ops position, the person rules there
+    s.flows.push(core::Flow { name: "one", text: "Do @{main} work: do the thing" }) or discard;
+    w.use_settings(s);
+    let _ = w.new_session();
+    w.command("flow use one");
+    w.write("notes.txt", "notes\n");
+
+    let ruled = r#"{"verdict":"run","command":"chmod 644 notes.txt","reason":"its own file in the tree","rule":null}"#;
+    std::test::assert_eq_str(
+        outcome(
+            w,
+            e2e::say("That was not a ruling", ruled) + e2e::say(OPS, NOT_A_RULING),
+            "unclear once",
+            "chmod 644 notes.txt",
+        ),
+        "ran",
+        "asked again, the ops position rules, and its ruling stands",
+    );
+    let again = w.request_with("That was not a ruling");
+    std::test::assert(
+        again.contains("Let me verify the file exists first"),
+        "it is shown what it said",
+    );
+    std::test::assert(
+        again.contains("\"response_format\"") && again.contains(OPS),
+        "in the same conversation, asked as JSON again",
+    );
+
+    std::test::assert_eq_str(
+        outcome(w, e2e::say(OPS, NOT_A_RULING), "unclear twice", "chmod 600 notes.txt"),
+        "asked",
+        "a second answer with no ruling is the person's",
+    );
+    std::test::assert_eq_int(
+        w.requests_with(OPS),
+        2,
+        "and it is not asked a third time",
+    );
+}

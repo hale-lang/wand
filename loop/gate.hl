@@ -284,6 +284,16 @@ fn after_estimate(
     return OpsVerdict { verdict: core::Ruling::Other(""), command: command, safe: p };
 }
 
+/// An answer that held no ruling, as it is shown back to the ops position:
+/// its head, and a word in its place when it said nothing at all.
+fn said_unclear(text: String) -> String {
+    let said = std::str::trim(text);
+    if len(said) == 0 {
+        return "(nothing)";
+    }
+    return core::head_text(said, core::OPS_AGAIN_SHOWN);
+}
+
 /// The rule a ruling carries, as the ops position wrote it; an empty one when it wrote none.
 fn ruling_rule(json: String) -> core::Rule {
     let raw = std::str::trim(std::json::find_field_raw(json, "rule"));
@@ -375,5 +385,6 @@ fn ruling(text: String, command: String, p: Float, root: String, read_roots: Str
         reason: "the ops position gave no clear ruling; the person rules",
         command: command,
         safe: p,
+        unclear: true,
     };
 }

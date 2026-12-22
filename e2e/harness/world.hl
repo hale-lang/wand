@@ -399,6 +399,22 @@ locus World {
         return self.request_having(text, "");
     }
 
+    /// How many requests since the last script contain `text`.
+    fn requests_with(text: String) -> Int {
+        let dir = self.root + "/gateway/requests";
+        let n = std::io::fs::list_dir_count(dir) or 0;
+        let mut count = 0;
+        let mut i = 0;
+        while i < n {
+            let name = std::io::fs::list_dir_at(dir, i) or "";
+            i = i + 1;
+            if (std::io::fs::read_file(dir + "/" + name) or "").contains(text) {
+                count = count + 1;
+            }
+        }
+        return count;
+    }
+
     fn request_having(text: String, also: String) -> String {
         let dir = self.root + "/gateway/requests";
         let n = std::io::fs::list_dir_count(dir) or 0;
