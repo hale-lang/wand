@@ -145,6 +145,10 @@ fn main() {
         "and it is told it has no tools (a small model wrote a tool call for a ruling)",
     );
     std::test::assert(core::ops_system("").ends_with("When in doubt, null."), "or none");
+    std::test::assert(
+        core::ops_system("").contains("no ^ at its head and no $ at its end"),
+        "it is told a pattern is the whole command, with no marks around it",
+    );
 
     let case = core::ops_case("GROUND", "rm -rf build", "clean", 0.5, "");
     std::test::assert(

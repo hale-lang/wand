@@ -604,7 +604,7 @@ const ADMIN_TOOLS_JSON: String = """
               },
               "pattern": {
                 "type": "string",
-                "description": "A regular expression matched against the whole of what the rule reads: one command of a shell line, a path, a URL."
+                "description": "A regular expression matched against the whole of what the rule reads (one command of a shell line, a path, a URL), so it needs no `^` or `$` around it."
               },
               "verdict": {
                 "type": "string",

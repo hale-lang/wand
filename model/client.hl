@@ -315,8 +315,6 @@ locus Model {
     /// piece arrives for `idle_ms`, so a slow model that is still talking is
     /// never cut off and a dead socket is noticed soon. The usage comes back
     /// with the text.
-    // @unbounded: one answer's pieces, bounded by the stream's own deadline
-    @unbounded
     fn gather(
         model: String,
         turns: bounded[Turn; 256],
@@ -325,13 +323,56 @@ locus Model {
         turn: Int,
         idle_ms: Int
     ) -> Answer {
+        return self.gather_as(model, turns, max_tokens, cache_key, turn, idle_ms, false);
+    }
+
+    /// An answer that must be one JSON object (a ruling): the gateway is asked
+    /// for one (`response_format`), since told only in words a small model
+    /// answers in prose, or writes a tool call it does not have. A gateway
+    /// that refuses the field is asked again without it, so one that does not
+    /// know it loses nothing.
+    fn gather_json(
+        model: String,
+        turns: bounded[Turn; 256],
+        max_tokens: Int,
+        cache_key: String,
+        turn: Int,
+        idle_ms: Int
+    ) -> Answer {
+        let asked = self.gather_as(model, turns, max_tokens, cache_key, turn, idle_ms, true);
+        if !format_refused(asked.error) {
+            return asked;
+        }
+        return self.gather_as(model, turns, max_tokens, cache_key, turn, idle_ms, false);
+    }
+
+    // @unbounded: one answer's pieces, bounded by the stream's own deadline
+    @unbounded
+    fn gather_as(
+        model: String,
+        turns: bounded[Turn; 256],
+        max_tokens: Int,
+        cache_key: String,
+        turn: Int,
+        idle_ms: Int,
+        json: Bool
+    ) -> Answer {
         if self.kind == Wire::Cli {
             return run_cli(self.base, model, transcript_text(messages_json(turns)));
         }
         let url = std::http::parse_url(self.base + "/v1/chat/completions") or {
             return Answer { error: "bad url: " + err.detail };
         };
-        let body = request_body(model, messages_json(turns), "", max_tokens, true, cache_key, turn);
+        let plain = request_body(
+            model,
+            messages_json(turns),
+            "",
+            max_tokens,
+            true,
+            cache_key,
+            turn,
+        );
+        let body = if json { as_json_object(plain) } else { plain };
         let up = std::http::SseReader {
             req: std::http::ClientRequest {
                 method: "POST",
@@ -1360,6 +1401,23 @@ fn failure_text(f: std::api::Failure) -> String {
     }
     return "the gateway answered " + to_string(f.status)
         + (if len(f.class) > 0 { " " + f.class } else { "" });
+}
+
+/// A request's body with an answer of one JSON object asked for: the
+/// `response_format` every OpenAI-shaped gateway that has one spells this way.
+fn as_json_object(body: String) -> String {
+    let b = std::str::trim(body);
+    if !std::str::ends_with(b, "}") {
+        return body;
+    }
+    return b[0..(len(b) - 1)] + ",\"response_format\":{\"type\":\"json_object\"}}";
+}
+
+/// Whether a gateway's answer says it would not take the request as it was
+/// written (400, 422): what one that does not know `response_format` says.
+fn format_refused(error: String) -> Bool {
+    return std::str::starts_with(error, "the gateway answered 400")
+        || std::str::starts_with(error, "the gateway answered 422");
 }
 
 /// The `response_format` of a decision request: the schema under a name.

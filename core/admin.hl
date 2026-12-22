@@ -134,7 +134,7 @@ type RuleReq {
     id: String;
     /// The hand it speaks for: `Ops::exec` for the shell, `Files::*` for the file hands, `name__*` for the tools of an MCP server.
     tool: String = "Ops::exec";
-    /// A regular expression matched against the whole of what the rule reads: one command of a shell line, a path, a URL.
+    /// A regular expression matched against the whole of what the rule reads (one command of a shell line, a path, a URL), so it needs no `^` or `$` around it.
     pattern: String;
     /// allow (runs, no judge asked), ask (the person rules) or deny (refused, with the reason).
     verdict: String;

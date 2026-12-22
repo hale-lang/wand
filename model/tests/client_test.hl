@@ -28,6 +28,29 @@ fn main() {
     );
     std::test::assert(std::json::valid_object(req), "request_json is one well-formed object");
 
+    // a ruling is asked for as one JSON object, and a gateway that refuses the field is asked again without it
+    let ruled = app::as_json_object(req);
+    std::test::assert(
+        std::json::valid_object(ruled)
+            && std::json::find_string_field(
+                std::json::find_field_raw(ruled, "response_format"),
+                "type",
+            )
+            == "json_object"
+            && std::json::find_string_field(ruled, "model") == "coder",
+        "a request for a JSON object is the same request with a response_format: " + ruled,
+    );
+    std::test::assert(
+        app::format_refused("the gateway answered 400 invalid_request_error")
+            && app::format_refused("the gateway answered 422"),
+        "a 400 or a 422 says the request was not taken as written",
+    );
+    std::test::assert(
+        !app::format_refused("") && !app::format_refused("the gateway answered 503")
+            && !app::format_refused("the model went silent for 30s"),
+        "an answer, an outage and a silence do not",
+    );
+
     std::test::assert_eq_str(
         app::transcript_text(app::messages_json(turns)),
         "## system\n\nBe terse.\n\n## user\n\nsay \"hi\"\n\n\n",

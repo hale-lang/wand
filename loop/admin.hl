@@ -1126,7 +1126,8 @@ locus Admin {
         let r = core::Rule {
             id: std::str::trim(req.id),
             tool: std::str::trim(req.tool),
-            pattern: req.pattern,
+            // kept as the engine takes it: `^…$` around a pattern is taken off
+            pattern: core::rule_pattern(req.pattern),
             verdict: core::RuleVerdict::parse(std::str::lower(std::str::trim(req.verdict))),
             reason: std::str::trim(req.reason),
             by: "person",
