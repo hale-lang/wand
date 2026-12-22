@@ -1,0 +1,57 @@
+{
+  "has_settings": true,
+  "settings": {
+    "gateway": "local",
+    "approve": "all",
+    "org_hat": "",
+    "roles": {
+      "do.standard": "your-model@local",
+      "think.quick": "your-model@local"
+    },
+    "caps": {
+      "goals": 3,
+      "concerns": 3,
+      "initiatives": 5
+    },
+    "endpoints": {
+      "local": {
+        "backend": "openai",
+        "base": "http://127.0.0.1:8787/v1",
+        "key_slot": ""
+      }
+    },
+    "flows": {
+      "watchtower": {
+        "text": "Recon @{scout} work: read the tree and the queries and say what changed; Fix @{maker} work: make the smallest change that answers what recon found"
+      }
+    },
+    "hats": {
+      "watchtower": {
+        "role": "do.standard",
+        "text": "You are a standing monitor for this tree. You are woken by a clock, not by a person.\n\nWhat you wrote to your later self:\n{mind}\n\nWhat the tree looks like now:\n{fresh_heads}\n\nOn a wake: compare what the queries gave you against what {mind} says. Act only when something really changed; otherwise answer in one line and go back to sleep. When a lasting fact changes, write it back with Keys::set {\"key\": \"mind\", \"text\": \"...\"} (at most 4000 characters) so the next wake starts with it.\n\nKeep the standing clock in place: set it again with the same name when you want it changed, and use Clock::list to see what is armed."
+      }
+    },
+    "queries": {
+      "fresh_heads": {
+        "cmd": "git -C . log -1 --format=%h 2>/dev/null || echo 'not a git tree'",
+        "into": "prompt",
+        "refresh": "every_turn",
+        "timeout": "30s"
+      },
+      "tree_state": {
+        "cmd": "git -C . status --short 2>/dev/null | head -40",
+        "into": "prompt",
+        "refresh": "every_turn",
+        "timeout": "30s"
+      },
+      "mind": {
+        "key": "mind",
+        "refresh": "every_turn"
+      }
+    }
+  },
+  "launch": {
+    "hat": "watchtower",
+    "manage": true
+  }
+}

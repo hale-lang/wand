@@ -1,0 +1,364 @@
+{
+  "schema_version": 1,
+  "handbook_version": "1.0.0",
+  "wand_version": "fe83c8f",
+  "wand_build": "nightly-2026-12-19-10-gfe83c8f",
+  "hale_version": "0.51.0",
+  "root": "HANDBOOK.md",
+  "entry_point": "README.md",
+  "verify": "verify_handbook.sh",
+  "hats": [
+    {
+      "name": "wand-operator",
+      "tier": 0,
+      "path": "HAT.md",
+      "format": "single fenced markdown block",
+      "budget": { "approx_tokens_max": 1500, "formula": "ceil(len(body)/4)" },
+      "description": "Always-on hat for an outside agent or operator driving wand fe83c8f: launch, the one /mcp door and its bearers, command scopes, flow grammar, clock floors, org caps, and where to look next.",
+      "keywords": [
+        "hat",
+        "system prompt",
+        "tier-0",
+        "always-on",
+        "operator",
+        "rules",
+        "fast facts"
+      ]
+    }
+  ],
+  "topics": [
+    {
+      "slug": "mcp-and-roles",
+      "title": "MCP door and roles",
+      "path": "topics/mcp-and-roles.md",
+      "summary": "The single role-based /mcp door, what agent.json carries, per-bearer admission and refusals, the named Desk/Admin/Org rows, rings of authority and role bindings.",
+      "keywords": [
+        "mcp",
+        "agent.json",
+        "token",
+        "token.org",
+        "token.observer",
+        "401",
+        "-32005",
+        "streamable http",
+        "sse",
+        "tools/list",
+        "Desk__command",
+        "Desk__goal",
+        "Admin__events",
+        "Org__status",
+        "rings",
+        "manage",
+        "role bindings"
+      ],
+      "links": {
+        "self": "topics/mcp-and-roles.md",
+        "related": [
+          "topics/org-caps-and-modes.md",
+          "topics/troubleshooting-and-gotchas.md",
+          "recipes/mcp-driver/README.md",
+          "recipes/mcp-driver/drive_mcp.py"
+        ]
+      }
+    },
+    {
+      "slug": "workflows-and-teams",
+      "title": "Workflows and parallel teams",
+      "path": "topics/workflows-and-teams.md",
+      "summary": "The flow grammar and its structural separators, where a flow lives, running members side by side, teams and participants, plan mode, proposals, and the two rules that bite.",
+      "keywords": [
+        "flow",
+        "workflow",
+        "grammar",
+        "parallel",
+        "team",
+        "participants",
+        "meta add",
+        "flow define",
+        "flow use",
+        "verdict",
+        "aggregate",
+        "loop",
+        "route",
+        "goal",
+        "plan mode",
+        "proposals",
+        "stage fencing"
+      ],
+      "links": {
+        "self": "topics/workflows-and-teams.md",
+        "related": [
+          "topics/hats-and-queries.md",
+          "topics/clocks-and-daemons.md",
+          "recipes/parallel-team/README.md",
+          "recipes/parallel-team/workflow.txt",
+          "recipes/parallel-team/setup_commands.json"
+        ]
+      }
+    },
+    {
+      "slug": "hats-and-queries",
+      "title": "Hats, queries and keys",
+      "path": "topics/hats-and-queries.md",
+      "summary": "What a hat is and how a hat is a file, the queries catalog (cmd, mcp+tool+args, key), interpolation, Keys::set and .wand/keys, the organization as a hat section, and cost notes.",
+      "keywords": [
+        "hat",
+        "hat file",
+        "queries",
+        "into prompt",
+        "into workspace",
+        "key",
+        "Keys::set",
+        ".wand/keys",
+        "interpolation",
+        "refresh every_turn",
+        "org section",
+        "wake section"
+      ],
+      "links": {
+        "self": "topics/hats-and-queries.md",
+        "related": [
+          "topics/clocks-and-daemons.md",
+          "topics/workflows-and-teams.md",
+          "recipes/headless-daemon/spawn.json",
+          "recipes/headless-daemon/README.md",
+          "recipes/workspace-sync-monitor/spawn.json"
+        ]
+      }
+    },
+    {
+      "slug": "clocks-and-daemons",
+      "title": "Clocks and headless daemons",
+      "path": "topics/clocks-and-daemons.md",
+      "summary": "Starting a headless wand-agent, the Clock surface (wait/every/cancel/list), span floors and ceilings, wake and busy policies, fresh wakes, schedule persistence, and queries plus keys for a wake.",
+      "keywords": [
+        "clock",
+        "Clock::every",
+        "Clock::wait",
+        "Clock::cancel",
+        "Clock::list",
+        "wand-agent",
+        "--config",
+        "--id",
+        "--agents-dir",
+        "--manage",
+        "wake changed",
+        "busy defer",
+        "fresh",
+        "5s",
+        "7d",
+        "schedules",
+        "daemon"
+      ],
+      "links": {
+        "self": "topics/clocks-and-daemons.md",
+        "related": [
+          "topics/hats-and-queries.md",
+          "topics/org-caps-and-modes.md",
+          "recipes/headless-daemon/README.md",
+          "recipes/headless-daemon/spawn.json",
+          "recipes/workspace-sync-monitor/README.md"
+        ]
+      }
+    },
+    {
+      "slug": "org-caps-and-modes",
+      "title": "Org state, caps and operating modes",
+      "path": "topics/org-caps-and-modes.md",
+      "summary": "The one mode switch and what each mode means, single writer holds and WAND_CHECKPOINT, the status record with configurable caps and loud displacement, and the Org surface.",
+      "keywords": [
+        "operating mode",
+        "--upstream",
+        "WAND_UPSTREAM",
+        "LOCAL",
+        "REMOTE",
+        "ORG",
+        "holds",
+        "single writer",
+        "WAND_CHECKPOINT",
+        "refs/wand",
+        "caps",
+        "goals concerns initiatives",
+        "dropped",
+        "Org__status",
+        "status record"
+      ],
+      "links": {
+        "self": "topics/org-caps-and-modes.md",
+        "related": [
+          "topics/mcp-and-roles.md",
+          "topics/troubleshooting-and-gotchas.md",
+          "recipes/headless-daemon/spawn.json"
+        ]
+      }
+    },
+    {
+      "slug": "troubleshooting-and-gotchas",
+      "title": "Troubleshooting and gotchas",
+      "path": "topics/troubleshooting-and-gotchas.md",
+      "summary": "The failures an operator actually hits: start-up refusals and exit codes, the spawn.json settings trap, clocks that never fire, the --config plus --manage launch, MCP admission, flow and goal mistakes, org caps.",
+      "keywords": [
+        "troubleshooting",
+        "exit code 3",
+        "refusal",
+        "gotchas",
+        "401",
+        "-32005",
+        "settings not merged",
+        "has_settings",
+        "clock floor",
+        "baseline fire",
+        "stale switches",
+        "caps dropped"
+      ],
+      "links": {
+        "self": "topics/troubleshooting-and-gotchas.md",
+        "related": [
+          "topics/mcp-and-roles.md",
+          "topics/clocks-and-daemons.md",
+          "topics/org-caps-and-modes.md",
+          "topics/workflows-and-teams.md"
+        ]
+      }
+    }
+  ],
+  "recipes": [
+    {
+      "slug": "headless-daemon",
+      "title": "Headless daemon from one spawn.json",
+      "path": "recipes/headless-daemon/README.md",
+      "files": [
+        "recipes/headless-daemon/spawn.json",
+        "recipes/headless-daemon/README.md"
+      ],
+      "kind": ["json", "markdown"],
+      "summary": "A single has_settings spawn record carrying caps, one flow, one hat and three queries, plus the launch line and the clock that wakes it on a change.",
+      "run": "wand-agent --config recipes/headless-daemon/spawn.json --id watchtower --agents-dir /tmp/wand-agents --manage",
+      "keywords": [
+        "headless",
+        "spawn.json",
+        "has_settings",
+        "wand-agent",
+        "daemon",
+        "keys",
+        "Clock::every",
+        "queries",
+        "hats",
+        "caps"
+      ],
+      "links": {
+        "self": "recipes/headless-daemon/README.md",
+        "files": [
+          "recipes/headless-daemon/spawn.json"
+        ]
+      }
+    },
+    {
+      "slug": "mcp-driver",
+      "title": "Drive a wand agent over its /mcp door",
+      "path": "recipes/mcp-driver/README.md",
+      "files": [
+        "recipes/mcp-driver/drive_mcp.py",
+        "recipes/mcp-driver/README.md"
+      ],
+      "kind": ["python3", "markdown"],
+      "summary": "A zero-dependency Python 3 client: agent.json discovery, Streamable HTTP MCP (JSON or SSE), per-bearer tools/list, Desk__command, Desk__goal, conversation jsonl tailing, and a smoke subcommand asserting the live gates.",
+      "run": "python3 recipes/mcp-driver/drive_mcp.py smoke --record <agents-dir>/<id>/agent.json",
+      "subcommands": [
+        "agents",
+        "info",
+        "tools",
+        "call",
+        "command",
+        "goal",
+        "org-goal",
+        "tail",
+        "smoke"
+      ],
+      "keywords": [
+        "mcp client",
+        "driver",
+        "python",
+        "agent.json",
+        "streamable http",
+        "sse",
+        "bearer",
+        "tools/list",
+        "Desk__command",
+        "Desk__goal",
+        "conversations",
+        "smoke"
+      ],
+      "links": {
+        "self": "recipes/mcp-driver/README.md",
+        "files": [
+          "recipes/mcp-driver/drive_mcp.py"
+        ]
+      }
+    },
+    {
+      "slug": "parallel-team",
+      "title": "A parallel team (two members on one stage)",
+      "path": "recipes/parallel-team/README.md",
+      "files": [
+        "recipes/parallel-team/workflow.txt",
+        "recipes/parallel-team/setup_commands.json",
+        "recipes/parallel-team/README.md"
+      ],
+      "kind": ["text", "json", "markdown"],
+      "summary": "A three-stage flow with a two-member parallel stage, and the Desk__command payloads that create the participants, install the flow, set the parallel limit and start the goal.",
+      "run": "python3 recipes/mcp-driver/drive_mcp.py command --scope / --text \"flow use parallel-team\"",
+      "keywords": [
+        "parallel",
+        "team",
+        "flow",
+        "workflow",
+        "meta add",
+        "flow define",
+        "flow use",
+        "parallel 2",
+        "Desk__goal",
+        "Desk__command",
+        "stage",
+        "verdict"
+      ],
+      "links": {
+        "self": "recipes/parallel-team/README.md",
+        "files": [
+          "recipes/parallel-team/workflow.txt",
+          "recipes/parallel-team/setup_commands.json"
+        ]
+      }
+    },
+    {
+      "slug": "workspace-sync-monitor",
+      "title": "Workspace sync monitor (drift between a tree and its docs)",
+      "path": "recipes/workspace-sync-monitor/README.md",
+      "files": [
+        "recipes/workspace-sync-monitor/spawn.json",
+        "recipes/workspace-sync-monitor/README.md"
+      ],
+      "kind": ["json", "markdown"],
+      "summary": "A periodic drift monitor: a workspace git-sync query, an MCP docs query, a quiet check query, a mind key, and a Clock::every wake set to changed with fresh true.",
+      "run": "wand-agent --config recipes/workspace-sync-monitor/spawn.json --id drift --agents-dir /tmp/wand-agents --manage",
+      "keywords": [
+        "monitor",
+        "drift",
+        "workspace",
+        "git sync",
+        "mcp query",
+        "Clock::every",
+        "wake changed",
+        "fresh",
+        "keys",
+        "queries"
+      ],
+      "links": {
+        "self": "recipes/workspace-sync-monitor/README.md",
+        "files": [
+          "recipes/workspace-sync-monitor/spawn.json"
+        ]
+      }
+    }
+  ]
+}
