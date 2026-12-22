@@ -203,10 +203,12 @@ fn seatbelt_profile(w: Wall, tree: String, real: String) -> String {
         + (if len(shut) > 0 { "(deny file-read* file-write* " + shut + ")" } else { "" });
 }
 
-/// Whether a path is a directory that can be listed.
+/// Whether a path is a directory. Asked of the path's own `.`, which only a
+/// directory has: counting what a path holds says 0 for a plain file as for
+/// an empty directory, and a file closed as a directory is a wall that
+/// cannot be made (bwrap mounts over a directory and binds over a file).
 fn is_dir(path: String) -> Bool {
-    let _ = std::io::fs::list_dir_count(path) or { return false; };
-    return true;
+    return std::io::fs::file_exists(path + "/.");
 }
 
 /// The port the relay listens on, on a confined command's own loopback.
