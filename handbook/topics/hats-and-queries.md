@@ -1,10 +1,10 @@
-# Hats, queries and keys (`wand fe83c8f`)
+# Hats, queries and keys (`wand 76b9c8d`)
 
 A hat is the context a speaker wears; a query is a named, repeatable fetch a hat can pull
 into its own words; a key is a thread's own text, read back at the next turn. Grounded in
 `../README.md` ("Hats", "A hat is a file", "Queries", "Keys: a thread's own words,
-read back", "Status and the organization") for `wand fe83c8f` /
-`nightly-2026-12-19-10-gfe83c8f`.
+read back", "Status and the organization") for `wand 76b9c8d` /
+`nightly-2026-12-22-2-g76b9c8d`.
 
 ## What a hat is
 
@@ -132,6 +132,15 @@ that keeps a record wears the hat `org_hat` names under its own; the built-in `m
 reads `org:view` every turn and wakes on its goals and its children's concerns, and
 `org_hat: ""` wears none. Attached to an organization, `org:chart` reads the position's
 thoughts and `chart/goals` wakes on it; the built-in `member` hat does both.
+
+## The tree's own notes (`AGENTS.md`, `CLAUDE.md`)
+
+`wand` reads neither unless told to. `"tree_hat": "tree"` in the settings names the
+built-in hat `tree`, which every thread that holds the hands then wears under its own: it
+reads `AGENTS.md` and `CLAUDE.md` at the tree's root when they are there, at a thread's
+first turn, kept in the session's record (`/hat refresh` reads them again). The default
+is `""`: none. A hat of your own named `tree` takes the built-in's place; `off` is none.
+Child agents inherit the setting.
 
 ## Cost notes
 

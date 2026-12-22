@@ -1,5 +1,5 @@
 #!/bin/sh
-# verify_handbook.sh — the wand Agent Handbook's own CI gate (v1.0, wand fe83c8f).
+# verify_handbook.sh — the wand Agent Handbook's own CI gate (v1.0, wand 76b9c8d).
 #
 # POSIX shell + stdlib python3 only. Exit 0 means every gate passed; any failed gate
 # prints FAIL and the script exits non-zero.
@@ -79,8 +79,8 @@ if idx.get("schema_version") != 1:
     problems.append("index.json: schema_version must be 1, got %r" % idx.get("schema_version"))
 if idx.get("handbook_version") != "1.0.0":
     problems.append("index.json: handbook_version must be 1.0.0, got %r" % idx.get("handbook_version"))
-if idx.get("wand_version") != "fe83c8f":
-    problems.append("index.json: wand_version must be fe83c8f, got %r" % idx.get("wand_version"))
+if idx.get("wand_version") != "76b9c8d":
+    problems.append("index.json: wand_version must be 76b9c8d, got %r" % idx.get("wand_version"))
 
 topics = idx.get("topics") or []
 recipes = idx.get("recipes") or []

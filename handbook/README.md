@@ -1,7 +1,7 @@
 # `wand` Agent Handbook
 
 A compact, progressive-disclosure, self-verifying handbook for **`wand`** at commit
-`fe83c8f` (`nightly-2026-12-19-10-gfe83c8f`, built with `hale 0.51.0`) — enough to
+`76b9c8d` (`nightly-2026-12-22-2-g76b9c8d`, built with `hale 0.55.1`) — enough to
 discover, configure, drive and troubleshoot `wand` in minutes, without reading the whole
 source.
 
@@ -75,7 +75,7 @@ gone — do not pass them.
 4. **For a tool:** [`index.json`](index.json) lists `hats`, `topics` and `recipes` with
    keywords and paths, so a harness can resolve the right card without an index lookup on
    disk. Its `schema_version` is `1`, `handbook_version` `"1.0.0"`, `wand_version`
-   `"fe83c8f"`.
+   `"76b9c8d"`.
 
 Budget rule: a card that grows past its budget is a bug — trim, do not append.
 

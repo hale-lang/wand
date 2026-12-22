@@ -1,9 +1,9 @@
-# Workflows and parallel teams (`wand fe83c8f`)
+# Workflows and parallel teams (`wand 76b9c8d`)
 
 Writing a plan as a flow, running it as a goal, and putting several voices (or child
 agents) on one stage. Grounded in `../README.md` ("Flows", "Who performs a step",
 "Delegation", "Members in parallel", "Participants", "Plan mode", "Proposals") for
-`wand fe83c8f` / `nightly-2026-12-19-10-gfe83c8f`.
+`wand 76b9c8d` / `nightly-2026-12-22-2-g76b9c8d`.
 
 ## The grammar, exactly
 

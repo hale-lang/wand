@@ -1,7 +1,7 @@
-# `wand` Agent Handbook — master reference (`v1.0` · `wand fe83c8f`)
+# `wand` Agent Handbook — master reference (`v1.0` · `wand 76b9c8d`)
 
 Tier-1 map of everything an outside agent or operator needs to discover, configure, drive
-and troubleshoot `wand` (`fe83c8f` / `nightly-2026-12-19-10-gfe83c8f`). Read this once,
+and troubleshoot `wand` (`76b9c8d` / `nightly-2026-12-22-2-g76b9c8d`). Read this once,
 then open only the topic card or recipe you need — each one is self-contained and grounded
 in `wand`'s own sources.
 
@@ -51,8 +51,8 @@ live `--id` exits code `3`.
 
 **Reaching a running agent.** One role-based `/mcp` door: `mcp`, `mcp_control` and
 `mcp_org` in `agent.json` name the same URL. Admission is per bearer — `token` reaches
-every row (~45), `token.org` exactly 4 (`Org__identity`, `Org__status`, `Org__goal`,
-`Org__answer`), `token.observer` 17 read-only rows. A wrong or missing bearer is HTTP
+every row (~48), `token.org` exactly 4 (`Org__identity`, `Org__status`, `Org__goal`,
+`Org__answer`), `token.observer` 18 read-only rows. A wrong or missing bearer is HTTP
 `401`; a row outside the bearer's set is JSON-RPC `-32005 unauthorized`. `tools/list` is
 filtered per bearer. Send `Accept: application/json, text/event-stream`; the answer is
 JSON or an SSE `data:` frame. Details and the full row list:
@@ -89,9 +89,21 @@ or spawn record and propagate to children; pushing past a cap loudly displaces t
 lowest-priority entry with `"why": "over the cap of <N>…"` in `dropped`. See
 [`topics/org-caps-and-modes.md`](topics/org-caps-and-modes.md).
 
+**What a command may do.** Shell hands (`Ops::exec`, a watch, a clock's `run` check, the
+toolchain and git hands) run in a kernel sandbox, on by default: writes stay in the tree
+(never its `.wand/`), no secret is read, no host but loopback is reached. A fetch, a push
+or an install asks to leave with `Ops::exec` `"outside": true` (the person is asked, every
+time), or the settings list `sandbox.hosts` and the command goes through the agent's
+proxy (on Linux by `wand-relay`, installed beside `wand-agent`). Rules answer before any
+judge: `sudo` and `curl … | sh` are refused, `git reset --hard` asks, git reads and the
+tree's toolchain run; `Admin__rules` lists them. The first log line and `agent.json` say
+`sandbox on`, `off` or `unavailable`. See
+[`topics/troubleshooting-and-gotchas.md`](topics/troubleshooting-and-gotchas.md).
+
 **When something is refused.** Exit code `3` on a duplicate live id; `401` is the bearer,
 `-32005` is the row; a clock under `5s` is refused; a `;` or `|` in a brief splits a step;
-a goal replaced without stopping leaves the old plan stepping. The catalogue is
+a goal replaced without stopping leaves the old plan stepping; `Operation not permitted`
+or `Could not resolve host` from a command is the sandbox. The catalogue is
 [`topics/troubleshooting-and-gotchas.md`](topics/troubleshooting-and-gotchas.md).
 
 ## Drive it from a script

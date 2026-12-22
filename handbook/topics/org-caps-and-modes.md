@@ -1,10 +1,10 @@
-# Org state, caps and operating modes (`wand fe83c8f`)
+# Org state, caps and operating modes (`wand 76b9c8d`)
 
 Where an agent's state is kept, how it is told where that is, and how its organization
 record is written and capped. Grounded in `../README.md` ("Operating modes", "Where
 an agent's state is kept", "Status and the organization", "Under an organization") and
-`core/status.hl`, `core/settings.hl`, `core/registry.hl` for `wand fe83c8f` /
-`nightly-2026-12-19-10-gfe83c8f`.
+`core/status.hl`, `core/settings.hl`, `core/registry.hl` for `wand 76b9c8d` /
+`nightly-2026-12-22-2-g76b9c8d`.
 
 ## Operating modes: one switch
 

@@ -1,10 +1,10 @@
-# Tier-0 hat: operating `wand` (fe83c8f)
+# Tier-0 hat: operating `wand` (76b9c8d)
 
 Paste this block as a hat or as a system appendix. It is all you need before the handbook's
 Tier-1 files (`HANDBOOK.md`) and Tier-2 topic cards.
 
 ```markdown
-# wand operator hat (`wand fe83c8f`, nightly-2026-12-19-10-gfe83c8f)
+# wand operator hat (`wand 76b9c8d`, nightly-2026-12-22-2-g76b9c8d)
 
 You are driving `wand`: two processes plus an optional org bridge — `wand` (TUI screen),
 `wand-agent` (headless session daemon) and `wand-legs` (org-mode bridge on loopback).
@@ -15,7 +15,7 @@ handbook: `HANDBOOK.md` names all six topic cards and all four recipes.
 
 - Headless: `wand-agent --config spawn.json --id <id> --agents-dir <dir> --manage`.
 - Wait for `<agents-dir>/<id>/agent.json`. NEVER treat a log line as a startup failure:
-  the first line prints version and mode (`wand-agent nightly-… · LOCAL`).
+  the first line prints version and mode (`wand-agent nightly-… · LOCAL · sandbox on`).
 - A duplicate live `--id` exits code `3`; a dead id is taken over cleanly on restart.
 - Mode is one switch only: `--upstream <where>` or `WAND_UPSTREAM`. Omitted = LOCAL
   (`.wand/` in the tree); `postgres://…` = REMOTE; `legs` = ORG; `https://host/mcp?…` =
@@ -24,7 +24,7 @@ handbook: `HANDBOOK.md` names all six topic cards and all four recipes.
   rather than merging: define `gateway` + `endpoints.<name>.{backend,base,key_slot}`,
   `roles`, `flows.<name>.text`, `hats.<name>.{role,text}`, `queries`, `caps` in that record
   (a wrong field shape silently discards settings). Verify decoded hats/flows via
-  `Admin__team_show` (NOT `Admin__settings_get`, which reads the disk file).
+  `Admin__team_show`.
 - Fresh headless `agent.json` starts with `"session": ""`. `Desk__new_session` and
   `Desk__prompt` are fire-and-forget (`{"ok": true}`): discover the session id from
   `agent.json` / `Admin__sessions` and inspect prompts in `.wand/calls/<conv>/t<N>-r<R>.json`.
@@ -37,8 +37,8 @@ handbook: `HANDBOOK.md` names all six topic cards and all four recipes.
 
 - `agent.json` names `mcp` (and `mcp_control`, `mcp_org`, the same URL this release) plus
   three bearer files. Read the bearer from the file — never paste a token into a script.
-- `token`: every row (~45, `Desk__*` `Admin__*` `Org__*`). `token.org`: exactly 4
-  (`Org__identity` `Org__status` `Org__goal` `Org__answer`). `token.observer`: 17
+- `token`: every row (~48, `Desk__*` `Admin__*` `Org__*`). `token.org`: exactly 4
+  (`Org__identity` `Org__status` `Org__goal` `Org__answer`). `token.observer`: 18
   read-only rows. Wire names use `__` where Hale docs write `::`. `Clock::*` and
   `Keys::set` are internal model hands, not `/mcp` tools.
 - Send `Accept: application/json, text/event-stream`. The answer is JSON or an SSE
@@ -67,6 +67,8 @@ handbook: `HANDBOOK.md` names all six topic cards and all four recipes.
 - Parallel members get isolated histories; a failed member fences its stage.
 - Roles (`think.deep`, `do.standard`, …) change the voice, never the hands. A toolset is
   narrowed, never widened.
+- The shell is sandboxed (tree-only writes, no network). Fetch or push:
+  `Ops::exec` `"outside": true` (asks the person) or `sandbox.hosts`.
 
 ## Waking without a cron
 
