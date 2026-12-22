@@ -891,7 +891,11 @@ const DESIGN: String = """
     toolchain its manifest names, so a script under the root is the project's
     own and its compiler is no stranger. The ruling is streamed and bounded by
     silence, not by length: a slow model that is still thinking is never cut
-    off. The ops position speaks as `think.quick` (`/meta role ops think.deep`
+    off. It is asked for as one JSON object (`response_format`, where the
+    gateway takes it), and an answer that holds no ruling (a small model may
+    answer in prose, or with a call of a tool it does not have) is shown back
+    to it once with the question asked again; a second such answer is yours
+    to rule on. The ops position speaks as `think.quick` (`/meta role ops think.deep`
     buys a deeper ruling), its calls share one conversation a session at the
     gateway, and its spend is in `:usage` under the thread `ops`. When a
     command is rewritten, the thread that asked is told what ran instead and

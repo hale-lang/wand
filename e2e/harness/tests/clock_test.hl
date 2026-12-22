@@ -242,7 +242,11 @@ fn main() {
         "the person lets it interrupt",
     );
     std::time::sleep(1s);
-    let chore = w.prompt("a long chore");
+    // the chore is the next turn: `prompt` gives the last one once all is quiet, which
+    // is the wake's own when the wake begins before the quiet is seen
+    let _ = w.load();
+    let chore = w.record.turn_count(w.conv) + 1;
+    let _ = w.prompt("a long chore");
     std::test::assert(
         noted(w, "ring fired: interrupts turn", 20),
         "it stops the running turn: " + w.notes("clock"),

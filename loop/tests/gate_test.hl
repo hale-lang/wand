@@ -585,6 +585,62 @@ fn main() {
             ),
         "a prompt to another wand, or any other server's tool, is no change of scope",
     );
+    // what holds no ruling is marked, so the ops position is asked once more
+    let prose = loop::ruling(
+        "Let me check where this file actually is before removing anything.<tool_call><function=shell>"
+            + "<parameter=command>pwd && ls -la scratch1.tmp</parameter></function></tool_call>",
+        "rm -f scratch1.tmp",
+        0.5,
+        "/work/tree",
+        "",
+    );
+    std::test::assert(
+        prose.unclear && prose.verdict == core::Ruling::Ask,
+        "prose and a call of a tool it does not have are no ruling",
+    );
+    std::test::assert(
+        loop::ruling("{\"verdict\":\"maybe\"}", "ls", 0.5, "/work/tree", "").unclear
+            && loop::ruling("", "ls", 0.5, "/work/tree", "").unclear,
+        "nor is a verdict that is none of them, nor nothing at all",
+    );
+    std::test::assert(
+        !loop::ruling(
+            "{\"verdict\":\"ask\",\"reason\":\"yours\"}",
+            "ls",
+            0.5,
+            "/work/tree",
+            "",
+        ).unclear
+            && !loop::ruling("{\"verdict\":\"run\"}", "ls", 0.5, "/work/tree", "").unclear
+            && !loop::ruling(
+                "{\"verdict\":\"rewrite\",\"command\":\"git push origin\"}",
+                "git push --force",
+                0.5,
+                "/work/tree",
+                "",
+            ).unclear,
+        "a ruling is clear, an ask it meant and a rewrite sent to the person among them",
+    );
+    std::test::assert_eq_str(
+        loop::said_unclear("  \n"),
+        "(nothing)",
+        "an empty answer is shown as one",
+    );
+    std::test::assert_eq_str(
+        loop::said_unclear("I will look\nfirst."),
+        "I will look first.",
+        "what it said is shown on one line",
+    );
+    std::test::assert(
+        len(loop::said_unclear(std::str::repeat("word ", 400))) <= core::OPS_AGAIN_SHOWN + 4,
+        "and only its head",
+    );
+    std::test::assert(
+        core::OPS_AGAIN.contains("You have no tools")
+            && core::OPS_AGAIN.contains("one JSON object"),
+        "asked again, it is told what it was told",
+    );
+
     // and no approve mode answers it
     let scoped = loop::asking(judged, false, false, true, core::Approve::All);
     std::test::assert(

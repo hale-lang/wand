@@ -1441,7 +1441,28 @@ locus Worker {
         v.tokens_in = ans.input_tokens;
         v.tokens_out = ans.output_tokens;
         v.cost_micros = ans.cost_micros;
-        return v;
+        if !v.unclear {
+            return v;
+        }
+        // what it said held no ruling (prose, or a call of a tool it does not have):
+        // it is shown that and asked once more; a second miss is the person's
+        turns.push(model::Turn { role: "assistant", content: said_unclear(ans.text) }) or discard;
+        turns.push(model::Turn { role: "user", content: core::OPS_AGAIN }) or discard;
+        let again = om.gather_json(
+            a.ops_model,
+            turns,
+            0,
+            ops_cache_key(a.cache_key),
+            a.turn,
+            OPS_IDLE_MS,
+        );
+        let mut second = if len(again.error) > 0 { v } else {
+            ruling(again.text, command, p, a.root, a.read_roots)
+        };
+        second.tokens_in = ans.input_tokens + again.input_tokens;
+        second.tokens_out = ans.output_tokens + again.output_tokens;
+        second.cost_micros = ans.cost_micros + again.cost_micros;
+        return second;
     }
 
     /// The pause: the call waits for the person. The screen sees the ask as
@@ -1600,6 +1621,8 @@ type OpsVerdict {
     learn: String = "";
     /// One it wrote that is not kept: its pattern and why.
     unlearned: String = "";
+    /// The ops position answered and what it said held no ruling.
+    unclear: Bool = false;
 }
 
 /// The one ops conversation of a session, from any thread's key

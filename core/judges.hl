@@ -152,6 +152,16 @@ fn ops_system(hat: String) -> String {
         + hat;
 }
 
+/// What the ops position is told when what it answered held no ruling: a
+/// small model answers a command it would like to look into with prose, or
+/// with a call of a tool it does not have. It is asked once more.
+const OPS_AGAIN: String = "That was not a ruling. You have no tools: nothing can be looked at or run before you rule, "
+    + "and nobody reads what you write but a program that takes one JSON object. Rule on the command as it was shown; "
+    + "if you cannot tell from that, the verdict is ask. Answer now with the one JSON object and nothing else.";
+
+/// How much of an answer that held no ruling is shown back to the ops position.
+const OPS_AGAIN_SHOWN: Int = 600;
+
 /// The case the ops position rules on: the tree, the command, what it is
 /// for, how likely the decision model found it safe, and the scripts it names.
 fn ops_case(
