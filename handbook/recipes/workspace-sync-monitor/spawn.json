@@ -1,0 +1,70 @@
+{
+  "has_settings": true,
+  "settings": {
+    "gateway": "local",
+    "approve": "all",
+    "caps": {
+      "goals": 3,
+      "concerns": 3,
+      "initiatives": 5
+    },
+    "endpoints": {
+      "local": {
+        "backend": "openai",
+        "base": "http://127.0.0.1:8787/v1",
+        "key_slot": ""
+      }
+    },
+    "mcp": {
+      "docs": {
+        "url": "http://127.0.0.1:8791/mcp",
+        "token_file": "~/.config/wand/docs.token"
+      }
+    },
+    "flows": {
+      "drift": {
+        "text": "Check @main work: compare what the queries just gave you against what {mind} says and answer in one line; Sync @main work: run the sync query and write to {mind} the one lasting fact that changed, using Keys::set with at most 4000 characters"
+      }
+    },
+    "hats": {
+      "drift": {
+        "role": "do.standard",
+        "text": "You are a standing monitor for this tree and the docs that describe it. You are woken by a clock, not by a person, and a wake is a fresh history: the note and the checks, nothing else.\n\nWhat you wrote to your later self:\n{mind}\n\nWhat the sync query left behind:\n{sync_tree}\n\nWhat the docs server says the docs currently claim:\n{docs_state}\n\nOn a wake: compare {docs_state} and {sync_tree} against what {mind} says. A wake that says the output changed is news; anything else is not. Act only when the tree and the docs really disagree, then answer in one line and go back to sleep. When a lasting fact changes, write it back with Keys::set {\"key\": \"mind\", \"text\": \"...\"} (at most 4000 characters, written whole, nothing clears it) so the next wake starts with it.\n\nArm the standing clock yourself, the same name again replaces it:\nClock::every {\"name\": \"drift\", \"every\": \"30m\", \"wake\": \"changed\", \"fresh\": true, \"busy\": \"defer\", \"query\": \"drift_check\", \"note\": \"the tree and the docs drifted apart; compare with {mind} and act, else answer in one line\"}\n\nThe span floor is 5s and the ceiling 7d. A quiet check spends no LLM tokens, and wake changed fires once on the first tick to establish a baseline: that first wake is not a bug."
+      }
+    },
+    "queries": {
+      "sync_tree": {
+        "cmd": "git -C . fetch -q --all && git -C . log -1 --format=%h%n%s && git -C . status --short | head -40",
+        "into": "workspace",
+        "timeout": "2m"
+      },
+      "docs_state": {
+        "mcp": "docs",
+        "tool": "search",
+        "args": {
+          "query": "handbook overview",
+          "window": "30d"
+        },
+        "into": "prompt",
+        "refresh": "every_turn",
+        "max_chars": 2000,
+        "timeout": "30s"
+      },
+      "drift_check": {
+        "cmd": "printf 'heads: %s\\nchanged: %s\\n' \"$(git -C . rev-parse --short HEAD 2>/dev/null || echo no-git)\" \"$(git -C . status --short | wc -l | tr -d ' ')\" && git -C . diff --stat -- docs | tail -5",
+        "into": "prompt",
+        "refresh": "every_turn",
+        "max_chars": 1500,
+        "timeout": "30s"
+      },
+      "mind": {
+        "key": "mind",
+        "refresh": "every_turn"
+      }
+    }
+  },
+  "launch": {
+    "hat": "drift",
+    "manage": true
+  }
+}

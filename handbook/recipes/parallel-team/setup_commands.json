@@ -1,0 +1,140 @@
+{
+  "description": "MCP tool payloads that turn one session into the parallel team of workflow.txt. Every entry uses {\"tool\", \"args\"} so callers can replay them directly via tools/call. Send them oldest first with the full bearer (token) after creating a session via Desk__new_session, replacing <conv> with the session id (e.g. c1).",
+  "workflow_name": "parallel-team",
+  "workflow_file": "recipes/parallel-team/workflow.txt",
+  "commands": [
+    {
+      "tool": "Desk__goal",
+      "args": {
+        "conv": "<conv>",
+        "stop": true
+      },
+      "why": "Always stop a live goal before replacing it, or the old plan keeps stepping."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta add scout: Read what is really in the tree first, quote it back as a list of files and functions, change nothing."
+      },
+      "why": "Adds the first participant; it keeps its own thread, hat, role and hands."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta add builder: Make the smallest change that answers what the survey listed, then say what you changed."
+      },
+      "why": "Second participant, the one that writes the change."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta add notes: Write only the documentation a change owes, one short paragraph, and name the file you touched."
+      },
+      "why": "Third participant, used for the parallel Notes member."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta role scout think.deep"
+      },
+      "why": "Role moves the voice the participant speaks in; it never widens its hands."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta role builder do.standard"
+      },
+      "why": "The doing role, bound to a gateway in the settings."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta role notes do.standard"
+      },
+      "why": "Same doing role for the documentation member."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta tools scout reads"
+      },
+      "why": "Narrows to read-only hands; a toolset is narrowed, never widened."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta tools builder reads files git"
+      },
+      "why": "Explicit families named, shell withheld; a step's Work::done/fail verdict is never narrowed away."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta tools notes reads files"
+      },
+      "why": "Reads (including read-only Git::status/Git::diff) and file writes only — Git::commit and shell are withheld."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "meta save scout"
+      },
+      "why": "Keeps the participant in the roster so meta add scout brings back the same hat and cadence in a later session (only takes effect when not overridden by --config has_settings: true)."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "flow define parallel-team: Survey @{scout} work: Read the tree and the failing tests and list every file and every function the fix must touch, quoting what you read; Build @{builder} work: Write the smallest change in those files that makes the listed tests pass and leave the test names alone | Notes @{notes} work: Add one short paragraph to docs/ that names the behaviour change and the file that changed; Verify @main verdict: Run the checks and say plainly whether the build and the notes both hold, and name anything left undone"
+      },
+      "why": "Installs the same steps as workflow.txt under a name; a brief holds neither ; nor |. (If booted with --config has_settings: true, put flows in spawn.json instead.)"
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "flow use parallel-team"
+      },
+      "why": "Makes that flow the one this session's goal runs, stage by stage."
+    },
+    {
+      "tool": "Desk__command",
+      "args": {
+        "conv": "<conv>",
+        "scope": "/",
+        "text": "parallel 2"
+      },
+      "why": "Sets this session's own limit of two members running at once for one stage."
+    },
+    {
+      "tool": "Desk__goal",
+      "args": {
+        "conv": "<conv>",
+        "objective": "Make the failing tests in this tree pass and write down the behaviour change."
+      },
+      "why": "Last, so the flow and the team exist before the goal starts stepping."
+    }
+  ]
+}
